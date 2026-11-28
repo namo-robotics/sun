@@ -1,5 +1,5 @@
-#include "support/content_hash.h"
 /** Loads imports and performs semantic analysis. */
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -12,6 +12,7 @@
 #include "semantic_analysis/semantic_pipeline.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
+#include "support/content_hash.h"
 #include "support/error.h"
 #include "support/stage_timer.h"
 
@@ -74,12 +75,24 @@ bool declaresStdlibString(const BlockExprAST& block) {
 // Moon import processing
 // ---------------------------------------------------------------------------
 
-/** Validates listed bundles, collects their explicit and embedded scopes, and
- * retains their readers for linking. Embedded scopes are deduplicated and
- * hidden from source lookup; explicit scopes preserve manifest aliases.
+/** The AST roots of imported Moons and the startup order of their importer. */
+struct LoadedMoonImports {
+  std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> rootNodes;
+  uint32_t staticInitOrder = 0;
+};
+
+/**
+ * Collects AST roots and startup order from validated imports and retains their
+ * readers for linking. Explicit scopes preserve manifest aliases. Embedded
+ * scopes are deduplicated and hidden from source lookup.
  */
-static std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> loadMoonScopes(
+static LoadedMoonImports loadMoonImports(
     Parser& parser, const std::vector<MoonImport>& moonImports) {
+  LoadedMoonImports imports;
+  if (moonImports.empty()) {
+    return imports;
+  }
+
   // Resolve the complete graph before any bundle declarations enter the AST.
   std::vector<std::unique_ptr<sun::moon_bundling::MoonReader>> readers;
   std::vector<sun::moon_bundling::MoonReader*> snapshots;
@@ -90,7 +103,6 @@ static std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> loadMoonScopes(
   abi::AbiCompatibilityChecker::current().validateImports(snapshots,
                                                           parser.getFilePath());
 
-  std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> scopes;
   std::set<std::string> supplied;
   // Only identical artifacts share a scope. Explicit listings expose their
   // public names; different embedded revisions remain separate and hidden.
@@ -98,38 +110,38 @@ static std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> loadMoonScopes(
     auto& reader = *readers[i];
     const auto& hash = reader.getLibrary().content_hash();
     supplied.insert(hash);
-    scopes.push_back(parser.collectMoonImport(moonImports[i], reader, hash));
+    imports.rootNodes.push_back(
+        parser.collectMoonImport(moonImports[i], reader, hash));
   }
   for (size_t i = 0; i < moonImports.size(); ++i) {
     auto& reader = *readers[i];
-    for (const auto& key : reader.listModules()) {
-      const auto& hash = reader.getMetadata(key)->content_hash();
+    for (const auto& module : reader.getLibrary().modules()) {
+      const auto& metadata = module.metadata();
+      imports.staticInitOrder =
+          std::max(imports.staticInitOrder, metadata.static_init_order() + 1);
+      const auto& hash = metadata.content_hash();
       if (!supplied.insert(hash).second) {
         continue;
       }
       auto scope = parser.collectMoonImport(MoonImport(moonImports[i].path),
                                             reader, hash);
       scope->setEmbeddedDependency(true);
-      scopes.push_back(std::move(scope));
+      imports.rootNodes.push_back(std::move(scope));
     }
   }
   for (auto& reader : readers) {
-    sun::moon_bundling::LibraryCache::instance().addBundle(std::move(reader));
+    LibraryCache::instance().addBundle(std::move(reader));
   }
-  return scopes;
+  return imports;
 }
 
-/**
- * Process moon imports: collect stubs, deduplicate, check for collisions
- * with source modules and between moons, then prepend to AST.
- */
-static void processMoonImports(BlockExprAST& blockAst, Parser& parser,
-                               const std::vector<MoonImport>& moonImports) {
-  if (moonImports.empty()) {
+/** Checks for module name collisions and prepends distinct Moon AST roots. */
+static void prependMoonRootNodes(
+    BlockExprAST& blockAst,
+    std::vector<std::unique_ptr<sun::ast::MoonScopeAST>> rootNodes) {
+  if (rootNodes.empty()) {
     return;
   }
-
-  auto scopes = loadMoonScopes(parser, moonImports);
 
   // Collect top-level module names from source files
   std::unordered_set<std::string> sourceModuleNames;
@@ -141,17 +153,17 @@ static void processMoonImports(BlockExprAST& blockAst, Parser& parser,
   }
 
   // Collect, deduplicate, and check for collisions in one pass
-  std::vector<std::unique_ptr<ExprAST>> finalMoonScopeASTs;
+  std::vector<std::unique_ptr<ExprAST>> distinctRootNodes;
   std::unordered_set<std::string> seenHashes;
   std::unordered_map<std::string, std::pair<std::string, std::string>>
       moduleProviders;  // module_name -> (moon_path, content_hash)
 
-  for (auto& stub : scopes) {
-    if (!stub) {
+  for (auto& rootNode : rootNodes) {
+    if (!rootNode) {
       continue;
     }
 
-    auto& moonScope = *stub;
+    auto& moonScope = *rootNode;
     const std::string& hash = moonScope.getContentHash();
     const std::string& moonPath = moonScope.getMoonPath();
 
@@ -162,7 +174,7 @@ static void processMoonImports(BlockExprAST& blockAst, Parser& parser,
 
     // Embedded dependency scopes supply identities, not source module names.
     if (moonScope.isEmbeddedDependency()) {
-      finalMoonScopeASTs.push_back(std::move(stub));
+      distinctRootNodes.push_back(std::move(rootNode));
       continue;
     }
     // Check for module name collisions
@@ -193,11 +205,11 @@ static void processMoonImports(BlockExprAST& blockAst, Parser& parser,
       }
     }
 
-    finalMoonScopeASTs.push_back(std::move(stub));
+    distinctRootNodes.push_back(std::move(rootNode));
   }
 
-  if (!finalMoonScopeASTs.empty()) {
-    blockAst.prependExpressions(std::move(finalMoonScopeASTs));
+  if (!distinctRootNodes.empty()) {
+    blockAst.prependExpressions(std::move(distinctRootNodes));
   }
 }
 
@@ -327,7 +339,9 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
   // Inject AST stubs from moon imports before semantic analysis
   {
     ScopedStage stage("moon imports");
-    processMoonImports(blockAst, parser, moonImports_);
+    auto imports = loadMoonImports(parser, moonImports_);
+    prependMoonRootNodes(blockAst, std::move(imports.rootNodes));
+    staticInitOrder_ = imports.staticInitOrder;
   }
 
   // Bind the program's own C externs to the archives it carries before its

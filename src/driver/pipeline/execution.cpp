@@ -13,14 +13,12 @@
 #include <fstream>
 #include <sstream>
 
-#include "abi/abi_compatibility_checker.h"
 #include "ast/ast_children.h"
 #include "borrow_checker/borrow_checker.h"
 #include "debug/ast_dot_generator.h"
 #include "debug/scope_tree_generator.h"
 #include "driver/driver.h"
 #include "jit_runtime.h"
-#include "moon_bundling/library_cache.h"
 #include "moon_bundling/module_linker.h"
 #include "support/display_path.h"
 #include "support/error.h"
@@ -31,8 +29,6 @@ using sun::ast::BlockExprAST;
 using sun::codegen::CodegenVisitor;
 using sun::driver::SunValue;
 using sun::driver::VoidValue;
-using sun::moon_bundling::LibraryCache;
-using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
 using sun::semantic_analysis::AnalysisResults;
 using sun::semantic_analysis::SemanticAnalyzer;
@@ -109,39 +105,6 @@ static void stripUnreachableForExecutable(llvm::Module& module) {
   llvm::ModulePassManager mpm;
   mpm.addPass(llvm::GlobalDCEPass());
   mpm.run(module, mam);
-}
-
-/**
- * Works out where the startup function of the code being compiled runs
- * relative to those of the bundles it imports: zero when it imports nothing,
- * otherwise one more than the highest value recorded by an import. Lower
- * values run first, so every import's globals are initialized before this
- * code's startup function reads them.
- */
-static uint32_t computeStaticInitOrder(
-    const std::vector<std::string>& importedModuleKeys,
-    const std::vector<sun::moon_bundling::MoonImport>& moonImports) {
-  uint32_t order = 0;
-  for (const auto& moduleKey : importedModuleKeys) {
-    if (const auto* metadata =
-            sun::moon_bundling::LibraryCache::instance().getMetadata(
-                moduleKey)) {
-      order = std::max(order, metadata->static_init_order() + 1);
-    }
-  }
-  for (const auto& moonImport : moonImports) {
-    auto reader = sun::moon_bundling::MoonReader::open(moonImport.path);
-    if (!reader) {
-      continue;
-    }
-    sun::abi::AbiCompatibilityChecker::current().validate(*reader);
-    for (const auto& moduleKey : reader->listModules()) {
-      if (const auto* metadata = reader->getMetadata(moduleKey)) {
-        order = std::max(order, metadata->static_init_order() + 1);
-      }
-    }
-  }
-  return order;
 }
 
 /**
@@ -262,9 +225,6 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     // catches it renders them all, each at its own place in the source
     throw sun::borrow_checker::buildBorrowCheckError(borrowErrors);
   }
-
-  staticInitOrder_ =
-      computeStaticInitOrder(parser.getPrecompiledImports(), moonImports_);
 
   if (metadataCallback_) {
     metadataCallback_(*blockAst, *analyzer);

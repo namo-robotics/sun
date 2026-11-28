@@ -122,24 +122,6 @@ class SunPath {
   }
 
   /**
-   * Get library search paths derived from SUN_PATH (lib/ and build/ subdirs).
-   */
-  static std::vector<std::filesystem::path> getLibrarySearchPaths() {
-    std::vector<std::filesystem::path> searchPaths;
-    for (const auto& base : getPaths()) {
-      auto libPath = base / "lib";
-      auto buildPath = base / "build";
-      if (std::filesystem::exists(libPath)) {
-        searchPaths.push_back(libPath);
-      }
-      if (std::filesystem::exists(buildPath)) {
-        searchPaths.push_back(buildPath);
-      }
-    }
-    return searchPaths;
-  }
-
-  /**
    * Ensure SUN_PATH is set (to cwd if not already). Used by tests.
    */
   static void ensureSet() {

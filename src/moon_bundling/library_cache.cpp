@@ -8,8 +8,6 @@
 
 #include "abi/abi_compatibility_checker.h"
 #include "support/content_hash.h"
-#include "support/error.h"
-#include "support/sun_path.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
@@ -17,17 +15,6 @@ namespace sun::moon_bundling {
 LibraryCache& LibraryCache::instance() {
   static LibraryCache cache;
   return cache;
-}
-
-void LibraryCache::addSearchPath(const std::filesystem::path& path) {
-  std::lock_guard<std::mutex> lock(mutex_);
-
-  // Avoid duplicates
-  if (std::find(searchPaths_.begin(), searchPaths_.end(), path) ==
-      searchPaths_.end()) {
-    searchPaths_.push_back(path);
-    discovered_ = false;  // Need to re-discover
-  }
 }
 
 void LibraryCache::addBundle(const std::filesystem::path& bundlePath) {
@@ -46,7 +33,6 @@ void LibraryCache::addBundle(std::unique_ptr<MoonReader> reader) {
       continue;
     }
     if (*bundle->getBytes() == *reader->getBytes()) {
-      pinnedBundles_.insert(bundle.get());
       return;
     }
     replaced.insert(bundle.get());
@@ -60,15 +46,11 @@ void LibraryCache::addBundle(std::unique_ptr<MoonReader> reader) {
       ++it;
     }
   }
-  for (auto* old : replaced) {
-    pinnedBundles_.erase(old);
-  }
   std::erase_if(bundles_,
                 [&](const auto& old) { return replaced.count(old.get()); });
   for (const auto& key : reader->listModules()) {
     moduleToBundle_[key].push_back(reader.get());
   }
-  pinnedBundles_.insert(reader.get());
   bundles_.push_back(std::move(reader));
 }
 
@@ -90,14 +72,9 @@ void LibraryCache::invalidateBundle(const std::filesystem::path& bundlePath) {
       ++it;
     }
   }
-  for (auto* reader : replaced) {
-    pinnedBundles_.erase(reader);
-  }
   std::erase_if(bundles_, [&](const auto& reader) {
     return replaced.count(reader.get());
   });
-  // A new output may not have existed when the search paths were scanned.
-  discovered_ = false;
 }
 
 void LibraryCache::setTargetTriple(const std::string& triple,
@@ -110,27 +87,22 @@ void LibraryCache::setTargetTriple(const std::string& triple,
 }
 
 MoonReader* LibraryCache::selectBundle(
-    const std::vector<MoonReader*>& candidates) const {
-  if (candidates.empty()) {
+    const std::string& moduleKey) const {
+  const auto it = moduleToBundle_.find(moduleKey);
+  if (it == moduleToBundle_.end()) {
     return nullptr;
   }
 
   llvm::Triple want(targetTriple_.empty() ? llvm::sys::getDefaultTargetTriple()
                                           : targetTriple_);
 
-  // Explicit registration outranks discovery: imports resolve bundles by
-  // exact name, and the linker must land on the same file the parser
-  // resolved — if that bundle is wrong for the target, the link-time triple
-  // check reports it with an actionable error rather than silently
-  // substituting a different file. Target match breaks ties (several
-  // explicitly registered bundles can accumulate across compilations in one
-  // process), with the operating system weighed alongside the architecture
-  // so an aarch64 Linux bundle never outranks the macOS one on a Mac.
+  // Readers can accumulate across compilations. Prefer the current target's
+  // architecture and operating system while retaining registration order on ties.
   MoonReader* best = nullptr;
   int bestScore = -1;
-  for (auto* reader : candidates) {
+  for (auto* reader : it->second) {
     std::string tripleStr = reader->getTargetTriple();
-    int score = pinnedBundles_.count(reader) ? 4 : 0;
+    int score = 0;
     if (!tripleStr.empty()) {
       llvm::Triple triple(tripleStr);
       bool archMatch = triple.getArch() == want.getArch();
@@ -149,94 +121,8 @@ MoonReader* LibraryCache::selectBundle(
   return best;
 }
 
-void LibraryCache::initFromEnvironment() {
-  std::lock_guard<std::mutex> lock(mutex_);
-
-  if (initialized_) {
-    return;
-  }
-
-  // Add lib/ and build/ subdirectories from each SUN_PATH entry
-  for (const auto& path : sun::support::SunPath::getLibrarySearchPaths()) {
-    searchPaths_.push_back(path);
-  }
-
-  // Also check current directory
-  if (std::filesystem::exists("lib")) {
-    searchPaths_.push_back("lib");
-  }
-  if (std::filesystem::exists("build")) {
-    searchPaths_.push_back("build");
-  }
-
-  // System-wide installation paths: next to the compiler binary, then the
-  // Debian and Homebrew prefixes (see SunPath::systemInstallDirs).
-  for (const auto& dir : sun::support::SunPath::systemInstallDirs()) {
-    searchPaths_.push_back(dir);
-  }
-
-  initialized_ = true;
-}
-
-void LibraryCache::discoverBundles() {
-  // Must be called with lock held
-  if (discovered_) {
-    return;
-  }
-
-  for (const auto& searchPath : searchPaths_) {
-    if (!std::filesystem::exists(searchPath)) {
-      continue;
-    }
-
-    // Look for .moon files
-    for (const auto& entry :
-         std::filesystem::recursive_directory_iterator(searchPath)) {
-      if (entry.is_regular_file() && entry.path().extension() == ".moon") {
-        // Check if already loaded
-        bool alreadyLoaded = false;
-        for (const auto& bundle : bundles_) {
-          if (bundle->getPath() == entry.path()) {
-            alreadyLoaded = true;
-            break;
-          }
-        }
-
-        if (!alreadyLoaded) {
-          std::unique_ptr<MoonReader> reader;
-          try {
-            reader = MoonReader::open(entry.path());
-          } catch (const sun::support::SunError&) {
-            // Discovery may encounter stale build outputs. Explicit imports
-            // still report the reader's format error through addBundle.
-            continue;
-          }
-          if (reader) {
-            for (const auto& modPath : reader->listModules()) {
-              moduleToBundle_[modPath].push_back(reader.get());
-            }
-            bundles_.push_back(std::move(reader));
-          }
-        }
-      }
-    }
-  }
-
-  discovered_ = true;
-}
-
 MoonReader* LibraryCache::findBundleForModule(const std::string& moduleKey) {
-  // Discover before selecting, not merely as a fallback: an explicitly
-  // added bundle (e.g. the manifest's stdlib.moon) may have target-specific
-  // siblings in the search paths that are better candidates.
-  discoverBundles();
-
-  auto it = moduleToBundle_.find(moduleKey);
-  if (it != moduleToBundle_.end()) {
-    return selectBundle(it->second);
-  }
-
-  return nullptr;
+  return selectBundle(moduleKey);
 }
 
 std::vector<std::string> LibraryCache::extractNativeArchives(
@@ -342,30 +228,10 @@ std::string LibraryCache::getBitcodeId(const std::string& moduleKey) {
   return bundle->getBitcodeId(moduleKey);
 }
 
-const std::vector<std::filesystem::path>& LibraryCache::getSearchPaths() const {
-  return searchPaths_;
-}
-
-void LibraryCache::preloadAll() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  discoverBundles();
-
-  // Preload all metadata
-  for (auto& bundle : bundles_) {
-    for (const auto& modPath : bundle->listModules()) {
-      bundle->getMetadata(modPath);
-    }
-  }
-}
-
 void LibraryCache::clear() {
   std::lock_guard<std::mutex> lock(mutex_);
   bundles_.clear();
   moduleToBundle_.clear();
-  pinnedBundles_.clear();
-  searchPaths_.clear();
-  initialized_ = false;
-  discovered_ = false;
 }
 
 }  // namespace sun::moon_bundling

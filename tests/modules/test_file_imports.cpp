@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <llvm/ADT/ScopeExit.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -1194,8 +1195,31 @@ TEST_F(MoonExactTypes,
             42);
 }
 
-TEST_F(MoonExactTypes,
-       discovery_skips_old_bundles_but_explicit_import_reports_version) {
+/** Existing bundle files become available only through explicit registration. */
+TEST_F(MoonExactTypes, cache_requires_explicit_registration) {
+  auto first = MoonReader::open(b1);
+  auto second = MoonReader::open(b2);
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  const auto firstKey = first->listModules().front();
+  const auto secondKey = second->listModules().front();
+  ASSERT_NE(firstKey, secondKey);
+
+  auto& cache = sun::moon_bundling::LibraryCache::instance();
+  cache.clear();
+  auto reset = llvm::make_scope_exit([&cache] { cache.clear(); });
+  cache.addBundle(std::move(first));
+  ASSERT_NE(cache.getMetadata(firstKey), nullptr);
+
+  EXPECT_EQ(cache.getMetadata(secondKey), nullptr);
+  EXPECT_FALSE(cache.hasModule(secondKey));
+  EXPECT_TRUE(cache.getBitcodeId(secondKey).empty());
+  cache.addBundle(std::move(second));
+  EXPECT_NE(cache.getMetadata(secondKey), nullptr);
+}
+
+/** Invalid explicit bundles report their format error without evicting others. */
+TEST_F(MoonExactTypes, cache_reports_explicit_bundle_version) {
   auto stale = dir / "stale.moon";
   std::filesystem::copy_file(b1, stale,
                              std::filesystem::copy_options::overwrite_existing);
@@ -1212,17 +1236,38 @@ TEST_F(MoonExactTypes,
   auto& cache = sun::moon_bundling::LibraryCache::instance();
   cache.clear();
 
-  /** Clears the shared library cache when the fixture leaves scope. */
-  struct ResetCache {
-    /** Clears the shared library cache after the test finishes. */
-    ~ResetCache() { sun::moon_bundling::LibraryCache::instance().clear(); }
-  } reset;
+  auto reset = llvm::make_scope_exit([&cache] { cache.clear(); });
 
-  cache.addSearchPath(dir);
-  EXPECT_NO_THROW(cache.preloadAll());
+  cache.addBundle(std::move(reader));
   EXPECT_TRUE(cache.hasModule(key));
   EXPECT_SUN_ERROR_WITH_MESSAGE(cache.addBundle(stale),
                                 "Unsupported moon bundle format version");
+  EXPECT_TRUE(cache.hasModule(key));
+}
+
+/** Invalidating one bundle preserves others and requires explicit reloading. */
+TEST_F(MoonExactTypes, cache_invalidation_is_limited_to_one_bundle) {
+  auto first = MoonReader::open(b1);
+  auto second = MoonReader::open(b2);
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  const auto firstKey = first->listModules().front();
+  const auto secondKey = second->listModules().front();
+  ASSERT_NE(firstKey, secondKey);
+  auto& cache = sun::moon_bundling::LibraryCache::instance();
+  cache.clear();
+  auto reset = llvm::make_scope_exit([&cache] { cache.clear(); });
+  cache.addBundle(std::move(first));
+  cache.addBundle(std::move(second));
+  auto* retained = cache.findBundleForModule(secondKey);
+  ASSERT_NE(retained, nullptr);
+
+  cache.invalidateBundle(b1);
+  EXPECT_FALSE(cache.hasModule(firstKey));
+  EXPECT_EQ(cache.findBundleForModule(secondKey), retained);
+  cache.addBundle(b1);
+  EXPECT_TRUE(cache.hasModule(firstKey));
+  EXPECT_EQ(cache.findBundleForModule(secondKey), retained);
 }
 
 TEST_F(MoonExactTypes, bundle_digest_includes_aliases_and_codegen_options) {

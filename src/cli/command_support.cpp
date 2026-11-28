@@ -66,7 +66,6 @@ SunConfig loadConfigInput(const std::string& input,
   // Cached sources live outside the project, so carry its selected settings.
   for (const auto& path : config.sunPath) {
     sun::support::SunPath::addSearchPath(path);
-    LibraryCache::instance().addSearchPath(path);
   }
   for (const auto& [name, value] : config.pathVariables) {
     sun::driver::ManifestProcessor::setDefaultPathVariable(name, value);
@@ -93,11 +92,8 @@ void applySharedSettings(const SharedOptions& shared) {
   for (const auto& [name, value] : shared.pathVariables) {
     sun::driver::ManifestProcessor::setPathVariable(name, value);
   }
-  LibraryCache::instance().initFromEnvironment();
   for (const auto& libPath : shared.libPaths) {
-    LibraryCache::instance().addSearchPath(libPath);
-    // Manifest `libraries:` entries resolve through SunPath, so --lib-path
-    // has to reach it too, not just the bundle cache.
+    // Manifest `libraries:` entries resolve through SunPath.
     sun::support::SunPath::addSearchPath(libPath);
   }
 }
