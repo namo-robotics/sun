@@ -46,7 +46,7 @@ llvm::StringRef embeddedExceptionRuntimeSource();
 
 /**
  * Native libraries to link against, from -l / -L on the command line.
- * Distinct from LibraryCache's search paths, which locate Sun .moon
+ * Distinct from SunPath's import search paths, which locate Sun .moon
  * libraries rather than native shared objects.
  */
 struct LinkOptions {

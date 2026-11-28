@@ -37,7 +37,7 @@ inline bool sameOsFamily(const llvm::Triple& rawA, const llvm::Triple& rawB) {
 
 /**
  * Global cache for precompiled .moon bundles
- * Thread-safe singleton for discovering and loading precompiled libraries
+ * Singleton for retaining explicitly registered libraries and loading modules
  */
 class LibraryCache {
  public:
@@ -45,12 +45,6 @@ class LibraryCache {
    * Get the singleton instance
    */
   static LibraryCache& instance();
-
-  /**
-   * Add a directory to search for .moon files
-   * @param path Directory containing .moon bundles
-   */
-  void addSearchPath(const std::filesystem::path& path);
 
   /**
    * Add a specific .moon bundle file
@@ -62,14 +56,8 @@ class LibraryCache {
   void addBundle(std::unique_ptr<MoonReader> reader);
 
   /** Forgets readers for a replaced bundle after its previous compilation ends.
-   * Search paths and other explicitly registered bundles remain available. */
+   * Other explicitly registered bundles remain available. */
   void invalidateBundle(const std::filesystem::path& bundlePath);
-
-  /**
-   * Initialize from environment
-   * Loads lib/ and build/ subdirectories for each SUN_PATH entry
-   */
-  void initFromEnvironment();
 
   /**
    * Check if a precompiled module exists
@@ -100,25 +88,9 @@ class LibraryCache {
   std::string getBitcodeId(const std::string& moduleKey);
 
   /**
-   * Get all search paths
-   */
-  const std::vector<std::filesystem::path>& getSearchPaths() const;
-
-  /**
-   * Preload all bundles from search paths
-   * Call once at startup for fastest subsequent access
-   */
-  void preloadAll();
-
-  /**
    * Clear all cached data
    */
   void clear();
-
-  /**
-   * Check if initialized
-   */
-  bool isInitialized() const { return initialized_; }
 
   /**
    * Find the bundle containing a module (for error reporting)
@@ -138,7 +110,7 @@ class LibraryCache {
       const std::filesystem::path& destDir);
 
   /**
-   * Set the compilation target. When several discovered bundles claim the
+   * Set the compilation target. When several registered bundles claim the
    * same module (e.g. the host build/stdlib.moon and the cross
    * build/aarch64-linux-gnu/stdlib.moon), the one compiled for this target
    * wins. Empty means the host. Driver setup can retain preflight state by
@@ -161,30 +133,18 @@ class LibraryCache {
   LibraryCache& operator=(const LibraryCache&) = delete;
 
   /**
-   * Discover .moon files in search paths
+   * Chooses a registered bundle for a module key, preferring the current target.
+   * For example, a host bundle wins over a cross-target bundle for a host build.
+   * @param moduleKey The module key to find.
+   * @return The best matching reader, or nullptr if the key is not registered.
    */
-  void discoverBundles();
+  MoonReader* selectBundle(const std::string& moduleKey) const;
 
-  /**
-   * Pick among bundles claiming the same module. Preference: matching the
-   * target's architecture outranks everything (the parser opened an
-   * arch-correct bundle, and the linker must agree with it); explicit
-   * addBundle() registration breaks ties among same-arch candidates. A
-   * wrong pick is still caught by the linker's triple check.
-   */
-  MoonReader* selectBundle(const std::vector<MoonReader*>& candidates) const;
-
-  std::vector<std::filesystem::path> searchPaths_;
   std::vector<std::unique_ptr<MoonReader>> bundles_;
   // All bundles claiming each module key; target selection happens at lookup
   std::unordered_map<std::string, std::vector<MoonReader*>> moduleToBundle_;
-  // Bundles registered explicitly (by resolved import path) rather than by
-  // directory discovery
-  std::set<MoonReader*> pinnedBundles_;
   std::string targetTriple_;  // empty = host
   mutable std::mutex mutex_;
-  bool initialized_ = false;
-  bool discovered_ = false;
 };
 
 }  // namespace sun::moon_bundling

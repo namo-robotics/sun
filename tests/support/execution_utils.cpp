@@ -7,7 +7,6 @@
 #include <mutex>
 
 #include "driver/driver.h"
-#include "moon_bundling/library_cache.h"
 #include "support/sun_path.h"
 
 /** Runs each test operation with independent compiler state. */
@@ -16,8 +15,6 @@ void initTestEnvironment() {
   static std::once_flag flag;
   std::call_once(flag, []() {
     sun::support::SunPath::ensureSet();
-    // Initialize library cache from environment
-    sun::moon_bundling::LibraryCache::instance().initFromEnvironment();
   });
 }
 
