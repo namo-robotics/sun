@@ -57,8 +57,8 @@ pool.
 Embedded values occupy storage inside their parent. A catch receives the
 `ExceptionValue`, including its trace; the native unwind header stays in place.
 The compiler generates these storage types with an inline address array sized
-to the configured trace depth. The precompiled runtime accesses their fixed
-fields and frame offsets; changing the depth does not recompile the runtime.
+to the configured trace depth. The runtime uses the same field and frame offsets
+at every depth.
 The default trace depth is 16, with one extra frame inspected to detect
 truncation. Rethrows preserve the original trace.
 
@@ -148,11 +148,23 @@ include it, so changing depth rebuilds artifacts and source dependencies.
 Every imported Moon library must use the same depth, including the standard
 library. Incompatible depths and old exception modules without depth metadata
 are rejected. Rebuild libraries with the chosen flag before importing them.
-Native links compile the embedded runtime for nondefault depths. Nondefault JIT
-execution also requires `clang++` or `c++` on `PATH`: it builds a matching local
-runtime before program execution and keeps it loaded until the JIT is destroyed.
-This preparation may allocate; the throw, capture, and reporting paths do not
-use it. Cross-compilation uses the selected target toolchain for the runtime.
+
+The Linux release includes precompiled exception runtimes for x86-64 and AArch64,
+each built for both glibc and musl. Sun selects the archive for the link driver's
+architecture and libc. For example, the default static Linux build uses the musl
+archive even on a glibc host. All Moon libraries in an executable share its runtime.
+
+When you set `SUN_CC`, specify a sysroot or pass custom driver arguments, Sun
+compiles the embedded runtime source with that toolchain at link time. It also
+uses this fallback if a source build omitted the matching archive. This path
+requires a C++20 frontend and target headers. To target a glibc older than
+the release build's Ubuntu 24.04 baseline, select its toolchain or sysroot.
+Emitting a Moon library does not compile or link the exception runtime.
+
+For a nondefault JIT trace depth, Sun uses `clang++` or `c++` from `PATH`
+to link storage for that depth with the precompiled host runtime. The JIT keeps
+the resulting library loaded for its lifetime. Any allocations for this setup
+happen before the program runs.
 
 | Depth | Exception value | Propagation record |
 | --- | --- | --- |

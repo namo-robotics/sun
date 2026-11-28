@@ -14,6 +14,46 @@
 /** Keeps the layout and native linking details out of ordinary driver
  * construction. */
 namespace sun::driver {
+/** Recognizes the Linux libc ABIs used to build the packaged archives. */
+static bool hasPackagedLibc(const llvm::Triple& triple) {
+  const auto libc = triple.getEnvironmentName();
+  return triple.isOSLinux() && (libc == "gnu" || libc == "musl");
+}
+
+llvm::StringRef selectExceptionRuntime(const LinkOptions& options,
+                                       const llvm::Triple& target,
+                                       const std::string& linker) {
+  const llvm::Triple host(llvm::sys::getDefaultTargetTriple());
+  if (target.isOSDarwin() && host.isOSDarwin() &&
+      target.getArch() == host.getArch()) {
+    return embeddedExceptionRuntime();
+  }
+  if (!hasPackagedLibc(target) || std::getenv("SUN_CC") ||
+      !options.sysroot.empty() || !options.arguments.empty()) {
+    return {};
+  }
+
+  // The target triple on the command line describes Sun's object. Ask the
+  // selected driver which libc will actually supply the startup files.
+  FILE* pipe = popen((linker + " -dumpmachine 2>/dev/null").c_str(), "r");
+  if (!pipe) {
+    return {};
+  }
+  char machine[256] = {};
+  const bool read = fgets(machine, sizeof(machine), pipe) != nullptr;
+  if (pclose(pipe) != 0 || !read) {
+    return {};
+  }
+  const llvm::Triple driver(
+      llvm::Triple::normalize(llvm::StringRef(machine).trim()));
+  if (!hasPackagedLibc(driver) || driver.getArch() != target.getArch()) {
+    return {};
+  }
+  return embeddedLinuxExceptionRuntime(
+      llvm::Triple::getArchTypeName(driver.getArch()).str() + "-linux-" +
+      driver.getEnvironmentName().str());
+}
+
 /** Defines native storage at object emission, keeping TLS out of portable Moon
  * bitcode. */
 bool defineExceptionRuntimeStorage(llvm::Module& module,
