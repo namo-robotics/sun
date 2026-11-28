@@ -1,5 +1,8 @@
 /** Tests compiler packaging and native exception lowering through the command
  * line. */
+#include <llvm/Support/Program.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -78,6 +81,21 @@ TEST_F(Errors_CompilerIntegration, relocated_compiler_links_embedded_runtime) {
   const auto binary = (directory / "program").string();
   run({relocated.string(), "--dynamic", "-c", source, "-o", binary});
   run({binary}, 42);
+  expectRuntimeCleanup();
+}
+
+/** Exercises trace capture and reporting with the host architecture's musl
+ * toolchain, including when Sun itself was built against glibc. */
+TEST_F(Errors_CompilerIntegration, static_musl_reports_exception) {
+  const llvm::Triple host(llvm::sys::getDefaultTargetTriple());
+  const auto driver = host.getArchName().str() + "-linux-musl-gcc";
+  if (!host.isOSLinux() || !llvm::sys::findProgramByName(driver)) {
+    GTEST_SKIP() << "Requires the host architecture's Linux musl toolchain";
+  }
+  const auto binary = (directory / "musl program").string();
+  run({"env", "-u", "SUN_CC", compiler, "--static", "-c",
+       fixture("trace_capture.sun"), "-o", binary});
+  EXPECT_NE(run({binary}, 42).error.find("throw Failure()"), std::string::npos);
   expectRuntimeCleanup();
 }
 

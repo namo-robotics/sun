@@ -320,6 +320,42 @@ TEST(Tooling_Cli_Terminal, explicit_driver_is_respected) {
             "custom-driver");
 }
 
+/** Custom toolchains and sysroots must compile against their own headers,
+ * even if the compiler contains an archive for the same architecture. */
+TEST(Tooling_Cli_Terminal, custom_linux_toolchains_use_runtime_source) {
+  const llvm::Triple target("x86_64-linux-gnu");
+  sun::driver::LinkOptions options;
+  const std::string driver = "echo x86_64-linux-gnu && true";
+  {
+    ScopedEnvironment cc("SUN_CC", "custom-driver");
+    EXPECT_TRUE(
+        sun::driver::selectExceptionRuntime(options, target, driver).empty());
+  }
+  ScopedEnvironment cc("SUN_CC", nullptr);
+  options.sysroot = "/target";
+  EXPECT_TRUE(
+      sun::driver::selectExceptionRuntime(options, target, driver).empty());
+  options.sysroot.clear();
+  options.arguments = {"-mabi=custom"};
+  EXPECT_TRUE(
+      sun::driver::selectExceptionRuntime(options, target, driver).empty());
+}
+
+/** Unknown or mismatched driver ABIs must not select an LP64 GNU archive. */
+TEST(Tooling_Cli_Terminal, unfamiliar_linux_drivers_use_runtime_source) {
+  ScopedEnvironment cc("SUN_CC", nullptr);
+  const llvm::Triple target("x86_64-linux-gnu");
+  for (const char* driver : {"false", "echo x86_64-linux-gnux32 && true",
+                             "echo aarch64-linux-gnu && true"}) {
+    EXPECT_TRUE(
+        sun::driver::selectExceptionRuntime({}, target, driver).empty());
+  }
+  EXPECT_TRUE(sun::driver::selectExceptionRuntime(
+                  {}, llvm::Triple("x86_64-linux-gnux32"),
+                  "echo x86_64-linux-gnu && true")
+                  .empty());
+}
+
 /** Checks external diagnostics and decoded failure status use Sun formatting.
  */
 TEST(Tooling_Cli_Terminal, linker_output_preserves_severity_and_exit_status) {
@@ -357,7 +393,7 @@ TEST_F(TerminalFileFixture, embedded_runtime_source_is_self_contained) {
               "int main() { sun_eh_initialize(); return 0; }\n";
   }
   const auto command =
-      "cc -std=c++20 -O2 -fno-exceptions -fno-rtti -funwind-tables " +
+      "cc -std=c++20 -O2 -fno-exceptions -fno-rtti -funwind-tables -pthread " +
       sun::driver::shellQuote(source.string()) + " " +
       sun::driver::shellQuote(storage.string()) + " -o " +
       sun::driver::shellQuote(binary.string());

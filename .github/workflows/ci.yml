@@ -410,24 +410,7 @@ jobs:
           key: musl-cross-x86_64-20260823
 
       - name: Install musl toolchain for static examples
-        run: |
-          mkdir -p tmp/musl-toolchain
-          toolchain_bin="$GITHUB_WORKSPACE/tmp/musl-toolchain/x86_64-unknown-linux-musl/bin"
-          if [ ! -x "$toolchain_bin/x86_64-unknown-linux-musl-g++" ]; then
-            curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 \
-              https://github.com/cross-tools/musl-cross/releases/download/20260823/x86_64-unknown-linux-musl.tar.xz \
-              -o tmp/musl-toolchain.tar.xz
-            echo '9752ecb10bafc0fc2ea75b3ed864a78137f3e5ba9b1579f1f16923d444c48096  tmp/musl-toolchain.tar.xz' | sha256sum --check
-            tar -xJf tmp/musl-toolchain.tar.xz -C tmp/musl-toolchain
-          fi
-          # The archive ships read-only directories; allow adding driver aliases.
-          chmod u+w "$toolchain_bin"
-          # Sun discovers musl link drivers using the shorter target prefix.
-          for driver in gcc g++; do
-            ln -sf "x86_64-unknown-linux-musl-$driver" "$toolchain_bin/x86_64-linux-musl-$driver"
-          done
-          "$toolchain_bin/x86_64-linux-musl-gcc" --version
-          echo "$toolchain_bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci-musl-toolchains.sh x86_64
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1.2.23
@@ -749,10 +732,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nvidia-cuda-toolkit
 
+      - name: Install exception runtime cross-compilers
+        run: |
+          sudo apt-get install -y g++-aarch64-linux-gnu qemu-user
+          bash scripts/ci-musl-toolchains.sh x86_64 aarch64
+
       - name: Build Debian package
         run: |
           chmod +x ./scripts/build-deb.sh
           ./scripts/build-deb.sh
+
+      - name: Run packaged Linux exception runtimes
+        run: |
+          dpkg-deb -x dist/sun_*.deb tmp/runtime-package
+          bash scripts/test-linux-exception-runtimes.sh tmp/runtime-package/usr/bin/sun
 
       - name: Check standalone CUDA release bundle
         run: test -s dist/cuda-x86_64-linux-gnu.moon

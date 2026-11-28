@@ -248,6 +248,7 @@ add_library(sun_lib
     # Driver: pipeline orchestration
     src/driver/pipeline/execution.cpp
     src/driver/pipeline/main_entry.cpp
+    src/driver/link_executable.cpp
     src/driver/exception_runtime.cpp
     src/driver/pipeline/construction.cpp
     src/driver/pipeline/inspection.cpp
@@ -493,16 +494,21 @@ target_include_directories(sun_lib
 target_include_directories(sun_lib SYSTEM PRIVATE ${SUN_LIBCLANG_INCLUDE_DIR})
 target_link_libraries(sun_lib PUBLIC ${SUN_LIBCLANG_LIBRARY} sun_jit_support)
 target_link_libraries(sun_lib PUBLIC sun_exception_runtime)
+include(cmake/ExceptionRuntimes.cmake)
+# Changing the available toolchains must regenerate the index, even when an archive disappears.
+set(runtime_index "${runtime_dir}/archives.txt")
+string(JOIN "\n" runtime_paths ${linux_runtime_archives})
+file(CONFIGURE OUTPUT "${runtime_index}" CONTENT "${runtime_paths}" @ONLY)
 set(EXCEPTION_ARCHIVE_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/embedded_exception_runtime.cpp)
 add_custom_command(OUTPUT ${EXCEPTION_ARCHIVE_SOURCE}
     COMMAND ${CMAKE_COMMAND}
         -DINPUT_FILE=$<TARGET_FILE:sun_exception_runtime>
+        -DARCHIVE_INDEX=${runtime_index}
+        -DRUNTIME_SOURCE=${runtime_source_file}
         -DOUTPUT_FILE=${EXCEPTION_ARCHIVE_SOURCE}
-        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/EmbedArchive.cmake
-    DEPENDS sun_exception_runtime ${CMAKE_SOURCE_DIR}/cmake/EmbedArchive.cmake
-        include/abi/exception_layout.h include/runtime/exceptions.h
-        include/runtime/panic.h include/runtime/exception_trace.h include/runtime/exception_sources.h ${SUN_EXCEPTION_RUNTIME_SOURCES}
+    DEPENDS sun_exception_runtime ${linux_runtime_archives} ${runtime_index} ${runtime_source_file}
+        ${CMAKE_SOURCE_DIR}/cmake/EmbedArchive.cmake
     COMMENT "Embedding the native exception runtime archive" VERBATIM)
 target_sources(sun_lib PRIVATE ${EXCEPTION_ARCHIVE_SOURCE})
 

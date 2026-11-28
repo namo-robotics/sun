@@ -11,6 +11,7 @@ Build-Depends: debhelper-compat (= 13),
                llvm-20-dev,
                libclang-20-dev,
                libllvm20,
+               g++-aarch64-linux-gnu [amd64],
                g++ (>= 11) | clang (>= 14)
 Standards-Version: 4.6.2
 Homepage: https://namo-robotics.github.io/sun/

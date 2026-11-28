@@ -8,7 +8,6 @@
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Support/DynamicLibrary.h>
 #include <llvm/Support/FileSystem.h>
-#include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
@@ -16,7 +15,6 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
-#include <sys/wait.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,7 +35,12 @@ namespace sun::driver {
 /** Returns the host runtime archive embedded in this compiler. */
 llvm::StringRef embeddedExceptionRuntime();
 
-/** Returns self-contained runtime source for compilation by a cross toolchain.
+/** Returns the packaged archive for a Linux target, or an empty view if absent.
+ */
+llvm::StringRef embeddedLinuxExceptionRuntime(llvm::StringRef target);
+
+/** Returns self-contained runtime source for compilation by the target
+ * toolchain.
  */
 llvm::StringRef embeddedExceptionRuntimeSource();
 
@@ -356,181 +359,19 @@ inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
   return true;
 }
 
-/**
- * Links the object file to create an executable. When requested, collects
- * Darwin debug symbols before deleting the extracted runtime archive.
- * Uses the explicitly selected driver, or the target-appropriate default
- * Returns true on success, false on failure
- */
-inline bool linkExecutable(const std::string& objectPath,
-                           const std::string& outputPath, std::string& errorMsg,
-                           const LinkOptions& linkOpts = {},
-                           bool collectDebugSymbols = false) {
-  llvm::Triple triple = effectiveLinkTriple(linkOpts.targetTriple);
-  bool isDarwin = triple.isOSDarwin();
+/** Selects an archive only when the link driver's ABI is known. For example,
+ * the default static driver targets musl even on an x86_64 GNU host. */
+llvm::StringRef selectExceptionRuntime(const LinkOptions& options,
+                                       const llvm::Triple& target,
+                                       const std::string& linker);
 
-  // Build linker command using a C compiler driver so it handles the C
-  // runtime and startup files. Native dependencies may also need libstdc++
-  // on Linux or libc++ on macOS; Sun's exception helpers use the unwinder.
-  std::string linker =
-      linkerCommandFor(linkOpts.targetTriple, linkOpts.staticLink);
-  if (linker.empty()) {
-    if (isDarwin) {
-      errorMsg = "cannot link for '" + linkOpts.targetTriple +
-                 "' from this machine: Mach-O linking needs Apple's SDK. "
-                 "Stop at --emit-obj and link the object on a Mac (cc -o "
-                 "prog prog.o -lc++), or set SUN_CC to a capable driver";
-    } else if (linkOpts.staticLink && triple.isOSLinux()) {
-      errorMsg = "static linking requires " + triple.getArchName().str() +
-                 "-linux-musl-gcc; install the musl toolchain, explicitly use "
-                 "--dynamic for shared-library linkage, or set SUN_CC to a "
-                 "compatible static link driver";
-    } else {
-      errorMsg = "no link driver for target '" + linkOpts.targetTriple +
-                 "': install " + linkOpts.targetTriple +
-                 "-gcc or clang (or set SUN_CC), or stop at --emit-obj and "
-                 "link on the target machine";
-    }
-    return false;
-  }
-
-  std::string cmd =
-      linker + " -o " + shellQuote(outputPath) + " " + shellQuote(objectPath);
-  // Apple's driver otherwise compiles the extracted runtime for the host.
-  if (isDarwin && !linkOpts.targetTriple.empty()) {
-    cmd +=
-        " -arch " +
-        shellQuote(triple.isAArch64() ? "arm64" : triple.getArchName().str());
-  }
-
-  // Static: copy libc/libstdc++ into the binary instead of referencing their
-  // .so files. The result runs on any Linux of the same architecture with no
-  // loader, no shared-library dependencies and no glibc version coupling —
-  // the deployment shape embedded targets want. Needs the toolchain's static
-  // archives for the selected libc and C++ runtime.
-  // macOS cannot do this at all: Apple ships no static libSystem or crt0.
-  if (linkOpts.staticLink) {
-    if (isDarwin) {
-      errorMsg = "fully static binaries are not supported on macOS";
-      return false;
-    }
-    cmd += " -static";
-  }
-
-  // Cross links need the target's root filesystem for libc and crt files.
-  // Apple's driver spells the SDK root -isysroot (and finds it by itself
-  // when none is given).
-  if (!linkOpts.sysroot.empty()) {
-    cmd += isDarwin ? " -isysroot " + shellQuote(linkOpts.sysroot)
-                    : " --sysroot=" + shellQuote(linkOpts.sysroot);
-  }
-
-  // -L before -l: the search paths must be in effect when libraries resolve.
-  for (const auto& dir : linkOpts.searchPaths) {
-    cmd += " -L" + shellQuote(dir);
-  }
-  // Bundle-carried archives go in by path. On GNU linkers,
-  // --start-group/--end-group lets them resolve each other's symbols
-  // regardless of order (libssl needs libcrypto, and a bundle may carry them
-  // either way round). Apple's ld64 rejects those flags and resolves
-  // archives iteratively anyway, so there the paths go in plain.
-  if (!linkOpts.archives.empty()) {
-    if (!isDarwin) {
-      cmd += " -Wl,--start-group";
-    }
-    for (const auto& archive : linkOpts.archives) {
-      cmd += " " + shellQuote(archive);
-    }
-  }
-  // Shared dependencies must follow the objects and archives that use them:
-  // Linux's --as-needed otherwise discards CUDA (and similar) libraries.
-  for (const auto& lib : linkOpts.libraries) {
-    cmd += " -l" + shellQuote(lib);
-  }
-  if (!linkOpts.archives.empty() && !isDarwin) {
-    cmd += " -Wl,--end-group";
-  }
-
-  for (const auto& argument : linkOpts.arguments) {
-    cmd += " " + shellQuote(argument);
-  }
-  // Keep the extracted runtime alive through linking and debug-symbol
-  // collection. Cross links compile the embedded source with the selected
-  // driver and sysroot.
-  llvm::FileRemover runtimeCleanup;
-  const llvm::Triple host(llvm::sys::getDefaultTargetTriple());
-  const bool useHostRuntime = triple.getArch() == host.getArch() &&
-                              ((triple.isOSDarwin() && host.isOSDarwin()) ||
-                               (triple.isOSLinux() && host.isOSLinux()));
-  llvm::SmallString<256> runtimePath;
-  int runtimeFD;
-  auto error = llvm::sys::fs::createUniqueFile(
-      objectPath +
-          (useHostRuntime ? ".runtime-%%%%%%.a" : ".runtime-%%%%%%.cpp"),
-      runtimeFD, runtimePath);
-  if (error) {
-    errorMsg = "Could not extract exception runtime: " + error.message();
-    return false;
-  }
-  runtimeCleanup.setFile(runtimePath);
-  llvm::raw_fd_ostream runtimeFile(runtimeFD, true);
-  runtimeFile << (useHostRuntime ? embeddedExceptionRuntime()
-                                 : embeddedExceptionRuntimeSource());
-  runtimeFile.close();
-  if (runtimeFile.has_error()) {
-    errorMsg = "Could not write extracted exception runtime: " +
-               runtimeFile.error().message();
-    runtimeFile.clear_error();
-    return false;
-  }
-  if (!useHostRuntime) {
-    cmd += " -std=c++20 -O2 -fPIC -fno-exceptions -fno-rtti -funwind-tables";
-  }
-  cmd += " " + shellQuote(runtimePath.str().str());
-  cmd += isDarwin ? " -lc++" : " -lstdc++";
-
-  // Capture the driver's diagnostics so every line has a Sun severity label.
-  llvm::outs().flush();
-  FILE* pipe = popen((cmd + " 2>&1").c_str(), "r");
-  if (!pipe) {
-    errorMsg = "could not start link driver";
-    return false;
-  }
-  std::string output;
-  char buffer[4096];
-  while (fgets(buffer, sizeof(buffer), pipe)) {
-    output += buffer;
-  }
-  int status = pclose(pipe);
-  int result = status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-  size_t start = 0;
-  while (start < output.size()) {
-    size_t end = output.find('\n', start);
-    std::string line = output.substr(start, end - start);
-    const char* level = line.find("warning:") != std::string::npos ? "warning"
-                        : line.find("note:") != std::string::npos  ? "note"
-                        : result != 0                              ? "error"
-                                                                   : "info";
-    sun::support::logMessage(level, line);
-    if (end == std::string::npos) {
-      break;
-    }
-    start = end + 1;
-  }
-  if (result != 0) {
-    errorMsg = "Linker failed with exit code: " + std::to_string(result);
-    return false;
-  }
-
-  if (collectDebugSymbols && isDarwin && haveTool("dsymutil")) {
-    if (std::system(("dsymutil " + shellQuote(outputPath)).c_str()) != 0) {
-      sun::support::logMessage(
-          "warning", "Could not collect debug symbols for " + outputPath);
-    }
-  }
-
-  return true;
-}
+/** Links an object and its exception runtime with the selected target driver.
+ * Returns false and sets errorMsg if linking fails. Darwin debug symbols are
+ * collected while the temporary runtime input still exists. */
+bool linkExecutable(const std::string& objectPath,
+                    const std::string& outputPath, std::string& errorMsg,
+                    const LinkOptions& linkOpts = {},
+                    bool collectDebugSymbols = false);
 
 /**
  * Compiles a standalone executable with the requested optimization setting.
