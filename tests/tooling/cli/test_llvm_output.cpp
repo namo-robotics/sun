@@ -10,7 +10,7 @@
 #include <filesystem>
 #include <fstream>
 
-#include "cli/compile_command.h"
+#include "cli/commands/compile_command.h"
 #include "cli/options.h"
 
 /** Owns temporary source and LLVM artifacts under the workspace. */
@@ -47,7 +47,7 @@ function main() i32 { return unsafe { native_value(42); }; }
   options.emitObjOnly = true;
   options.emitLLVMOnly = true;
   options.shared.optimize = false;
-  ASSERT_EQ(sun::cli::runCompileCommand(options), 0);
+  ASSERT_EQ(sun::cli::commands::runCompileCommand(options), 0);
   llvm::LLVMContext context;
   llvm::SMDiagnostic diagnostic;
   auto module = llvm::parseIRFile(output.string(), diagnostic, context);

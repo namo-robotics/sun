@@ -1,6 +1,6 @@
 // config_build_command.cpp — `sun -c sun-config.json`, building a project.
 
-#include "cli/config_build_command.h"
+#include "cli/commands/config_build_command.h"
 
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
@@ -19,10 +19,12 @@
 
 #include "abi/bundle_validation_cache.h"
 #include "abi/exception_layout.h"
-#include "cli/bundle_command.h"
 #include "cli/command_support.h"
-#include "cli/compile_command.h"
+#include "cli/commands/bundle_command.h"
+#include "cli/commands/compile_command.h"
 #include "cli/option_parser.h"
+#include "cli/sun_command.h"
+#include "config_command_support.h"
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/env_script.h"
@@ -33,57 +35,11 @@
 #include "support/display_path.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
 namespace {
-
-/**
- * The bundling flags that match a compile job's flags.
- */
-sun::moon_bundling::MoonBuildOptions makeMoonBuildOptions(
-    const CompileJob& job) {
-  sun::moon_bundling::MoonBuildOptions buildOptions;
-  buildOptions.targetTriple = job.targetTriple;
-  buildOptions.debugMode = job.debugMode;
-  buildOptions.debugInfo = job.debugInfo;
-  buildOptions.optimize = job.optimize;
-  buildOptions.exceptionTraceDepth = job.exceptionTraceDepth;
-  buildOptions.dumpProtoSun = job.dumpProtoSun;
-  buildOptions.extraMoons = job.moonImports;
-  buildOptions.forceRebuild = job.forceRebuild;
-  buildOptions.versionName = job.versionName;
-  buildOptions.artifactId = job.artifactId;
-  return buildOptions;
-}
-
-/**
- * Build a library entrypoint: its .moon bundle, then its test binary. The
- * bundle is the production artifact; the only executable a library yields is
- * its test binary, and a library without tests yields none.
- */
-int buildLibrary(const CompileJob& job) {
-  std::filesystem::path moonPath(job.outputFile);
-  if (moonPath.extension() != ".moon") {
-    moonPath += ".moon";
-  }
-  if (buildMoonBundle(job.inputFiles[0], moonPath, makeMoonBuildOptions(job)) !=
-      0) {
-    return 1;
-  }
-  const auto record = sun::driver::readBuildRecord(moonPath.string());
-  if (job.noTest || (record && !record->hasTests)) {
-    return 0;
-  }
-  try {
-    return compileTestBinary(job);
-  } catch (const sun::support::SunError& e) {
-    return reportSunError(e);
-  } catch (const std::exception& e) {
-    return reportUnexpectedError(e);
-  }
-}
 
 /** Runs ordered custom scripts with a snapshot of already resolved
  * dependencies. */
@@ -228,7 +184,7 @@ void runCustomBuild(const BuildRunOptions& options,
     sun::support::logAndThrowError("cannot save build context");
   }
 
-  /** Restores process state after the sequential script invocation. */
+  /** Restores process state after the sequential script run. */
   struct Environment {
     fs::path previousDirectory = fs::current_path();
     std::map<std::string, std::optional<std::string>> previous;
@@ -446,9 +402,8 @@ void configureProductCompiler(const BuildRunOptions& options) {
         args.insert(args.end(), {"--target", config.targetTriple});
       }
       const bool forceRebuild = selectedOptions.forceRebuild;
-      if (auto error =
-              parseBuildRunArguments("sun build", args, selectedOptions)) {
-        reportEarlyExit(*error);
+      if (auto error = parseBuildRunArguments(args, selectedOptions)) {
+        runCommandResponse(*error);
         sun::support::logAndThrowError("invalid compile_args for " +
                                        entry.path);
       }
@@ -487,7 +442,8 @@ void configureProductCompiler(const BuildRunOptions& options) {
     job.requireProductionArtifact = entry.exported;
     const bool library =
         entry.type == sun::driver::ConfigEntrypoint::Type::Library;
-    const auto status = library ? buildLibrary(job) : compileEntrypoint(job);
+    const auto status =
+        library ? detail::buildLibrary(job) : compileEntrypoint(job);
     if (status != 0) {
       sun::support::logAndThrowError("config build failed: " +
                                      sun::support::displayPath(entry.path));
@@ -495,330 +451,4 @@ void configureProductCompiler(const BuildRunOptions& options) {
   });
 }
 
-/** Identifies the operation applied to a selected config graph. */
-enum class ConfigAction { Build, Resolve, Describe, Install };
-
-/** Parses config operations through the same root and project selection. */
-static int runConfigCommand(const std::vector<std::string>& args,
-                            ConfigAction action) {
-  try {
-    bool dryRun = false, yes = false, all = false;
-    std::vector<std::string> compilerArgs;
-    std::string package, entrypoint, configFile, dependency, field;
-    for (size_t i = 0; i < args.size(); ++i) {
-      if (args[i] == "--all") {
-        if (action != ConfigAction::Build) {
-          sun::support::logAndThrowError(
-              "--all is only supported by sun build");
-        }
-        all = true;
-        continue;
-      }
-      if (action == ConfigAction::Install &&
-          (args[i] == "--dry-run" || args[i] == "--yes")) {
-        if (args[i] == "--dry-run") {
-          dryRun = true;
-        } else {
-          yes = true;
-        }
-        continue;
-      }
-      if (args[i] == "--entrypoint" || args[i] == "--package" ||
-          args[i] == "--config" || args[i] == "--dependency" ||
-          (action == ConfigAction::Describe && args[i] == "--field")) {
-        const auto flag = args[i];
-        if (++i == args.size()) {
-          sun::support::logAndThrowError(flag + " requires a value");
-        }
-        if (flag == "--entrypoint") {
-          entrypoint = args[i];
-        }
-        if (flag == "--package") {
-          package = args[i];
-        }
-        if (flag == "--config") {
-          configFile = args[i];
-        }
-        if (flag == "--dependency") {
-          dependency = args[i];
-        }
-        if (flag == "--field") {
-          field = args[i];
-          if (field != "build_root" && field != "install_root" &&
-              field != "package_id") {
-            sun::support::logAndThrowError(
-                "--field expects build_root, install_root, or package_id");
-          }
-        }
-      } else {
-        compilerArgs.push_back(args[i]);
-      }
-    }
-    if (all && !entrypoint.empty()) {
-      sun::support::logAndThrowError(
-          "--all cannot be combined with --entrypoint");
-    }
-    if (configFile.empty()) {
-      auto directory = std::filesystem::current_path();
-      for (;;) {
-        auto candidate = directory / "sun-config.json";
-        if (std::filesystem::is_regular_file(candidate)) {
-          configFile = candidate.string();
-          break;
-        }
-        if (directory == directory.parent_path()) {
-          sun::support::logAndThrowError("no sun-config.json found");
-        }
-        directory = directory.parent_path();
-      }
-    }
-    compilerArgs.insert(compilerArgs.end(), {"-c", configFile});
-    BuildRunOptions options;
-    if (auto early =
-            parseBuildRunArguments("sun build", compilerArgs, options)) {
-      return reportEarlyExit(*early);
-    }
-    options.buildPackage = package;
-    options.buildEntrypoint = entrypoint;
-    options.buildAll = all;
-    applyBuildRunSettings(options);
-    if (action == ConfigAction::Build) {
-      return runConfigBuildCommand(options);
-    }
-    if (action == ConfigAction::Resolve && dependency.empty()) {
-      sun::support::logAndThrowError("sun resolve requires --dependency");
-    }
-    auto graph = sun::driver::loadConfigGraph(configFile, options.targetTriple);
-    sun::driver::ConfigGraphScope scope(graph);
-    if (action == ConfigAction::Install) {
-      if (!entrypoint.empty() || !dependency.empty()) {
-        sun::support::logAndThrowError(
-            "sun dep install selects projects with --package, not --entrypoint "
-            "or --dependency");
-      }
-      std::vector<sun::driver::SunConfig> configs;
-      for (const auto& file : graph.projects) {
-        auto config =
-            sun::driver::SunConfig::loadFile(file, options.targetTriple);
-        if (package.empty() || config.packageId == package) {
-          configs.push_back(
-              sun::driver::configureBuildPaths(graph, std::move(config)));
-        }
-      }
-      if (configs.empty()) {
-        sun::support::logAndThrowError("consumer package not found: " +
-                                       package);
-      }
-      sun::driver::installConfigDependencies(graph, configs, dryRun, yes);
-      return 0;
-    }
-    configureProductCompiler(options);
-    for (const auto& file : graph.projects) {
-      auto config =
-          sun::driver::SunConfig::loadFile(file, options.targetTriple);
-      if ((!package.empty() && config.packageId != package) ||
-          (package.empty() && file != graph.projects.front())) {
-        continue;
-      }
-      config = sun::driver::configureBuildPaths(graph, std::move(config));
-      if (action == ConfigAction::Describe) {
-        if (!field.empty()) {
-          const auto& value =
-              field == "package_id"
-                  ? config.packageId
-                  : config.pathVariables.at(
-                        field == "build_root" ? "SUN_BUILD" : "SUN_INSTALL");
-          llvm::outs() << value << "\n";
-          return 0;
-        }
-        llvm::json::Array entries;
-        for (const auto& entry : config.entrypoints) {
-          const auto path = sun::driver::ManifestProcessor::expandPathVariables(
-              entry.path, &config);
-          const auto output =
-              entry.outputName.empty()
-                  ? (std::filesystem::path(
-                         config.pathVariables.at("SUN_BUILD")) /
-                     std::filesystem::path(path).stem())
-                        .string()
-                  : sun::driver::ManifestProcessor::expandPathVariables(
-                        entry.outputName, &config);
-          const auto tests =
-              entry.testBinaryName.empty()
-                  ? output + "_test"
-                  : sun::driver::ManifestProcessor::expandPathVariables(
-                        entry.testBinaryName, &config);
-          entries.push_back(llvm::json::Object{
-              {"name", entry.name},
-              {"path", path},
-              {"output_name", output},
-              {"test_binary_name", tests},
-              {"type",
-               entry.type == sun::driver::ConfigEntrypoint::Type::Library
-                   ? "library"
-                   : "binary"}});
-        }
-        llvm::outs()
-            << llvm::json::Value(llvm::json::Object{
-                   {"package_id", config.packageId},
-                   {"build_root", config.pathVariables.at("SUN_BUILD")},
-                   {"install_root", config.pathVariables.at("SUN_INSTALL")},
-                   {"entrypoints", std::move(entries)}})
-            << "\n";
-        return 0;
-      }
-      const auto root =
-          sun::driver::resolveConfigDependency(config, dependency);
-      llvm::json::Value result(llvm::json::Object{
-          {"package", dependency},
-          {"root", root.string()},
-          {"target", sun::driver::configTargetKey(config.targetTriple)}});
-      llvm::outs() << result << "\n";
-      return 0;
-    }
-    sun::support::logAndThrowError("consumer package not found: " + package);
-  } catch (const sun::support::SunError& error) {
-    return reportSunError(error);
-  } catch (const std::exception& error) {
-    return reportUnexpectedError(error);
-  }
-}
-
-int runBuildCommand(const std::vector<std::string>& args) {
-  return runConfigCommand(args, ConfigAction::Build);
-}
-
-int runResolveCommand(const std::vector<std::string>& args) {
-  return runConfigCommand(args, ConfigAction::Resolve);
-}
-
-int runDescribeCommand(const std::vector<std::string>& args) {
-  return runConfigCommand(args, ConfigAction::Describe);
-}
-
-int runDependencyPathCommand(const std::vector<std::string>& args) {
-  try {
-    const bool host = args.size() == 2 && args[0] == "--host";
-    if (args.size() != 1 && !host) {
-      sun::support::logAndThrowError(
-          "usage: sun dependency-path [--host] <package>");
-    }
-    auto context = sun::driver::readBuildContext();
-    auto* roots =
-        context.getObject(host ? "host_dependencies" : "dependencies");
-    auto path = roots ? roots->getString(args.back()) : std::nullopt;
-    if (!path && host) {
-      if (auto* errors = context.getObject("host_errors")) {
-        if (auto error = errors->getString(args.back())) {
-          sun::support::logAndThrowError("host dependency unavailable: " +
-                                         error->str());
-        }
-      }
-    }
-    if (!path) {
-      sun::support::logAndThrowError(
-          "dependency is absent from build context: " + args.back());
-    }
-    llvm::outs() << *path << "\n";
-    return 0;
-  } catch (const sun::support::SunError& e) {
-    return reportSunError(e);
-  } catch (const std::exception& e) {
-    return reportUnexpectedError(e);
-  }
-}
-
-int runBuildCompileCommand(const std::vector<std::string>& args) {
-  try {
-    auto context = sun::driver::readBuildContext();
-    sun::abi::ValidationCacheScope validationCache(
-        std::string(context.getString("validation_cache").value_or("")));
-    sun::support::DisplayPathScope displayPaths(
-        std::string(context.getString("display_root").value_or("")));
-    auto config = sun::driver::buildContextConfig();
-    auto* inherited = context.getArray("flags");
-    auto source = context.getString("source"),
-         output = context.getString("output"),
-         tests = context.getString("tests");
-    if (!inherited || !source || !output || !tests) {
-      sun::support::logAndThrowError("incomplete compiler build context");
-    }
-    std::vector<std::string> flags, linkArgs;
-    for (const auto& flag : *inherited) {
-      if (!flag.getAsString()) {
-        sun::support::logAndThrowError("invalid context compiler flag");
-      }
-      flags.push_back(flag.getAsString()->str());
-    }
-    for (size_t i = 0; i < args.size(); ++i) {
-      if (args[i] == "--link-arg") {
-        if (++i == args.size()) {
-          sun::support::logAndThrowError("--link-arg requires a value");
-        }
-        linkArgs.push_back(args[i]);
-      } else {
-        flags.push_back(args[i]);
-      }
-    }
-    flags.insert(flags.end(), {"-c", source->str(), "-o", output->str(),
-                               "--target", config.targetTriple});
-    BuildRunOptions options;
-    if (auto early =
-            parseBuildRunArguments("sun build-compile", flags, options)) {
-      return reportEarlyExit(*early);
-    }
-    if (options.inputFiles.size() != 1 || options.configInput ||
-        options.emitObjOnly || options.emitMoon) {
-      sun::support::logAndThrowError(
-          "build-compile must produce the configured artifact");
-    }
-    if (!options.artifactId.empty()) {
-      sun::support::logAndThrowError(
-          "--id cannot override a configured entrypoint name");
-    }
-    const auto id = context.getString("artifact_id");
-    if (!id || id->empty()) {
-      sun::support::logAndThrowError("missing configured artifact identity");
-    }
-    applyBuildRunSettings(options);
-    auto job = makeCompileJob(options);
-    sun::support::BuildProgressScope progress(
-        config.packageId.empty() ? id->str()
-                                 : config.packageId + "/" + id->str(),
-        output->str(), tests->str());
-    job.artifactId = id->str();
-    job.testBinaryName = tests->str();
-    job.requireProductionArtifact =
-        context.getBoolean("export").value_or(false);
-    job.baseLinkOpts.arguments = std::move(linkArgs);
-    if (sun::driver::effectiveLinkTriple(config.targetTriple).isOSDarwin()) {
-      job.baseLinkOpts.staticLink = false;
-    }
-    return context.getBoolean("library").value_or(false)
-               ? buildLibrary(job)
-               : compileEntrypoint(job);
-  } catch (const sun::support::SunError& e) {
-    return reportSunError(e);
-  } catch (const std::exception& e) {
-    return reportUnexpectedError(e);
-  }
-}
-
-/** Parses the dependency installation subcommand and its side-effect controls.
- */
-int runDependencyCommand(const std::vector<std::string>& args) {
-  if (args.empty() || args.front() == "--help" || args.front() == "-h" ||
-      (args.front() == "install" && args.size() == 2 && args[1] == "--help")) {
-    llvm::outs() << "Usage: sun dep install [--config <file>] [--package <id>] "
-                    "[--target <triple>] [--dry-run] [--yes]\n";
-    return args.empty() ? 1 : 0;
-  }
-  if (args.front() != "install") {
-    sun::support::logErrorNoThrow("unknown dep command: " + args.front());
-    return 1;
-  }
-  return runConfigCommand({args.begin() + 1, args.end()},
-                          ConfigAction::Install);
-}
-
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

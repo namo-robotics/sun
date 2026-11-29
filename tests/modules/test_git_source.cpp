@@ -7,7 +7,7 @@
 #include <map>
 #include <optional>
 
-#include "cli/config_build_command.h"
+#include "cli/commands/config_build_command.h"
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/driver.h"
@@ -86,7 +86,7 @@ class GitSourceTest : public testing::Test {
     originalDirectory = std::filesystem::current_path();
     sun::cli::BuildRunOptions options;
     options.noTest = true;
-    sun::cli::configureProductCompiler(options);
+    sun::cli::commands::configureProductCompiler(options);
     searchPaths = sun::support::SunPath::extraPaths();
     dir = std::filesystem::current_path() / "tmp/git-source-tests" /
           testing::UnitTest::GetInstance()->current_test_info()->name();
@@ -300,7 +300,7 @@ TEST_F(GitSourceTest,
   options.inputFiles = {(dir / "sun-config.json").string()};
   options.targetTriple = "aarch64-linux-gnu";
   options.noTest = true;
-  ASSERT_EQ(sun::cli::runConfigBuildCommand(options), 0);
+  ASSERT_EQ(sun::cli::commands::runConfigBuildCommand(options), 0);
   auto graph = sun::driver::loadConfigGraph(dir / "sun-config.json",
                                             options.targetTriple);
   auto configured = sun::driver::configureBuildPaths(
@@ -313,11 +313,11 @@ TEST_F(GitSourceTest,
   const auto hash = sun::driver::readMoonInputHash(output.string());
   const auto timestamp = std::filesystem::last_write_time(output);
   options.refreshSources = true;
-  ASSERT_EQ(sun::cli::runConfigBuildCommand(options), 0);
+  ASSERT_EQ(sun::cli::commands::runConfigBuildCommand(options), 0);
   EXPECT_EQ(sun::driver::readMoonInputHash(output.string()), hash);
   EXPECT_EQ(std::filesystem::last_write_time(output), timestamp);
   write(dir / "answer", "43");
-  ASSERT_EQ(sun::cli::runConfigBuildCommand(options), 0);
+  ASSERT_EQ(sun::cli::commands::runConfigBuildCommand(options), 0);
   EXPECT_NE(sun::driver::readMoonInputHash(output.string()), hash);
 }
 
@@ -690,7 +690,7 @@ pathlib.Path(os.environ['SUN_OUTPUT']).write_text('#!/bin/sh\n/bin/cp "$1" "$2"\
   options.inputFiles = {(dir / "sun-config.json").string()};
   options.targetTriple = target;
   options.noTest = true;
-  EXPECT_EQ(sun::cli::runConfigBuildCommand(options), 0);
+  EXPECT_EQ(sun::cli::commands::runConfigBuildCommand(options), 0);
 }
 
 /** Distinct Git selections do not publish each other's accumulated products. */

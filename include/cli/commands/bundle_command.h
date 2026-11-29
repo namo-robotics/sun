@@ -13,7 +13,7 @@
 #include "moon_bundling/moon_builder.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /**
  * Build one .moon bundle from an entrypoint with a manifest, printing what
@@ -31,4 +31,4 @@ int buildMoonBundle(const std::string& entrypoint,
  */
 int runBundleCommand(const BuildRunOptions& options);
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

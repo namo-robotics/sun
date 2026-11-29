@@ -8,7 +8,8 @@
 #include <filesystem>
 #include <fstream>
 
-#include "cli/config_build_command.h"
+#include "cli/commands/build_command.h"
+#include "cli/commands/dependency_install_command.h"
 #include "driver/package.h"
 #include "driver/system_dependencies.h"
 #include "moon_bundling/moon.h"
@@ -140,7 +141,7 @@ TEST_F(SystemDependencies, InstallCommandDryRun) {
     "type":"system","check":{"type":"pkg-config","name":"example-lib"},"apt":["libexample-dev"],"brew":["example"]
   }]})");
   EXPECT_EQ(
-      sun::cli::runDependencyCommand(
+      sun::cli::commands::runDependencyCommand(
           {"install", "--config", config.configFile.string(), "--dry-run"}),
       0);
   EXPECT_FALSE(std::filesystem::exists(dir / "args"));
@@ -212,8 +213,8 @@ TEST_F(SystemDependencies, BuildChecksBeforeNativeSteps) {
     "steps":[{"name":"native","command":["sh","step.sh"],"inputs":["step.sh"],"outputs":["${SUN_BUILD}/done"]}]
   })");
   testing::internal::CaptureStderr();
-  auto result =
-      sun::cli::runBuildCommand({"--config", config.configFile.string()});
+  auto result = sun::cli::commands::runBuildCommand(
+      {"--config", config.configFile.string()});
   const auto diagnostics = testing::internal::GetCapturedStderr();
   EXPECT_NE(result, 0);
   EXPECT_NE(diagnostics.find("missing system dependencies"), std::string::npos)
@@ -284,9 +285,9 @@ TEST_F(SystemDependencies, InstallLocalDependenciesWithoutBuilding) {
       "build":["missing-build-script.sh"]}],
     "dependencies":[{"type":"system","apt":["libexample-dev"],"brew":["example"]}]
   })");
-  EXPECT_EQ(sun::cli::runDependencyCommand({"install", "--config",
-                                            config.configFile.string(),
-                                            "--package", "example/app"}),
+  EXPECT_EQ(sun::cli::commands::runDependencyCommand(
+                {"install", "--config", config.configFile.string(), "--package",
+                 "example/app"}),
             0);
   EXPECT_TRUE(std::filesystem::exists(dir / "installed"));
   EXPECT_FALSE(std::filesystem::exists(dir / ".sun/build"));
@@ -316,7 +317,7 @@ TEST_F(SystemDependencies, InstallGitDependenciesWithoutBuilding) {
   const std::optional<std::string> oldCache =
       previous ? std::optional<std::string>(previous) : std::nullopt;
   setenv("SUN_GIT_CACHE", cache.c_str(), 1);
-  EXPECT_EQ(sun::cli::runDependencyCommand(
+  EXPECT_EQ(sun::cli::commands::runDependencyCommand(
                 {"install", "--config", config.configFile.string()}),
             0);
   if (oldCache) {
@@ -335,7 +336,7 @@ TEST_F(SystemDependencies, InstallPrebuiltDependency) {
   write("sun-config.json", std::string(R"({"root":true,"dependencies":[{
     "type":"binary","package":"example/tools","binary":"example/sun","path":")") +
                                binary.string() + R"("}]})");
-  EXPECT_EQ(sun::cli::runDependencyCommand(
+  EXPECT_EQ(sun::cli::commands::runDependencyCommand(
                 {"install", "--config", config.configFile.string()}),
             0);
   bool found = false;
@@ -362,7 +363,7 @@ TEST_F(SystemDependencies, DryRunDoesNotFetchDependencies) {
   write("git", "#!/bin/sh\n: > '" + marker + "'\nexit 99\n", true);
   write("curl", "#!/bin/sh\n: > '" + marker + "'\nexit 99\n", true);
   EXPECT_EQ(
-      sun::cli::runDependencyCommand(
+      sun::cli::commands::runDependencyCommand(
           {"install", "--config", config.configFile.string(), "--dry-run"}),
       0);
   EXPECT_FALSE(std::filesystem::exists(dir / "fetched"));
@@ -381,9 +382,9 @@ TEST_F(SystemDependencies, RejectsUnknownDependencyProduct) {
     "entrypoints":[{"name":"library","path":"missing.sun","type":"library"}],
     "dependencies":[{"type":"system","apt":["libexample-dev"],"brew":["example"]}]
   })");
-  EXPECT_NE(sun::cli::runDependencyCommand({"install", "--config",
-                                            config.configFile.string(),
-                                            "--package", "example/app"}),
+  EXPECT_NE(sun::cli::commands::runDependencyCommand(
+                {"install", "--config", config.configFile.string(), "--package",
+                 "example/app"}),
             0);
   EXPECT_FALSE(std::filesystem::exists(dir / "installed"));
 }
@@ -404,7 +405,7 @@ TEST_F(SystemDependencies, InstallsSharedProviderOnce) {
       "#!/bin/sh\necho installed >> '" + (dir / "calls").string() + "'\n";
   write("apt-get", script, true);
   write("brew", script, true);
-  EXPECT_EQ(sun::cli::runDependencyCommand(
+  EXPECT_EQ(sun::cli::commands::runDependencyCommand(
                 {"install", "--config", config.configFile.string()}),
             0);
   std::ifstream input(dir / "calls");

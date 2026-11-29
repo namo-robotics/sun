@@ -1,11 +1,8 @@
 // option_parser.h — turn `sun` command-line arguments into option structs.
 //
-// Parsing reads the arguments and nothing else: it prints nothing and
-// changes no global state. When the command line ends the run early (--help,
-// --version, an unknown flag, a rejected combination of flags) the parse
-// function returns an EarlyExit describing what to print; otherwise it
-// returns nothing and the options are ready to use. That makes every rule of
-// the command line checkable from a unit test.
+// Parsing reads arguments without printing or changing global state. Help,
+// version, ABI information, and invalid arguments produce command objects;
+// otherwise the parsed options are ready for the requested operation.
 //
 // Arguments are the ones after the command: for `sun -c app.sun` that is
 // {"-c", "app.sun"}, for `sun test app.sun` it is {"app.sun"}.
@@ -16,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "cli/command_options.h"
+#include "cli/command_response.h"
 #include "cli/options.h"
 
 /** Parses command-line options and runs the selected compiler command. */
@@ -23,29 +22,43 @@ namespace sun::cli {
 
 /**
  * Parse the default command (run, compile or bundle) and check the result
- * with validateBuildRunOptions. programName appears in the help text.
+ * with validateBuildRunOptions.
  */
-std::optional<EarlyExit> parseBuildRunArguments(
-    const std::string& programName, const std::vector<std::string>& args,
-    BuildRunOptions& options);
+std::optional<CommandResponse> parseBuildRunArguments(
+    const std::vector<std::string>& args, BuildRunOptions& options);
 
 /**
  * Find the first combination of flags that makes no sense, such as --static
  * without -c. Returns nothing when the options are consistent.
  */
-std::optional<EarlyExit> validateBuildRunOptions(
-    const BuildRunOptions& options, const std::string& programName);
+std::optional<CommandResponse> validateBuildRunOptions(
+    const BuildRunOptions& options);
 
 /**
  * Parse `sun test`.
  */
-std::optional<EarlyExit> parseTestArguments(
+std::optional<CommandResponse> parseTestArguments(
     const std::vector<std::string>& args, TestOptions& options);
 
 /**
  * Parse `sun fmt`.
  */
-std::optional<EarlyExit> parseFmtArguments(const std::vector<std::string>& args,
-                                           FmtOptions& options);
+std::optional<CommandResponse> parseFmtArguments(
+    const std::vector<std::string>& args, FmtOptions& options);
+
+/** Converts compiler arguments to ordered settings without requiring an input.
+ */
+std::optional<CommandResponse> parseCompilerAssignments(
+    const std::vector<std::string>& args,
+    std::vector<CompilerAssignment>& assignments);
+
+/** Applies converted settings in order, reporting conflicting output modes. */
+std::optional<CommandResponse> applyCompilerAssignments(
+    const std::vector<CompilerAssignment>& assignments,
+    BuildRunOptions& options);
+
+/** Derives target and input defaults, then validates the complete options. */
+std::optional<CommandResponse> finalizeBuildRunOptions(
+    BuildRunOptions& options);
 
 }  // namespace sun::cli

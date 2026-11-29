@@ -5,7 +5,7 @@
 #include "cli/options.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /**
  * sun [options] <script.sun>... [-- args...]
@@ -15,4 +15,4 @@ namespace sun::cli {
  */
 int runJitCommand(const BuildRunOptions& options);
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

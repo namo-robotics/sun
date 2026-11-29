@@ -1,0 +1,19 @@
+/** Implements the parsed build command. */
+#include "cli/commands/build_command.h"
+
+#include "cli/sun_command.h"
+#include "config_command_support.h"
+
+/** Executes parsed Sun commands. */
+namespace sun::cli::commands {
+int BuildCommand::run() const {
+  return detail::executeConfigCommand(options_, detail::ConfigAction::Build);
+}
+
+int runBuildCommand(const std::vector<std::string>& args) {
+  std::vector<std::string> commandArgs{"build"};
+  commandArgs.insert(commandArgs.end(), args.begin(), args.end());
+  return dispatchSunCommand(parseSunCommand(commandArgs));
+}
+
+}  // namespace sun::cli::commands

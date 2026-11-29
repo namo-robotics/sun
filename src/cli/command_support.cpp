@@ -109,11 +109,12 @@ void applyBuildRunSettings(const BuildRunOptions& options) {
 }
 
 /** Prints CLI text without logging prefixes and returns its exit code. */
-int reportEarlyExit(const EarlyExit& earlyExit) {
-  auto& stream =
-      earlyExit.stream == EarlyExit::Stream::Err ? llvm::errs() : llvm::outs();
-  stream << earlyExit.text;
-  return earlyExit.exitCode;
+int reportCommandMessage(const CommandMessage& message) {
+  auto& stream = message.stream == CommandMessage::Stream::Err ? llvm::errs()
+                                                               : llvm::outs();
+  stream << message.text;
+  stream.flush();
+  return message.exitCode;
 }
 
 /** Prints a compiler diagnostic for the command-line user. */

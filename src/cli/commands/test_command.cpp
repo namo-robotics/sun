@@ -1,17 +1,18 @@
 // test_command.cpp — `sun test`, which runs a program's test functions.
 
-#include "cli/test_command.h"
+#include "cli/commands/test_command.h"
 
 #include "cli/command_support.h"
 #include "cli/option_parser.h"
 #include "cli/program_arguments.h"
+#include "cli/sun_command.h"
 #include "driver/driver.h"
 #include "driver/git_source.h"
 #include "llvm/Support/raw_ostream.h"
 #include "support/display_path.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
@@ -87,12 +88,9 @@ int runConfigTests(const TestOptions& options) {
 }  // namespace
 
 /** Runs the test command and returns its process exit status. */
-int runTestCommand(const std::vector<std::string>& args) {
+int TestCommand::run() const {
+  const auto& options = options_;
   try {
-    TestOptions options;
-    if (auto earlyExit = parseTestArguments(args, options)) {
-      return reportEarlyExit(*earlyExit);
-    }
     applySharedSettings(options.shared);
     sun::driver::GitDependencyBuildScope dependencyScope(
         true, options.shared.optimize, false, false,
@@ -107,4 +105,11 @@ int runTestCommand(const std::vector<std::string>& args) {
   }
 }
 
-}  // namespace sun::cli
+/** Parses the legacy argument interface and executes test options. */
+int runTestCommand(const std::vector<std::string>& args) {
+  std::vector<std::string> commandArgs{"test"};
+  commandArgs.insert(commandArgs.end(), args.begin(), args.end());
+  return dispatchSunCommand(parseSunCommand(commandArgs));
+}
+
+}  // namespace sun::cli::commands

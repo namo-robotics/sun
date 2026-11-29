@@ -127,7 +127,7 @@ printf compile >> "$SUN_BUILD/order"
     return *config.getArray("entrypoints")->front().getAsObject();
   }
 
-  /** Persists the consumer configuration for the next invocation. */
+  /** Persists the consumer configuration for the next command. */
   void save() {
     std::string text;
     llvm::raw_string_ostream(text)
@@ -513,9 +513,9 @@ TEST_F(CustomBuild, WorkspaceRelativeErrorPaths) {
       << log;
 }
 
-/** A direct source command displays files relative to its invocation directory.
+/** A direct source command displays files relative to its working directory.
  */
-TEST_F(CustomBuild, DirectSourceUsesInvocationDirectory) {
+TEST_F(CustomBuild, DirectSourceUsesWorkingDirectory) {
   write("broken.sun",
         "/** Requires an unavailable interface. */\n"
         "class Broken implements Missing {}\n");
@@ -526,4 +526,26 @@ TEST_F(CustomBuild, DirectSourceUsesInvocationDirectory) {
   const auto log = diagnostics();
   EXPECT_NE(log.find(expected + ":2:25"), std::string::npos) << log;
   EXPECT_EQ(log.find((root / "broken.sun").string()), std::string::npos) << log;
+}
+
+/** Help, version, and argument errors remain available after the working
+ * directory is removed. */
+TEST_F(CustomBuild, ReportsCommandsFromRemovedWorkingDirectory) {
+  const std::vector<std::pair<std::string, int>> cases = {
+      {"--help", 0}, {"--version", 0}, {"--unknown", 1}};
+  for (const auto& [flag, expected] : cases) {
+    SCOPED_TRACE(flag);
+    const auto status =
+        invoke("/bin/sh", {"-c",
+                           "set -eu\nmkdir \"$1\"\ncd \"$1\"\nrmdir \"$1\"\n"
+                           "exec \"$2\" \"$3\"\n",
+                           "sun-command-test", (root / "removed").string(),
+                           compiler.string(), flag});
+    EXPECT_EQ(status, expected) << diagnostics();
+    EXPECT_NE(
+        diagnostics().find(flag == "--version" ? "sun "
+                           : flag == "--help"  ? "Usage: sun"
+                                               : "Unknown option: --unknown"),
+        std::string::npos);
+  }
 }

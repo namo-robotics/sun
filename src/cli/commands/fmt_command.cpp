@@ -1,6 +1,6 @@
 // fmt_command.cpp — `sun fmt`, the source formatter command.
 
-#include "cli/fmt_command.h"
+#include "cli/commands/fmt_command.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -10,6 +10,7 @@
 
 #include "cli/command_support.h"
 #include "cli/option_parser.h"
+#include "cli/sun_command.h"
 #include "driver/sun_config.h"
 #include "llvm/Support/GlobPattern.h"
 #include "llvm/Support/raw_ostream.h"
@@ -20,7 +21,7 @@
 #include "support/terminal.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
@@ -301,12 +302,8 @@ FormatOutcome formatFile(const std::string& file, bool checkMode) {
 }  // namespace
 
 /** Runs the fmt command and returns its process exit status. */
-int runFmtCommand(const std::vector<std::string>& args) {
-  FmtOptions options;
-  if (auto earlyExit = parseFmtArguments(args, options)) {
-    return reportEarlyExit(*earlyExit);
-  }
-
+int FmtCommand::run() const {
+  const auto& options = options_;
   std::vector<std::string> files;
   FormatIgnores ignores(options.noIgnore);
   bool hadError;
@@ -339,4 +336,11 @@ int runFmtCommand(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace sun::cli
+/** Parses the legacy argument interface and executes fmt options. */
+int runFmtCommand(const std::vector<std::string>& args) {
+  std::vector<std::string> commandArgs{"fmt"};
+  commandArgs.insert(commandArgs.end(), args.begin(), args.end());
+  return dispatchSunCommand(parseSunCommand(commandArgs));
+}
+
+}  // namespace sun::cli::commands
