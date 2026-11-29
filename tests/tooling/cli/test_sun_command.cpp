@@ -1,5 +1,6 @@
 /** Tests command selection, syntax validation, and deferred build settings. */
 #include <gtest/gtest.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include "cli/option_parser.h"
 #include "cli/sun_command.h"
@@ -7,6 +8,12 @@
 
 /** Keeps command fixtures private to this test file. */
 namespace {
+
+/** Flushes LLVM output so earlier commands cannot leak into stdout capture. */
+void captureStdout() {
+  llvm::outs().flush();
+  testing::internal::CaptureStdout();
+}
 
 /** Parses a command line without executing commands or discovering configs. */
 sun::cli::ParsedSunCommand parse(const std::vector<std::string>& args) {
@@ -214,7 +221,9 @@ TEST(Tooling_Cli_SunCommand, version_is_a_command) {
       std::holds_alternative<sun::cli::commands::VersionCommand>(parsed));
   const sun::cli::commands::BaseCommand& command =
       std::get<sun::cli::commands::VersionCommand>(parsed);
-  testing::internal::CaptureStdout();
+  // Reproduce output left buffered by an earlier test in the same CI shard.
+  llvm::outs() << "output before version capture\n";
+  captureStdout();
   const int status = command.run();
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(status, 0);
@@ -239,7 +248,7 @@ TEST(Tooling_Cli_SunCommand, invalid_command_reports_error_when_run) {
 TEST(Tooling_Cli_SunCommand, help_runs_through_dispatch) {
   const auto parsed = parse({"bindgen", "--help"});
   ASSERT_TRUE(std::holds_alternative<sun::cli::commands::HelpCommand>(parsed));
-  testing::internal::CaptureStdout();
+  captureStdout();
   const int status = sun::cli::dispatchSunCommand(parsed);
   const auto output = testing::internal::GetCapturedStdout();
   EXPECT_EQ(status, 0);
