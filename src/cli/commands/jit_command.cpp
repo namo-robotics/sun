@@ -1,6 +1,6 @@
 // jit_command.cpp — `sun <script.sun>`, which runs a program straight away.
 
-#include "cli/jit_command.h"
+#include "cli/commands/jit_command.h"
 
 #include <optional>
 
@@ -14,7 +14,7 @@
 #include "support/terminal.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
@@ -125,4 +125,4 @@ int runJitCommand(const BuildRunOptions& options) {
   return 0;
 }
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

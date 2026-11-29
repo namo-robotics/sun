@@ -1,6 +1,6 @@
 // compile_command.cpp — `sun -c`, which compiles a program ahead of time.
 
-#include "cli/compile_command.h"
+#include "cli/commands/compile_command.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -27,7 +27,7 @@ using sun::driver::LinkOptions;
 using sun::driver::Driver;
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
@@ -414,4 +414,4 @@ int runCompileCommand(const BuildRunOptions& options) {
   }
 }
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

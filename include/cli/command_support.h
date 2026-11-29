@@ -9,6 +9,7 @@
 #include <exception>
 #include <string>
 
+#include "cli/command_message.h"
 #include "cli/options.h"
 #include "driver/sun_config.h"
 #include "support/error.h"
@@ -70,9 +71,9 @@ unsigned resolveExceptionTraceDepth(const SharedOptions& shared,
 void applyBuildRunSettings(const BuildRunOptions& options);
 
 /**
- * Print an early exit's text verbatim on its stream and return its exit code.
+ * Print a command's text verbatim on its stream and return its exit code.
  */
-int reportEarlyExit(const EarlyExit& earlyExit);
+int reportCommandMessage(const CommandMessage& message);
 
 /**
  * Print a compile error and return the failing exit code.

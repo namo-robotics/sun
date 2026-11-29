@@ -21,7 +21,7 @@
 #include "moon_bundling/moon_import.h"
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /**
  * One compilation: which files, what to call the outputs, and the flags that
@@ -88,4 +88,4 @@ int compileTestBinary(const CompileJob& job, bool hasExecutable = true);
  */
 int runCompileCommand(const BuildRunOptions& options);
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands

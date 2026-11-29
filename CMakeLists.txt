@@ -454,15 +454,28 @@ add_library(sun_lib
     src/lsp/tests.cpp
     # Command-line front end (the sun executable is src/cli/main.cpp)
     src/cli/option_parser.cpp
+    src/cli/sun_command.cpp
+    src/cli/commands/help_command.cpp
+    src/cli/commands/version_command.cpp
+    src/cli/commands/abi_info_command.cpp
+    src/cli/commands/invalid_command.cpp
+    src/cli/commands/run_command.cpp
     src/cli/usage.cpp
     src/cli/command_support.cpp
-    src/cli/bindgen_command.cpp
-    src/cli/fmt_command.cpp
-    src/cli/test_command.cpp
-    src/cli/bundle_command.cpp
-    src/cli/compile_command.cpp
-    src/cli/config_build_command.cpp
-    src/cli/jit_command.cpp
+    src/cli/commands/bindgen_command.cpp
+    src/cli/commands/fmt_command.cpp
+    src/cli/commands/test_command.cpp
+    src/cli/commands/bundle_command.cpp
+    src/cli/commands/compile_command.cpp
+    src/cli/commands/config_build_command.cpp
+    src/cli/commands/config_command_support.cpp
+    src/cli/commands/build_command.cpp
+    src/cli/commands/resolve_command.cpp
+    src/cli/commands/describe_command.cpp
+    src/cli/commands/dependency_install_command.cpp
+    src/cli/commands/dependency_path_command.cpp
+    src/cli/commands/build_compile_command.cpp
+    src/cli/commands/jit_command.cpp
     # Add other implementation files here (but NOT main.cpp)
 )
 

@@ -7,7 +7,7 @@
 #include <sstream>
 #include <string>
 
-#include "cli/fmt_command.h"
+#include "cli/commands/fmt_command.h"
 #include "parsing/config_formatter.h"
 #include "parsing/formatter.h"
 #include "support/error.h"
@@ -1265,7 +1265,7 @@ class Tooling_FmtIgnore : public ::testing::Test {
     if (noIgnore) {
       args.push_back("--no-ignore");
     }
-    return sun::cli::runFmtCommand(args);
+    return sun::cli::commands::runFmtCommand(args);
   }
 };
 
@@ -1281,9 +1281,10 @@ TEST_F(Tooling_FmtIgnore, DirectoriesAndOverride) {
   EXPECT_EQ(check("build/bad.sun", true), 2);
   write("build/bad.sun", "function f()void{}");
   EXPECT_EQ(check("build/bad.sun", true), 1);
-  EXPECT_EQ(sun::cli::runFmtCommand({(dir / "build/bad.sun").string()}), 0);
+  EXPECT_EQ(
+      sun::cli::commands::runFmtCommand({(dir / "build/bad.sun").string()}), 0);
   EXPECT_EQ(read("build/bad.sun"), "function f()void{}");
-  EXPECT_EQ(sun::cli::runFmtCommand(
+  EXPECT_EQ(sun::cli::commands::runFmtCommand(
                 {"--no-ignore", (dir / "build/bad.sun").string()}),
             0);
   EXPECT_EQ(read("build/bad.sun"), "function f() void {}\n");
@@ -1596,11 +1597,11 @@ TEST_F(Tooling_FmtIgnore, FormatsConfigs) {
   EXPECT_EQ(check("."), 1);
   EXPECT_EQ(read("sun-config.json"),
             R"({"steps":[],"root":true,"entrypoints":[]})");
-  EXPECT_EQ(sun::cli::runFmtCommand({dir.string()}), 0);
+  EXPECT_EQ(sun::cli::commands::runFmtCommand({dir.string()}), 0);
   EXPECT_EQ(check("."), 0);
   EXPECT_EQ(read("main.sun"), "function f() void {}\n");
   std::ofstream(path) << "{broken";
-  EXPECT_EQ(sun::cli::runFmtCommand({"--no-ignore", path}), 2);
+  EXPECT_EQ(sun::cli::commands::runFmtCommand({"--no-ignore", path}), 2);
   EXPECT_EQ(read("sun-config.json"), "{broken");
 }
 

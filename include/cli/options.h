@@ -18,20 +18,6 @@
 namespace sun::cli {
 
 /**
- * A command line that ends the run before any command starts: --help,
- * --version, or a mistake such as an unknown flag. It names the text to
- * print, the stream to print it on, and the process exit code.
- */
-struct EarlyExit {
-  /** Selects the output stream used for an early-exit message. */
-  enum class Stream { Out, Err };
-
-  int exitCode = 0;
-  Stream stream = Stream::Err;
-  std::string text;
-};
-
-/**
  * Flags that both the default command and `sun test` accept.
  */
 struct SharedOptions {

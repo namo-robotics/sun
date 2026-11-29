@@ -7,8 +7,9 @@
 #include <fstream>
 
 #include "cli/command_support.h"
-#include "cli/compile_command.h"
-#include "cli/config_build_command.h"
+#include "cli/commands/build_command.h"
+#include "cli/commands/compile_command.h"
+#include "cli/commands/config_build_command.h"
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"
 #include "driver/package.h"
@@ -138,10 +139,10 @@ TEST_F(BuildGraph, IncludesSupportedProjects) {
 /** A build with only unsupported projects completes after its warning. */
 TEST_F(BuildGraph, UnsupportedRootBuildSucceedsWithoutProducts) {
   put("sun-config.json", R"({"supported_targets":["x86_64-linux-musl"]})");
-  EXPECT_EQ(
-      sun::cli::runBuildCommand({"--config", (dir / "sun-config.json").string(),
-                                 "--target", "arm64-apple-darwin"}),
-      0);
+  EXPECT_EQ(sun::cli::commands::runBuildCommand(
+                {"--config", (dir / "sun-config.json").string(), "--target",
+                 "arm64-apple-darwin"}),
+            0);
 }
 
 /** Artifact filenames resolve beneath the selected root, including child
@@ -405,7 +406,7 @@ TEST_F(BuildGraph, SkipsLocalDependencyTestsOnlyDuringResolution) {
   sun::driver::ConfigGraphScope scope(graph);
   sun::cli::BuildRunOptions options;
   options.forceRebuild = true;
-  sun::cli::configureProductCompiler(options);
+  sun::cli::commands::configureProductCompiler(options);
 
   // Resolving the local library must succeed without reading its test source.
   auto consumer = SunConfig::loadFile(dir / "consumer/sun-config.json");
@@ -453,7 +454,7 @@ output_path.write_text("#!/bin/sh\nexit 0\n")
 
   auto graph = sun::driver::loadConfigGraph(dir / "sun-config.json");
   sun::driver::ConfigGraphScope scope(graph);
-  sun::cli::configureProductCompiler({});
+  sun::cli::commands::configureProductCompiler({});
 
   // The script fails unless dependency resolution passes --no-test.
   auto consumer = SunConfig::loadFile(dir / "consumer/sun-config.json");

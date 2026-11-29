@@ -1,6 +1,6 @@
 // bundle_command.cpp — `sun --emit-moon`, which builds a .moon library.
 
-#include "cli/bundle_command.h"
+#include "cli/commands/bundle_command.h"
 
 #include "cli/command_support.h"
 #include "driver/git_source.h"
@@ -12,7 +12,7 @@
 using sun::moon_bundling::MoonBuildOptions;
 
 /** Parses command-line options and runs the selected compiler command. */
-namespace sun::cli {
+namespace sun::cli::commands {
 
 /** Builds a compiled Moon library from an entrypoint and bundle settings. */
 int buildMoonBundle(const std::string& entrypoint,
@@ -75,4 +75,4 @@ int runBundleCommand(const BuildRunOptions& options) {
   }
 }
 
-}  // namespace sun::cli
+}  // namespace sun::cli::commands
