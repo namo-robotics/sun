@@ -1,7 +1,6 @@
+#include "support/timing/timing_stage.h"
 // Checks native requirements and invokes package managers only on explicit
 // request.
-#include "driver/system_dependencies.h"
-
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
@@ -15,9 +14,14 @@
 #include "driver/build_graph.h"
 #include "driver/git_source.h"
 #include "driver/package.h"
+#include "driver/system_dependencies.h"
 #include "moon_bundling/moon_cache.h"
 #include "support/error.h"
 #include "support/target_os.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Checks and explicitly installs dependencies supplied by the host system. */
 namespace sun::driver {
@@ -46,11 +50,13 @@ ToolResult run(const SunConfig& config, std::vector<std::string> args,
   std::vector<llvm::StringRef> refs(args.begin(), args.end());
   if (output == ToolOutput::Inherit) {
     llvm::outs().flush();
+    TimingStage systemDependencyToolTiming(TimingStages::SystemDependencyTool);
     return {llvm::sys::ExecuteAndWait(*tool, refs), ""};
   }
   if (output == ToolOutput::Silent) {
     std::optional<llvm::StringRef> redirects[] = {
         llvm::StringRef(""), llvm::StringRef(""), llvm::StringRef("")};
+    TimingStage systemDependencyToolTiming(TimingStages::SystemDependencyTool);
     return {llvm::sys::ExecuteAndWait(*tool, refs, std::nullopt, redirects),
             ""};
   }
@@ -78,7 +84,9 @@ ToolResult run(const SunConfig& config, std::vector<std::string> args,
 
   std::optional<llvm::StringRef> redirects[] = {llvm::StringRef(""), file.str(),
                                                 llvm::StringRef("")};
+  TimingStage systemDependencyToolTiming(TimingStages::SystemDependencyTool);
   int status = llvm::sys::ExecuteAndWait(*tool, refs, std::nullopt, redirects);
+  systemDependencyToolTiming.finish();
   auto buffer = llvm::MemoryBuffer::getFile(file);
   return {status, buffer ? buffer.get()->getBuffer().trim().str() : ""};
 }

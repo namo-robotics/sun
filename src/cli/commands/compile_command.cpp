@@ -2,6 +2,8 @@
 
 #include "cli/commands/compile_command.h"
 
+#include <llvm/ADT/ScopeExit.h>
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +22,11 @@
 #include "moon_bundling/proto_importer.h"
 #include "support/display_path.h"
 #include "support/terminal.h"
+#include "support/timing/scoped_timing_job.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::driver::BuildRecord;
 using sun::driver::LinkOptions;
@@ -37,6 +44,7 @@ namespace {
  * Compile the job's input files into the driver's module.
  */
 void compileInputs(Driver& driver, const CompileJob& job) {
+  TimingStage compileInputsTiming(TimingStages::CompileInputs);
   if (job.inputFiles.size() > 1) {
     driver.compileFiles(job.inputFiles, job.moonImports);
   } else {
@@ -80,6 +88,8 @@ bool maySkip(const CompileJob& job) {
  * the driver will, so the files hashed are the files compiled.
  */
 std::string computeJobInputHash(const CompileJob& job, bool forTests) {
+  TimingStage inputHashingTiming(TimingStages::InputHashing);
+  TimingStage dependencyResolutionTiming(TimingStages::DependencyResolution);
   namespace fs = std::filesystem;
   sun::driver::BuildInputs inputs;
   inputs.artifactKind = forTests           ? "tests"
@@ -127,6 +137,7 @@ std::string computeJobInputHash(const CompileJob& job, bool forTests) {
   sun::driver::generateCBindings(baseDir, job.targetTriple);
   const auto protoModules =
       sun::moon_bundling::ProtoImporter::importAll(protoFiles, baseDir);
+  dependencyResolutionTiming.finish();
   sun::driver::addSourceDigests(inputs, sourceFiles, protoModules);
   for (const auto& archive : nativeArchives) {
     inputs.archives.emplace_back(
@@ -160,6 +171,7 @@ std::string computeJobInputHash(const CompileJob& job, bool forTests) {
  */
 bool isUpToDate(const std::string& path, const std::string& inputHash,
                 std::optional<BuildRecord>& record) {
+  TimingStage cacheLookupTiming(TimingStages::CacheLookup);
   record = sun::driver::readBuildRecord(path);
   return record && record->inputHash == inputHash;
 }
@@ -179,6 +191,7 @@ std::string deriveOutputName(const std::string& entrypoint) {
 /** Resolves command options into the inputs and outputs of a compilation job.
  */
 CompileJob makeCompileJob(const BuildRunOptions& options) {
+  TimingStage jobSetupTiming(TimingStages::JobSetup);
   CompileJob job;
   job.inputFiles = options.inputFiles;
   job.outputFile = options.outputFile;
@@ -204,6 +217,14 @@ CompileJob makeCompileJob(const BuildRunOptions& options) {
 
 /** Builds the executable used to run the selected Sun tests. */
 int compileTestBinary(const CompileJob& job, bool hasExecutable) {
+  const std::string testOutput = getTestOutputName(job);
+  sun::support::ScopedTimingJob timing(
+      testOutput, sun::support::TimingSession::OutputKind::Tests,
+      job.inputFiles[0], job.targetTriple, job.optimize);
+  timing.cache(
+      job.forceRebuild ? sun::support::TimingSession::CacheStatus::Forced
+      : maySkip(job)   ? sun::support::TimingSession::CacheStatus::Miss
+                       : sun::support::TimingSession::CacheStatus::Bypassed);
   sun::abi::ValidationCacheScope validationCache({}, job.forceRebuild);
   sun::abi::AbiValidationScope compatibility(
       {.targetTriple = job.targetTriple,
@@ -212,10 +233,10 @@ int compileTestBinary(const CompileJob& job, bool hasExecutable) {
        .optimize = job.optimize,
        .exceptionTraceDepth = job.exceptionTraceDepth});
   const std::string& inputFile = job.inputFiles[0];
-  const std::string testOutput = getTestOutputName(job);
   const std::string inputHash = computeJobInputHash(job, /*forTests=*/true);
   std::optional<BuildRecord> existing;
   if (maySkip(job) && isUpToDate(testOutput, inputHash, existing)) {
+    timing.succeed(sun::support::TimingSession::CacheStatus::Hit);
     sun::support::logBuildProgress("Up to date: ", testOutput);
     return 0;
   }
@@ -223,9 +244,18 @@ int compileTestBinary(const CompileJob& job, bool hasExecutable) {
   sun::support::logBuildProgress("Building tests: ", testOutput, inputFile);
 
   // Tests inherit production optimization and always carry debug info.
+  TimingStage driverSetupTiming(TimingStages::DriverSetup);
   auto testDriver = Driver::createForAOT("test_module", job.targetTriple,
                                          /*debugInfo=*/true, job.optimize,
                                          job.exceptionTraceDepth);
+
+  driverSetupTiming.finish();
+  auto cleanup = llvm::make_scope_exit(
+      /** Releases compiler state while its timing job is still active. */
+      [&] {
+        TimingStage compilerCleanupTiming(TimingStages::CompilerCleanup);
+        testDriver.reset();
+      });
   if (job.debugMode) {
     // Separate folder (<input>_test_debug/) so the production build's
     // artifacts survive; this one also carries test_runner.sun.
@@ -258,12 +288,23 @@ int compileTestBinary(const CompileJob& job, bool hasExecutable) {
         << "Test compilation failed: " << errorMsg << "\n";
     return 1;
   }
+  timing.succeed();
   sun::support::logBuildProgress("Built ", testOutput);
   return 0;
 }
 
 /** Compiles and links a program entrypoint using the prepared job settings. */
 int compileEntrypoint(const CompileJob& job) {
+  sun::support::ScopedTimingJob timing(
+      job.outputFile,
+      job.emitLLVMOnly  ? sun::support::TimingSession::OutputKind::LLVMIR
+      : job.emitObjOnly ? sun::support::TimingSession::OutputKind::Object
+                        : sun::support::TimingSession::OutputKind::Executable,
+      job.inputFiles[0], job.targetTriple, job.optimize);
+  timing.cache(
+      job.forceRebuild ? sun::support::TimingSession::CacheStatus::Forced
+      : maySkip(job)   ? sun::support::TimingSession::CacheStatus::Miss
+                       : sun::support::TimingSession::CacheStatus::Bypassed);
   sun::abi::ValidationCacheScope validationCache({}, job.forceRebuild);
   sun::abi::AbiValidationScope compatibility(
       {.targetTriple = job.targetTriple,
@@ -283,10 +324,12 @@ int compileEntrypoint(const CompileJob& job) {
     if (maySkip(job)) {
       std::optional<BuildRecord> built;
       if (isUpToDate(job.outputFile, inputHash, built)) {
+        timing.succeed(sun::support::TimingSession::CacheStatus::Hit);
         sun::support::logBuildProgress("Up to date: ", job.outputFile);
         if (!wantTests || !built->hasTests) {
           return 0;
         }
+        timing.finish();
         return compileTestBinary(job);
       }
       // A program of only tests has no executable to find up to date; its
@@ -299,6 +342,9 @@ int compileEntrypoint(const CompileJob& job) {
           sun::support::logAndThrowError(
               "packaged entrypoint has no production executable: " + inputFile);
         }
+        timing.succeed(sun::support::TimingSession::CacheStatus::Hit);
+        timing.setOutput(getTestOutputName(job),
+                         sun::support::TimingSession::OutputKind::Tests);
         sun::support::logBuildProgress("Up to date: ", getTestOutputName(job));
         return 0;
       }
@@ -306,9 +352,19 @@ int compileEntrypoint(const CompileJob& job) {
 
     sun::support::logBuildProgress("Building ", job.outputFile, inputFile);
 
+    TimingStage driverSetupTiming(TimingStages::DriverSetup);
     auto driver =
         Driver::createForAOT("main_module", job.targetTriple, job.debugInfo,
                              job.optimize, job.exceptionTraceDepth);
+    driverSetupTiming.finish();
+    auto cleanup = llvm::make_scope_exit(
+        /** Measures compiler destruction on successful and failed builds. */
+        [&] {
+          if (driver) {
+            TimingStage compilerCleanupTiming(TimingStages::CompilerCleanup);
+            driver.reset();
+          }
+        });
     if (job.debugMode) {
       driver->setDebugMode(true, inputFile);
     }
@@ -338,6 +394,8 @@ int compileEntrypoint(const CompileJob& job) {
     std::string errorMsg;
     bool success = true;
     if (!emitProduction) {
+      timing.setOutput(job.outputFile,
+                       sun::support::TimingSession::OutputKind::Entrypoint);
       if (job.requireProductionArtifact) {
         sun::support::logAndThrowError(
             "packaged entrypoint has no production executable: " + inputFile);
@@ -345,6 +403,7 @@ int compileEntrypoint(const CompileJob& job) {
       sun::support::messageStream("info")
           << "No main() found; emitting only the test binary\n";
     } else if (job.emitLLVMOnly) {
+      TimingStage writeLLVMIRTiming(TimingStages::WriteLLVMIR);
       sun::support::logPathMessage("debug",
                                    "Writing LLVM IR: ", job.outputFile);
       std::error_code ec;
@@ -384,7 +443,13 @@ int compileEntrypoint(const CompileJob& job) {
 
     // A program with tests also gets a test binary, so `sun -c` leaves
     // both artifacts behind. --no-test skips this second compile entirely.
+    timing.succeed();
     if (buildTests) {
+      {
+        TimingStage compilerCleanupTiming(TimingStages::CompilerCleanup);
+        driver.reset();
+      }
+      timing.finish();
       return compileTestBinary(job, emitProduction);
     }
     return 0;

@@ -1,8 +1,13 @@
 /** Links native Sun executables and collects driver diagnostics. */
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/Support/FileUtilities.h>
 #include <sys/wait.h>
 
 #include "driver/compiler.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Coordinates native linking for the selected target. */
 namespace sun::driver {
@@ -82,6 +87,8 @@ bool appendExceptionRuntime(std::string& cmd, llvm::StringRef archive,
                             const std::string& objectPath,
                             llvm::FileRemover& runtimeCleanup,
                             std::string& errorMsg) {
+  TimingStage exceptionRuntimePreparationTiming(
+      TimingStages::ExceptionRuntimePreparation);
   llvm::SmallString<256> runtimePath;
   int runtimeFD;
   auto error = llvm::sys::fs::createUniqueFile(
@@ -115,6 +122,7 @@ bool appendExceptionRuntime(std::string& cmd, llvm::StringRef archive,
 
 /** Runs the link driver and reports each diagnostic with its Sun severity. */
 bool runLinkDriver(const std::string& cmd, std::string& errorMsg) {
+  TimingStage nativeLinkDriverTiming(TimingStages::NativeLinkDriver);
   llvm::outs().flush();
   FILE* pipe = popen((cmd + " 2>&1").c_str(), "r");
   if (!pipe) {
@@ -127,6 +135,8 @@ bool runLinkDriver(const std::string& cmd, std::string& errorMsg) {
     output += buffer;
   }
   int status = pclose(pipe);
+  nativeLinkDriverTiming.finish();
+  TimingStage linkDiagnosticsTiming(TimingStages::LinkDiagnostics);
   int result = status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   size_t start = 0;
   while (start < output.size()) {
@@ -154,6 +164,8 @@ bool runLinkDriver(const std::string& cmd, std::string& errorMsg) {
 bool linkExecutable(const std::string& objectPath,
                     const std::string& outputPath, std::string& errorMsg,
                     const LinkOptions& linkOpts, bool collectDebugSymbols) {
+  TimingStage nativeLinkTiming(TimingStages::NativeLink);
+  TimingStage linkSetupTiming(TimingStages::LinkSetup);
   const auto triple = effectiveLinkTriple(linkOpts.targetTriple);
   const bool isDarwin = triple.isOSDarwin();
   const auto linker =
@@ -170,17 +182,27 @@ bool linkExecutable(const std::string& objectPath,
   std::string cmd =
       linker + " -o " + shellQuote(outputPath) + " " + shellQuote(objectPath);
   appendLinkOptions(cmd, linkOpts, triple);
-  llvm::FileRemover runtimeCleanup;
+  std::optional<llvm::FileRemover> runtimeCleanup(std::in_place);
+  auto removeRuntimeFile = llvm::make_scope_exit(
+      /** Measures temporary runtime file removal on success or failure. */
+      [&] {
+        TimingStage runtimeCleanupTiming(TimingStages::RuntimeCleanup);
+        runtimeCleanup.reset();
+        runtimeCleanupTiming.finish();
+      });
   const auto archive = selectExceptionRuntime(linkOpts, triple, linker);
-  if (!appendExceptionRuntime(cmd, archive, triple, objectPath, runtimeCleanup,
+  if (!appendExceptionRuntime(cmd, archive, triple, objectPath, *runtimeCleanup,
                               errorMsg)) {
     return false;
   }
+  linkSetupTiming.finish();
   if (!runLinkDriver(cmd, errorMsg)) {
     return false;
   }
 
   if (collectDebugSymbols && isDarwin && haveTool("dsymutil")) {
+    TimingStage debugSymbolCollectionTiming(
+        TimingStages::DebugSymbolCollection);
     if (std::system(("dsymutil " + shellQuote(outputPath)).c_str()) != 0) {
       sun::support::logMessage(
           "warning", "Could not collect debug symbols for " + outputPath);

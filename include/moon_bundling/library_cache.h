@@ -133,8 +133,9 @@ class LibraryCache {
   LibraryCache& operator=(const LibraryCache&) = delete;
 
   /**
-   * Chooses a registered bundle for a module key, preferring the current target.
-   * For example, a host bundle wins over a cross-target bundle for a host build.
+   * Chooses a registered bundle for a module key, preferring the current
+   * target. For example, a host bundle wins over a cross-target bundle for a
+   * host build.
    * @param moduleKey The module key to find.
    * @return The best matching reader, or nullptr if the key is not registered.
    */

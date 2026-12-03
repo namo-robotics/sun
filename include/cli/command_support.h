@@ -52,6 +52,14 @@ sun::driver::SunConfig loadConfigInput(const std::string& input,
                                        const std::string& targetTriple = "",
                                        bool refreshSources = false);
 
+/** Shares the resolved report directory with child compiler processes.
+ * For example, a child launched from a package directory still writes reports
+ * to the parent's absolute timing directory. Environment update failures warn
+ * without preventing the command from running.
+ * @param directory Resolved absolute report directory, or empty when disabled.
+ */
+void configureTimingEnvironmentForChildren(const std::string& directory);
+
 /**
  * Put the shared options into effect: define the path variables, then set up
  * the library search from the environment and the --lib-path folders.

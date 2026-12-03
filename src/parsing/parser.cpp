@@ -24,9 +24,13 @@
 #include "serialization/ast_deserializer.h"
 #include "serialization/metadata_references.h"
 #include "serialization/source_file_ids.h"
-#include "support/stage_timer.h"
 #include "support/sun_path.h"
 #include "support/target_os.h"
+#include "support/timing/timing_stage.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::semantic_analysis::QualifiedName;
 using sun::semantic_analysis::Visibility;
@@ -2473,7 +2477,7 @@ unique_ptr<BlockExprAST> Parser::parseBlock(BlockKind kind, bool itemLevel) {
 }
 
 unique_ptr<BlockExprAST> Parser::parseProgram() {
-  sun::support::ScopedStage stage("parse");
+  TimingStage parseTiming(TimingStages::Parse);
   Position start = captureStart();
   std::vector<unique_ptr<ExprAST>> body;
 

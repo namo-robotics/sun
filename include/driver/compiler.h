@@ -27,10 +27,15 @@
 #include "driver/exception_runtime.h"
 #include "driver/exception_sources.h"
 #include "support/terminal.h"
+#include "support/timing/timing_stage.h"
 
 /** Coordinates compilation, dependency loading, linking, and program execution.
  */
 namespace sun::driver {
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Returns the host runtime archive embedded in this compiler. */
 llvm::StringRef embeddedExceptionRuntime();
@@ -84,6 +89,7 @@ inline std::string shellQuote(const std::string& s) {
  * Whether `tool` exists on PATH.
  */
 inline bool haveTool(const std::string& tool) {
+  TimingStage toolLookupTiming(TimingStages::ToolLookup);
   return std::system(
              ("command -v " + shellQuote(tool) + " >/dev/null 2>&1").c_str()) ==
          0;
@@ -270,9 +276,14 @@ inline NativeLibraries loadNativeLibraries(const LinkOptions& opts) {
  */
 inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
                            std::string& errorMsg, bool optimize = true) {
+  TimingStage objectEmissionTiming(TimingStages::ObjectEmission);
+  TimingStage exceptionRuntimeStorageTiming(
+      TimingStages::ExceptionRuntimeStorage);
   if (!defineExceptionRuntimeStorage(module, errorMsg)) {
     return false;
   }
+  exceptionRuntimeStorageTiming.finish();
+  TimingStage targetMachineSetupTiming(TimingStages::TargetMachineSetup);
   // Honor a triple codegen already chose (set by --target); default to the
   // host otherwise.
   std::string targetTriple = module.getTargetTriple();
@@ -297,10 +308,12 @@ inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
   if (llvm::Triple(targetTriple).isOSBinFormatELF()) {
     opt.UseInitArray = true;
   }
-  auto targetMachine = target->createTargetMachine(
-      targetTriple, cpu, features, opt, llvm::Reloc::PIC_,
-      /*CM=*/std::nullopt,
-      optimize ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None);
+  std::unique_ptr<llvm::TargetMachine> targetMachine(
+      target->createTargetMachine(targetTriple, cpu, features, opt,
+                                  llvm::Reloc::PIC_,
+                                  /*CM=*/std::nullopt,
+                                  optimize ? llvm::CodeGenOptLevel::Default
+                                           : llvm::CodeGenOptLevel::None));
 
   if (!targetMachine) {
     errorMsg = "Failed to create target machine";
@@ -312,7 +325,12 @@ inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
 
   module.setDataLayout(targetMachine->createDataLayout());
 
+  targetMachineSetupTiming.finish();
+  TimingStage exceptionSourcePreparationTiming(
+      TimingStages::ExceptionSourcePreparation);
   prepareExceptionSources(module, false);
+  exceptionSourcePreparationTiming.finish();
+  TimingStage objectOutputSetupTiming(TimingStages::ObjectOutputSetup);
 
   // Open output file
   std::error_code ec;
@@ -323,27 +341,38 @@ inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
   }
 
   // Emit object code
-  llvm::legacy::PassManager pass;
+  std::optional<llvm::legacy::PassManager> pass(std::in_place);
   auto fileType = llvm::CodeGenFileType::ObjectFile;
 
-  if (targetMachine->addPassesToEmitFile(pass, dest, nullptr, fileType)) {
+  if (targetMachine->addPassesToEmitFile(*pass, dest, nullptr, fileType)) {
     errorMsg = "Target machine cannot emit object file";
     return false;
   }
 
-  pass.run(module);
+  objectOutputSetupTiming.finish();
+  TimingStage machineCodeGenerationTiming(TimingStages::MachineCodeGeneration);
+  pass->run(module);
+  machineCodeGenerationTiming.finish();
+  TimingStage objectFlushTiming(TimingStages::ObjectFlush);
   dest.flush();
   dest.close();
+  objectFlushTiming.finish();
+  TimingStage objectReadTiming(TimingStages::ObjectRead);
   auto original = llvm::MemoryBuffer::getFile(outputPath);
   if (!original) {
     errorMsg = original.getError().message();
     return false;
   }
+  objectReadTiming.finish();
+  TimingStage exceptionSourceIndexingTiming(
+      TimingStages::ExceptionSourceIndexing);
   auto indexed = indexExceptionSources(module, (*original)->getMemBufferRef());
   if (!indexed) {
     errorMsg = llvm::toString(indexed.takeError());
     return false;
   }
+  exceptionSourceIndexingTiming.finish();
+  TimingStage objectRewriteTiming(TimingStages::ObjectRewrite);
   llvm::raw_fd_ostream patched(outputPath, ec, llvm::sys::fs::OF_None);
   if (ec) {
     errorMsg = ec.message();
@@ -356,6 +385,13 @@ inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
     patched.clear_error();
     return false;
   }
+  objectRewriteTiming.finish();
+  TimingStage objectResourceCleanupTiming(TimingStages::ObjectResourceCleanup);
+  indexed->reset();
+  original->reset();
+  pass.reset();
+  targetMachine.reset();
+  objectResourceCleanupTiming.finish();
   return true;
 }
 
@@ -413,6 +449,7 @@ inline bool compileToExecutable(llvm::Module& module,
 
   // Step 3: Clean up object file if not keeping it
   if (!keepObjectFile) {
+    TimingStage objectCleanupTiming(TimingStages::ObjectCleanup);
     std::remove(objectPath.c_str());
   }
 

@@ -14,7 +14,10 @@
 #include "stdlib_support.h"
 #include "support/content_hash.h"
 #include "support/error.h"
-#include "support/stage_timer.h"
+#include "support/timing/timing_stage.h"
+
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
@@ -25,7 +28,7 @@ using sun::moon_bundling::LibraryCache;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
 using sun::support::logAndThrowError;
-using sun::support::ScopedStage;
+using sun::support::TimingStage;
 
 /** Coordinates compilation, dependency loading, linking, and execution. */
 namespace sun::driver {
@@ -322,7 +325,7 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
   {
-    ScopedStage stage("lowering");
+    TimingStage loweringTiming(TimingStages::Lowering);
     lowering.run(blockAst);
   }
 
@@ -338,7 +341,7 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
 
   // Inject AST stubs from moon imports before semantic analysis
   {
-    ScopedStage stage("moon imports");
+    TimingStage moonImportsTiming(TimingStages::MoonImports);
     auto imports = loadMoonImports(parser, moonImports_);
     prependMoonRootNodes(blockAst, std::move(imports.rootNodes));
     staticInitOrder_ = imports.staticInitOrder;
@@ -359,7 +362,7 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
 
   // Run semantic analysis on the unified AST
   {
-    ScopedStage stage("sema");
+    TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
     // Executables have an artifact identity too; imported trees retain theirs.
     std::string artifactHash = ownBundleHash_;
     if (artifactHash.empty()) {

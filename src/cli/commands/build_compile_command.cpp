@@ -1,11 +1,11 @@
+#include "support/timing/timing_stage.h"
 /** Implements the parsed build compile command. */
-#include "cli/commands/build_compile_command.h"
-
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include "abi/bundle_validation_cache.h"
 #include "cli/command_support.h"
+#include "cli/commands/build_compile_command.h"
 #include "cli/commands/compile_command.h"
 #include "cli/option_parser.h"
 #include "cli/sun_command.h"
@@ -13,9 +13,14 @@
 #include "driver/build_graph.h"
 #include "support/display_path.h"
 
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
+
 /** Executes parsed Sun commands. */
 namespace sun::cli::commands {
 int BuildCompileCommand::run() const {
+  TimingStage buildContextSetupTiming(TimingStages::BuildContextSetup);
   const auto& request = options_;
   try {
     auto context = sun::driver::readBuildContext();
@@ -83,6 +88,7 @@ int BuildCompileCommand::run() const {
     if (sun::driver::effectiveLinkTriple(config.targetTriple).isOSDarwin()) {
       job.baseLinkOpts.staticLink = false;
     }
+    buildContextSetupTiming.finish();
     return context.getBoolean("library").value_or(false)
                ? detail::buildLibrary(job)
                : compileEntrypoint(job);

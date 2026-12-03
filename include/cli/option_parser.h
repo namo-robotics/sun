@@ -20,6 +20,13 @@
 /** Parses command-line options and runs the selected compiler command. */
 namespace sun::cli {
 
+/** Removes the global timing flag before command parsing.
+ * For example, {"build", "--time-stages"} becomes {"build"}.
+ * @param args Command arguments; option values and arguments after -- are
+ * preserved.
+ * @return Whether --time-stages was present as an option. */
+bool extractStageTimingOption(std::vector<std::string>& args);
+
 /**
  * Parse the default command (run, compile or bundle) and check the result
  * with validateBuildRunOptions.

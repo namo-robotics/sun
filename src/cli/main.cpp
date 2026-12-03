@@ -4,8 +4,15 @@
 #include <system_error>
 #include <vector>
 
+#include "cli/command_support.h"
+#include "cli/option_parser.h"
 #include "cli/sun_command.h"
 #include "support/display_path.h"
+#include "support/timing/timing_stage.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /**
  * Entry point for the Sun compiler's command-line interface.
@@ -20,13 +27,22 @@
  * failure.
  */
 int main(int argc, char* argv[]) {
-  const std::vector<std::string> args =
+  std::vector<std::string> args =
       argc > 1 ? std::vector<std::string>(argv + 1, argv + argc)
                : std::vector<std::string>{};
-  const auto parsedCommand = sun::cli::parseSunCommand(args);
-  // Display formatting must not prevent help or diagnostics from running.
-  std::error_code pathError;
-  sun::support::DisplayPathScope displayPaths(
-      std::filesystem::current_path(pathError));
-  return sun::cli::dispatchSunCommand(parsedCommand);
+  sun::support::TimingSession timings(sun::cli::extractStageTimingOption(args));
+  int exitCode;
+  {
+    TimingStage commandSetupTiming(TimingStages::CommandSetup);
+    sun::cli::configureTimingEnvironmentForChildren(timings.directory());
+    const auto parsedCommand = sun::cli::parseSunCommand(args);
+    // Display formatting must not prevent help or diagnostics from running.
+    std::error_code pathError;
+    sun::support::DisplayPathScope displayPaths(
+        std::filesystem::current_path(pathError));
+    commandSetupTiming.finish();
+    exitCode = sun::cli::dispatchSunCommand(parsedCommand);
+  }
+  timings.finish(exitCode);
+  return exitCode;
 }
