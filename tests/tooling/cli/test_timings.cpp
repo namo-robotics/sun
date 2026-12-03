@@ -26,9 +26,12 @@ class Tooling_Cli_Timings : public testing::Test {
             "-" + std::to_string(getpid()));
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
-    write("main.sun",
-          "/** Returns a successful status. */ function main() i32 { return 0; "
-          "}\n");
+    write("main.sun", R"(
+      /** Returns a successful status. */
+      function main() i32 {
+        return 0;
+      }
+    )");
   }
 
   /** Removes this test's artifacts. */
@@ -48,11 +51,19 @@ class Tooling_Cli_Timings : public testing::Test {
     return result.str();
   }
 
-  /** Runs the compiler with explicit timing settings and separate
-   * stdout/stderr. */
-  int run(const std::string& flags, bool timing = true,
-          const std::string& source = "main.sun", bool human = false,
-          bool defaultDirectory = false) {
+  /**
+   * Runs the compiler on a fixture and captures stdout and stderr separately.
+   * For example, execSun("main.sun", "--emit-obj") compiles that fixture.
+   * @param source Input filename relative to this test's temporary directory.
+   * @param flags Command-line options passed to the compiler.
+   * @param timing Whether to write JSON reports to the reports directory.
+   * @param human Whether to request human-readable timings with --time.
+   * @param defaultDirectory Whether to run from the fixture directory.
+   * @return The compiler's exit code, or -1 if it did not exit normally.
+   */
+  int execSun(const std::string& source, const std::string& flags,
+              bool timing = true, bool human = false,
+              bool defaultDirectory = false) {
     const auto quote = sun::driver::shellQuote;
     std::string command = "env ";
     if (defaultDirectory) {
@@ -64,13 +75,15 @@ class Tooling_Cli_Timings : public testing::Test {
                  quote(std::filesystem::relative(root / "reports").string()) +
                  " ";
     }
-    command += quote((std::filesystem::current_path() / "build/sun").string()) +
-               (human ? " --time " : " ") + flags + " " +
-               quote((root / source).string()) +
-               (source == "sun-config.json" || flags.empty()
-                    ? ""
-                    : " -o " + quote((root / "output").string())) +
-               " >" + quote((root / "stdout").string()) + " 2>" +
+    command += quote((std::filesystem::current_path() / "build/sun").string());
+    if (human) {
+      command += " --time";
+    }
+    command += " " + flags + " " + quote((root / source).string());
+    if (source != "sun-config.json" && !flags.empty()) {
+      command += " -o " + quote((root / "output").string());
+    }
+    command += " >" + quote((root / "stdout").string()) + " 2>" +
                quote((root / "stderr").string());
     auto status = std::system(command.c_str());
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -100,7 +113,8 @@ class Tooling_Cli_Timings : public testing::Test {
 
 /** A clean executable reports backend work without contaminating stdout. */
 TEST_F(Tooling_Cli_Timings, executable_backend) {
-  ASSERT_EQ(run("-c --no-test -O0 --dynamic"), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "-c --no-test -O0 --dynamic"), 0)
+      << read("stderr");
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   auto& report = documents.front();
@@ -125,25 +139,27 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
 /** Profiling settings do not invalidate cached output or rewrite its contents.
  */
 TEST_F(Tooling_Cli_Timings, cache_reuse_across_settings) {
-  ASSERT_EQ(run("--emit-obj", false), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj", false), 0) << read("stderr");
   auto before = read("output");
   auto modified = std::filesystem::last_write_time(root / "output");
-  ASSERT_EQ(run("--emit-obj"), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj"), 0) << read("stderr");
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   auto& job = *documents.front().getArray("jobs")->front().getAsObject();
   EXPECT_EQ(job.getString("cache_status"), "hit");
   EXPECT_EQ(read("output"), before);
   EXPECT_EQ(std::filesystem::last_write_time(root / "output"), modified);
-  ASSERT_EQ(run("--emit-obj", false), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj", false), 0) << read("stderr");
   EXPECT_EQ(std::filesystem::last_write_time(root / "output"), modified);
 }
 
 /** Forced clean outputs match with timing enabled and disabled. */
 TEST_F(Tooling_Cli_Timings, object_content_unchanged) {
-  ASSERT_EQ(run("--emit-obj --force-rebuild", false), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj --force-rebuild", false), 0)
+      << read("stderr");
   auto before = read("output");
-  ASSERT_EQ(run("--emit-obj --force-rebuild"), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj --force-rebuild"), 0)
+      << read("stderr");
   EXPECT_EQ(read("output"), before);
   auto documents = reports();
   EXPECT_EQ(
@@ -154,11 +170,17 @@ TEST_F(Tooling_Cli_Timings, object_content_unchanged) {
 
 /** Libraries have their own job identity and can reuse a previous bundle. */
 TEST_F(Tooling_Cli_Timings, moon_output) {
-  write("main.sun",
-        "/** Exports a fixture. */ public module fixture { /** Returns a "
-        "value. */ public function value() i32 { return 7; } }\n");
-  ASSERT_EQ(run("--emit-moon"), 0) << read("stderr");
-  ASSERT_EQ(run("--emit-moon"), 0) << read("stderr");
+  write("main.sun", R"(
+    /** Exports a fixture. */
+    public module fixture {
+      /** Returns a value. */
+      public function value() i32 {
+        return 7;
+      }
+    }
+  )");
+  ASSERT_EQ(execSun("main.sun", "--emit-moon"), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-moon"), 0) << read("stderr");
   auto documents = reports();
   ASSERT_EQ(documents.size(), 2u);
   std::set<std::string> states;
@@ -172,10 +194,13 @@ TEST_F(Tooling_Cli_Timings, moon_output) {
 
 /** Failed semantic analysis emits a completed report with a failed job. */
 TEST_F(Tooling_Cli_Timings, failed_compilation) {
-  write("main.sun",
-        "/** References a missing value. */ function main() i32 { return "
-        "missing; }\n");
-  EXPECT_NE(run("-c --no-test"), 0);
+  write("main.sun", R"(
+    /** References a missing value. */
+    function main() i32 {
+      return missing;
+    }
+  )");
+  EXPECT_NE(execSun("main.sun", "-c --no-test"), 0);
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   EXPECT_EQ(documents.front().getString("outcome"), "failed");
@@ -187,11 +212,16 @@ TEST_F(Tooling_Cli_Timings, failed_compilation) {
 
 /** Native-link errors retain backend and child-wait timing information. */
 TEST_F(Tooling_Cli_Timings, failed_link) {
-  write("main.sun",
-        "/** Declares an unavailable native function. */ extern \"C\" function "
-        "missing() i32; /** Calls the unavailable function. */ function main() "
-        "i32 { return unsafe { missing(); }; }\n");
-  EXPECT_NE(run("-c --no-test --dynamic"), 0);
+  write("main.sun", R"(
+    /** Declares an unavailable native function. */
+    extern "C" function missing() i32;
+
+    /** Calls the unavailable function. */
+    function main() i32 {
+      return unsafe { missing(); };
+    }
+  )");
+  EXPECT_NE(execSun("main.sun", "-c --no-test --dynamic"), 0);
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   EXPECT_EQ(documents.front().getString("outcome"), "failed");
@@ -206,18 +236,28 @@ TEST_F(Tooling_Cli_Timings, failed_link) {
 /** Output failures warn but do not change successful compilation. */
 TEST_F(Tooling_Cli_Timings, report_failure_is_nonfatal) {
   write("reports", "not a directory");
-  ASSERT_EQ(run("--emit-obj"), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-obj"), 0) << read("stderr");
   EXPECT_NE(read("stderr").find("could not report compiler timings"),
             std::string::npos);
 }
 
 /** Production and test outputs receive separate successful job records. */
 TEST_F(Tooling_Cli_Timings, production_and_tests) {
-  write("main.sun",
-        "using std; /** Returns success. */ function main() i32 { return 0; "
-        "}\n/** Checks a fixture value. */ test_function value() { "
-        "std.test.assert_eq(1, 1); }\n");
-  ASSERT_EQ(run("-c --dynamic -O0 --moon stdlib.moon"), 0) << read("stderr");
+  write("main.sun", R"(
+    using std;
+
+    /** Returns success. */
+    function main() i32 {
+      return 0;
+    }
+
+    /** Checks a fixture value. */
+    test_function value() {
+      std.test.assert_eq(1, 1);
+    }
+  )");
+  ASSERT_EQ(execSun("main.sun", "-c --dynamic -O0 --moon build/stdlib.moon"), 0)
+      << read("stderr");
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   auto& jobs = *documents.front().getArray("jobs");
@@ -232,15 +272,25 @@ TEST_F(Tooling_Cli_Timings, production_and_tests) {
 /** Custom build children write distinct reports into the inherited directory.
  */
 TEST_F(Tooling_Cli_Timings, custom_build_children) {
-  write(
-      "sun-config.json",
-      R"({"root":true,"package_id":"timing/fixture","entrypoints":[{"name":"fixture","path":"main.sun","export":true,"build":["scripts/compile.sh"]}]})");
-  write("scripts/compile.sh",
-        "#!/bin/sh\n# Compiles the prepared custom build context.\nset "
-        "-eu\n\"$SUN_EXECUTABLE\" build-compile --dynamic\n");
+  write("sun-config.json", R"({
+    "root": true,
+    "package_id": "timing/fixture",
+    "entrypoints": [{
+      "name": "fixture",
+      "path": "main.sun",
+      "export": true,
+      "build": ["scripts/compile.sh"]
+    }]
+  })");
+  write("scripts/compile.sh", R"(#!/bin/sh
+# Compiles the prepared custom build context.
+set -eu
+"$SUN_EXECUTABLE" build-compile --dynamic
+)");
   std::filesystem::permissions(root / "scripts/compile.sh",
                                std::filesystem::perms::owner_all);
-  ASSERT_EQ(run("build --no-test --config", true, "sun-config.json", true), 0)
+  ASSERT_EQ(execSun("sun-config.json", "build --no-test --config", true, true),
+            0)
       << read("stderr");
   auto documents = reports();
   ASSERT_GE(documents.size(), 2u);
@@ -259,10 +309,11 @@ TEST_F(Tooling_Cli_Timings, custom_build_children) {
 
 /** Human reporting remains on stderr and LLVM output remains unchanged. */
 TEST_F(Tooling_Cli_Timings, human_and_llvm_output) {
-  ASSERT_EQ(run("--emit-llvm --force-rebuild", false), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-llvm --force-rebuild", false), 0)
+      << read("stderr");
   auto before = read("output");
   auto stdoutBefore = read("stdout");
-  ASSERT_EQ(run("--emit-llvm --force-rebuild", true, "main.sun", true), 0)
+  ASSERT_EQ(execSun("main.sun", "--emit-llvm --force-rebuild", true, true), 0)
       << read("stderr");
   EXPECT_EQ(read("output"), before);
   EXPECT_EQ(read("stdout"), stdoutBefore);
@@ -271,10 +322,16 @@ TEST_F(Tooling_Cli_Timings, human_and_llvm_output) {
 
 /** A test-only source is identified as discovery followed by a test product. */
 TEST_F(Tooling_Cli_Timings, test_only_output) {
-  write("main.sun",
-        "using std; /** Checks a fixture value. */ test_function value() { "
-        "std.test.assert_eq(1, 1); }\n");
-  ASSERT_EQ(run("-c --dynamic -O0 --moon stdlib.moon"), 0) << read("stderr");
+  write("main.sun", R"(
+    using std;
+
+    /** Checks a fixture value. */
+    test_function value() {
+      std.test.assert_eq(1, 1);
+    }
+  )");
+  ASSERT_EQ(execSun("main.sun", "-c --dynamic -O0 --moon build/stdlib.moon"), 0)
+      << read("stderr");
   auto documents = reports();
   ASSERT_EQ(documents.size(), 1u);
   auto& jobs = *documents.front().getArray("jobs");
@@ -285,16 +342,16 @@ TEST_F(Tooling_Cli_Timings, test_only_output) {
 
 /** Existing JIT compilation stages remain visible in the command report. */
 TEST_F(Tooling_Cli_Timings, jit_stage_compatibility) {
-  ASSERT_EQ(run("", true, "main.sun", true), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "", true, true), 0) << read("stderr");
   EXPECT_NE(read("stderr").find("just-in-time compilation"), std::string::npos);
 }
 
 /** Timing remains opt-in and writes to the default directory when requested. */
 TEST_F(Tooling_Cli_Timings, default_report_directory) {
-  ASSERT_EQ(run("--emit-obj", false, "main.sun", false, true), 0)
+  ASSERT_EQ(execSun("main.sun", "--emit-obj", false, false, true), 0)
       << read("stderr");
   EXPECT_FALSE(std::filesystem::exists(root / ".sun/timings"));
-  ASSERT_EQ(run("--emit-obj", false, "main.sun", true, true), 0)
+  ASSERT_EQ(execSun("main.sun", "--emit-obj", false, true, true), 0)
       << read("stderr");
   ASSERT_TRUE(std::filesystem::is_directory(root / ".sun/timings"));
   size_t count = 0;
@@ -308,7 +365,8 @@ TEST_F(Tooling_Cli_Timings, default_report_directory) {
 
 /** Human durations use decimal seconds and descending inclusive time. */
 TEST_F(Tooling_Cli_Timings, human_seconds_sorted_by_duration) {
-  ASSERT_EQ(run("--emit-llvm", true, "main.sun", true), 0) << read("stderr");
+  ASSERT_EQ(execSun("main.sun", "--emit-llvm", true, true), 0)
+      << read("stderr");
   std::istringstream output(read("stderr"));
   const std::regex stageLine(
       R"(^  (.+): ([0-9]+\.[0-9]{6}) / ([0-9]+\.[0-9]{6}) s$)");
