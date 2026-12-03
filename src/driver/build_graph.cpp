@@ -22,6 +22,11 @@
 #include "moon_bundling/moon.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/timing/timing_stage.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Discovers local package providers and coordinates their staged products. */
 namespace sun::driver {
@@ -212,6 +217,7 @@ void runSteps(const SunConfig& config, const ConfigEntrypoint& entry,
         << ": step " << name << "\n";
     // Show the step before the child process writes any output.
     llvm::outs().flush();
+    TimingStage buildToolTiming(TimingStages::BuildTool);
     if (llvm::sys::ExecuteAndWait(*program, refs) != 0) {
       fail("build step failed: " + project + ": " + name);
     }
@@ -702,6 +708,7 @@ fs::path buildConfigProducts(const ConfigGraph& workspace, SunConfig config,
     }
   }
   if (compiler) {
+    TimingStage artifactFinalizationTiming(TimingStages::ArtifactFinalization);
     buildPackages(config, {plan}, false);
   }
   for (const auto& [key, completion] : pending) {

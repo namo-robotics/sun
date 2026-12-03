@@ -1,0 +1,39 @@
+/** Records compilation product identity, cache status, and completion. */
+#include "support/timing/scoped_timing_job.h"
+
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
+
+/** Provides compiler timing collection and scope management. */
+namespace sun::support {
+ScopedTimingJob::ScopedTimingJob(std::string_view product,
+                                 TimingSession::OutputKind kind,
+                                 std::string_view entrypoint,
+                                 std::string_view target, bool optimize)
+    : TimingStage(TimingStages::CompilationJob) {
+  if (stageId_) {
+    prevContext_.currentSession->job(stageId_, product, kind, entrypoint,
+                                     target, optimize);
+  }
+}
+
+void ScopedTimingJob::setOutput(std::string_view product,
+                                TimingSession::OutputKind kind) {
+  if (stageId_) {
+    prevContext_.currentSession->setOutput(stageId_, product, kind);
+  }
+}
+
+void ScopedTimingJob::succeed(
+    std::optional<TimingSession::CacheStatus> status) {
+  if (stageId_) {
+    prevContext_.currentSession->succeed(stageId_, status);
+  }
+}
+
+void ScopedTimingJob::cache(TimingSession::CacheStatus status) {
+  if (stageId_) {
+    prevContext_.currentSession->cache(stageId_, status);
+  }
+}
+}  // namespace sun::support

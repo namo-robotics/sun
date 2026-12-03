@@ -7,11 +7,17 @@
 #include "driver/manifest_processor.h"
 #include "support/error.h"
 #include "support/target_os.h"
+#include "support/timing/timing_stage.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Coordinates compilation and generated source inputs. */
 namespace sun::driver {
 void generateCBindings(const std::string& baseDir,
                        const std::string& targetTriple) {
+  TimingStage cBindingsTiming(TimingStages::CBindings);
   const auto config = ManifestProcessor::configFor(baseDir, targetTriple);
   if (!config) {
     return;

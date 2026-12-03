@@ -12,7 +12,6 @@
 #include "parsing/doc_comments.h"
 #include "support/error.h"
 #include "support/source_manager.h"
-#include "support/stage_timer.h"
 #include "support/sun_path.h"
 
 using sun::ast::ASTNodeType;

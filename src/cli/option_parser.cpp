@@ -57,6 +57,8 @@ struct OptionSpec {
 };
 
 constexpr OptionSpec optionSpecs[] = {
+    {OptionId::TimeStages, "--time", "", ValueForm::None, ~0u,
+     "Print stage timings and write a JSON report to .sun/timings"},
     {OptionId::Debug, "--debug", "", ValueForm::None, Shared,
      "Generate compiler debug artifacts"},
     {OptionId::OptimizeOff, "-O0", "", ValueForm::None, Shared,
@@ -381,6 +383,8 @@ std::optional<CommandResponse> scan(Command command,
       return error;
     }
     switch (spec.id) {
+      case OptionId::TimeStages:
+        break;
       case OptionId::Help:
         return commands::HelpCommand(
             {0,
@@ -750,6 +754,31 @@ std::optional<CommandResponse> parseFmtArguments(
     return makeFailure(kFmtUsage, 2);
   }
   return std::nullopt;
+}
+
+bool extractStageTimingOption(std::vector<std::string>& args) {
+  bool enabled = false;
+  for (size_t index = 0; index < args.size();) {
+    if (args[index] == "--") {
+      break;
+    }
+    if (args[index] == "--time") {
+      enabled = true;
+      args.erase(args.begin() + index);
+      continue;
+    }
+    bool consumesValue = false;
+    for (const auto& spec : optionSpecs) {
+      if (spec.form != ValueForm::None &&
+          (args[index] == spec.name ||
+           (!spec.alias.empty() && args[index] == spec.alias))) {
+        consumesValue = true;
+        break;
+      }
+    }
+    index += consumesValue && index + 1 < args.size() ? 2 : 1;
+  }
+  return enabled;
 }
 
 ParsedSunCommand parseSunCommand(const std::vector<std::string>& args) {

@@ -1,6 +1,5 @@
+#include "support/timing/timing_stage.h"
 // config_build_command.cpp — `sun -c sun-config.json`, building a project.
-
-#include "cli/commands/config_build_command.h"
 
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
@@ -22,6 +21,7 @@
 #include "cli/command_support.h"
 #include "cli/commands/bundle_command.h"
 #include "cli/commands/compile_command.h"
+#include "cli/commands/config_build_command.h"
 #include "cli/option_parser.h"
 #include "cli/sun_command.h"
 #include "config_command_support.h"
@@ -33,6 +33,10 @@
 #include "driver/package.h"
 #include "driver/system_dependencies.h"
 #include "support/display_path.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Parses command-line options and runs the selected compiler command. */
 namespace sun::cli::commands {
@@ -227,6 +231,7 @@ void runCustomBuild(const BuildRunOptions& options,
   fs::current_path(config.configDir);
   for (const auto& script : entry.build) {
     std::string message;
+    TimingStage customBuildScriptTiming(TimingStages::CustomBuildScript);
     if (llvm::sys::ExecuteAndWait(script, {script}, std::nullopt, {}, 0, 0,
                                   &message) != 0) {
       sun::support::logAndThrowError("build script failed: " + script +
@@ -239,6 +244,7 @@ void runCustomBuild(const BuildRunOptions& options,
 
 /** Runs the config build command and returns its process exit status. */
 int runConfigBuildCommand(const BuildRunOptions& options) {
+  TimingStage packageSetupTiming(TimingStages::PackageSetup);
   sun::support::DisplayPathScope displayPaths(
       std::filesystem::absolute(options.inputFiles.at(0)).parent_path());
   try {
@@ -259,6 +265,7 @@ int runConfigBuildCommand(const BuildRunOptions& options) {
         graph.root / ".sun/cache/validation/v1", options.forceRebuild);
     sun::driver::BuildSessionScope buildSession;
     configureProductCompiler(options);
+    packageSetupTiming.finish();
     std::vector<sun::driver::SunConfig> configs;
     std::string missing;
     for (const auto& file : graph.projects) {
@@ -380,6 +387,7 @@ void configureProductCompiler(const BuildRunOptions& options) {
         }
         std::optional<llvm::StringRef> redirects[] = {
             llvm::StringRef(""), llvm::StringRef(flagsPath), std::nullopt};
+        TimingStage customBuildQueryTiming(TimingStages::CustomBuildQuery);
         if (llvm::sys::ExecuteAndWait(*program, query, std::nullopt,
                                       redirects) != 0) {
           sun::support::logAndThrowError("pkg-config failed for " + entry.path);

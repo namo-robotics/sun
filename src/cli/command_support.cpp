@@ -2,6 +2,7 @@
 
 #include "cli/command_support.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <set>
@@ -85,6 +86,14 @@ SunConfig loadConfigInput(const std::string& input,
     }
   }
   return config;
+}
+
+void configureTimingEnvironmentForChildren(const std::string& directory) {
+  if (!directory.empty() &&
+      setenv("SUN_TIMINGS_DIR", directory.c_str(), 1) != 0) {
+    llvm::errs() << "warning: could not normalize compiler timing directory "
+                    "for child processes\n";
+  }
 }
 
 /** Applies command-line settings shared by compiler commands. */

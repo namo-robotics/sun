@@ -1,6 +1,5 @@
+#include "support/timing/scoped_timing_job.h"
 // moon_builder.cpp — see moon_builder.h
-
-#include "moon_bundling/moon_builder.h"
 
 #include <llvm/Support/MemoryBufferRef.h>
 #include <llvm/Support/raw_ostream.h>
@@ -22,6 +21,7 @@
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/metadata_extractor.h"
 #include "moon_bundling/moon.h"
+#include "moon_bundling/moon_builder.h"
 #include "moon_bundling/proto_importer.h"
 #include "serialization/source_file_ids.h"
 #include "support/content_hash.h"
@@ -29,6 +29,10 @@
 #include "support/error.h"
 #include "support/source_path.h"
 #include "support/terminal.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::support::SourceFileId;
 
@@ -146,6 +150,8 @@ struct MoonBuilder::CompiledBundle {
 
 MoonBuilder::LoadedInputs MoonBuilder::loadInputs(
     const std::string& entrypoint, const MoonBuildOptions& options) {
+  TimingStage inputHashingTiming(TimingStages::InputHashing);
+  TimingStage dependencyResolutionTiming(TimingStages::DependencyResolution);
   LoadedInputs result;
   auto& report = result.report;
   fs::path entrypointPath = fs::absolute(entrypoint);
@@ -187,6 +193,7 @@ MoonBuilder::LoadedInputs MoonBuilder::loadInputs(
   inputs.settings.emplace_back("format", std::to_string(MoonHeader::VERSION));
   sun::driver::generateCBindings(baseDir, options.targetTriple);
   result.protoModules = ProtoImporter::importAll(report.protoFiles, baseDir);
+  dependencyResolutionTiming.finish();
   sun::driver::addSourceDigests(inputs, report.sunFiles, result.protoModules);
 
   for (const auto& nativeArchive : report.nativeArchives) {
@@ -212,6 +219,7 @@ MoonBuilder::LoadedInputs MoonBuilder::loadInputs(
 bool MoonBuilder::isUpToDate(const std::string& inputHash,
                              const std::filesystem::path& outputPath,
                              const MoonBuildOptions& options) {
+  TimingStage cacheLookupTiming(TimingStages::CacheLookup);
   // Debug artifacts and generated-source output require compilation even
   // when the bundle inputs are unchanged.
   return !options.forceRebuild && !options.dumpProtoSun && !options.debugMode &&
@@ -456,6 +464,7 @@ std::vector<std::string> MoonBuilder::writeBundle(
     CompiledBundle& compiled, const std::filesystem::path& outputPath,
     const MoonBuildOptions& options) {
   auto& driver = compiled.driver;
+  TimingStage moonSerializationTiming(TimingStages::MoonSerialization);
   MoonWriter writer(inputs.inputHash);
   writer.setVersionName(options.versionName);
   writer.setHasTests(inputs.hasTestFiles || driver->programHasTests());
@@ -524,6 +533,14 @@ std::filesystem::path MoonBuilder::defaultOutputPath(
 MoonBuildReport MoonBuilder::build(const std::string& entrypoint,
                                    const std::filesystem::path& outputPath,
                                    const MoonBuildOptions& options) {
+  sun::support::ScopedTimingJob timing(
+      outputPath.native(), sun::support::TimingSession::OutputKind::Moon,
+      entrypoint, options.targetTriple, options.optimize);
+  timing.cache(options.forceRebuild
+                   ? sun::support::TimingSession::CacheStatus::Forced
+               : options.dumpProtoSun || options.debugMode
+                   ? sun::support::TimingSession::CacheStatus::Bypassed
+                   : sun::support::TimingSession::CacheStatus::Miss);
   abi::ValidationCacheScope validationCache({}, options.forceRebuild);
   abi::AbiValidationScope compatibility(
       {.targetTriple = options.targetTriple,
@@ -537,8 +554,10 @@ MoonBuildReport MoonBuilder::build(const std::string& entrypoint,
   auto inputs = loadInputs(entrypoint, options);
   if (isUpToDate(inputs.inputHash, outputPath, options)) {
     sun::support::logBuildProgress("Up to date: ", outputPath.string());
-    return readExistingReport(outputPath, inputs.archiveSetHash,
-                              std::move(inputs.report));
+    auto report = readExistingReport(outputPath, inputs.archiveSetHash,
+                                     std::move(inputs.report));
+    timing.succeed(sun::support::TimingSession::CacheStatus::Hit);
+    return report;
   }
 
   sun::support::logBuildProgress("Building ", outputPath, entrypoint);
@@ -546,20 +565,27 @@ MoonBuildReport MoonBuilder::build(const std::string& entrypoint,
   if (options.onBuildStart) {
     options.onBuildStart();
   }
+  TimingStage nativeSymbolPreparationTiming(
+      TimingStages::NativeSymbolPreparation);
   const auto symbols = prepareNativeSymbols(inputs);
+  nativeSymbolPreparationTiming.finish();
+  TimingStage compileLibraryTiming(TimingStages::CompileLibrary);
   auto compiled = compile(inputs, symbols, entrypoint, options);
+  compileLibraryTiming.finish();
   sun::support::logPathMessage("debug",
                                "Writing library: ", outputPath.string());
   auto inheritedArchives =
       writeBundle(inputs, symbols, compiled, outputPath, options);
   // Release the compiler before invalidating bundles or transferring its
   // report.
+  TimingStage libraryCleanupTiming(TimingStages::LibraryCleanup);
   compiled.driver.reset();
   LibraryCache::instance().invalidateBundle(outputPath);
 
   auto report = std::move(inputs.report);
   report.modules = std::move(compiled.metadata.modules);
   report.inheritedArchives = std::move(inheritedArchives);
+  timing.succeed();
   sun::support::logBuildProgress("Built ", outputPath);
   return report;
 }

@@ -75,6 +75,29 @@ void expectRejected(const std::optional<CommandResponse>& response,
   EXPECT_EQ(commandMessage(*response).text, message);
 }
 
+/** Global timing flags can precede or follow the command name. */
+TEST(Tooling_Cli_OptionParser, extracts_stage_timing_flags) {
+  Args args{"--time", "build", "--time"};
+  EXPECT_TRUE(sun::cli::extractStageTimingOption(args));
+  EXPECT_EQ(args, (Args{"build"}));
+}
+
+/** Program arguments after the separator must not enable compiler timing. */
+TEST(Tooling_Cli_OptionParser, stage_timing_preserves_forwarded_arguments) {
+  Args args{"main.sun", "--", "--time"};
+  const auto original = args;
+  EXPECT_FALSE(sun::cli::extractStageTimingOption(args));
+  EXPECT_EQ(args, original);
+}
+
+/** Values named like the flag remain values, including output paths. */
+TEST(Tooling_Cli_OptionParser, stage_timing_preserves_option_values) {
+  Args args{"-o", "--time", "--id=--time", "main.sun"};
+  const auto original = args;
+  EXPECT_FALSE(sun::cli::extractStageTimingOption(args));
+  EXPECT_EQ(args, original);
+}
+
 /** Reports whether text begins with the expected prefix. */
 bool startsWith(const std::string& text, const std::string& prefix) {
   return text.rfind(prefix, 0) == 0;

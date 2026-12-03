@@ -86,8 +86,7 @@ void LibraryCache::setTargetTriple(const std::string& triple,
   }
 }
 
-MoonReader* LibraryCache::selectBundle(
-    const std::string& moduleKey) const {
+MoonReader* LibraryCache::selectBundle(const std::string& moduleKey) const {
   const auto it = moduleToBundle_.find(moduleKey);
   if (it == moduleToBundle_.end()) {
     return nullptr;
@@ -97,7 +96,8 @@ MoonReader* LibraryCache::selectBundle(
                                           : targetTriple_);
 
   // Readers can accumulate across compilations. Prefer the current target's
-  // architecture and operating system while retaining registration order on ties.
+  // architecture and operating system while retaining registration order on
+  // ties.
   MoonReader* best = nullptr;
   int bestScore = -1;
   for (auto* reader : it->second) {

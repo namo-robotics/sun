@@ -22,8 +22,11 @@
 #include "moon_bundling/module_linker.h"
 #include "support/display_path.h"
 #include "support/error.h"
-#include "support/stage_timer.h"
 #include "support/terminal.h"
+#include "support/timing/timing_stage.h"
+
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::ast::BlockExprAST;
 using sun::codegen::CodegenVisitor;
@@ -32,8 +35,8 @@ using sun::driver::VoidValue;
 using sun::parsing::Parser;
 using sun::semantic_analysis::AnalysisResults;
 using sun::semantic_analysis::SemanticAnalyzer;
-using sun::support::ScopedStage;
 using sun::support::SunError;
+using sun::support::TimingStage;
 
 /** Coordinates compilation, dependency loading, linking, and program execution.
  */
@@ -217,7 +220,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   sun::borrow_checker::BorrowChecker borrowChecker;
   std::vector<sun::borrow_checker::BorrowError> borrowErrors;
   {
-    ScopedStage stage("borrow check");
+    TimingStage borrowCheckTiming(TimingStages::BorrowCheck);
     borrowErrors = borrowChecker.check(*blockAst);
   }
   if (!borrowErrors.empty()) {
@@ -255,7 +258,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
 
   // Generate code into single module
   {
-    ScopedStage stage("codegen");
+    TimingStage irGenerationTiming(TimingStages::IRGeneration);
     if (requiresNativeExceptions(*blockAst)) {
       ctx->mainModule->addModuleFlag(llvm::Module::Max,
                                      "sun.exceptions.bounded", 1);
@@ -285,7 +288,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   // Bundles retain complete dependencies for future generic specialization.
   // Executables only need implementations reachable from their own code.
   if (hasMoonImports) {
-    ScopedStage stage("moon link");
+    TimingStage moonLinkTiming(TimingStages::MoonLink);
     const bool linked = ownBundleHash_.empty()
                             ? linker.linkOnlyUsedSymbols(true)
                             : linker.linkModules(precompiledImports);
@@ -326,13 +329,13 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   // Discard unused library definitions before running expensive LLVM passes.
   // Library and object compilation must retain their externally visible API.
   if ((execute || executable_) && ctx->mainModule->getFunction("main")) {
-    ScopedStage stage("prune unreachable");
+    TimingStage pruneUnreachableTiming(TimingStages::PruneUnreachable);
     stripUnreachableForExecutable(*ctx->mainModule);
   }
 
   // Optimize only after codegen has finished using instruction pointers.
   if (ctx->optimizationEnabled()) {
-    ScopedStage stage("optimize");
+    TimingStage optimizeTiming(TimingStages::Optimize);
     // Run the standard pipeline after linking so it can optimize library calls.
     ctx->mpm->run(*ctx->mainModule, *ctx->mam);
   }
@@ -395,7 +398,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
 
     // Verify the module - invalid IR is a hard compile failure
     {
-      ScopedStage stage("verify");
+      TimingStage verifyTiming(TimingStages::Verify);
       if (llvm::verifyModule(*ctx->mainModule, &llvm::errs())) {
         throw SunError(SunError::Kind::Compile, "Module verification failed");
       }
@@ -414,7 +417,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
 
   // Verify before executing - never run invalid IR
   {
-    ScopedStage stage("verify");
+    TimingStage verifyTiming(TimingStages::Verify);
     if (llvm::verifyModule(*ctx->mainModule, &llvm::errs())) {
       throw SunError(SunError::Kind::Compile, "Module verification failed");
     }
@@ -444,7 +447,8 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   }
 
   // Create a NEW context for the JIT module
-  auto jitStage = std::make_unique<ScopedStage>("jit compile");
+  auto jitCompileTiming =
+      std::make_unique<TimingStage>(TimingStages::JITCompile);
   auto anonContext = std::make_unique<llvm::LLVMContext>();
 
   // Clone the module into the new context
@@ -472,7 +476,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   // Lookup and execute with appropriate type
   auto ExprSymbol = ExitOnErr(ctx->jit->lookup("main"));
 
-  jitStage.reset();
+  jitCompileTiming.reset();
 
   // Check if main takes arguments (argc, argv)
   bool mainHasArgs = (mainArgCount == 2);

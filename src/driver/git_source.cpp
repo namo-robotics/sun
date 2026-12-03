@@ -18,6 +18,11 @@
 #include "moon_bundling/moon.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/timing/timing_stage.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 /** Coordinates compilation, dependency loading, linking, and program execution.
  */
@@ -63,6 +68,7 @@ void runGit(const std::vector<std::string>& arguments) {
   storage.insert(storage.end(), arguments.begin(), arguments.end());
   std::vector<llvm::StringRef> args(storage.begin(), storage.end());
   std::string error;
+  TimingStage gitDependencyToolTiming(TimingStages::GitDependencyTool);
   if (llvm::sys::ExecuteAndWait(*program, args, std::nullopt, {}, 0, 0,
                                 &error) != 0) {
     sun::support::logAndThrowError("could not prepare Git source checkout" +

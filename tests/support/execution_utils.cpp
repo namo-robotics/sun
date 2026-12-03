@@ -13,9 +13,7 @@
 namespace sun::driver {
 void initTestEnvironment() {
   static std::once_flag flag;
-  std::call_once(flag, []() {
-    sun::support::SunPath::ensureSet();
-  });
+  std::call_once(flag, []() { sun::support::SunPath::ensureSet(); });
 }
 
 std::vector<MoonImport> getStdlibMoonImports() {

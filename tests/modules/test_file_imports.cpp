@@ -1195,7 +1195,8 @@ TEST_F(MoonExactTypes,
             42);
 }
 
-/** Existing bundle files become available only through explicit registration. */
+/** Existing bundle files become available only through explicit registration.
+ */
 TEST_F(MoonExactTypes, cache_requires_explicit_registration) {
   auto first = MoonReader::open(b1);
   auto second = MoonReader::open(b2);
@@ -1218,7 +1219,8 @@ TEST_F(MoonExactTypes, cache_requires_explicit_registration) {
   EXPECT_NE(cache.getMetadata(secondKey), nullptr);
 }
 
-/** Invalid explicit bundles report their format error without evicting others. */
+/** Invalid explicit bundles report their format error without evicting others.
+ */
 TEST_F(MoonExactTypes, cache_reports_explicit_bundle_version) {
   auto stale = dir / "stale.moon";
   std::filesystem::copy_file(b1, stale,

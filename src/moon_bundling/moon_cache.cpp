@@ -1,6 +1,5 @@
+#include "support/timing/timing_stage.h"
 // moon_cache.cpp — see moon_cache.h
-
-#include "moon_bundling/moon_cache.h"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -11,8 +10,13 @@
 #include <fstream>
 #include <sstream>
 
+#include "moon_bundling/moon_cache.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+
+using sun::support::TimingStage;
+/** Short name for the centrally defined timing stages. */
+namespace TimingStages = sun::support::timing_stages;
 
 using sun::support::logAndThrowError;
 
@@ -154,7 +158,9 @@ std::string MoonCache::buildCurlCommand(const std::string& url,
 void MoonCache::downloadWithCurl(const std::string& url,
                                  const std::filesystem::path& dest) {
   std::string command = buildCurlCommand(url, dest);
+  TimingStage moonDownloadTiming(TimingStages::MoonDownload);
   int status = std::system(command.c_str());
+  moonDownloadTiming.finish();
   if (status == 0) {
     return;
   }
