@@ -115,9 +115,9 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
     EXPECT_GE(*stage.getInteger("exclusive_ns"), 0);
   }
   for (const auto* name :
-       {"machine code generation", "object flush", "object read",
-        "exception source indexing", "object rewrite", "native link driver",
-        "compiler cleanup"}) {
+       {"machine code generation", "object file flush", "object file reading",
+        "exception source indexing", "object file rewriting",
+        "native linker execution", "compiler cleanup"}) {
     EXPECT_TRUE(names.contains(name)) << name;
   }
 }
@@ -197,7 +197,8 @@ TEST_F(Tooling_Cli_Timings, failed_link) {
   EXPECT_EQ(documents.front().getString("outcome"), "failed");
   bool waited = false;
   for (const auto& value : *documents.front().getArray("stages")) {
-    waited |= value.getAsObject()->getString("name") == "native link driver";
+    waited |=
+        value.getAsObject()->getString("name") == "native linker execution";
   }
   EXPECT_TRUE(waited);
 }
@@ -285,7 +286,7 @@ TEST_F(Tooling_Cli_Timings, test_only_output) {
 /** Existing JIT compilation stages remain visible in the command report. */
 TEST_F(Tooling_Cli_Timings, jit_stage_compatibility) {
   ASSERT_EQ(run("", true, "main.sun", true), 0) << read("stderr");
-  EXPECT_NE(read("stderr").find("jit compile"), std::string::npos);
+  EXPECT_NE(read("stderr").find("just-in-time compilation"), std::string::npos);
 }
 
 /** Timing remains opt-in and writes to the default directory when requested. */

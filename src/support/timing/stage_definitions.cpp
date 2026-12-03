@@ -33,7 +33,7 @@ constinit const StageDefinition CommandSetup = detail::DefinitionFactory::make(
     "Parses command arguments and prepares the command environment.");
 
 constinit const StageDefinition JobSetup = detail::DefinitionFactory::make(
-    "job setup", Category::Compiler,
+    "compilation job setup", Category::Compiler,
     "Resolves command options into compilation job settings.");
 
 constinit const StageDefinition BuildContextSetup =
@@ -56,79 +56,81 @@ constinit const StageDefinition InputHashing = detail::DefinitionFactory::make(
     "Prepares and hashes the inputs that determine artifact reuse.");
 
 constinit const StageDefinition CacheLookup = detail::DefinitionFactory::make(
-    "cache lookup", Category::Compiler,
+    "artifact cache lookup", Category::Compiler,
     "Reads the existing artifact record and checks whether inputs match.");
 
 constinit const StageDefinition CBindings = detail::DefinitionFactory::make(
-    "C bindings", Category::Compiler,
+    "C binding generation", Category::Compiler,
     "Generates Sun declarations for configured C dependencies.");
 
 constinit const StageDefinition DriverSetup = detail::DefinitionFactory::make(
-    "driver setup", Category::Compiler,
+    "compiler driver setup", Category::Compiler,
     "Creates the compiler driver and its target-specific state.");
 
 constinit const StageDefinition CompileInputs = detail::DefinitionFactory::make(
-    "compile inputs", Category::Compiler,
+    "input compilation", Category::Compiler,
     "Compiles the selected source inputs, including nested frontend and "
     "LLVM stages.");
 
-constinit const StageDefinition Parse = detail::DefinitionFactory::make(
-    "parse", Category::Compiler, "Parses Sun source into a syntax tree.");
+constinit const StageDefinition Parse =
+    detail::DefinitionFactory::make("source parsing", Category::Compiler,
+                                    "Parses Sun source into a syntax tree.");
 
 constinit const StageDefinition Lowering = detail::DefinitionFactory::make(
-    "lowering", Category::Compiler,
+    "syntax lowering", Category::Compiler,
     "Lowers parsed syntax into the form used by semantic analysis.");
 
 constinit const StageDefinition MoonImports = detail::DefinitionFactory::make(
-    "moon imports", Category::Compiler,
+    "Moon library import loading", Category::Compiler,
     "Loads declarations and metadata from imported Moon libraries.");
 
 constinit const StageDefinition SemanticAnalysis =
     detail::DefinitionFactory::make(
-        "sema", Category::Compiler,
+        "semantic analysis", Category::Compiler,
         "Resolves names and types and checks program semantics.");
 
 constinit const StageDefinition BorrowCheck = detail::DefinitionFactory::make(
-    "borrow check", Category::Compiler,
+    "borrow checking", Category::Compiler,
     "Checks ownership, borrowing, and reference lifetimes.");
 
 constinit const StageDefinition IRGeneration = detail::DefinitionFactory::make(
-    "codegen", Category::Compiler,
+    "LLVM IR generation", Category::Compiler,
     "Generates LLVM intermediate representation from the checked program.");
 
 constinit const StageDefinition MoonLink = detail::DefinitionFactory::make(
-    "moon link", Category::Compiler,
+    "Moon library linking", Category::Compiler,
     "Links imported Moon library definitions into the LLVM module.");
 
 constinit const StageDefinition PruneUnreachable =
     detail::DefinitionFactory::make(
-        "prune unreachable", Category::Compiler,
+        "unreachable definition removal", Category::Compiler,
         "Removes definitions unreachable from the executable entry points.");
 
 constinit const StageDefinition Optimize = detail::DefinitionFactory::make(
-    "optimize", Category::Compiler,
+    "LLVM optimization", Category::Compiler,
     "Runs the configured LLVM optimization pipeline.");
 
 constinit const StageDefinition Verify = detail::DefinitionFactory::make(
-    "verify", Category::Compiler, "Verifies the generated LLVM module.");
+    "LLVM module verification", Category::Compiler,
+    "Verifies the generated LLVM module.");
 
 constinit const StageDefinition JITCompile = detail::DefinitionFactory::make(
-    "jit compile", Category::Compiler,
+    "just-in-time compilation", Category::Compiler,
     "Prepares the JIT module, resolves code, and performs initialization "
     "within the existing JIT compilation scope.");
 
 constinit const StageDefinition WriteLLVMIR = detail::DefinitionFactory::make(
-    "write LLVM IR", Category::Compiler,
+    "LLVM IR output", Category::Compiler,
     "Writes the complete LLVM module to the requested output file.");
 
 constinit const StageDefinition ObjectEmission =
     detail::DefinitionFactory::make(
-        "object emission", Category::Container,
+        "object file emission", Category::Container,
         "Groups machine-code generation and object-file processing.");
 
 constinit const StageDefinition ExceptionRuntimeStorage =
     detail::DefinitionFactory::make(
-        "exception runtime storage", Category::Compiler,
+        "exception runtime storage setup", Category::Compiler,
         "Defines storage required by the exception runtime in the LLVM "
         "module.");
 
@@ -144,7 +146,7 @@ constinit const StageDefinition ExceptionSourcePreparation =
 
 constinit const StageDefinition ObjectOutputSetup =
     detail::DefinitionFactory::make(
-        "object output setup", Category::Compiler,
+        "object file output setup", Category::Compiler,
         "Opens the object output and configures the machine-code pass "
         "manager.");
 
@@ -154,11 +156,11 @@ constinit const StageDefinition MachineCodeGeneration =
         "Runs the LLVM machine-code pass manager to emit object code.");
 
 constinit const StageDefinition ObjectFlush = detail::DefinitionFactory::make(
-    "object flush", Category::Compiler,
+    "object file flush", Category::Compiler,
     "Flushes and closes the initial object output stream.");
 
 constinit const StageDefinition ObjectRead = detail::DefinitionFactory::make(
-    "object read", Category::Compiler,
+    "object file reading", Category::Compiler,
     "Reads the emitted object for exception-source indexing.");
 
 constinit const StageDefinition ExceptionSourceIndexing =
@@ -168,7 +170,7 @@ constinit const StageDefinition ExceptionSourceIndexing =
         "module.");
 
 constinit const StageDefinition ObjectRewrite = detail::DefinitionFactory::make(
-    "object rewrite", Category::Compiler,
+    "object file rewriting", Category::Compiler,
     "Writes the object containing the completed exception-source indexes.");
 
 constinit const StageDefinition ObjectResourceCleanup =
@@ -178,16 +180,16 @@ constinit const StageDefinition ObjectResourceCleanup =
         "buffers.");
 
 constinit const StageDefinition NativeLink = detail::DefinitionFactory::make(
-    "native link", Category::Container,
+    "native executable linking", Category::Container,
     "Groups native linker setup, execution, diagnostics, and runtime "
     "cleanup.");
 
 constinit const StageDefinition LinkSetup = detail::DefinitionFactory::make(
-    "link setup", Category::Compiler,
+    "native linker setup", Category::Compiler,
     "Selects the linker and constructs its command and runtime inputs.");
 
 constinit const StageDefinition ToolLookup = detail::DefinitionFactory::make(
-    "tool lookup", Category::ChildWait,
+    "external tool lookup", Category::ChildWait,
     "Waits for the shell to check whether a required tool is available.");
 
 constinit const StageDefinition ExceptionRuntimePreparation =
@@ -198,19 +200,19 @@ constinit const StageDefinition ExceptionRuntimePreparation =
 
 constinit const StageDefinition NativeLinkDriver =
     detail::DefinitionFactory::make(
-        "native link driver", Category::ChildWait,
+        "native linker execution", Category::ChildWait,
         "Launches the native driver, collects output, and waits for linking "
         "and "
         "any fallback runtime compilation.");
 
 constinit const StageDefinition LinkDiagnostics =
     detail::DefinitionFactory::make(
-        "link diagnostics", Category::Compiler,
+        "native linker diagnostics", Category::Compiler,
         "Formats captured native-linker diagnostics.");
 
 constinit const StageDefinition RuntimeCleanup =
     detail::DefinitionFactory::make(
-        "runtime cleanup", Category::Compiler,
+        "temporary runtime file cleanup", Category::Compiler,
         "Removes the temporary runtime input after linking and debug-symbol "
         "collection.");
 
@@ -220,7 +222,7 @@ constinit const StageDefinition DebugSymbolCollection =
         "Waits for the external tool that collects native debug symbols.");
 
 constinit const StageDefinition ObjectCleanup = detail::DefinitionFactory::make(
-    "object cleanup", Category::Compiler,
+    "temporary object file cleanup", Category::Compiler,
     "Removes the temporary object after successful executable linking.");
 
 constinit const StageDefinition CompilerCleanup =
@@ -230,7 +232,7 @@ constinit const StageDefinition CompilerCleanup =
 
 constinit const StageDefinition MoonSerialization =
     detail::DefinitionFactory::make(
-        "moon serialization", Category::Compiler,
+        "Moon library serialization", Category::Compiler,
         "Serializes compiled modules, metadata, and native archives into a "
         "Moon "
         "bundle.");
@@ -242,31 +244,31 @@ constinit const StageDefinition NativeSymbolPreparation =
 
 constinit const StageDefinition CompileLibrary =
     detail::DefinitionFactory::make(
-        "compile library", Category::Compiler,
+        "Moon library compilation", Category::Compiler,
         "Compiles a Moon library and collects its export metadata.");
 
 constinit const StageDefinition LibraryCleanup =
     detail::DefinitionFactory::make(
-        "library cleanup", Category::Compiler,
+        "Moon library cleanup", Category::Compiler,
         "Releases library compiler state, invalidates cached bundles, and "
         "finalizes the build report.");
 
 constinit const StageDefinition MoonDownload = detail::DefinitionFactory::make(
-    "moon download", Category::ChildWait,
+    "Moon dependency download", Category::ChildWait,
     "Waits for the external tool that downloads a Moon dependency.");
 
 constinit const StageDefinition GitDependencyTool =
     detail::DefinitionFactory::make(
-        "git dependency tool", Category::ChildWait,
+        "Git dependency preparation", Category::ChildWait,
         "Waits for Git to prepare a source dependency checkout.");
 
 constinit const StageDefinition SystemDependencyTool =
     detail::DefinitionFactory::make(
-        "system dependency tool", Category::ChildWait,
+        "system dependency check or installation", Category::ChildWait,
         "Waits for an external system-dependency check or installation tool.");
 
 constinit const StageDefinition BuildTool = detail::DefinitionFactory::make(
-    "build tool", Category::ChildWait,
+    "package build tool execution", Category::ChildWait,
     "Waits for a configured package build step.");
 
 constinit const StageDefinition CustomBuildScript =
@@ -277,7 +279,7 @@ constinit const StageDefinition CustomBuildScript =
 
 constinit const StageDefinition CustomBuildQuery =
     detail::DefinitionFactory::make(
-        "custom build query", Category::ChildWait,
+        "custom build library flag query", Category::ChildWait,
         "Queries native library flags while configuring a custom product "
         "build.");
 
