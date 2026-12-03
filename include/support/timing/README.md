@@ -8,7 +8,7 @@ by production compiler workers.
 
 ## Example: building an application
 
-Assume `sun build --time-stages` builds an executable named `app` on a cache
+Assume `sun build --time` builds an executable named `app` on a cache
 miss. The diagram shows selected stages, omitting intermediate work. The worker
 branch illustrates how context propagation would work if parsing were delegated
 to a joined worker; it is not the current production execution path.
@@ -19,7 +19,7 @@ gray = static definition, green = output, and white = command.
 
 ```mermaid
 flowchart TB
-    command["sun build --time-stages"]:::command
+    command["sun build --time"]:::command
     session["TimingSession"]:::session
     definitions["timing_stages"]:::definition
     command --> session

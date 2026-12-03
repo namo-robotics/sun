@@ -21,10 +21,10 @@
 namespace sun::cli {
 
 /** Removes the global timing flag before command parsing.
- * For example, {"build", "--time-stages"} becomes {"build"}.
+ * For example, {"build", "--time"} becomes {"build"}.
  * @param args Command arguments; option values and arguments after -- are
  * preserved.
- * @return Whether --time-stages was present as an option. */
+ * @return Whether --time was present as an option. */
 bool extractStageTimingOption(std::vector<std::string>& args);
 
 /**

@@ -77,14 +77,14 @@ void expectRejected(const std::optional<CommandResponse>& response,
 
 /** Global timing flags can precede or follow the command name. */
 TEST(Tooling_Cli_OptionParser, extracts_stage_timing_flags) {
-  Args args{"--time-stages", "build", "--time-stages"};
+  Args args{"--time", "build", "--time"};
   EXPECT_TRUE(sun::cli::extractStageTimingOption(args));
   EXPECT_EQ(args, (Args{"build"}));
 }
 
 /** Program arguments after the separator must not enable compiler timing. */
 TEST(Tooling_Cli_OptionParser, stage_timing_preserves_forwarded_arguments) {
-  Args args{"main.sun", "--", "--time-stages"};
+  Args args{"main.sun", "--", "--time"};
   const auto original = args;
   EXPECT_FALSE(sun::cli::extractStageTimingOption(args));
   EXPECT_EQ(args, original);
@@ -92,7 +92,7 @@ TEST(Tooling_Cli_OptionParser, stage_timing_preserves_forwarded_arguments) {
 
 /** Values named like the flag remain values, including output paths. */
 TEST(Tooling_Cli_OptionParser, stage_timing_preserves_option_values) {
-  Args args{"-o", "--time-stages", "--id=--time-stages", "main.sun"};
+  Args args{"-o", "--time", "--id=--time", "main.sun"};
   const auto original = args;
   EXPECT_FALSE(sun::cli::extractStageTimingOption(args));
   EXPECT_EQ(args, original);

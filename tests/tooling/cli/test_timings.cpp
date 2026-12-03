@@ -65,7 +65,7 @@ class Tooling_Cli_Timings : public testing::Test {
                  " ";
     }
     command += quote((std::filesystem::current_path() / "build/sun").string()) +
-               (human ? " --time-stages " : " ") + flags + " " +
+               (human ? " --time " : " ") + flags + " " +
                quote((root / source).string()) +
                (source == "sun-config.json" || flags.empty()
                     ? ""

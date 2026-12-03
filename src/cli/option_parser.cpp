@@ -57,7 +57,7 @@ struct OptionSpec {
 };
 
 constexpr OptionSpec optionSpecs[] = {
-    {OptionId::TimeStages, "--time-stages", "", ValueForm::None, ~0u,
+    {OptionId::TimeStages, "--time", "", ValueForm::None, ~0u,
      "Print stage timings and write a JSON report to .sun/timings"},
     {OptionId::Debug, "--debug", "", ValueForm::None, Shared,
      "Generate compiler debug artifacts"},
@@ -762,7 +762,7 @@ bool extractStageTimingOption(std::vector<std::string>& args) {
     if (args[index] == "--") {
       break;
     }
-    if (args[index] == "--time-stages") {
+    if (args[index] == "--time") {
       enabled = true;
       args.erase(args.begin() + index);
       continue;

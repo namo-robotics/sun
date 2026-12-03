@@ -648,12 +648,12 @@ validation cache hits and full-validation counts.
 
 ## Measuring compilation time
 
-Use `--time-stages` to see where the compiler spends time:
+Use `--time` to see where the compiler spends time:
 
 ```sh
-sun build --time-stages
-sun build --time-stages --force-rebuild
-sun --time-stages -c main.sun
+sun build --time
+sun build --time --force-rebuild
+sun --time -c main.sun
 ```
 
 The summary goes to standard error, with stages sorted by descending inclusive
@@ -665,7 +665,7 @@ JSON durations are integer nanoseconds.
 Set `SUN_TIMINGS_DIR` to choose another report directory:
 
 ```sh
-SUN_TIMINGS_DIR=build/timings sun build --time-stages
+SUN_TIMINGS_DIR=build/timings sun build --time
 ```
 
 Setting `SUN_TIMINGS_DIR` alone enables JSON reports without the summary; an empty
@@ -675,7 +675,7 @@ reports there.
 
 Timing is disabled unless requested by the flag or environment. `SUN_TIMINGS`
 remains supported for compatibility: its presence enables both outputs, even
-when its value is `0`. Prefer `--time-stages` for interactive use. The flag may
+when its value is `0`. Prefer `--time` for interactive use. The flag may
 appear before or after the command name; arguments after `--` are passed through
 to the program.
 
