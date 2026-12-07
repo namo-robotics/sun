@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <set>
 
+#include "codegen/llvm_value_layouts.h"
 #include "support/source_path.h"
 
 using sun::types::TypePtr;
@@ -28,6 +29,8 @@ DebugInfoBuilder::DebugInfoBuilder(llvm::Module* module, bool enabled,
   if ((!enabled && !traceLocations) || !module) {
     return;
   }
+  typeResolver_ = std::make_unique<LLVMTypeResolver>(module->getContext(),
+                                                     &module->getDataLayout());
   di_ = std::make_unique<DIBuilder>(*module);
   if (!module->getModuleFlag("Debug Info Version")) {
     module->addModuleFlag(Module::Warning, "Debug Info Version",
@@ -452,7 +455,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
 
     case sun::types::Type::Kind::StaticPointer: {
       const auto& sp = static_cast<const sun::types::StaticPointerType&>(type);
-      auto* st = dyn_cast<llvm::StructType>(sp.toLLVMType(ctx));
+      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(sp));
       return structFor(sp.toString(), st,
                        {{"data", pointerTo(resolveType(sp.getPointeeType()))},
                         {"length", di_->createBasicType(
@@ -470,7 +473,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
         variants.push_back(di_->createEnumerator(
             v.name, v.value, et.getUnderlyingType()->isUnsigned()));
       }
-      auto* tagType = et.getUnderlyingType()->toLLVMType(ctx);
+      auto* tagType = typeResolver_->resolve(et.getUnderlyingType());
       auto* tagDI = di_->createEnumerationType(
           cu_, et.getDisplayName(), cu_->getFile(), 0,
           dl.getTypeSizeInBits(tagType),
@@ -482,7 +485,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
 
       // Payload enum: describe the storage struct { tag, payload bytes }.
       // A proper DW_TAG_variant_part description is future work.
-      auto* st = et.cachedStorageType;
+      auto* st = typeResolver_->getEnumStorageType(et);
       if (!st || !st->isSized()) {
         return di_->createUnspecifiedType(et.getDisplayName());
       }
@@ -499,7 +502,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
 
     case sun::types::Type::Kind::Class: {
       const auto& ct = static_cast<const sun::types::ClassType&>(type);
-      auto* st = dyn_cast<llvm::StructType>(ct.toLLVMType(ctx));
+      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(ct));
       if (!st || !st->isSized()) {
         return di_->createUnspecifiedType(ct.getDisplayName());
       }
@@ -539,7 +542,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
       auto* u64 = di_->createBasicType("u64", 64, dwarf::DW_ATE_unsigned);
       // An unsized array is the view struct a `ref array<T>` carries
       if (at.isUnsized()) {
-        auto* st = sun::types::ArrayType::getArrayStructType(ctx);
+        auto* st = sun::codegen::LLVMValueLayouts::getArrayViewType(ctx);
         return structFor(
             "array<" + at.getElementType()->toString() + ">", st,
             {{"data", pointerTo(resolveType(at.getElementType()))},
@@ -548,7 +551,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
       }
       // A sized array is inline storage: a DWARF array with one subrange
       // per dimension
-      llvm::Type* storageTy = at.getDataStorageType(ctx);
+      llvm::Type* storageTy = typeResolver_->getArrayStorageType(at);
       SmallVector<Metadata*, 4> subscripts;
       for (size_t dim : at.getDimensions()) {
         subscripts.push_back(di_->getOrCreateSubrange(0, dim));
@@ -560,7 +563,7 @@ DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
     }
 
     case sun::types::Type::Kind::Slice: {
-      auto* st = dyn_cast<llvm::StructType>(type.toLLVMType(ctx));
+      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(type));
       auto* i64 = di_->createBasicType("i64", 64, dwarf::DW_ATE_signed);
       return structFor("slice", st, {{"start", i64}, {"end", i64}});
     }

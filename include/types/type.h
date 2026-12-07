@@ -1,11 +1,9 @@
 /** Defines the common type interface and shared ownership handle. */
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
-
-#include "llvm/IR/LLVMContext.h"
-#include "llvm/IR/Type.h"
 
 /** Defines shared type descriptions used throughout the compiler. */
 namespace sun::types {
@@ -66,8 +64,6 @@ class Type {
 
   /** Reports whether the other type has the same semantic identity. */
   virtual bool equals(const Type& other) const = 0;
-  /** Returns the LLVM type used to represent values of this semantic type. */
-  virtual llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const = 0;
 
   /**
    * Convenience checks for primitive types

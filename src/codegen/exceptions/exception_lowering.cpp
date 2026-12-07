@@ -7,6 +7,7 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/exceptions/exception_generator.h"
 #include "codegen/exceptions/storage_types.h"
+#include "codegen/llvm_value_layouts.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/TargetParser/Triple.h"
 #include "semantic_analysis/portable_declaration_key.h"
@@ -307,7 +308,7 @@ std::optional<Value*> ExceptionGenerator::emitTraceOperation(
   auto* dimensions = builder.CreateConstGEP1_64(builder.getInt8Ty(), retained,
                                                 layout::traceOffset);
   Value* array = UndefValue::get(
-      sun::types::ArrayType::getArrayStructType(ctx.getContext()));
+      sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext()));
   array = builder.CreateInsertValue(array, frames, 0);
   array = builder.CreateInsertValue(array, builder.getInt32(1), 1);
   return builder.CreateInsertValue(array, dimensions, 2);

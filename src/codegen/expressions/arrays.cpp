@@ -15,6 +15,7 @@
 // - The __index__/__setindex__/__slice__ protocol on classes
 
 #include "codegen/codegen_visitor.h"
+#include "codegen/llvm_value_layouts.h"
 #include "support/error.h"
 
 using sun::types::ClassType;
@@ -60,7 +61,7 @@ Constant* CodegenVisitor::arrayDimsTable(const std::vector<size_t>& dims) {
 Value* CodegenVisitor::emitArrayView(Value* storagePtr,
                                      const std::vector<size_t>& dims) {
   StructType* fatType =
-      sun::types::ArrayType::getArrayStructType(ctx.getContext());
+      sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext());
   Value* view = UndefValue::get(fatType);
   view = ctx.builder->CreateInsertValue(view, storagePtr, 0, "view.data");
   view = ctx.builder->CreateInsertValue(
@@ -79,7 +80,7 @@ Value* CodegenVisitor::loadArrayView(Value* value) {
     return value;
   }
   StructType* fatType =
-      sun::types::ArrayType::getArrayStructType(ctx.getContext());
+      sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext());
   return ctx.builder->CreateLoad(fatType, value, "view.load");
 }
 
@@ -90,7 +91,7 @@ Value* CodegenVisitor::loadArrayView(Value* value) {
 void CodegenVisitor::emitArrayTransfer(Value* dest, Value* src,
                                        const sun::types::ArrayType& type,
                                        bool move) {
-  llvm::Type* storageType = type.getDataStorageType(ctx.getContext());
+  llvm::Type* storageType = typeResolver.getArrayStorageType(type);
   const DataLayout& DL = module->getDataLayout();
   uint64_t size = DL.getTypeAllocSize(storageType);
   Align align = DL.getABITypeAlign(storageType);
@@ -186,13 +187,12 @@ Value* CodegenVisitor::codegen(const sun::ast::ArrayLiteralAST& expr) {
   }
 
   Function* func = ctx.builder->GetInsertBlock()->getParent();
-  llvm::Type* storageType = sunArrayType->getDataStorageType(ctx.getContext());
+  llvm::Type* storageType = typeResolver.getArrayStorageType(*sunArrayType);
   AllocaInst* storage = createEntryBlockAlloca(func, "arr.lit", storageType);
 
   // The slot type at each outer index: the element for a 1-D array, the
   // inner [M x T] for a multi-dimensional one
-  llvm::Type* slotType =
-      sunArrayType->getElementType()->toLLVMType(ctx.getContext());
+  llvm::Type* slotType = typeResolver.resolve(sunArrayType->getElementType());
   for (auto it = dims.rbegin(); it != std::prev(dims.rend()); ++it) {
     slotType = llvm::ArrayType::get(slotType, *it);
   }
@@ -256,7 +256,7 @@ Value* CodegenVisitor::codegen(const IndexAST& expr) {
     return elemPtr;
   }
 
-  llvm::Type* elemType = elemSunType->toLLVMType(ctx.getContext());
+  llvm::Type* elemType = typeResolver.resolve(elemSunType);
   return ctx.builder->CreateLoad(elemType, elemPtr, "arr.elem");
 }
 
@@ -302,8 +302,7 @@ Value* CodegenVisitor::codegenIndexElementPtr(const IndexAST& expr) {
   }
 
   if (!sunArrayType->isUnsized()) {
-    llvm::Type* storageType =
-        sunArrayType->getDataStorageType(ctx.getContext());
+    llvm::Type* storageType = typeResolver.getArrayStorageType(*sunArrayType);
     if (!base->getType()->isPointerTy()) {
       Function* func = ctx.builder->GetInsertBlock()->getParent();
       AllocaInst* temp = createEntryBlockAlloca(func, "arr.spill", storageType);
@@ -320,8 +319,7 @@ Value* CodegenVisitor::codegenIndexElementPtr(const IndexAST& expr) {
   Value* view = loadArrayView(base);
   Value* dataPtr = ctx.builder->CreateExtractValue(view, 0, "arr.data.ptr");
   Value* dimsPtr = ctx.builder->CreateExtractValue(view, 2, "arr.dims.ptr");
-  llvm::Type* elemType =
-      sunArrayType->getElementType()->toLLVMType(ctx.getContext());
+  llvm::Type* elemType = typeResolver.resolve(sunArrayType->getElementType());
 
   Value* offset = ctx.builder->getInt64(0);
   for (size_t i = 0; i < indexValues.size(); ++i) {
@@ -382,7 +380,7 @@ Value* CodegenVisitor::codegen(const sun::ast::IndexedAssignmentAST& expr) {
     scopes.emitDropInPlace(elemSunType, elemPtr, "elem");
   }
   storeArrayElement(elemPtr, value, expr.getValue()->getResolvedType(),
-                    elemSunType->toLLVMType(ctx.getContext()));
+                    typeResolver.resolve(elemSunType));
   return value;
 }
 

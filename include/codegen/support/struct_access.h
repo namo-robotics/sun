@@ -5,7 +5,7 @@
 // Where a field lives, how it is aligned, and the one rule that must never be
 // forgotten: codegen of a class-valued expression yields the object's
 // ADDRESS, so writing a class into a slot is a copy, not a store. Both take
-// only a builder and a data layout, so they hold no codegen state.
+// the caller's type resolver, builder, and data layout.
 //
 // The alignment helpers are thin wrappers over sun::semantic_analysis
 // (semantic_analysis/class_analysis/packed_layout.h) that supply the module's
@@ -18,6 +18,7 @@
 #include <string>
 
 #include "ast.h"
+#include "codegen/llvm_type_resolver.h"
 #include "types/types.h"
 
 /** Provides shared diagnostics, source tracking, and compiler utilities. */
@@ -27,8 +28,8 @@ using sun::types::ClassType;
 /**
  * Address of one field of a class instance.
  */
-llvm::Value* fieldPtr(llvm::IRBuilder<>& builder, ClassType* classType,
-                      llvm::Value* objectPtr,
+llvm::Value* fieldPtr(LLVMTypeResolver& resolver, llvm::IRBuilder<>& builder,
+                      const ClassType* classType, llvm::Value* objectPtr,
                       const sun::types::ClassField& field,
                       const std::string& name);
 
@@ -57,9 +58,9 @@ llvm::Align lvalueAlign(const sun::ast::ExprAST& target, llvm::Type* slotTy,
  * verifier error. Every site that writes a class into storage goes through
  * here so the copy cannot be forgotten again.
  */
-void storeIntoSlot(llvm::IRBuilder<>& builder, const llvm::DataLayout& dl,
-                   llvm::Value* dest, llvm::Value* value,
-                   const sun::types::TypePtr& slotType,
+void storeIntoSlot(LLVMTypeResolver& resolver, llvm::IRBuilder<>& builder,
+                   const llvm::DataLayout& dl, llvm::Value* dest,
+                   llvm::Value* value, const sun::types::TypePtr& slotType,
                    const ClassType* owner = nullptr);
 
 }  // namespace sun::codegen::support

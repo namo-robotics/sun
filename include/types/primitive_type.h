@@ -1,7 +1,6 @@
 /** Describes the primitive scalar and void types. */
 #pragma once
 
-#include "llvm/IR/DerivedTypes.h"
 #include "types/type.h"
 
 /** Defines shared type descriptions used throughout the compiler. */
@@ -56,41 +55,6 @@ class PrimitiveType : public Type {
   /** Reports whether the other type has the same semantic identity. */
   bool equals(const Type& other) const override {
     return kind == other.getKind();
-  }
-
-  /** Returns the LLVM type used to represent values of this semantic type. */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    switch (kind) {
-      case Kind::Void:
-        return llvm::Type::getVoidTy(ctx);
-      case Kind::Bool:
-        return llvm::Type::getInt1Ty(ctx);
-      case Kind::Int8:
-        return llvm::Type::getInt8Ty(ctx);
-      case Kind::Int16:
-        return llvm::Type::getInt16Ty(ctx);
-      case Kind::Int32:
-        return llvm::Type::getInt32Ty(ctx);
-      case Kind::Int64:
-        return llvm::Type::getInt64Ty(ctx);
-      case Kind::UInt8:
-        return llvm::Type::getInt8Ty(
-            ctx);  // Same LLVM type, signedness is semantic
-      case Kind::UInt16:
-        return llvm::Type::getInt16Ty(ctx);
-      case Kind::UInt32:
-        return llvm::Type::getInt32Ty(ctx);
-      case Kind::UInt64:
-        return llvm::Type::getInt64Ty(ctx);
-      case Kind::Float32:
-        return llvm::Type::getFloatTy(ctx);
-      case Kind::Float64:
-        return llvm::Type::getDoubleTy(ctx);
-      case Kind::Char:
-        return llvm::Type::getInt32Ty(ctx);  // a Unicode scalar value
-      default:
-        return nullptr;
-    }
   }
 };
 

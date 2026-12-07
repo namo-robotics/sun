@@ -46,14 +46,6 @@ class ModuleType : public Type {
     }
     return modulePath == static_cast<const ModuleType&>(other).modulePath;
   }
-
-  /**
-   * Module types don't have LLVM representation - they're resolved at compile
-   * time
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return nullptr;
-  }
 };
 
 }  // namespace sun::types

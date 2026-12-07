@@ -85,18 +85,6 @@ class ReferenceType : public Type {
     }
     return false;
   }
-
-  /**
-   * Returns opaque pointer or fat pointer struct for unsized array refs
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override;
-
-  /**
-   * Get the LLVM type of the referenced value (for load/store operations)
-   */
-  llvm::Type* getReferencedLLVMType(llvm::LLVMContext& ctx) const {
-    return referencedType->toLLVMType(ctx);
-  }
 };
 
 }  // namespace sun::types

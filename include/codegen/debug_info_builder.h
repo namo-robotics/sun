@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "codegen/llvm_type_resolver.h"
 #include "support/position.h"
 #include "types/types.h"
 
@@ -22,6 +23,7 @@ using sun::types::TypePtr;
 /** Builds source-level debug metadata for generated LLVM code. */
 class DebugInfoBuilder {
   llvm::Module* module_ = nullptr;
+  std::unique_ptr<LLVMTypeResolver> typeResolver_;
   std::unique_ptr<llvm::DIBuilder> di_;
   llvm::DICompileUnit* cu_ = nullptr;
   std::map<std::string, llvm::DIFile*> fileCache_;

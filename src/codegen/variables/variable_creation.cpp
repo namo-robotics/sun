@@ -151,7 +151,7 @@ Value* VariableGenerator::codegen(const VariableCreationAST& expr) {
     if (auto* classType =
             sun::codegen::support::tryGetType<ClassType>(varSunType)) {
       return emitStartupGlobal(expr,
-                               classType->getStructType(ctx.getContext()));
+                               typeResolver.getClassStorageType(*classType));
     }
     // Analysis decided where every other file-scope variable gets its value
     const auto* decision = expr.getGlobalInit();
@@ -408,7 +408,7 @@ llvm::Value* VariableGenerator::genLocalVar(const VariableCreationAST& expr,
       if (auto classType =
               sun::codegen::support::tryGetTypePtr<ClassType>(varSunType)) {
         llvm::StructType* structType =
-            classType->getStructType(ctx.getContext());
+            typeResolver.getClassStorageType(*classType);
         Value* structVal = gen_.applyMoveSemantics(value, varSunType);
         // Create a new alloca for this variable (the move destination)
         AllocaInst* alloca =
@@ -700,7 +700,8 @@ void VariableGenerator::emitStaticInitFunction(uint32_t initOrder,
       // Class type: call constructor. The storage is already zeroed: the
       // global is defined that way and this function's work runs once.
       ClassType* classType = init.classType.get();
-      llvm::StructType* structType = classType->getStructType(ctx.getContext());
+      llvm::StructType* structType =
+          typeResolver.getClassStorageType(*classType);
 
       // A struct literal names its fields, so store them straight into the
       // global rather than looking for a constructor.
@@ -728,8 +729,8 @@ void VariableGenerator::emitStaticInitFunction(uint32_t initOrder,
           Value* fieldPtr = ctx.builder->CreateStructGEP(
               structType, gv, classField->index, field.name + ".ptr");
           sun::codegen::support::storeIntoSlot(
-              *ctx.builder, module->getDataLayout(), fieldPtr, value,
-              classField->type, classType);
+              typeResolver, *ctx.builder, module->getDataLayout(), fieldPtr,
+              value, classField->type, classType);
         }
         continue;
       }

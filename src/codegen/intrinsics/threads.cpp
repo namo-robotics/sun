@@ -48,7 +48,7 @@ StructType* IntrinsicsGenerator::getThreadContextStruct(
                     pointer->getPointeeType())
               : nullptr;
   StructType* contextType =
-      contextClass ? contextClass->getStructType(ctx.getContext()) : nullptr;
+      contextClass ? typeResolver.getClassStorageType(*contextClass) : nullptr;
   if (!contextType || contextType->getNumElements() != 5) {
     logAndThrowError(
         "the thread intrinsics take a raw_ptr<ThreadContext>, and "
@@ -100,10 +100,11 @@ Value* IntrinsicsGenerator::codegenSpawnIntrinsic(
       lambdaType ? lambdaType->getReturnType() : namedFnType->getReturnType();
   llvm::Type* resultLLVMType = typeResolver.resolveForReturn(returnType);
   StructType* fatType =
-      lambdaType ? cast<StructType>(lambdaType->toLLVMType(llvmCtx)) : nullptr;
+      lambdaType ? cast<StructType>(typeResolver.resolve(*lambdaType))
+                 : nullptr;
   llvm::FunctionType* calleeFuncType =
-      lambdaType ? lambdaType->toLLVMFunctionType(llvmCtx)
-                 : namedFnType->toLLVMFunctionType(llvmCtx);
+      lambdaType ? typeResolver.resolveLambdaSignature(*lambdaType)
+                 : typeResolver.resolveDirectFunctionSignature(*namedFnType);
   StructType* contextType = getThreadContextStruct(contextPtrType);
 
   Value* funcPtr = nullptr;

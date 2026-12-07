@@ -1,8 +1,6 @@
 /** Describes raw pointers, static pointers, and the null value. */
 #pragma once
 
-#include "llvm/IR/DerivedTypes.h"
-#include "semantic_analysis/struct_names.h"
 #include "types/type.h"
 
 /** Defines shared type descriptions used throughout the compiler. */
@@ -42,20 +40,6 @@ class RawPointerType : public Type {
    * Defined out-of-line below (needs StaticPointerType to be complete)
    */
   bool equals(const Type& other) const override;
-
-  /**
-   * Returns opaque pointer in modern LLVM (all pointers are ptr)
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return llvm::PointerType::getUnqual(ctx);
-  }
-
-  /**
-   * Get the LLVM type of the pointee (for load/store operations)
-   */
-  llvm::Type* getPointeeLLVMType(llvm::LLVMContext& ctx) const {
-    return pointeeType->toLLVMType(ctx);
-  }
 };
 
 /**
@@ -67,7 +51,6 @@ class RawPointerType : public Type {
  */
 class StaticPointerType : public Type {
   TypePtr pointeeType;  // The type being pointed to
-  mutable llvm::StructType* cachedLLVMType = nullptr;
 
  public:
   /** Creates a pointer type referring to storage with static lifetime. */
@@ -108,40 +91,6 @@ class StaticPointerType : public Type {
     }
     return false;
   }
-
-  /**
-   * Returns fat pointer struct: { ptr data, i64 length }
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    if (!cachedLLVMType) {
-      // Check if the type already exists in the context (avoids creating
-      // duplicates like static_ptr_struct.0, static_ptr_struct.1, etc.)
-      cachedLLVMType = llvm::StructType::getTypeByName(
-          ctx, sun::semantic_analysis::StaticPtr);
-      if (!cachedLLVMType) {
-        cachedLLVMType = llvm::StructType::create(
-            ctx,
-            {llvm::PointerType::getUnqual(ctx), llvm::Type::getInt64Ty(ctx)},
-            sun::semantic_analysis::StaticPtr);
-      }
-    }
-    return cachedLLVMType;
-  }
-
-  /**
-   * Get the LLVM struct type for the fat pointer
-   */
-  llvm::StructType* getStructType(llvm::LLVMContext& ctx) const {
-    toLLVMType(ctx);  // Ensure it's created
-    return cachedLLVMType;
-  }
-
-  /**
-   * Get the LLVM type of the pointee (for load/store operations)
-   */
-  llvm::Type* getPointeeLLVMType(llvm::LLVMContext& ctx) const {
-    return pointeeType->toLLVMType(ctx);
-  }
 };
 
 /**
@@ -173,13 +122,6 @@ class NullPointerType : public Type {
       return true;
     }
     return false;
-  }
-
-  /**
-   * Returns opaque pointer (null is a pointer value)
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return llvm::PointerType::getUnqual(ctx);
   }
 };
 

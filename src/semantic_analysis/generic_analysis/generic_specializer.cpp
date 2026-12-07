@@ -211,7 +211,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       typeParameterNames(genericClassInfo->typeParameters), typeArgs);
 
   // Layout is a property of the generic definition, so every specialization
-  // inherits it. Must precede the first getStructType(), which memoizes.
+  // inherits its packing and explicit alignment requirements.
   specializedClass->setPacked(genericClassInfo->AST->isPacked());
   specializedClass->setAlignment(genericClassInfo->AST->getAlignment());
   specializedClass->visibility = genericClassInfo->AST->getVisibility();

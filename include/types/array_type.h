@@ -1,11 +1,9 @@
-/** Describes array elements, dimensions, and LLVM views. */
+/** Describes array elements and dimensions. */
 #pragma once
 
 #include <numeric>
 #include <vector>
 
-#include "llvm/IR/DerivedTypes.h"
-#include "semantic_analysis/struct_names.h"
 #include "support/error.h"
 #include "types/type.h"
 
@@ -155,62 +153,6 @@ class ArrayType : public Type {
       return true;
     }
     return false;
-  }
-
-  /**
-   * The view struct { ptr data, i32 ndims, ptr dims } that a `ref array<T>`
-   * is carried as: the element storage, the rank, and the dimension sizes
-   * (an i64 table that outlives the view - a private constant global).
-   */
-  static llvm::StructType* getArrayStructType(llvm::LLVMContext& ctx) {
-    // Check for existing named type to avoid duplicates
-    if (auto* existing = llvm::StructType::getTypeByName(
-            ctx, sun::semantic_analysis::ArrayStruct)) {
-      return existing;
-    }
-    return llvm::StructType::create(
-        ctx,
-        {
-            llvm::PointerType::getUnqual(ctx),  // data ptr
-            llvm::Type::getInt32Ty(ctx),        // ndims
-            llvm::PointerType::getUnqual(ctx)   // dims ptr (points to i64[])
-        },
-        sun::semantic_analysis::ArrayStruct);
-  }
-
-  /**
-   * A sized array is its inline storage; an unsized one is the view struct
-   * (reached only through ReferenceType::toLLVMType).
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    if (isUnsized()) {
-      return getArrayStructType(ctx);
-    }
-    return getDataStorageType(ctx);
-  }
-
-  /**
-   * The inline storage type of a sized array: [3 x [2 x i32]] for
-   * array<i32, 3, 2>. Null for an unsized array.
-   */
-  llvm::Type* getDataStorageType(llvm::LLVMContext& ctx) const {
-    if (isUnsized()) {
-      // Unsized arrays have no fixed storage type
-      return nullptr;
-    }
-    llvm::Type* result = elementType->toLLVMType(ctx);
-    // Build from innermost to outermost
-    for (auto it = dimensions.rbegin(); it != dimensions.rend(); ++it) {
-      result = llvm::ArrayType::get(result, *it);
-    }
-    return result;
-  }
-
-  /**
-   * Get the LLVM element type
-   */
-  llvm::Type* getElementLLVMType(llvm::LLVMContext& ctx) const {
-    return elementType->toLLVMType(ctx);
   }
 };
 

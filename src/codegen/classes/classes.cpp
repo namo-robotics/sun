@@ -236,7 +236,7 @@ Value* ClassGenerator::codegen(const ClassDefinitionAST& expr) {
                        !librarySpecializations.count(expr.getDeclarationId());
 
   // Create the LLVM struct type for the class
-  llvm::StructType* structType = classType->getStructType(ctx.getContext());
+  llvm::StructType* structType = typeResolver.getClassStorageType(*classType);
   sun::abi::recordClassLayout(
       *module,
       sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
@@ -537,7 +537,7 @@ void ClassGenerator::generateMethodBody(const FunctionAST& methodFunc) {
         continue;
       }
       auto* address = sun::codegen::support::fieldPtr(
-          *ctx.builder, currentClass.get(), thisPtr, field,
+          typeResolver, *ctx.builder, currentClass.get(), thisPtr, field,
           field.name + ".partial");
       scopes().trackClassAllocation(address, "this." + field.name, field.type,
                                     true);
@@ -557,7 +557,7 @@ void ClassGenerator::generateMethodBody(const FunctionAST& methodFunc) {
           currentClass->getField(assignment.getTargetDeclarationId());
       if (field && sun::types::typeNeedsDrop(field->type) && !canError) {
         auto* address = sun::codegen::support::fieldPtr(
-            *ctx.builder, currentClass.get(), thisPtr, *field,
+            typeResolver, *ctx.builder, currentClass.get(), thisPtr, *field,
             field->name + ".initialized");
         scopes().trackClassAllocation(address, "this." + field->name,
                                       field->type,
@@ -691,7 +691,7 @@ Value* ClassGenerator::codegen(const sun::ast::MemberAccessAST& expr) {
   const ClassField* field = classType->getField(expr.getTargetDeclarationId());
   if (field) {
     Value* fieldPtr = sun::codegen::support::fieldPtr(
-        *ctx.builder, classType, objectPtr, *field, memberName);
+        typeResolver, *ctx.builder, classType, objectPtr, *field, memberName);
 
     // For compound fields carried by address, return their storage pointer.
     // Interface dispatch loads its fat pointer from that address, just as it
@@ -707,7 +707,7 @@ Value* ClassGenerator::codegen(const sun::ast::MemberAccessAST& expr) {
     }
 
     // Load the field value
-    llvm::Type* fieldLLVMType = field->storageType(ctx.getContext());
+    llvm::Type* fieldLLVMType = typeResolver.resolveStorage(field->type);
     return ctx.builder->CreateAlignedLoad(
         fieldLLVMType, fieldPtr,
         sun::codegen::support::fieldAlign(classType, fieldLLVMType,
@@ -750,7 +750,7 @@ Value* ClassGenerator::codegenBoundMethodReference(
 Value* ClassGenerator::codegenStackClassInstance(
     const sun::ast::CallExprAST& expr, ClassType& classType) {
   // Get the LLVM struct type for the class
-  llvm::StructType* structType = classType.getStructType(ctx.getContext());
+  llvm::StructType* structType = typeResolver.getClassStorageType(classType);
 
   // Create stack allocation (alloca) for the class instance
   Function* currentFunc = ctx.builder->GetInsertBlock()->getParent();
@@ -863,7 +863,7 @@ Value* ClassGenerator::codegen(const sun::ast::MemberAssignmentAST& expr) {
 
   // Binding a reference field stores an address, not a read-through of the
   // referenced value. Aggregate reference views retain their own lowering.
-  llvm::Type* fieldLLVMType = field->storageType(ctx.getContext());
+  llvm::Type* fieldLLVMType = typeResolver.resolveStorage(field->type);
   Value* value = field->type->isReference() && fieldLLVMType->isPointerTy()
                      ? gen_.codegenAddress(*expr.getValue())
                      : codegen(*expr.getValue());
@@ -891,8 +891,9 @@ Value* ClassGenerator::codegen(const sun::ast::MemberAssignmentAST& expr) {
   }
 
   // Generate GEP to access the field
-  Value* fieldPtr = sun::codegen::support::fieldPtr(
-      *ctx.builder, classType, objectPtr, *field, memberName + ".ptr");
+  Value* fieldPtr =
+      sun::codegen::support::fieldPtr(typeResolver, *ctx.builder, classType,
+                                      objectPtr, *field, memberName + ".ptr");
 
   // What becomes of the value the field held, as semantic analysis worked it
   // out: a constructor's first write to a field lands on storage that has
@@ -951,7 +952,7 @@ Value* ClassGenerator::codegen(const sun::ast::MemberAssignmentAST& expr) {
   if (auto* fieldClassType =
           sun::codegen::support::tryGetType<ClassType>(field->type)) {
     llvm::StructType* fieldStructType =
-        fieldClassType->getStructType(ctx.getContext());
+        typeResolver.getClassStorageType(*fieldClassType);
     const DataLayout& DL = module->getDataLayout();
     uint64_t structSize = DL.getTypeAllocSize(fieldStructType);
 
@@ -1167,7 +1168,7 @@ Value* ClassGenerator::codegen(const sun::ast::GenericCallAST& expr) {
           sun::codegen::support::tryGetType<ClassType>(constructedType)) {
     auto classType = typeRegistry->getClass(resolvedClass->getDeclarationId());
     // Create a stack-allocated instance and call constructor
-    llvm::StructType* structType = classType->getStructType(ctx.getContext());
+    llvm::StructType* structType = typeResolver.getClassStorageType(*classType);
     Function* currentFunc = ctx.builder->GetInsertBlock()->getParent();
     AllocaInst* alloca =
         createEntryBlockAlloca(currentFunc, "stack.obj", structType);
@@ -1240,7 +1241,7 @@ Value* ClassGenerator::codegen(const sun::ast::GenericCallAST& expr) {
 Value* ClassGenerator::codegen(const sun::ast::StructLiteralAST& expr) {
   auto* classType =
       &sun::codegen::support::requireType<ClassType>(expr, "struct literal");
-  llvm::StructType* structType = classType->getStructType(ctx.getContext());
+  llvm::StructType* structType = typeResolver.getClassStorageType(*classType);
 
   Function* parentFunc = ctx.builder->GetInsertBlock()->getParent();
   AllocaInst* alloca =
@@ -1266,9 +1267,9 @@ Value* ClassGenerator::codegen(const sun::ast::StructLiteralAST& expr) {
 
     Value* fieldPtr = ctx.builder->CreateStructGEP(
         structType, alloca, classField->index, field.name + ".ptr");
-    sun::codegen::support::storeIntoSlot(*ctx.builder, module->getDataLayout(),
-                                         fieldPtr, value, classField->type,
-                                         classType);
+    sun::codegen::support::storeIntoSlot(typeResolver, *ctx.builder,
+                                         module->getDataLayout(), fieldPtr,
+                                         value, classField->type, classType);
   }
 
   // Track for deinit at scope exit unless ownership moves to a destination.

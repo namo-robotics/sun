@@ -1,20 +1,13 @@
-// llvm_type_resolver.h — Resolves sun::types::Type to llvm::Type
-// for codegen
-//
-// This pass runs after semantic analysis and before codegen.
-// It creates a mapping from sun::types::Type to the appropriate
-// llvm::Type, handling special cases like function types becoming closure
-// structs.
-
+/** Lowers read-only semantic types into one context's LLVM representations. */
 #pragma once
 
 #include <map>
+#include <optional>
 
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Type.h"
-#include "semantic_analysis/struct_names.h"
 #include "types/types.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
@@ -23,51 +16,45 @@ using sun::types::EnumType;
 using sun::types::LambdaType;
 using sun::types::TypePtr;
 
-/**
- * LLVMTypeResolver converts sun::types::Type to llvm::Type with
- * proper handling of:
- * - Primitive types (i32 -> i32, f64 -> double, etc.)
- * - Function types -> closure struct { ptr, ptr }
- * - Function and lambda types
- *
- * It maintains a shared closure type to ensure type equality across the module.
+/** Lowers completed semantic types without modifying them.
+ * Semantic descriptions must remain alive and unchanged while cached here.
+ * All LLVM pointers and layout caches belong to this resolver's context.
  */
 class LLVMTypeResolver {
   llvm::LLVMContext& ctx;
 
-  // Module DataLayout; required for payload-enum storage sizing. Null only
-  // in contexts that never resolve payload enums.
-  const llvm::DataLayout* dataLayout = nullptr;
+  // Fixed target layout for this resolver; required for payload enum storage.
+  std::optional<llvm::DataLayout> dataLayout;
 
-  // Shared closure type { ptr, ptr } for all functions
+  // Shared closure type { ptr, ptr } for lambda values
   llvm::StructType* closureType = nullptr;
 
   // Shared static pointer type { ptr, i64 } for static_ptr<T>
   llvm::StructType* staticPtrType = nullptr;
 
   // Cache of resolved types to avoid recreating them
-  std::map<sun::types::Type*, llvm::Type*> typeCache;
+  std::map<const sun::types::Type*, llvm::Type*> typeCache;
+  std::map<const EnumType*, std::map<std::string, llvm::StructType*>>
+      enumVariants;
 
  public:
   /** Creates a type resolver using the supplied LLVM context and target layout.
    */
   explicit LLVMTypeResolver(llvm::LLVMContext& context,
                             const llvm::DataLayout* dl = nullptr)
-      : ctx(context), dataLayout(dl) {}
+      : ctx(context) {
+    if (dl) {
+      dataLayout = *dl;
+    }
+  }
 
   /**
    * Storage struct for a payload enum: { i32 tag, [M x unitTy] } where unitTy
    * matches the max payload alignment, so LLVM's natural layout aligns the
-   * payload area. Named "<QualifiedEnum>_struct" (not a well-known internal
-   * struct, so materializeStructReturn treats returns like class values).
+   * payload area. The structural layout is owned by this LLVM context.
    */
   llvm::StructType* getEnumStorageType(const EnumType& enumType);
 
-  /**
-   * Per-variant view struct { i32 tag, T1, T2, ... }. Construction and
-   * pattern extraction GEP through this on the storage pointer, so field
-   * offsets are always consistent and naturally aligned.
-   */
   /**
    * Field index of payload `i` in a variant view struct (field 0 is the
    * tag; a padding field may follow it — see getEnumVariantStruct)
@@ -81,19 +68,22 @@ class LLVMTypeResolver {
     return base + static_cast<unsigned>(i);
   }
 
-  /** Returns the enum variant struct stored by this object. */
+  /** Returns a variant view whose payload offsets match the enum storage. */
   llvm::StructType* getEnumVariantStruct(const EnumType& enumType,
                                          const std::string& variantName);
 
-  /**
-   * Build storage structs for payload-enum fields (transitively) so
-   * ClassType::getStructType can embed them from the enum's cache.
-   */
-  void prepareEnumFieldStorage(const sun::types::ClassType& classType);
+  /** Resolves class fields and caches the aggregate in this LLVM context. */
+  llvm::StructType* getClassStorageType(const sun::types::ClassType& type);
+
+  /** Resolves inline storage, including the value form of interface borrows. */
+  llvm::Type* resolveStorage(const TypePtr& type);
+
+  /** Returns inline array storage, or null for an unsized array. */
+  llvm::Type* getArrayStorageType(const sun::types::ArrayType& type);
 
   /**
    * Get or create the shared closure struct type { ptr, ptr }.
-   * All function types use this same struct for type equality.
+   * Lambda values use this same struct for type equality.
    */
   llvm::StructType* getClosureType();
 
@@ -105,7 +95,7 @@ class LLVMTypeResolver {
 
   /**
    * Resolve a sun::types::Type to its corresponding llvm::Type.
-   * - Function types become the closure struct type
+   * - Named functions become pointers and lambdas become closure structs
    * - Primitives map directly
    * - Class types become LLVM struct types
    */
@@ -113,16 +103,10 @@ class LLVMTypeResolver {
   /** Maps a semantic type to the LLVM representation used in generated code. */
   llvm::Type* resolve(const TypePtr& type);
 
-  /**
-   * Resolve a function type's return type.
-   * If the return type is itself a function, returns closure type.
-   */
+  /** Lowers a function's return value, including returned interface views. */
   llvm::Type* resolveReturnType(const sun::types::FunctionType& funcType);
 
-  /**
-   * Resolve function parameter types.
-   * Function parameters become closure struct types.
-   */
+  /** Lowers each parameter using its value representation. */
   std::vector<llvm::Type*> resolveParamTypes(
       const sun::types::FunctionType& funcType);
 

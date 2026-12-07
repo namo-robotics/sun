@@ -4,6 +4,7 @@
 #include "codegen/llvm_type_resolver.h"
 
 #include "abi/lowering_descriptors.h"
+#include "codegen/llvm_value_layouts.h"
 #include "llvm/IR/DerivedTypes.h"
 
 using sun::types::ClassType;
@@ -21,20 +22,24 @@ namespace sun::codegen {
 
 StructType* LLVMTypeResolver::getClosureType() {
   if (!closureType) {
-    closureType = StructType::create(ctx, sun::semantic_analysis::Closure);
-    closureType->setBody({
-        PointerType::getUnqual(ctx),  // func*
-        PointerType::getUnqual(ctx)   // env*
-    });
+    closureType = StructType::getTypeByName(ctx, builtin::Closure);
+    if (!closureType) {
+      closureType = StructType::create(
+          ctx, {PointerType::getUnqual(ctx), PointerType::getUnqual(ctx)},
+          builtin::Closure);
+    }
   }
   return closureType;
 }
 
 StructType* LLVMTypeResolver::getStaticPtrType() {
   if (!staticPtrType) {
-    // Delegate to StaticPointerType::toLLVMType which handles deduplication
-    sun::types::StaticPointerType tempType(sun::types::Types::UInt8());
-    staticPtrType = llvm::cast<StructType>(tempType.toLLVMType(ctx));
+    staticPtrType = StructType::getTypeByName(ctx, builtin::StaticPtr);
+    if (!staticPtrType) {
+      staticPtrType = StructType::create(
+          ctx, {PointerType::getUnqual(ctx), Type::getInt64Ty(ctx)},
+          builtin::StaticPtr);
+    }
   }
   return staticPtrType;
 }
@@ -43,25 +48,48 @@ StructType* LLVMTypeResolver::getStaticPtrType() {
 // Payload enum layout
 // -----------------------------------------------------------------------------
 
-void LLVMTypeResolver::prepareEnumFieldStorage(const ClassType& classType) {
-  for (const auto& field : classType.getFields()) {
-    if (!field.type) {
-      continue;
-    }
-    if (field.type->isEnum()) {
-      const auto& enumType = static_cast<const EnumType&>(*field.type);
-      if (enumType.hasPayload()) {
-        getEnumStorageType(enumType);
-      }
-    } else if (field.type->isClass()) {
-      prepareEnumFieldStorage(static_cast<const ClassType&>(*field.type));
-    }
+llvm::Type* LLVMTypeResolver::resolveStorage(const TypePtr& type) {
+  if (type && type->isReference() &&
+      sun::types::unwrapRef(type)->isInterface()) {
+    return LLVMValueLayouts::getBorrowedInterfaceType(ctx);
   }
+  return resolve(type);
+}
+
+StructType* LLVMTypeResolver::getClassStorageType(const ClassType& type) {
+  if (auto found = typeCache.find(&type); found != typeCache.end()) {
+    return cast<StructType>(found->second);
+  }
+  std::vector<llvm::Type*> fields;
+  for (const auto& field : type.getFields()) {
+    fields.push_back(resolveStorage(field.type));
+  }
+  auto* result = sun::abi::AggregateLayout::build(ctx, fields, type.isPacked(),
+                                                  type.getAlignment());
+  typeCache[&type] = result;
+  return result;
+}
+
+llvm::Type* LLVMTypeResolver::getArrayStorageType(
+    const sun::types::ArrayType& type) {
+  if (type.isUnsized()) {
+    return nullptr;
+  }
+  if (auto found = typeCache.find(&type); found != typeCache.end()) {
+    return found->second;
+  }
+  auto* result = resolve(type.getElementType());
+  const auto& dimensions = type.getDimensions();
+  for (auto it = dimensions.rbegin(); it != dimensions.rend(); ++it) {
+    result = llvm::ArrayType::get(result, *it);
+  }
+  typeCache[&type] = result;
+  return result;
 }
 
 StructType* LLVMTypeResolver::getEnumStorageType(const EnumType& enumType) {
-  if (enumType.cachedStorageType) {
-    return enumType.cachedStorageType;
+  if (auto found = typeCache.find(&enumType); found != typeCache.end()) {
+    return cast<StructType>(found->second);
   }
   if (!dataLayout) {
     sun::support::logAndThrowError(
@@ -73,28 +101,26 @@ StructType* LLVMTypeResolver::getEnumStorageType(const EnumType& enumType) {
   for (const auto& variant : enumType.getVariants()) {
     std::vector<llvm::Type*> fields;
     for (const auto& type : variant.payloadTypes) {
-      fields.push_back(type->isReference() &&
-                               sun::types::unwrapRef(type)->isInterface()
-                           ? sun::types::InterfaceType::getFatPointerType(ctx)
-                           : resolve(type));
+      fields.push_back(resolveStorage(type));
     }
     payloads.push_back(std::move(fields));
   }
   const auto descriptor =
       sun::abi::EnumLayout::build(ctx, *dataLayout, payloads);
+  auto& variants = enumVariants[&enumType];
   for (size_t i = 0; i < payloads.size(); ++i) {
-    enumType.cachedVariantStructs[enumType.getVariants()[i].name] =
-        descriptor.variants[i];
+    variants.emplace(enumType.getVariants()[i].name, descriptor.variants[i]);
   }
-  enumType.cachedStorageType = descriptor.storage;
+  typeCache[&enumType] = descriptor.storage;
   return descriptor.storage;
 }
 
 StructType* LLVMTypeResolver::getEnumVariantStruct(
     const EnumType& enumType, const std::string& variantName) {
   getEnumStorageType(enumType);
-  const auto found = enumType.cachedVariantStructs.find(variantName);
-  assert(found != enumType.cachedVariantStructs.end() &&
+  const auto& variants = enumVariants.at(&enumType);
+  const auto found = variants.find(variantName);
+  assert(found != variants.end() &&
          "variant struct requested for unknown variant");
   return found->second;
 }
@@ -112,7 +138,7 @@ llvm::Type* LLVMTypeResolver::resolve(const sun::types::TypePtr& type) {
 
 llvm::Type* LLVMTypeResolver::resolve(const sun::types::Type& type) {
   // Check cache first
-  auto* typePtr = const_cast<sun::types::Type*>(&type);
+  const auto* typePtr = &type;
   auto cacheIt = typeCache.find(typePtr);
   if (cacheIt != typeCache.end()) {
     return cacheIt->second;
@@ -121,23 +147,35 @@ llvm::Type* LLVMTypeResolver::resolve(const sun::types::Type& type) {
   llvm::Type* result = nullptr;
 
   switch (type.getKind()) {
-    // Primitive types - all use their built-in toLLVMType
     case sun::types::Type::Kind::Void:
-    case sun::types::Type::Kind::Bool:
-    case sun::types::Type::Kind::Int8:
-    case sun::types::Type::Kind::Int16:
-    case sun::types::Type::Kind::Int32:
-    case sun::types::Type::Kind::Int64:
-    case sun::types::Type::Kind::UInt8:
-    case sun::types::Type::Kind::UInt16:
-    case sun::types::Type::Kind::UInt32:
-    case sun::types::Type::Kind::UInt64:
-    case sun::types::Type::Kind::Float32:
-    case sun::types::Type::Kind::Float64:
-    case sun::types::Type::Kind::Char: {
-      result = type.toLLVMType(ctx);
+      result = Type::getVoidTy(ctx);
       break;
-    }
+    case sun::types::Type::Kind::Bool:
+      result = Type::getInt1Ty(ctx);
+      break;
+    case sun::types::Type::Kind::Int8:
+    case sun::types::Type::Kind::UInt8:
+      result = Type::getInt8Ty(ctx);
+      break;
+    case sun::types::Type::Kind::Int16:
+    case sun::types::Type::Kind::UInt16:
+      result = Type::getInt16Ty(ctx);
+      break;
+    case sun::types::Type::Kind::Int32:
+    case sun::types::Type::Kind::UInt32:
+    case sun::types::Type::Kind::Char:
+      result = Type::getInt32Ty(ctx);
+      break;
+    case sun::types::Type::Kind::Int64:
+    case sun::types::Type::Kind::UInt64:
+      result = Type::getInt64Ty(ctx);
+      break;
+    case sun::types::Type::Kind::Float32:
+      result = Type::getFloatTy(ctx);
+      break;
+    case sun::types::Type::Kind::Float64:
+      result = Type::getDoubleTy(ctx);
+      break;
 
     case sun::types::Type::Kind::Function: {
       // Named function type: stored as a direct function pointer
@@ -167,22 +205,24 @@ llvm::Type* LLVMTypeResolver::resolve(const sun::types::Type& type) {
     case sun::types::Type::Kind::Reference: {
       // A reference is the referent's address; a `ref array<T>` to an
       // unsized array is the view struct itself
-      result = type.toLLVMType(ctx);
+      const auto& reference =
+          static_cast<const sun::types::ReferenceType&>(type);
+      if (reference.isUnsizedArrayRef()) {
+        result = LLVMValueLayouts::getArrayViewType(ctx);
+      } else {
+        result = PointerType::getUnqual(ctx);
+      }
       break;
     }
 
     case sun::types::Type::Kind::Class: {
-      // Class instances are value types represented as structs. Payload-enum
-      // fields embed their storage struct, which needs the DataLayout — build
-      // those first so ClassType::getStructType can serve them from cache.
-      prepareEnumFieldStorage(static_cast<const ClassType&>(type));
-      result = type.toLLVMType(ctx);
+      result = getClassStorageType(static_cast<const ClassType&>(type));
       break;
     }
 
     case sun::types::Type::Kind::Interface: {
       // Owned interfaces include concrete storage, dispatch, and cleanup.
-      result = type.toLLVMType(ctx);
+      result = LLVMValueLayouts::getOwnedInterfaceType(ctx);
       break;
     }
 
@@ -193,7 +233,7 @@ llvm::Type* LLVMTypeResolver::resolve(const sun::types::Type& type) {
       if (enumType.hasPayload()) {
         result = getEnumStorageType(enumType);
       } else {
-        result = enumType.toLLVMType(ctx);
+        result = resolve(enumType.getUnderlyingType());
       }
       break;
     }
@@ -205,14 +245,15 @@ llvm::Type* LLVMTypeResolver::resolve(const sun::types::Type& type) {
     }
 
     case sun::types::Type::Kind::Array: {
-      // Fixed-size array uses its built-in toLLVMType
-      result = type.toLLVMType(ctx);
+      const auto& array = static_cast<const sun::types::ArrayType&>(type);
+      result = array.isUnsized() ? LLVMValueLayouts::getArrayViewType(ctx)
+                                 : getArrayStorageType(array);
       break;
     }
 
     case sun::types::Type::Kind::Slice: {
       // Slice type: { i64 start, i64 end }
-      result = type.toLLVMType(ctx);
+      result = LLVMValueLayouts::getSliceType(ctx);
       break;
     }
 
@@ -314,7 +355,7 @@ llvm::Type* LLVMTypeResolver::resolveForReturn(const sun::types::Type& type) {
   // caller, so a view created during an upcast never escapes a callee frame.
   if (auto* reference = dynamic_cast<const sun::types::ReferenceType*>(&type)) {
     if (reference->getReferencedType()->isInterface()) {
-      return sun::types::InterfaceType::getFatPointerType(ctx);
+      return LLVMValueLayouts::getBorrowedInterfaceType(ctx);
     }
   }
   return resolve(type);

@@ -1,9 +1,8 @@
 /** Describes enum variants, payloads, and representation metadata. */
 #pragma once
 
-#include <unordered_map>
+#include <cassert>
 
-#include "llvm/IR/DerivedTypes.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
@@ -236,31 +235,6 @@ class EnumType : public NominalType {
     }
     return false;
   }
-
-  /**
-   * Payload-free enums use their integer type. Payload enums need the
-   * module DataLayout for storage sizing: LLVMTypeResolver computes the
-   * storage struct and caches it here; afterwards toLLVMType serves the
-   * cache (e.g. for class field embedding via ClassType::getStructType).
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    if (hasPayload()) {
-      if (cachedStorageType) {
-        return cachedStorageType;
-      }
-      logAndThrowError("payload enum '" + getDisplayName() +
-                       "' LLVM type requires DataLayout - resolve it via "
-                       "LLVMTypeResolver first");
-    }
-    return underlyingType_->toLLVMType(ctx);
-  }
-
-  // LLVM struct caches, populated by LLVMTypeResolver (mirrors
-  // ClassType::cachedLLVMType). storage = { i32 tag, [M x unitTy] }; per
-  // variant = { i32 tag, T1, T2, ... } GEP'd on the same base pointer.
-  mutable llvm::StructType* cachedStorageType = nullptr;
-  mutable std::unordered_map<std::string, llvm::StructType*>
-      cachedVariantStructs;
 };
 
 }  // namespace sun::types
