@@ -36,6 +36,6 @@ class ScopedTimingJob : public TimingStage {
    * value. */
   void succeed(std::optional<TimingSession::CacheStatus> status = std::nullopt);
   /** Records a cache decision before compilation, retaining it on failure. */
-  void cache(TimingSession::CacheStatus status);
+  void recordCacheDecision(TimingSession::CacheStatus status);
 };
 }  // namespace sun::support

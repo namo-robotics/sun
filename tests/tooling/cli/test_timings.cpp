@@ -123,11 +123,26 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
   EXPECT_EQ(read("stdout").find("schema_version"), std::string::npos);
   EXPECT_EQ(read("stdout").find("Stage timings"), std::string::npos);
   std::set<std::string> names;
+  std::set<int64_t> units;
+  int64_t effectiveUnits = 0;
   for (const auto& value : *report.getArray("stages")) {
     auto& stage = *value.getAsObject();
     names.insert(stage.getString("name")->str());
+    if (auto count = stage.getInteger("codegen_units")) {
+      effectiveUnits = *count;
+      EXPECT_GT(effectiveUnits, 0);
+      EXPECT_GT(*stage.getInteger("codegen_workers"), 0);
+      EXPECT_LE(*stage.getInteger("codegen_workers"), effectiveUnits);
+      EXPECT_GT(*stage.getInteger("serialized_bytes"), 0);
+    }
+    if (auto unit = stage.getInteger("codegen_unit_id")) {
+      units.insert(*unit);
+      EXPECT_GE(*stage.getInteger("codegen_worker_id"), 0);
+    }
     EXPECT_GE(*stage.getInteger("exclusive_ns"), 0);
   }
+  EXPECT_GT(effectiveUnits, 0);
+  EXPECT_EQ(units.size(), effectiveUnits);
   for (const auto* name :
        {"machine code generation", "object file flush", "object file reading",
         "exception source indexing", "object file rewriting",

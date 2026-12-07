@@ -504,6 +504,9 @@ TEST(Ffi_Abi_CrossTargetDarwin, emits_an_arm64_macho_object) {
 
   std::string path = ::testing::TempDir() + "sun_darwin_target_test.o";
   std::string errorMsg;
+  ASSERT_TRUE(
+      sun::driver::defineExceptionRuntimeStorage(driver->getModule(), errorMsg))
+      << errorMsg;
   ASSERT_TRUE(sun::driver::emitObjectFile(driver->getModule(), path, errorMsg))
       << errorMsg;
 
@@ -562,6 +565,9 @@ TEST(Ffi_Abi_CrossTargetDarwin, stdlib_program_compiles_to_a_macho_object) {
 
   std::string path = ::testing::TempDir() + "sun_darwin_stdlib_test.o";
   std::string errorMsg;
+  ASSERT_TRUE(
+      sun::driver::defineExceptionRuntimeStorage(driver->getModule(), errorMsg))
+      << errorMsg;
   ASSERT_TRUE(sun::driver::emitObjectFile(driver->getModule(), path, errorMsg))
       << errorMsg;
 
@@ -586,7 +592,8 @@ TEST(Ffi_Abi_CrossTargetDarwin, linking_from_linux_names_the_missing_sdk) {
   std::string errorMsg;
   sun::driver::LinkOptions linkOpts;
   linkOpts.targetTriple = "arm64-apple-darwin";
-  EXPECT_FALSE(sun::driver::linkExecutable("in.o", "out", errorMsg, linkOpts));
+  EXPECT_FALSE(
+      sun::driver::linkExecutable({"in.o"}, "out", errorMsg, linkOpts));
   EXPECT_NE(errorMsg.find("Mac"), std::string::npos) << errorMsg;
 }
 
@@ -596,7 +603,8 @@ TEST(Ffi_Abi_CrossTargetDarwin, static_linking_is_rejected_for_darwin) {
   linkOpts.targetTriple = "arm64-apple-darwin";
   linkOpts.staticLink = true;
   linkOpts.sysroot = "/nonexistent-sdk";
-  EXPECT_FALSE(sun::driver::linkExecutable("in.o", "out", errorMsg, linkOpts));
+  EXPECT_FALSE(
+      sun::driver::linkExecutable({"in.o"}, "out", errorMsg, linkOpts));
 }
 
 TEST(Ffi_Abi_CrossTargetDarwin, enum_representation_controls_extensions) {

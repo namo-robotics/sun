@@ -218,18 +218,48 @@ void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
                                       ctx_.currentLocation());
 }
 
+/** Recognizes types that consistently cross the C boundary as a plain pointer.
+ * For example, ref i32 is a pointer, while ref array<i32> is an array view.
+ * Interface references are excluded because their return representation is a
+ * fat pointer. This checks representation, not pointee validity for FFI.
+ * @param type Resolved native parameter or result type.
+ * @return Whether pointer-contract differences may be treated as warnings. */
+static bool hasPlainPointerRepresentation(const TypePtr& type) {
+  if (type->isRawPointer()) {
+    return true;
+  }
+  if (!type->isReference()) {
+    return false;
+  }
+  const auto& reference = static_cast<const sun::types::ReferenceType&>(*type);
+  return !reference.isUnsizedArrayRef() &&
+         !reference.getReferencedType()->isInterface();
+}
+
 /** Compare native type structure without equating unrelated Sun declarations.
  * Visited pairs terminate comparisons of recursive native record pointers.
- */
+ * For example, independent mirrors of the same C record compare structurally.
+ * @param first Previously declared type.
+ * @param second Newly declared type.
+ * @param seen Type pairs already visited in this comparison.
+ * @param ignorePointees Whether ordinary address pointees may differ.
+ * @return Whether the structures agree under the selected pointer policy. */
 static bool compatibleNativeTypes(
     const TypePtr& first, const TypePtr& second,
     std::vector<std::pair<const sun::types::Type*, const sun::types::Type*>>&
-        seen) {
-  if (first->equals(*second)) {
+        seen,
+    bool ignorePointees) {
+  if (ignorePointees && hasPlainPointerRepresentation(first) &&
+      hasPlainPointerRepresentation(second)) {
     return true;
   }
+  // Sun assignability may equate a raw pointer with a fat static pointer;
+  // native declarations must compare their representation categories first.
   if (first->getKind() != second->getKind()) {
     return false;
+  }
+  if (first.get() == second.get()) {
+    return true;
   }
   const auto pair = std::make_pair(first.get(), second.get());
   for (const auto& visited : seen) {
@@ -243,12 +273,19 @@ static bool compatibleNativeTypes(
     const auto& b = static_cast<const sun::types::ReferenceType&>(*second);
     return a.isMutable() == b.isMutable() &&
            compatibleNativeTypes(a.getReferencedType(), b.getReferencedType(),
-                                 seen);
+                                 seen, ignorePointees);
   }
   if (first->isRawPointer()) {
     const auto& a = static_cast<const sun::types::RawPointerType&>(*first);
     const auto& b = static_cast<const sun::types::RawPointerType&>(*second);
-    return compatibleNativeTypes(a.getPointeeType(), b.getPointeeType(), seen);
+    return compatibleNativeTypes(a.getPointeeType(), b.getPointeeType(), seen,
+                                 ignorePointees);
+  }
+  if (first->isStaticPointer()) {
+    const auto& a = static_cast<const sun::types::StaticPointerType&>(*first);
+    const auto& b = static_cast<const sun::types::StaticPointerType&>(*second);
+    return compatibleNativeTypes(a.getPointeeType(), b.getPointeeType(), seen,
+                                 ignorePointees);
   }
   if (first->isClass()) {
     const auto& a = static_cast<const sun::types::ClassType&>(*first);
@@ -259,7 +296,7 @@ static bool compatibleNativeTypes(
     }
     for (size_t i = 0; i < a.getFields().size(); ++i) {
       if (!compatibleNativeTypes(a.getFields()[i].type, b.getFields()[i].type,
-                                 seen)) {
+                                 seen, ignorePointees)) {
         return false;
       }
     }
@@ -269,7 +306,8 @@ static bool compatibleNativeTypes(
     const auto& a = static_cast<const sun::types::ArrayType&>(*first);
     const auto& b = static_cast<const sun::types::ArrayType&>(*second);
     return a.getDimensions() == b.getDimensions() &&
-           compatibleNativeTypes(a.getElementType(), b.getElementType(), seen);
+           compatibleNativeTypes(a.getElementType(), b.getElementType(), seen,
+                                 ignorePointees);
   }
   if (first->isFunction()) {
     const auto& a = static_cast<const sun::types::FunctionType&>(*first);
@@ -277,25 +315,31 @@ static bool compatibleNativeTypes(
     if (a.canThrow() != b.canThrow() ||
         a.requiresUnsafe() != b.requiresUnsafe() ||
         a.getParamTypes().size() != b.getParamTypes().size() ||
-        !compatibleNativeTypes(a.getReturnType(), b.getReturnType(), seen)) {
+        !compatibleNativeTypes(a.getReturnType(), b.getReturnType(), seen,
+                               ignorePointees)) {
       return false;
     }
     for (size_t i = 0; i < a.getParamTypes().size(); ++i) {
       if (!compatibleNativeTypes(a.getParamTypes()[i], b.getParamTypes()[i],
-                                 seen)) {
+                                 seen, ignorePointees)) {
         return false;
       }
     }
     return true;
   }
-  return false;
+  return first->equals(*second);
 }
 
-/** Compare independently declared C signatures, including record layouts. */
-static bool compatibleNativeFunctionTypes(const TypePtr& first,
-                                          const TypePtr& second) {
+/** Compares a native value with a fresh recursive-type visitation set.
+ * @param first Previously declared value type.
+ * @param second Newly declared value type.
+ * @param ignorePointees Whether ordinary address pointees may differ.
+ * @return Whether the value structures agree under the pointer policy. */
+static bool compatibleNativeValueTypes(const TypePtr& first,
+                                       const TypePtr& second,
+                                       bool ignorePointees = false) {
   std::vector<std::pair<const sun::types::Type*, const sun::types::Type*>> seen;
-  return compatibleNativeTypes(first, second, seen);
+  return compatibleNativeTypes(first, second, seen, ignorePointees);
 }
 
 void DeclarationCollectionPass::registerNativeFunction(
@@ -310,20 +354,55 @@ void DeclarationCollectionPass::registerNativeFunction(
     return;
   }
   const auto& previous = entry->second;
-  if (compatibleNativeFunctionTypes(previous.type, type) &&
-      previous.variadic == proto.isCVariadic()) {
+  const auto& previousType =
+      static_cast<const sun::types::FunctionType&>(*previous.type);
+  const auto& previousParams = previousType.getParamTypes();
+  std::string differences;
+  bool incompatible = false;
+  if (previous.variadic != proto.isCVariadic()) {
+    differences += "\n  variadic status differs";
+    incompatible = true;
+  }
+  if (previousParams.size() != params.size()) {
+    differences +=
+        "\n  parameter count: " + std::to_string(previousParams.size()) +
+        " versus " + std::to_string(params.size());
+    incompatible = true;
+  }
+  /** Records a differing value type and classifies its pointer contract. */
+  auto compare = [&](const std::string& position, const TypePtr& first,
+                     const TypePtr& second) {
+    if (compatibleNativeValueTypes(first, second)) {
+      return;
+    }
+    differences += "\n  " + position + ": " + first->toDisplayString() +
+                   " versus " + second->toDisplayString();
+    incompatible |= !compatibleNativeValueTypes(first, second, true);
+  };
+  compare("return type", previousType.getReturnType(), returnType);
+  for (size_t i = 0; i < std::min(previousParams.size(), params.size()); ++i) {
+    compare("parameter " + std::to_string(i + 1), previousParams[i], params[i]);
+  }
+  if (differences.empty()) {
     return;
   }
-
-  sun::support::logWarning(
+  std::string message =
       "Conflicting signatures for native symbol '" + proto.getLinkName() +
-          "': declaration '" + proto.getName() + "' (" +
-          type->toDisplayString() + (proto.isCVariadic() ? ", variadic" : "") +
-          ") conflicts with declaration '" + previous.name + "' at " +
-          previous.location.toString() + " (" +
-          previous.type->toDisplayString() +
-          (previous.variadic ? ", variadic" : "") + ")",
-      proto.getLocation());
+      "':" + differences + "\n  previous declaration '" + previous.name +
+      "' at " + previous.location.toString() + "\n  new declaration '" +
+      proto.getName() + "' at " + proto.getLocation().toString();
+  if (incompatible) {
+    logAndThrowError(
+        message +
+            "\nNative value types and call signatures must agree; only "
+            "ordinary "
+            "pointer-pointee differences are permitted with a warning.",
+        proto.getLocation());
+  }
+  sun::support::logWarning(message +
+                               "\nPointer representations match, but "
+                               "pointed-to types or access contracts differ.",
+                           proto.getLocation());
 }
 
 void DeclarationCollectionPass::collectExternVariable(

@@ -114,6 +114,10 @@ int dwarfdumpVerify(llvm::Module& module, const std::string& objPath) {
     return -1;
   }
   std::string errorMsg;
+  if (!sun::driver::defineExceptionRuntimeStorage(module, errorMsg)) {
+    ADD_FAILURE() << errorMsg;
+    return -1;
+  }
   EXPECT_TRUE(sun::driver::emitObjectFile(module, objPath, errorMsg))
       << errorMsg;
   int rc =

@@ -136,9 +136,9 @@ void TimingSession::end(int64_t stageId) {
   records_.at(stageId - 1).end = end;
 }
 
-void TimingSession::job(int64_t jobId, std::string_view product,
-                        OutputKind kind, std::string_view entrypoint,
-                        std::string_view target, bool optimize) {
+void TimingSession::recordJob(int64_t jobId, std::string_view product,
+                              OutputKind kind, std::string_view entrypoint,
+                              std::string_view target, bool optimize) {
   std::lock_guard lock(mutex_);
   auto& record = records_.at(jobId - 1);
   record.product = product;
@@ -167,9 +167,29 @@ void TimingSession::succeed(int64_t jobId, std::optional<CacheStatus> status) {
   record.outcome = "success";
 }
 
-void TimingSession::cache(int64_t jobId, CacheStatus status) {
+void TimingSession::recordCacheDecision(int64_t jobId, CacheStatus status) {
   std::lock_guard lock(mutex_);
   records_.at(jobId - 1).cache = status;
+}
+
+void TimingSession::recordNativeCompilation(int64_t stageId,
+                                            unsigned compilationUnitCount,
+                                            unsigned workerCount,
+                                            int64_t serializedBytes) {
+  std::lock_guard lock(mutex_);
+  auto& record = records_.at(stageId - 1);
+  record.compilationUnitCount = compilationUnitCount;
+  record.workerCount = workerCount;
+  record.serializedBytes = serializedBytes;
+}
+
+void TimingSession::recordNativeCompilationUnit(int64_t stageId,
+                                                unsigned compilationUnitId,
+                                                unsigned workerId) {
+  std::lock_guard lock(mutex_);
+  auto& record = records_.at(stageId - 1);
+  record.compilationUnitId = compilationUnitId;
+  record.workerId = workerId;
 }
 
 std::vector<TimingRecord> TimingSession::records() const {
@@ -226,6 +246,17 @@ llvm::json::Object TimingSession::report() const {
         {"exclusive_ns",
          inclusive - timingCoverage(std::move(children.at(entry.stageId)),
                                     entry.start, end)}});
+    if (entry.compilationUnitId >= 0) {
+      auto& details = *stages.back().getAsObject();
+      details["codegen_unit_id"] = entry.compilationUnitId;
+      details["codegen_worker_id"] = entry.workerId;
+    }
+    if (entry.compilationUnitCount) {
+      auto& details = *stages.back().getAsObject();
+      details["codegen_units"] = entry.compilationUnitCount;
+      details["codegen_workers"] = entry.workerCount;
+      details["serialized_bytes"] = entry.serializedBytes;
+    }
     if (definition.category == Category::Job) {
       jobs.push_back(llvm::json::Object{
           {"id", entry.stageId},

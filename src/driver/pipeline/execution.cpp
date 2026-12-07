@@ -334,7 +334,8 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   }
 
   // Optimize only after codegen has finished using instruction pointers.
-  if (ctx->optimizationEnabled()) {
+  const bool deferredNativeOptimization = !execute && executable_;
+  if (ctx->optimizationEnabled() && !deferredNativeOptimization) {
     TimingStage optimizeTiming(TimingStages::Optimize);
     // Run the standard pipeline after linking so it can optimize library calls.
     ctx->mpm->run(*ctx->mainModule, *ctx->mam);

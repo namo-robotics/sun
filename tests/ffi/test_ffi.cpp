@@ -1402,28 +1402,33 @@ TEST(Ffi, same_c_symbol_wrapped_privately_in_two_modules) {
   EXPECT_EQ(value, 42);
 }
 
-/** Warn about incompatible aliases without rejecting semantic analysis. */
+/** Incompatible C declarations fail with both origins and the differing part.
+ */
 TEST(Ffi, conflicting_native_signatures_report_both_declarations) {
-  for (const std::string& declaration :
-       {"extern \"C\" function second(x: i64) i32 as \"native_conflict\";",
-        "extern \"C\" function second(x: i32) i64 as \"native_conflict\";",
-        "extern \"C\" function second(x: i32, y: i32) i32 as "
-        "\"native_conflict\";",
-        "extern \"C\" function second(x: i32, ...) i32 as "
-        "\"native_conflict\";"}) {
+  for (const auto& [declaration, difference] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"extern \"C\" function second(x: i64) i32 as \"native_conflict\";",
+            "parameter 1"},
+           {"extern \"C\" function second(x: i32) i64 as \"native_conflict\";",
+            "return type"},
+           {"extern \"C\" function second(x: i32, y: i32) i32 as "
+            "\"native_conflict\";",
+            "parameter count"},
+           {"extern \"C\" function second(x: i32, ...) i32 as "
+            "\"native_conflict\";",
+            "variadic status"}}) {
     auto driver = Driver::createForAOT("native_conflict");
-    testing::internal::CaptureStderr();
     auto analyzed = driver->analyzeString(
         "/** First native binding. */ extern \"C\" function first(x: i32) i32 "
         "as \"native_conflict\"; /** Conflicting native binding. */ " +
         declaration);
-    const auto warning = testing::internal::GetCapturedStderr();
-    ASSERT_FALSE(analyzed.error.has_value());
-    EXPECT_NE(warning.find("native_conflict"), std::string::npos);
-    EXPECT_NE(warning.find("first"), std::string::npos);
-    EXPECT_NE(warning.find("second"), std::string::npos);
-    EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-    EXPECT_NE(warning.find("[sun][warning]"), std::string::npos);
+    ASSERT_TRUE(analyzed.error.has_value());
+    const std::string diagnostic = analyzed.error->what();
+    for (const auto& expected :
+         {std::string("native_conflict"), std::string("first"),
+          std::string("second"), difference}) {
+      EXPECT_NE(diagnostic.find(expected), std::string::npos) << diagnostic;
+    }
   }
 }
 
@@ -1466,21 +1471,21 @@ TEST(Ffi, native_aliases_with_different_pointer_pointees) {
             7);
 }
 
-/** Warn when otherwise matching buffer bindings change the count type. */
+/** Rejects otherwise matching buffer bindings with incompatible count types. */
 TEST(Ffi, native_buffer_aliases_preserve_signature_checks) {
   for (const std::string& countType : {"i64", "i32", "raw_ptr<u8>"}) {
     auto driver = Driver::createForAOT("native_buffer_aliases");
-    testing::internal::CaptureStderr();
     auto analyzed = driver->analyzeString(R"(
       /** Read bytes through the native buffer parameter. */
       extern "C" function bytes(fd: i32, buf: raw_ptr<u8>, count: i64) i64 as "read";
       /** Bind the same buffer operation with another count type. */
       extern "C" function words(fd: i32, buf: raw_ptr<u8>, count: )" +
                                           countType + ") i64 as \"read\";");
-    const auto warning = testing::internal::GetCapturedStderr();
-    EXPECT_FALSE(analyzed.error.has_value());
-    EXPECT_EQ(warning.find("Conflicting signatures") != std::string::npos,
-              countType != "i64");
+    EXPECT_EQ(analyzed.error.has_value(), countType != "i64");
+    if (analyzed.error) {
+      EXPECT_NE(std::string(analyzed.error->what()).find("parameter 3"),
+                std::string::npos);
+    }
   }
 }
 
@@ -1521,7 +1526,8 @@ TEST(Ffi, native_aliases_with_independent_reference_types) {
             0);
 }
 
-/** Warn on changed reference, pointer, scalar, and array-view parameters. */
+/** Distinguish ordinary pointer contracts from scalar and array-view conflicts.
+ */
 TEST(Ffi, native_reference_aliases_preserve_signature_checks) {
   for (const std::string& parameter :
        {"raw_ptr<u8>", "const ref i64", "i64", "ref array<i32>"}) {
@@ -1535,8 +1541,14 @@ TEST(Ffi, native_reference_aliases_preserve_signature_checks) {
       extern "C" function second(value: )" +
                               parameter + ") void as \"native_address\";");
     const auto warning = testing::internal::GetCapturedStderr();
-    EXPECT_FALSE(analyzed.error.has_value());
-    EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
+    const bool incompatible =
+        parameter == "i64" || parameter == "ref array<i32>";
+    EXPECT_EQ(analyzed.error.has_value(), incompatible);
+    if (!incompatible) {
+      EXPECT_NE(warning.find("parameter 1"), std::string::npos);
+      EXPECT_NE(warning.find("Pointer representations match"),
+                std::string::npos);
+    }
   }
 }
 
@@ -1619,22 +1631,21 @@ TEST(Ffi, conflicting_native_signature_from_moon) {
         return 0;
       }
     )";
-  testing::internal::CaptureStderr();
   auto analyzed = driver->analyzeString(client);
-  const auto warning = testing::internal::GetCapturedStderr();
-  ASSERT_FALSE(analyzed.error.has_value());
-  EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-  EXPECT_NE(warning.find("signal"), std::string::npos);
-  EXPECT_NE(warning.find("original"), std::string::npos);
-  EXPECT_NE(warning.find("typed"), std::string::npos);
-  EXPECT_NE(warning.find("native_binding.sun"), std::string::npos);
-  EXPECT_NE(warning.find("[sun][warning]"), std::string::npos);
+  ASSERT_TRUE(analyzed.error.has_value());
+  const std::string diagnostic = analyzed.error->what();
+  EXPECT_NE(diagnostic.find("Conflicting signatures"), std::string::npos);
+  EXPECT_NE(diagnostic.find("signal"), std::string::npos);
+  EXPECT_NE(diagnostic.find("original"), std::string::npos);
+  EXPECT_NE(diagnostic.find("typed"), std::string::npos);
+  EXPECT_NE(diagnostic.find("native_binding.sun"), std::string::npos);
+  EXPECT_NE(diagnostic.find("parameter 2"), std::string::npos);
   auto compiler = Driver::createForAOT("moon_signature_codegen");
   compiler->setMoonImports({sun::moon_bundling::MoonImport(moon.string())});
   testing::internal::CaptureStderr();
-  EXPECT_NO_THROW(compiler->compileString(client));
+  EXPECT_THROW(compiler->compileString(client), sun::support::SunError);
   const auto compiledWarning = testing::internal::GetCapturedStderr();
-  EXPECT_NE(compiledWarning.find("Conflicting signatures"), std::string::npos);
+  EXPECT_EQ(compiledWarning.find("[sun][warning]"), std::string::npos);
   fs::remove_all(dir);
 }
 
@@ -1642,7 +1653,6 @@ TEST(Ffi, conflicting_native_signature_from_moon) {
  */
 TEST(Ffi, native_callback_conflicts_during_analysis) {
   auto driver = Driver::createForAOT("callback_conflict_analysis");
-  testing::internal::CaptureStderr();
   auto analyzed = driver->analyzeString(R"(
     /** First native binding scope. */
     module first_scope {
@@ -1655,11 +1665,11 @@ TEST(Ffi, native_callback_conflicts_during_analysis) {
       extern "C" function second(handler: function (i64) void) void as "register_callback";
     }
   )");
-  const auto warning = testing::internal::GetCapturedStderr();
-  ASSERT_FALSE(analyzed.error.has_value());
-  EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-  EXPECT_NE(warning.find("function (i32) void"), std::string::npos);
-  EXPECT_NE(warning.find("function (i64) void"), std::string::npos);
+  ASSERT_TRUE(analyzed.error.has_value());
+  const std::string diagnostic = analyzed.error->what();
+  EXPECT_NE(diagnostic.find("Conflicting signatures"), std::string::npos);
+  EXPECT_NE(diagnostic.find("function (i32) void"), std::string::npos);
+  EXPECT_NE(diagnostic.find("function (i64) void"), std::string::npos);
 
   // A fresh editor analysis must not retain declarations from the previous run.
   auto next = driver->analyzeString(R"(
@@ -1693,151 +1703,129 @@ TEST(Ffi, native_record_alias_structure) {
   }
 }
 
-/** Different extern signatures keep their call types but share one address. */
-TEST(Ffi, conflicting_native_calls_preserve_declared_signatures) {
-  auto driver = Driver::createForAOT("native_call_types", "", false, false);
-  testing::internal::CaptureStderr();
-  EXPECT_NO_THROW(driver->compileString(R"(
-    /** First signature for an externally supplied implementation. */
-    extern "C" function small(value: i32) i32 as "native_conflict";
-    /** Another signature for that same symbol. */
-    extern "C" function wide(value: i64) i64 as "native_conflict";
-    /** Variadic view of the same symbol. */
-    extern "C" function variadic(value: i32, ...) i32 as "native_conflict";
-    /** Compile each call without executing any incompatible native binding. */
-    public function exercise() i64 {
-      return unsafe { _convert<i64>(small(1)) + wide(2) + _convert<i64>(variadic(3, 4)); };
-    }
-  )"));
-  const auto warning = testing::internal::GetCapturedStderr();
-  EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-  auto* native = driver->getModule().getFunction("native_conflict");
-  ASSERT_NE(native, nullptr);
-  size_t narrowCalls = 0, wideCalls = 0, variadicCalls = 0;
-  for (auto& function : driver->getModule()) {
-    EXPECT_FALSE(function.getName().starts_with("native_conflict."));
-    for (auto& block : function) {
-      for (auto& instruction : block) {
-        auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
-        if (!call || call->getCalledOperand()->stripPointerCasts() != native) {
-          continue;
-        }
-        auto* signature = call->getFunctionType();
-        if (signature->isVarArg()) {
-          ++variadicCalls;
-          EXPECT_EQ(call->arg_size(), 2u);
-        } else if (signature->getReturnType()->isIntegerTy(64)) {
-          ++wideCalls;
-          EXPECT_TRUE(signature->getParamType(0)->isIntegerTy(64));
-        } else {
-          ++narrowCalls;
-          EXPECT_TRUE(signature->getParamType(0)->isIntegerTy(32));
-        }
-      }
-    }
-  }
-  EXPECT_EQ(narrowCalls, 1u);
-  EXPECT_EQ(wideCalls, 1u);
-  EXPECT_EQ(variadicCalls, 1u);
-}
-
-/** Aliases retain distinct Darwin integer extensions despite equal LLVM types.
- */
-TEST(Ffi, conflicting_native_calls_preserve_extension_attributes) {
+/** Narrow signedness conflicts are rejected even when LLVM widths match. */
+TEST(Ffi, native_extension_conflicts_are_rejected) {
   auto driver = Driver::createForAOT("native_extensions", "arm64-apple-darwin",
                                      false, false);
-  testing::internal::CaptureStderr();
-  EXPECT_NO_THROW(driver->compileString(R"(
+  EXPECT_THROW(driver->compileString(R"(
     /** Signed narrow binding. */
     extern "C" function signed_value(value: i8) i8 as "native_extension";
-    /** Unsigned narrow binding with the same LLVM integer widths. */
+    /** Unsigned binding requiring different ABI extensions. */
     extern "C" function unsigned_value(value: u8) u8 as "native_extension";
-    /** Compile both views without executing either. */
-    public function exercise() i32 {
-      return unsafe { _convert<i32>(signed_value(1)) + _convert<i32>(unsigned_value(2)); };
-    }
-  )"));
-  const auto warning = testing::internal::GetCapturedStderr();
-  EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-  auto* native = driver->getModule().getFunction("native_extension");
-  ASSERT_NE(native, nullptr);
-  size_t signedCalls = 0, unsignedCalls = 0;
-  for (auto& function : driver->getModule()) {
-    for (auto& block : function) {
-      for (auto& instruction : block) {
-        auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
-        if (!call || call->getCalledOperand()->stripPointerCasts() != native) {
-          continue;
-        }
-        // Inspect the emitted call attributes, not attributes inherited from
-        // the shared native declaration.
-        const auto attributes = call->getAttributes();
-        if (attributes.hasRetAttr(llvm::Attribute::SExt)) {
-          ++signedCalls;
-          EXPECT_TRUE(attributes.hasParamAttr(0, llvm::Attribute::SExt));
-          EXPECT_FALSE(attributes.hasParamAttr(0, llvm::Attribute::ZExt));
-        } else {
-          ++unsignedCalls;
-          EXPECT_TRUE(attributes.hasRetAttr(llvm::Attribute::ZExt));
-          EXPECT_TRUE(attributes.hasParamAttr(0, llvm::Attribute::ZExt));
-          EXPECT_FALSE(attributes.hasParamAttr(0, llvm::Attribute::SExt));
-        }
-      }
-    }
-  }
-  EXPECT_EQ(signedCalls, 1u);
-  EXPECT_EQ(unsignedCalls, 1u);
+  )"),
+               sun::support::SunError);
 }
 
-/** Aggregate and scalar aliases keep independent argument and result lowering.
- */
-TEST(Ffi, conflicting_native_calls_preserve_aggregate_lowering) {
+/** Aggregate/scalar conflicts cannot reach target-specific ABI lowering. */
+TEST(Ffi, native_aggregate_conflicts_are_rejected) {
   for (const std::string& target : {"x86_64-linux-gnu", "arm64-apple-darwin"}) {
     auto driver =
         Driver::createForAOT("native_aggregate", target, false, false);
-    testing::internal::CaptureStderr();
-    EXPECT_NO_THROW(driver->compileString(R"(
-      /** A record large enough to use indirect C argument and result storage. */
+    EXPECT_THROW(driver->compileString(R"(
+      /** A native record requiring indirect argument and result storage. */
       class Record { public var a: i64; public var b: i64; public var c: i64; }
-      /** Aggregate view of a native function. */
+      /** Aggregate binding. */
       extern "C" function aggregate(value: Record) Record as "native_record";
-      /** Scalar view of the same native symbol. */
+      /** Incompatible scalar binding. */
       extern "C" function scalar(value: i64) i64 as "native_record";
-      /** Compile both views without calling an incompatible implementation. */
-      public function exercise() i64 {
-        var value: Record = { a: 1, b: 2, c: 3 };
-        var result = unsafe { aggregate(value); };
-        return result.a + unsafe { scalar(4); };
-      }
-    )"));
-    const auto warning = testing::internal::GetCapturedStderr();
-    EXPECT_NE(warning.find("Conflicting signatures"), std::string::npos);
-    auto* native = driver->getModule().getFunction("native_record");
-    ASSERT_NE(native, nullptr);
-    size_t aggregateCalls = 0, scalarCalls = 0;
-    for (auto& function : driver->getModule()) {
-      for (auto& block : function) {
-        for (auto& instruction : block) {
-          auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
-          if (!call ||
-              call->getCalledOperand()->stripPointerCasts() != native) {
-            continue;
-          }
-          if (call->getType()->isVoidTy()) {
-            ++aggregateCalls;
-            EXPECT_EQ(call->arg_size(), 2u);
-            EXPECT_TRUE(call->paramHasAttr(0, llvm::Attribute::StructRet));
-          } else {
-            ++scalarCalls;
-            EXPECT_TRUE(call->getType()->isIntegerTy(64));
-            EXPECT_EQ(call->arg_size(), 1u);
-            EXPECT_FALSE(call->paramHasAttr(0, llvm::Attribute::StructRet));
-          }
-        }
-      }
-    }
-    EXPECT_EQ(aggregateCalls, 1u);
-    EXPECT_EQ(scalarCalls, 1u);
+    )"),
+                 sun::support::SunError);
+  }
+}
+
+/** A pointer-only mismatch identifies the parameter and both binding origins.
+ */
+TEST(Ffi, native_pointee_warning_identifies_parameter) {
+  auto driver = Driver::createForAOT("native_pointees");
+  testing::internal::CaptureStderr();
+  auto analyzed = driver->analyzeString(R"(
+    /** Original socket-address length type. */
+    extern "C" function first(fd: i32, address: raw_ptr<u8>, length: raw_ptr<u32>, flags: i32) i32 as "accept4";
+    /** Incorrect pointed-to storage type with the same pointer representation. */
+    extern "C" function second(fd: i32, address: raw_ptr<u8>, length: raw_ptr<u8>, flags: i32) i32 as "accept4";
+  )",
+                                        "native_pointees.sun");
+  const auto diagnostic = testing::internal::GetCapturedStderr();
+  ASSERT_FALSE(analyzed.error.has_value());
+  for (const auto* expected :
+       {"[sun][warning]", "accept4", "parameter 3",
+        "raw_ptr<u32> versus raw_ptr<u8>", "first", "second",
+        "native_pointees.sun", "Pointer representations match"}) {
+    EXPECT_NE(diagnostic.find(expected), std::string::npos) << diagnostic;
+  }
+}
+
+/** Pointer result warnings identify the return type rather than a parameter. */
+TEST(Ffi, native_pointee_warning_identifies_result) {
+  auto driver = Driver::createForAOT("native_result_pointees");
+  testing::internal::CaptureStderr();
+  auto analyzed = driver->analyzeString(R"(
+    /** Byte view of an opaque result. */
+    extern "C" function first() raw_ptr<u8> as "native_result";
+    /** Word view of the same result. */
+    extern "C" function second() raw_ptr<u32> as "native_result";
+  )");
+  const auto diagnostic = testing::internal::GetCapturedStderr();
+  ASSERT_FALSE(analyzed.error.has_value());
+  EXPECT_NE(diagnostic.find("return type: raw_ptr<u8> versus raw_ptr<u32>"),
+            std::string::npos)
+      << diagnostic;
+}
+
+/** Interface-reference results cannot alias plain pointer results. */
+TEST(Ffi, native_interface_reference_result_conflict) {
+  for (bool reverse : {false, true}) {
+    auto driver = Driver::createForAOT("native_interface_result");
+    const std::string first = reverse ? "ref Value" : "raw_ptr<u8>";
+    const std::string second = reverse ? "raw_ptr<u8>" : "ref Value";
+    auto analyzed = driver->analyzeString(
+        "/** Interface view returned by the first binding. */ "
+        "interface Value { /** Reads the value. */ method get() i32; } "
+        "/** First binding. */ extern \"C\" function first() " +
+        first + " as \"native_interface_result\"; " +
+        "/** Second binding. */ extern \"C\" function second() " + second +
+        " as \"native_interface_result\";");
+    ASSERT_TRUE(analyzed.error.has_value());
+    const std::string diagnostic = analyzed.error->what();
+    EXPECT_NE(diagnostic.find("Conflicting signatures"), std::string::npos)
+        << diagnostic;
+    EXPECT_NE(diagnostic.find("return type"), std::string::npos) << diagnostic;
+  }
+}
+
+/** A nested pointer's assignability cannot hide a different storage contract.
+ */
+TEST(Ffi, native_nested_pointee_contract_warns) {
+  auto driver = Driver::createForAOT("native_nested_pointees");
+  testing::internal::CaptureStderr();
+  auto analyzed = driver->analyzeString(R"(
+    /** Address of raw-pointer storage. */
+    extern "C" function first(value: raw_ptr<raw_ptr<u8>>) void as "native_nested";
+    /** Address of fat-pointer storage. */
+    extern "C" function second(value: raw_ptr<static_ptr<u8>>) void as "native_nested";
+  )");
+  const auto diagnostic = testing::internal::GetCapturedStderr();
+  ASSERT_FALSE(analyzed.error.has_value());
+  EXPECT_NE(diagnostic.find("parameter 1"), std::string::npos) << diagnostic;
+  EXPECT_NE(diagnostic.find("Pointer representations match"),
+            std::string::npos);
+}
+
+/** Thin raw pointers must not compare equal to fat static-pointer descriptors.
+ */
+TEST(Ffi, native_pointer_and_descriptor_conflict) {
+  for (bool reverse : {false, true}) {
+    auto driver = Driver::createForAOT("native_descriptor");
+    const std::string first = reverse ? "static_ptr<u8>" : "raw_ptr<u8>";
+    const std::string second = reverse ? "raw_ptr<u8>" : "static_ptr<u8>";
+    auto analyzed = driver->analyzeString(
+        "/** First binding. */ extern \"C\" function first(value: " + first +
+        ") void as \"native_descriptor\"; " +
+        "/** Second binding. */ extern \"C\" function second(value: " + second +
+        ") void as \"native_descriptor\";");
+    ASSERT_TRUE(analyzed.error.has_value());
+    EXPECT_NE(std::string(analyzed.error->what()).find("parameter 1"),
+              std::string::npos);
   }
 }
 

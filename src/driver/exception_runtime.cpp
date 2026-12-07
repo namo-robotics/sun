@@ -54,10 +54,11 @@ llvm::StringRef selectExceptionRuntime(const LinkOptions& options,
       driver.getEnvironmentName().str());
 }
 
-/** Defines native storage at object emission, keeping TLS out of portable Moon
- * bitcode. */
+/** Prepares native storage before object emission or partitioning, keeping
+ * TLS out of portable Moon bitcode. */
 bool defineExceptionRuntimeStorage(llvm::Module& module,
                                    std::string& errorMsg) {
+  TimingStage storageTiming(TimingStages::ExceptionRuntimeStorage);
   namespace layout = sun::abi::exceptions;
   unsigned depth = layout::defaultTraceDepth;
   if (auto* flag = module.getModuleFlag("sun.exceptions.trace_depth")) {

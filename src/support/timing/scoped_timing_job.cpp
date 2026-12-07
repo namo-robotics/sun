@@ -12,8 +12,8 @@ ScopedTimingJob::ScopedTimingJob(std::string_view product,
                                  std::string_view target, bool optimize)
     : TimingStage(TimingStages::CompilationJob) {
   if (stageId_) {
-    prevContext_.currentSession->job(stageId_, product, kind, entrypoint,
-                                     target, optimize);
+    prevContext_.currentSession->recordJob(stageId_, product, kind, entrypoint,
+                                           target, optimize);
   }
 }
 
@@ -31,9 +31,9 @@ void ScopedTimingJob::succeed(
   }
 }
 
-void ScopedTimingJob::cache(TimingSession::CacheStatus status) {
+void ScopedTimingJob::recordCacheDecision(TimingSession::CacheStatus status) {
   if (stageId_) {
-    prevContext_.currentSession->cache(stageId_, status);
+    prevContext_.currentSession->recordCacheDecision(stageId_, status);
   }
 }
 }  // namespace sun::support

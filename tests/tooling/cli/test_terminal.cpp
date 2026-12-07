@@ -307,7 +307,7 @@ TEST(Tooling_Cli_Terminal, missing_musl_requires_explicit_link_choice) {
   options.staticLink = true;
   std::string error;
   EXPECT_FALSE(
-      sun::driver::linkExecutable("unused.o", "unused", error, options));
+      sun::driver::linkExecutable({"unused.o"}, "unused", error, options));
   EXPECT_NE(error.find("x86_64-linux-musl-gcc"), std::string::npos);
   EXPECT_NE(error.find("--dynamic"), std::string::npos);
 }
@@ -365,7 +365,7 @@ TEST(Tooling_Cli_Terminal, linker_output_preserves_severity_and_exit_status) {
       "sh -c 'echo warning: test-warning; echo error: test-error; exit 7' --");
   testing::internal::CaptureStderr();
   std::string error;
-  EXPECT_FALSE(sun::driver::linkExecutable("unused.o", "unused", error));
+  EXPECT_FALSE(sun::driver::linkExecutable({"unused.o"}, "unused", error));
   llvm::errs().flush();
   EXPECT_EQ(testing::internal::GetCapturedStderr(),
             "[sun][warning]: warning: test-warning\n"
@@ -384,6 +384,8 @@ TEST_F(TerminalFileFixture, embedded_runtime_source_is_self_contained) {
   llvm::LLVMContext context;
   llvm::Module module("runtime_storage", context);
   std::string error;
+  ASSERT_TRUE(sun::driver::defineExceptionRuntimeStorage(module, error))
+      << error;
   ASSERT_TRUE(sun::driver::emitObjectFile(module, storage.string(), error))
       << error;
   {

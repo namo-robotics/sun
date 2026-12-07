@@ -26,6 +26,7 @@
 #include "abi/exception_layout.h"
 #include "driver/exception_runtime.h"
 #include "driver/exception_sources.h"
+#include "driver/parallel_compilation/native_compilation.h"
 #include "support/terminal.h"
 #include "support/timing/timing_stage.h"
 
@@ -270,19 +271,19 @@ inline NativeLibraries loadNativeLibraries(const LinkOptions& opts) {
   return result;
 }
 
-/**
- * Emits an object file with the requested backend optimization setting.
- * Returns true on success, false on failure
- */
+/** Emits a prepared module as a native object file.
+ * For example, prepare standalone exception storage before calling this
+ * function; partitioned modules instead share the storage defined by their
+ * combined module before splitting.
+ * @param module Module whose runtime storage is defined or supplied externally.
+ * @param outputPath Destination object file.
+ * @param errorMsg Receives target, object-emission, or source-indexing
+ * failures.
+ * @param optimize Whether to optimize machine-code generation.
+ * @return True when the object file was emitted successfully. */
 inline bool emitObjectFile(llvm::Module& module, const std::string& outputPath,
                            std::string& errorMsg, bool optimize = true) {
   TimingStage objectEmissionTiming(TimingStages::ObjectEmission);
-  TimingStage exceptionRuntimeStorageTiming(
-      TimingStages::ExceptionRuntimeStorage);
-  if (!defineExceptionRuntimeStorage(module, errorMsg)) {
-    return false;
-  }
-  exceptionRuntimeStorageTiming.finish();
   TimingStage targetMachineSetupTiming(TimingStages::TargetMachineSetup);
   // Honor a triple codegen already chose (set by --target); default to the
   // host otherwise.
@@ -401,10 +402,17 @@ llvm::StringRef selectExceptionRuntime(const LinkOptions& options,
                                        const llvm::Triple& target,
                                        const std::string& linker);
 
-/** Links an object and its exception runtime with the selected target driver.
- * Returns false and sets errorMsg if linking fails. Darwin debug symbols are
- * collected while the temporary runtime input still exists. */
-bool linkExecutable(const std::string& objectPath,
+/** Links object files and their exception runtime with the selected driver.
+ * For example, pass {objectPath} to link a single compilation unit.
+ * @param objectPaths Object files in linker input order.
+ * @param outputPath Destination executable path.
+ * @param errorMsg Receives a diagnostic if linking fails.
+ * @param linkOpts Target and native linker settings.
+ * @param collectDebugSymbols Collect Darwin debug symbols while the temporary
+ * runtime input still exists.
+ * @return True on success, false on failure.
+ */
+bool linkExecutable(const std::vector<std::string>& objectPaths,
                     const std::string& outputPath, std::string& errorMsg,
                     const LinkOptions& linkOpts = {},
                     bool collectDebugSymbols = false);
@@ -419,41 +427,11 @@ inline bool compileToExecutable(llvm::Module& module,
                                 bool keepObjectFile = false,
                                 const LinkOptions& linkOpts = {},
                                 bool optimize = true) {
-  // Generate temporary object file path
-  std::string objectPath = outputPath + ".o";
-
-  // Step 1: Emit object file
-  if (!emitObjectFile(module, objectPath, errorMsg, optimize)) {
+  if (!defineExceptionRuntimeStorage(module, errorMsg)) {
     return false;
   }
-
-  // Step 2: Link to create executable
-  bool hasDebugInfo = false;
-  if (auto* units = module.getNamedMetadata("llvm.dbg.cu")) {
-    for (auto* operand : units->operands()) {
-      hasDebugInfo |=
-          llvm::cast<llvm::DICompileUnit>(operand)->getEmissionKind() ==
-          llvm::DICompileUnit::FullDebug;
-    }
-  }
-  if (!linkExecutable(objectPath, outputPath, errorMsg, linkOpts,
-                      hasDebugInfo)) {
-    return false;
-  }
-
-  // Preserve the Mach-O debug map's main object, including when dsymutil is
-  // unavailable. linkExecutable collects the .dSYM before removing the runtime.
-  if (hasDebugInfo && effectiveLinkTriple(linkOpts.targetTriple).isOSDarwin()) {
-    keepObjectFile = true;
-  }
-
-  // Step 3: Clean up object file if not keeping it
-  if (!keepObjectFile) {
-    TimingStage objectCleanupTiming(TimingStages::ObjectCleanup);
-    std::remove(objectPath.c_str());
-  }
-
-  return true;
+  return parallel_compilation::compileNativeExecutable(
+      module, outputPath, errorMsg, keepObjectFile, linkOpts, optimize);
 }
 
 }  // namespace sun::driver
