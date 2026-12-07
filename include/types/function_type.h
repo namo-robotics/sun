@@ -3,7 +3,6 @@
 
 #include <vector>
 
-#include "llvm/IR/DerivedTypes.h"
 #include "types/type.h"
 
 /** Defines shared type descriptions used throughout the compiler. */
@@ -112,43 +111,6 @@ class FunctionType : public Type {
       return true;
     }
     return false;
-  }
-
-  /**
-   * Function values use LLVM's opaque pointer representation.
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return llvm::PointerType::getUnqual(ctx);
-  }
-
-  /**
-   * Returns a pointer to the function type (for function pointer variables)
-   */
-  llvm::Type* toPointerType(llvm::LLVMContext& ctx) const {
-    return toLLVMType(ctx);
-  }
-
-  /**
-   * Get the raw LLVM FunctionType (for indirect calls)
-   */
-  llvm::FunctionType* toLLVMFunctionType(llvm::LLVMContext& ctx) const {
-    std::vector<llvm::Type*> llvmParams;
-    for (const auto& p : paramTypes) {
-      llvmParams.push_back(p->toLLVMType(ctx));
-    }
-    return llvm::FunctionType::get(returnType->toLLVMType(ctx), llvmParams,
-                                   false);
-  }
-
-  /**
-   * Get the closure struct type { ptr, ptr } (func*, env*)
-   */
-  llvm::StructType* toLLVMClosureType(llvm::LLVMContext& ctx) const {
-    return llvm::StructType::get(
-        ctx, {
-                 llvm::PointerType::getUnqual(ctx),  // func*
-                 llvm::PointerType::getUnqual(ctx)   // env*
-             });
   }
 };
 

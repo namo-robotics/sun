@@ -2,6 +2,7 @@
 
 #include "codegen/support/struct_access.h"
 
+#include "codegen/llvm_type_resolver.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 
 using sun::types::ClassType;
@@ -10,11 +11,11 @@ using sun::types::ClassType;
 namespace sun::codegen::support {
 
 /** Computes the LLVM address of a field in class storage. */
-llvm::Value* fieldPtr(llvm::IRBuilder<>& builder, ClassType* classType,
-                      llvm::Value* objectPtr,
+llvm::Value* fieldPtr(LLVMTypeResolver& resolver, llvm::IRBuilder<>& builder,
+                      const ClassType* classType, llvm::Value* objectPtr,
                       const sun::types::ClassField& field,
                       const std::string& name) {
-  llvm::StructType* structType = classType->getStructType(builder.getContext());
+  llvm::StructType* structType = resolver.getClassStorageType(*classType);
   return builder.CreateStructGEP(structType, objectPtr, field.index, name);
 }
 
@@ -31,13 +32,13 @@ llvm::Align lvalueAlign(const sun::ast::ExprAST& target, llvm::Type* slotTy,
 }
 
 /** Stores a generated value with the alignment required by its storage. */
-void storeIntoSlot(llvm::IRBuilder<>& builder, const llvm::DataLayout& dl,
-                   llvm::Value* dest, llvm::Value* value,
-                   const sun::types::TypePtr& slotType,
+void storeIntoSlot(LLVMTypeResolver& resolver, llvm::IRBuilder<>& builder,
+                   const llvm::DataLayout& dl, llvm::Value* dest,
+                   llvm::Value* value, const sun::types::TypePtr& slotType,
                    const ClassType* owner) {
   if (slotType && slotType->isClass() && value->getType()->isPointerTy()) {
     const auto* classType = static_cast<const ClassType*>(slotType.get());
-    llvm::StructType* structTy = classType->getStructType(builder.getContext());
+    llvm::StructType* structTy = resolver.getClassStorageType(*classType);
     llvm::Align align = sun::codegen::support::fieldAlign(owner, structTy, dl);
     builder.CreateMemCpy(dest, align, value, align,
                          dl.getTypeAllocSize(structTy));
@@ -47,8 +48,7 @@ void storeIntoSlot(llvm::IRBuilder<>& builder, const llvm::DataLayout& dl,
   if (auto* arrayType =
           sun::codegen::support::tryGetType<sun::types::ArrayType>(slotType)) {
     if (!arrayType->isUnsized() && value->getType()->isPointerTy()) {
-      llvm::Type* storageTy =
-          arrayType->getDataStorageType(builder.getContext());
+      llvm::Type* storageTy = resolver.getArrayStorageType(*arrayType);
       llvm::Align align =
           sun::codegen::support::fieldAlign(owner, storageTy, dl);
       builder.CreateMemCpy(dest, align, value, align,

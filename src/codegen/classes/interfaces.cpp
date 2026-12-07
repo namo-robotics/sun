@@ -3,6 +3,7 @@
 #include "ast.h"
 #include "codegen/classes/class_generator.h"
 #include "codegen/codegen_visitor.h"
+#include "codegen/llvm_value_layouts.h"
 
 using sun::semantic_analysis::PortableDeclarationKey;
 using sun::types::ClassType;
@@ -73,16 +74,17 @@ Value* ClassGenerator::interfaceViewAddress(Value* address,
     return address;
   }
   return ctx.builder->CreateStructGEP(
-      InterfaceType::getOwnerType(ctx.getContext()), address,
-      InterfaceType::Object, "iface.view");
+      sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext()),
+      address, InterfaceType::Object, "iface.view");
 }
 
 Value* ClassGenerator::createInterfaceView(Value* address, TypePtr sourceType,
                                            InterfaceType* target) {
   auto source = sun::types::unwrapRef(sourceType);
   if (auto* concrete = sun::codegen::support::tryGetType<ClassType>(source)) {
-    Value* view =
-        UndefValue::get(InterfaceType::getFatPointerType(ctx.getContext()));
+    Value* view = UndefValue::get(
+        sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
+            ctx.getContext()));
     view = ctx.builder->CreateInsertValue(view, address, 0, "fat.data");
     return ctx.builder->CreateInsertValue(
         view, getOrCreateInterfaceVtable(concrete, target), 1, "fat.vtable");
@@ -98,7 +100,8 @@ Value* ClassGenerator::upcastInterface(Value* value, InterfaceType* source,
   if (!source->extendsInterface(*target)) {
     sun::support::logAndThrowError("Invalid interface upcast");
   }
-  auto* fatType = InterfaceType::getFatPointerType(ctx.getContext());
+  auto* fatType = sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
+      ctx.getContext());
   if (value->getType()->isPointerTy()) {
     value = ctx.builder->CreateLoad(fatType, value, "iface.borrow");
   }

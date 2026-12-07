@@ -7,6 +7,7 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
+#include "codegen/llvm_value_layouts.h"
 #include "llvm/TargetParser/Triple.h"
 #include "support/error.h"
 
@@ -30,8 +31,8 @@ Value* IntrinsicsGenerator::codegenCreateInterfaceIntrinsic(
   auto* table = gen_.classGenerator().getOrCreateInterfaceVtable(
       static_cast<sun::types::ClassType*>(concrete.get()),
       static_cast<InterfaceType*>(expr.getResolvedType().get()));
-  Value* owner =
-      llvm::UndefValue::get(InterfaceType::getOwnerType(ctx.getContext()));
+  Value* owner = llvm::UndefValue::get(
+      sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext()));
   owner = ctx.builder->CreateInsertValue(owner, codegen(*args[0]),
                                          InterfaceType::Owner);
   owner = ctx.builder->CreateInsertValue(owner, codegen(*args[1]),
@@ -57,7 +58,7 @@ Value* IntrinsicsGenerator::codegenSizeofIntrinsic(TypePtr targetType) {
     return nullptr;
   }
 
-  llvm::Type* llvmType = targetType->toLLVMType(ctx.getContext());
+  llvm::Type* llvmType = typeResolver.resolve(targetType);
   const llvm::DataLayout& DL = module->getDataLayout();
   uint64_t size = DL.getTypeAllocSize(llvmType);
 
@@ -168,7 +169,7 @@ Value* IntrinsicsGenerator::codegenInitIntrinsic(
       sun::codegen::support::tryGetType<sun::types::ClassType>(targetType);
   if (!classType) {
     // Initialize values directly; freshly allocated storage has no value yet.
-    llvm::Type* valueType = targetType->toLLVMType(ctx.getContext());
+    llvm::Type* valueType = typeResolver.resolve(targetType);
     llvm::Value* value = llvm::Constant::getNullValue(valueType);
     if (args.size() > 1) {
       std::vector<Value*> values;
@@ -188,7 +189,7 @@ Value* IntrinsicsGenerator::codegenInitIntrinsic(
   // in the constructor drop the field's previous value, which must be the
   // well-defined "nothing" state rather than heap garbage.
   {
-    llvm::StructType* structTy = classType->getStructType(ctx.getContext());
+    llvm::StructType* structTy = typeResolver.getClassStorageType(*classType);
     const DataLayout& DL = module->getDataLayout();
     ctx.builder->CreateMemSet(
         rawPtr, ConstantInt::get(llvm::Type::getInt8Ty(ctx.getContext()), 0),
@@ -250,7 +251,7 @@ Value* IntrinsicsGenerator::codegenLoadIntrinsic(
     return nullptr;
   }
 
-  llvm::Type* elemType = targetType->toLLVMType(ctx.getContext());
+  llvm::Type* elemType = typeResolver.resolve(targetType);
 
   // Calculate address: ptr + index * sizeof(T)
   llvm::Value* elemPtr =
@@ -285,7 +286,7 @@ Value* IntrinsicsGenerator::codegenStoreIntrinsic(
     return nullptr;
   }
 
-  llvm::Type* elemType = targetType->toLLVMType(ctx.getContext());
+  llvm::Type* elemType = typeResolver.resolve(targetType);
 
   // Calculate address: ptr + index * sizeof(T)
   llvm::Value* elemPtr =
@@ -588,7 +589,7 @@ Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
   auto* someType = typeResolver.getEnumVariantStruct(result, "Some");
   unsigned field = typeResolver.enumPayloadFieldIndex(result, "Some", 0);
   ctx.builder->CreateStore(
-      ctx.builder->CreateTrunc(value, target.toLLVMType(ctx.getContext())),
+      ctx.builder->CreateTrunc(value, typeResolver.resolve(target)),
       ctx.builder->CreateStructGEP(someType, storage, field));
   return storage;
 }

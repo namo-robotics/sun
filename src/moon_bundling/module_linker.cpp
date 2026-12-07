@@ -4,9 +4,9 @@
 #include <llvm/IR/Function.h>
 #include <llvm/Linker/Linker.h>
 
+#include "codegen/llvm_struct_names.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon.h"
-#include "semantic_analysis/struct_names.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
@@ -22,7 +22,7 @@ namespace {
  * (codegen mints the unsuffixed one from the Sun type).
  */
 std::string canonicalStructName(llvm::StringRef name) {
-  for (const auto& info : sun::semantic_analysis::All) {
+  for (const auto& info : sun::codegen::builtin::All) {
     if (name.starts_with(info.name)) {
       return info.name;
     }

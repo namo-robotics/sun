@@ -2,9 +2,7 @@
 #pragma once
 
 #include "ast/type_constraint.h"
-#include "llvm/IR/DerivedTypes.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/struct_names.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
 #include "types/type_utils.h"
@@ -344,53 +342,9 @@ class InterfaceType : public NominalType {
   /** Identifies the pointer fields in an owning interface handle. */
   enum OwnerField : unsigned { Owner, Object, Vtable, Deinit };
 
-  /** Returns the storage layout for a move-only interface value. */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return getOwnerType(ctx);
-  }
-
-  /** Stores the allocation, receiver, dispatch table, and cleanup function. */
-  static llvm::StructType* getOwnerType(llvm::LLVMContext& ctx) {
-    if (auto* existing =
-            llvm::StructType::getTypeByName(ctx, "sun.interface.owner")) {
-      return existing;
-    }
-    auto* pointer = llvm::PointerType::getUnqual(ctx);
-    return llvm::StructType::create(ctx, {pointer, pointer, pointer, pointer},
-                                    "sun.interface.owner");
-  }
-
   // ===================================================================
   // Dynamic Dispatch Support (vtable-based polymorphism)
   // ===================================================================
-
-  /**
-   * Get the fat pointer struct type for interface values: { ptr data, ptr
-   * vtable }
-   * - data: pointer to the concrete class instance
-   * - vtable: pointer to the implementing class's vtable for this interface
-   */
-  static llvm::StructType* getFatPointerType(llvm::LLVMContext& ctx) {
-    // Check for existing named type to avoid duplicates
-    if (auto* existing = llvm::StructType::getTypeByName(
-            ctx, sun::semantic_analysis::InterfaceFat)) {
-      return existing;
-    }
-    auto* ptrTy = llvm::PointerType::getUnqual(ctx);
-    return llvm::StructType::create(ctx, {ptrTy, ptrTy},
-                                    sun::semantic_analysis::InterfaceFat);
-  }
-
-  /**
-   * Get the vtable struct type for this interface.
-   * Non-generic methods precede an optional parent table link.
-   */
-  llvm::StructType* getVtableType(llvm::LLVMContext& ctx) const {
-    auto* ptrTy = llvm::PointerType::getUnqual(ctx);
-    std::vector<llvm::Type*> slotTypes(getMethodCount() + (parent_ ? 1 : 0),
-                                       ptrTy);
-    return llvm::StructType::get(ctx, slotTypes);
-  }
 
   /**
    * Get the slot index for a method in the vtable.

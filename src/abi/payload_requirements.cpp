@@ -4,6 +4,7 @@
 #include "abi/lowering_descriptors.h"
 #include "abi/semantic_requirements.h"
 #include "codegen/llvm_type_resolver.h"
+#include "codegen/llvm_value_layouts.h"
 #include "semantic_analysis/portable_declaration_key.h"
 #include "support/error.h"
 #include "types/types.h"
@@ -112,10 +113,11 @@ class MetadataLayouts {
       const auto& element = annotation.element_type();
       if (element.base_name() == "array" &&
           element.array_dimensions().empty()) {
-        return sun::types::ArrayType::getArrayStructType(context_);
+        return sun::codegen::LLVMValueLayouts::getArrayViewType(context_);
       }
       if (returned && interfaces_.contains(element.declaration_key())) {
-        return sun::types::InterfaceType::getFatPointerType(context_);
+        return sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
+            context_);
       }
       // An unavailable nominal declaration may be an interface borrow returned
       // by value. Check it once its source layout is available, not as a
@@ -128,7 +130,7 @@ class MetadataLayouts {
     }
     if (name == "array") {
       if (annotation.array_dimensions().empty()) {
-        return sun::types::ArrayType::getArrayStructType(context_);
+        return sun::codegen::LLVMValueLayouts::getArrayViewType(context_);
       }
       auto* element =
           decode(annotation.element_type(), false, bindings, depth + 1);
@@ -145,7 +147,7 @@ class MetadataLayouts {
       return element;
     }
     if (interfaces_.contains(annotation.declaration_key())) {
-      return sun::types::InterfaceType::getOwnerType(context_);
+      return sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(context_);
     }
     if (const auto enumeration = enums_.find(annotation.declaration_key());
         enumeration != enums_.end()) {

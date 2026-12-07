@@ -1,15 +1,10 @@
-// struct_names.h — Well-known struct type names for LLVM codegen
-//
-// This header defines canonical names for compiler-internal struct types.
-// Keep this header minimal to avoid circular dependencies - it can be
-// included by both types.h and llvm_type_resolver.h.
-
+/** Defines stable names for builtin LLVM storage representations. */
 #pragma once
 
 #include <cstddef>
 
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {
+/** Describes builtin machine representations used by the backend. */
+namespace sun::codegen::builtin {
 
 /**
  * Layout patterns for well-known struct types
@@ -38,10 +33,10 @@ constexpr StructInfo All[] = {
 
 constexpr size_t Count = sizeof(All) / sizeof(All[0]);
 
-// Named constants for direct access (for use in types.h etc.)
+// Names retained in generated bitcode, including existing Moon bundles.
 constexpr const char* Closure = "closure";
 constexpr const char* StaticPtr = "static_ptr_struct";
 constexpr const char* InterfaceFat = "interface_fat";
 constexpr const char* ArrayStruct = "array_struct";
 
-}  // namespace sun::semantic_analysis
+}  // namespace sun::codegen::builtin

@@ -3,6 +3,7 @@
 #include "ast.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
+#include "codegen/llvm_value_layouts.h"
 #include "codegen/support/scalar_ops.h"
 #include "codegen/support/struct_access.h"
 #include "codegen/variables/variable_generator.h"
@@ -170,7 +171,7 @@ Value* VariableGenerator::codegen(const sun::ast::VariableReferenceAST& expr) {
       AllocaInst* alloca = scopes().findVariable(expr.getTargetDeclarationId());
       if (alloca) {
         llvm::StructType* fatType =
-            sun::types::ArrayType::getArrayStructType(ctx.getContext());
+            sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext());
         if (alloca->getAllocatedType() == fatType) {
           return ctx.builder->CreateLoad(fatType, alloca,
                                          expr.getName() + ".view");
@@ -188,8 +189,9 @@ Value* VariableGenerator::codegen(const sun::ast::VariableReferenceAST& expr) {
               expr.getTargetDeclarationId())) {
         if (refType->isUnsizedArrayRef()) {
           return ctx.builder->CreateLoad(
-              sun::types::ArrayType::getArrayStructType(ctx.getContext()), addr,
-              expr.getName() + ".view");
+              sun::codegen::LLVMValueLayouts::getArrayViewType(
+                  ctx.getContext()),
+              addr, expr.getName() + ".view");
         }
         return addr;
       }
@@ -455,8 +457,9 @@ void VariableGenerator::assignToVariableSlot(Value* slot, Value* value,
       return;
     }
   }
-  sun::codegen::support::storeIntoSlot(*ctx.builder, module->getDataLayout(),
-                                       slot, value, varType);
+  sun::codegen::support::storeIntoSlot(typeResolver, *ctx.builder,
+                                       module->getDataLayout(), slot, value,
+                                       varType);
   scopes().markInitialized(slot, varType);
 }
 

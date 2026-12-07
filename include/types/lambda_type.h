@@ -3,7 +3,6 @@
 
 #include <vector>
 
-#include "llvm/IR/DerivedTypes.h"
 #include "types/type.h"
 
 /** Defines shared type descriptions used throughout the compiler. */
@@ -175,32 +174,6 @@ class LambdaType : public Type {
       return false;
     }
     return true;
-  }
-
-  /**
-   * Returns the closure struct type { ptr, ptr } (func*, env*)
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return llvm::StructType::get(
-        ctx, {
-                 llvm::PointerType::getUnqual(ctx),  // func*
-                 llvm::PointerType::getUnqual(ctx)   // env*
-             });
-  }
-
-  /**
-   * Get the raw LLVM FunctionType (for the actual function signature with
-   * closure param)
-   */
-  llvm::FunctionType* toLLVMFunctionType(llvm::LLVMContext& ctx) const {
-    std::vector<llvm::Type*> llvmParams;
-    // First param is the fat pointer (closure struct pointer)
-    llvmParams.push_back(llvm::PointerType::getUnqual(ctx));
-    for (const auto& p : paramTypes) {
-      llvmParams.push_back(p->toLLVMType(ctx));
-    }
-    return llvm::FunctionType::get(returnType->toLLVMType(ctx), llvmParams,
-                                   false);
   }
 };
 

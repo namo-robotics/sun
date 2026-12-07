@@ -199,9 +199,9 @@ Value* VariableGenerator::tryCodegenAddress(const ExprAST& expr) {
       }
 
       auto* address = sun::codegen::support::fieldPtr(
-          *ctx.builder, classType, objectPtr, *field,
+          typeResolver, *ctx.builder, classType, objectPtr, *field,
           memberAccess.getMemberName() + ".addr");
-      auto* fieldType = field->storageType(ctx.getContext());
+      auto* fieldType = typeResolver.resolveStorage(field->type);
       if (field->type->isReference() && fieldType->isPointerTy()) {
         return ctx.builder->CreateAlignedLoad(
             fieldType, address,

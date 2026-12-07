@@ -120,3 +120,26 @@ current target's architecture and operating system, retaining registration order
 for ties. Compatibility checks guard metadata, bitcode, and archive use. Missing
 keys remain missing until a bundle containing that module is registered; an attempted link of
 an unavailable module reports an error instead of starting a directory scan.
+
+## Semantic types and backend storage
+
+Semantic type descriptions in `include/types/` contain language-level fields,
+signatures, nominal identities, packing, and alignment requirements. They do not
+construct or retain LLVM types. The syntax tree still carries semantic analysis
+annotations; replacing those with a separate SemanticTree is not yet implemented.
+
+Each `CodegenState` owns an `LLVMTypeResolver`, bound to one LLVM context and a
+snapshot of its target data layout. It caches class storage, array storage, and
+payload-enum storage and variant views without modifying the semantic types.
+The semantic descriptions must stay alive and unchanged while the resolver is
+in use. Debug metadata uses its own resolver in the same context. Builtin LLVM
+layouts and their bitcode names live under `include/codegen/`,
+in `llvm_value_layouts.h` and `llvm_struct_names.h`. `LLVMValueLayouts` is shared
+by code generation and ABI validation; existing Moon names and layouts are
+retained. Backend-independent compatibility contracts remain under `include/abi/`.
+
+Use the active resolver for field access, aggregate copies, intrinsic storage,
+and callable signatures. Do not put backend caches back on semantic types or
+construct a new resolver for every field access. Separate contexts can lower the
+same completed semantic descriptions independently; this does not make the
+current annotated syntax tree or the entire compiler pipeline immutable.

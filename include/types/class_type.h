@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <unordered_map>
 
-#include "abi/lowering_descriptors.h"
 #include "ast/type_constraint.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
@@ -22,9 +21,6 @@ using sun::ast::TypeConstraint;
  * Class field information
  */
 struct ClassField {
-  /** Returns inline field storage, embedding interface views instead of
-   * borrowing their temporary slots. */
-  llvm::Type* storageType(llvm::LLVMContext& ctx) const;
   std::string name;
   TypePtr type;
   size_t index;  // Index in the struct
@@ -60,7 +56,6 @@ class InterfaceType;
 
 /**
  * Class type for user-defined classes
- * Classes are represented as LLVM structs with methods as separate functions
  * Generic classes have type parameters (e.g., class List&lt;T&gt;)
  * Specialized classes have type arguments (e.g., List<i32>)
  */
@@ -95,7 +90,6 @@ class ClassType : public NominalType {
   // borrow checker uses them to entangle a method's named parameters with
   // the receiver at call sites.
   std::vector<std::string> lifetimeParams_;
-  mutable llvm::StructType* cachedLLVMType = nullptr;
 
  public:
   /** Marks a nominal type as eligible for bounded exception transport. */
@@ -446,38 +440,6 @@ class ClassType : public NominalType {
       return sameDeclaration(*c);
     }
     return false;
-  }
-
-  /**
-   * Classes are value types represented as LLVM structs
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    return getStructType(ctx);
-  }
-
-  /**
-   * Get the actual struct type for the class
-   */
-  llvm::StructType* getStructType(llvm::LLVMContext& ctx) const {
-    if (cachedLLVMType) {
-      return cachedLLVMType;
-    }
-
-    // LLVM shares layouts by their fields and packing. Source names do not
-    // identify layouts: separate declarations may have the same spelling.
-    std::vector<llvm::Type*> fieldTypes;
-    for (const auto& field : fields) {
-      // For class-typed fields, embed the struct directly (not a pointer)
-      if (field.type->isClass()) {
-        auto* classType = static_cast<const ClassType*>(field.type.get());
-        fieldTypes.push_back(classType->getStructType(ctx));
-      } else {
-        fieldTypes.push_back(field.storageType(ctx));
-      }
-    }
-    cachedLLVMType = sun::abi::AggregateLayout::build(ctx, fieldTypes,
-                                                      isPacked_, alignment_);
-    return cachedLLVMType;
   }
 
   /** Returns the explicit minimum byte alignment, or zero for natural layout.

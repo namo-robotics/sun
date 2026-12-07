@@ -10,6 +10,7 @@
 #include <llvm/IR/Operator.h>
 
 #include "codegen/codegen_visitor.h"
+#include "codegen/llvm_value_layouts.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 
 using sun::semantic_analysis::DeclarationId;
@@ -340,7 +341,7 @@ void ScopeManager::emitFieldCleanup(Value* objectPtr,
     return;
   }
 
-  StructType* structType = classType->getStructType(ctx.getContext());
+  StructType* structType = state_.typeResolver.getClassStorageType(*classType);
 
   auto* nullPtr =
       ConstantPointerNull::get(PointerType::getUnqual(ctx.getContext()));
@@ -409,7 +410,7 @@ void ScopeManager::emitFieldDeinit(Value* objectPtr, const ClassType* classType,
     return;
   }
 
-  StructType* structType = classType->getStructType(ctx.getContext());
+  StructType* structType = state_.typeResolver.getClassStorageType(*classType);
 
   for (const auto& field : classType->getFields()) {
     if (!sun::types::typeNeedsDrop(field.type)) {
@@ -432,7 +433,7 @@ void ScopeManager::emitArrayDrop(sun::types::ArrayType& arrayType,
     return;
   }
   const TypePtr& elemType = arrayType.getElementType();
-  llvm::Type* elemLLVMType = elemType->toLLVMType(ctx.getContext());
+  llvm::Type* elemLLVMType = state_.typeResolver.resolve(elemType);
   size_t count = arrayType.getTotalElements();
 
   // The storage is [N x [M x T]]; its first element's address is also the
@@ -493,7 +494,8 @@ void ScopeManager::emitDropInPlace(const TypePtr& type, Value* ptr,
 void ScopeManager::emitUnconditionalDrop(const TypePtr& type, Value* ptr,
                                          const std::string& name) {
   if (type->isInterface()) {
-    auto* ownerType = sun::types::InterfaceType::getOwnerType(ctx.getContext());
+    auto* ownerType =
+        sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext());
     auto* owner = ctx.builder->CreateLoad(ownerType, ptr, name + ".owner");
     using sun::types::InterfaceType;
     auto* allocation =

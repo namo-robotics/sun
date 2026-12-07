@@ -180,7 +180,7 @@ Value* EnumGenerator::codegenMatch(const sun::ast::MatchExprAST& expr,
     tag = discVal;
     // A ref discriminant may arrive as a pointer to the tag
     if (tag->getType()->isPointerTy()) {
-      tag = ctx.builder->CreateLoad(enumType.toLLVMType(ctx.getContext()), tag,
+      tag = ctx.builder->CreateLoad(typeResolver.resolve(enumType), tag,
                                     "match.tag");
     }
   }
@@ -470,7 +470,7 @@ Value* EnumGenerator::codegenVariantAccess(
     return storage;
   }
   // Payload-free enums are inline constants of the declared integer type.
-  return ConstantInt::get(enumType.toLLVMType(ctx.getContext()), variant.value);
+  return ConstantInt::get(typeResolver.resolve(enumType), variant.value);
 }
 
 // -------------------------------------------------------------------
@@ -494,9 +494,7 @@ Value* EnumGenerator::codegen(const sun::ast::EnumDefinitionAST& expr) {
     return ConstantFP::get(ctx.getContext(), APFloat(0.0));
   }
 
-  // Payload enums: eagerly build the storage struct so any later
-  // ClassType::getStructType embedding an enum field (which cannot reach the
-  // resolver) can serve it from the EnumType cache.
+  // Materialize payload layouts in this generation context only.
   if (expr.hasAnyPayload()) {
     if (auto enumType = state_.typeRegistry->getEnum(expr.getDeclarationId())) {
       typeResolver.getEnumStorageType(*enumType);

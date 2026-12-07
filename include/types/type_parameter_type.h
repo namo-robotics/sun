@@ -106,16 +106,6 @@ class TypeParameterType : public Type {
     return std::make_shared<TypeParameterType>(base_, constraint_, projection,
                                                declaration_, session_);
   }
-
-  /**
-   * Type parameters can't be directly converted to LLVM types
-   * They must be substituted first
-   */
-  llvm::Type* toLLVMType(llvm::LLVMContext& ctx) const override {
-    // This should never be called for unsubstituted type parameters
-    assert(false && "Cannot convert type parameter to LLVM type");
-    return nullptr;
-  }
 };
 
 }  // namespace sun::types

@@ -3,6 +3,8 @@
 #include "ast.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
+#include "codegen/llvm_struct_names.h"
+#include "codegen/llvm_value_layouts.h"
 #include "codegen/support/panic.h"
 #include "codegen/support/scalar_ops.h"
 #include "semantic_analysis/semantic_scope.h"
@@ -58,7 +60,7 @@ Value* CodegenVisitor::applyMoveSemantics(Value* argVal, TypePtr argSunType) {
     if (arrayType->isUnsized()) {
       return argVal;
     }
-    llvm::Type* storageType = arrayType->getDataStorageType(ctx.getContext());
+    llvm::Type* storageType = typeResolver.getArrayStorageType(*arrayType);
     Value* storageVal =
         ctx.builder->CreateLoad(storageType, argVal, "move.array");
     if (sun::types::typeNeedsDrop(argSunType)) {
@@ -71,7 +73,8 @@ Value* CodegenVisitor::applyMoveSemantics(Value* argVal, TypePtr argSunType) {
   }
 
   if (argSunType && argSunType->isInterface()) {
-    auto* storage = InterfaceType::getOwnerType(ctx.getContext());
+    auto* storage =
+        sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext());
     auto* owner = ctx.builder->CreateLoad(storage, argVal, "move.interface");
     ctx.builder->CreateStore(llvm::Constant::getNullValue(storage), argVal);
     return owner;
@@ -83,7 +86,7 @@ Value* CodegenVisitor::applyMoveSemantics(Value* argVal, TypePtr argSunType) {
     return argVal;
   }
 
-  llvm::StructType* structType = classType->getStructType(ctx.getContext());
+  llvm::StructType* structType = typeResolver.getClassStorageType(*classType);
 
   // Load the struct value from the source
   Value* structVal = ctx.builder->CreateLoad(structType, argVal, "move.val");
@@ -298,9 +301,9 @@ Value* CodegenVisitor::materializeStructReturn(Value* callResult) {
   // Other internal structs stay as values.
   if (structType->hasName()) {
     StringRef name = structType->getName();
-    for (const auto& info : sun::semantic_analysis::All) {
+    for (const auto& info : sun::codegen::builtin::All) {
       if (name == info.name) {
-        if (name == sun::semantic_analysis::InterfaceFat) {
+        if (name == sun::codegen::builtin::InterfaceFat) {
           break;
         }
         return callResult;
@@ -570,7 +573,8 @@ Value* CodegenVisitor::codegenInterfaceMethodCall(
 
   // Load the fat pointer from objectPtr (which is an alloca to the fat struct)
   llvm::StructType* fatPtrType =
-      InterfaceType::getFatPointerType(ctx.getContext());
+      sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
+          ctx.getContext());
   Value* fatPtr = ctx.builder->CreateLoad(fatPtrType, objectPtr, "iface.fat");
 
   // Extract data_ptr (element 0) and vtable_ptr (element 1)
@@ -653,7 +657,7 @@ Value* CodegenVisitor::codegenClassMethodCall(
     for (auto id : expr.getInitializedFields()) {
       const auto* field = objectClass->getField(id);
       auto* address = ctx.builder->CreateStructGEP(
-          objectClass->getStructType(ctx.getContext()), objectPtr,
+          typeResolver.getClassStorageType(*objectClass), objectPtr,
           field->index);
       scopes.markInitialized(address, field->type);
     }
@@ -937,7 +941,7 @@ bool CodegenVisitor::emitCallArguments(
         if (!storage->getType()->isPointerTy()) {
           Function* func = ctx.builder->GetInsertBlock()->getParent();
           AllocaInst* temp = createEntryBlockAlloca(
-              func, "arr.spill", sized->getDataStorageType(ctx.getContext()));
+              func, "arr.spill", typeResolver.getArrayStorageType(*sized));
           ctx.builder->CreateStore(storage, temp);
           storage = temp;
         }
@@ -1026,7 +1030,8 @@ bool CodegenVisitor::emitCallArguments(
         if (valueType && valueType->isInterface() &&
             argVal->getType()->isPointerTy()) {
           llvm::StructType* fatPtrType =
-              InterfaceType::getFatPointerType(ctx.getContext());
+              sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
+                  ctx.getContext());
           argVal = classes.interfaceViewAddress(argVal, argSunType);
           argVal =
               ctx.builder->CreateLoad(fatPtrType, argVal, "iface.arg.load");

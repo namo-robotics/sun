@@ -86,7 +86,7 @@ void ClassAnalyzer::analyzeClassDefinition(
   auto classType =
       ctx_.types()->getClass(classDef.getDeclarationId(), qualifiedClass);
 
-  // Layout must be decided before any getStructType() call memoizes it
+  // Record language-level storage constraints before analyzing class members.
   classType->setException(classDef.isException());
   classType->setPacked(classDef.isPacked());
   classType->setAlignment(classDef.getAlignment());
