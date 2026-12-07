@@ -10,6 +10,8 @@ namespace sun::cli {
 /** Identifies a declared option independently of its command-line spelling. */
 enum class OptionId {
   TimeStages,
+  Jobs,
+  PartitionSize,
   Debug,
   OptimizeOff,
   DebugInfo,

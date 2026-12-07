@@ -105,8 +105,9 @@ class TimingSession {
    * @param entrypoint Main source file.
    * @param target Requested target, empty for the host.
    * @param optimize Whether the default optimization pipeline is enabled. */
-  void job(int64_t jobId, std::string_view product, OutputKind kind,
-           std::string_view entrypoint, std::string_view target, bool optimize);
+  void recordJob(int64_t jobId, std::string_view product, OutputKind kind,
+                 std::string_view entrypoint, std::string_view target,
+                 bool optimize);
   /** Changes only the output identity of an existing job.
    * For example, an entrypoint may resolve to a cached test binary.
    * @param jobId Identity of the existing job record.
@@ -121,11 +122,27 @@ class TimingSession {
    * value. */
   void succeed(int64_t jobId, std::optional<CacheStatus> status = std::nullopt);
   /** Records a typed cache decision without closing the job.
-   * For example, cache(jobId, CacheStatus::Miss) records the need to
-   * rebuild.
+   * For example, recordCacheDecision(jobId, CacheStatus::Miss) records the need
+   * to rebuild.
    * @param jobId Identity of the existing job record.
    * @param status Cache decision for this product. */
-  void cache(int64_t jobId, CacheStatus status);
+  void recordCacheDecision(int64_t jobId, CacheStatus status);
+
+  /** Records effective parallel backend settings on its container stage.
+   * For example, four units can run on two workers.
+   * @param stageId Existing container stage identity.
+   * @param compilationUnitCount Number of emitted units.
+   * @param workerCount Effective worker count after resource limits.
+   * @param serializedBytes Total serialized bitcode bytes. */
+  void recordNativeCompilation(int64_t stageId, unsigned compilationUnitCount,
+                               unsigned workerCount, int64_t serializedBytes);
+
+  /** Labels a unit container with its deterministic unit and scheduling worker.
+   * @param stageId Existing unit container stage.
+   * @param compilationUnitId Zero-based unit index.
+   * @param workerId Zero-based worker index. */
+  void recordNativeCompilationUnit(int64_t stageId, unsigned compilationUnitId,
+                                   unsigned workerId);
 
  private:
   /** Returns the compilation-unit label associated with an output kind. */

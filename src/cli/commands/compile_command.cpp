@@ -18,6 +18,7 @@
 #include "driver/git_source.h"
 #include "driver/input_hash.h"
 #include "driver/manifest_processor.h"
+#include "driver/parallel_compilation/native_compilation.h"
 #include "llvm/Support/raw_ostream.h"
 #include "moon_bundling/proto_importer.h"
 #include "support/display_path.h"
@@ -96,6 +97,11 @@ std::string computeJobInputHash(const CompileJob& job, bool forTests) {
                         : job.emitLLVMOnly ? "llvm-ir"
                         : job.emitObjOnly  ? "object"
                                            : "executable";
+  if (inputs.artifactKind == "executable" || forTests) {
+    inputs.settings.emplace_back(
+        "codegen_partition_policy",
+        sun::driver::parallel_compilation::nativePartitionPolicy());
+  }
   inputs.targetTriple = job.targetTriple;
   // Tests always carry debug info
   inputs.debugInfo = forTests || job.debugInfo;
@@ -221,7 +227,7 @@ int compileTestBinary(const CompileJob& job, bool hasExecutable) {
   sun::support::ScopedTimingJob timing(
       testOutput, sun::support::TimingSession::OutputKind::Tests,
       job.inputFiles[0], job.targetTriple, job.optimize);
-  timing.cache(
+  timing.recordCacheDecision(
       job.forceRebuild ? sun::support::TimingSession::CacheStatus::Forced
       : maySkip(job)   ? sun::support::TimingSession::CacheStatus::Miss
                        : sun::support::TimingSession::CacheStatus::Bypassed);
@@ -301,7 +307,7 @@ int compileEntrypoint(const CompileJob& job) {
       : job.emitObjOnly ? sun::support::TimingSession::OutputKind::Object
                         : sun::support::TimingSession::OutputKind::Executable,
       job.inputFiles[0], job.targetTriple, job.optimize);
-  timing.cache(
+  timing.recordCacheDecision(
       job.forceRebuild ? sun::support::TimingSession::CacheStatus::Forced
       : maySkip(job)   ? sun::support::TimingSession::CacheStatus::Miss
                        : sun::support::TimingSession::CacheStatus::Bypassed);
@@ -421,8 +427,12 @@ int compileEntrypoint(const CompileJob& job) {
       }
     } else if (job.emitObjOnly) {
       sun::support::logPathMessage("debug", "Writing object: ", job.outputFile);
-      success = sun::driver::emitObjectFile(driver->getModule(), job.outputFile,
-                                            errorMsg, job.optimize);
+      success = sun::driver::defineExceptionRuntimeStorage(driver->getModule(),
+                                                           errorMsg);
+      if (success) {
+        success = sun::driver::emitObjectFile(
+            driver->getModule(), job.outputFile, errorMsg, job.optimize);
+      }
     } else {
       sun::support::logPathMessage("debug",
                                    "Linking executable: ", job.outputFile);

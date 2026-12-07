@@ -98,6 +98,21 @@ void configureTimingEnvironmentForChildren(const std::string& directory) {
 
 /** Applies command-line settings shared by compiler commands. */
 void applySharedSettings(const SharedOptions& shared) {
+  if (shared.partitionSize) {
+    const auto value = std::to_string(*shared.partitionSize);
+    if (setenv("SUN_CODEGEN_PARTITION_SIZE", value.c_str(), 1) != 0) {
+      sun::support::logAndThrowError(
+          "Unable to set compilation partition size");
+    }
+  }
+  if (shared.numWorkers) {
+    const auto value =
+        *shared.numWorkers ? std::to_string(*shared.numWorkers) : "auto";
+    if (setenv("SUN_CODEGEN_WORKERS", value.c_str(), 1) != 0) {
+      sun::support::logAndThrowError(
+          "Unable to set native compilation worker limit");
+    }
+  }
   for (const auto& [name, value] : shared.pathVariables) {
     sun::driver::ManifestProcessor::setPathVariable(name, value);
   }

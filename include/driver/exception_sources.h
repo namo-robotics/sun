@@ -23,11 +23,12 @@ struct ExceptionSourceCallbacks {
   void (*remove)(void*) noexcept = nullptr;
 };
 
-/** Reserves an index whose function pointers receive normal linker relocations.
- */
+/** Creates an index prefix whose function pointers receive normal relocations.
+ * Native ELF and Mach-O objects gain exact-sized payloads after code emission;
+ * JIT objects retain their reserved storage. */
 void prepareExceptionSources(llvm::Module& module, bool jit);
-/** Packs the object's DWARF locations into its reserved index before linking.
- */
+/** Packs DWARF locations and writes the native section at its exact size.
+ * JIT objects are patched within their existing reservation. */
 llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> indexExceptionSources(
     llvm::Module& module, llvm::MemoryBufferRef object);
 /** Registers and removes JIT indexes with the same lifetime as their code. */

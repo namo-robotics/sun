@@ -1,6 +1,7 @@
 /** Parses declared CLI syntax into typed requests before execution. */
 #include "cli/option_parser.h"
 
+#include <charconv>
 #include <string_view>
 
 #include "abi/exception_layout.h"
@@ -57,6 +58,12 @@ struct OptionSpec {
 };
 
 constexpr OptionSpec optionSpecs[] = {
+    {OptionId::PartitionSize, "--partition-size", "", ValueForm::Equals, Shared,
+     "Soft LLVM instruction budget per compilation unit (default: 10000)"},
+    {OptionId::Jobs, "--jobs", "-j", ValueForm::Equals, Shared,
+     "Native compilation workers: auto (default, CPU/memory limited) or 1–256"},
+    {OptionId::Jobs, "--num-workers", "", ValueForm::Equals, Shared,
+     "Alias for --jobs"},
     {OptionId::TimeStages, "--time", "", ValueForm::None, ~0u,
      "Print stage timings and write a JSON report to .sun/timings"},
     {OptionId::Debug, "--debug", "", ValueForm::None, Shared,
@@ -236,7 +243,30 @@ std::optional<CommandResponse> convertValue(OptionId id,
                                             const std::string& value,
                                             OptionValue& converted) {
   converted = value;
-  if (id == OptionId::Depth) {
+  if (id == OptionId::Jobs) {
+    unsigned workers = 0;
+    if (value != "auto") {
+      auto parsed =
+          std::from_chars(value.data(), value.data() + value.size(), workers);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != value.data() + value.size() || workers == 0 ||
+          workers > 256) {
+        return makeFailure(
+            "--jobs must be auto or an integer between 1 and 256\n");
+      }
+    }
+    converted = workers;
+  } else if (id == OptionId::PartitionSize) {
+    unsigned budget = 0;
+    auto parsed =
+        std::from_chars(value.data(), value.data() + value.size(), budget);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+        budget == 0) {
+      return makeFailure(
+          "--partition-size must be a positive instruction count\n");
+    }
+    converted = budget;
+  } else if (id == OptionId::Depth) {
     unsigned depth = 0;
     const unsigned maximum = sun::abi::exceptions::maximumTraceDepth;
     bool valid = !value.empty();
@@ -310,6 +340,13 @@ std::optional<CommandResponse> scan(Command command,
           arg.size() > spec.name.size() && arg[spec.name.size()] == '=') {
         matched = &spec;
         value = arg.substr(spec.name.size() + 1);
+        inlineValue = true;
+        break;
+      }
+      if (spec.id == OptionId::Jobs && spec.alias == "-j" &&
+          arg.starts_with("-j") && arg.size() > 2) {
+        matched = &spec;
+        value = arg.substr(2);
         inlineValue = true;
         break;
       }
@@ -515,6 +552,12 @@ std::optional<CommandResponse> applyCompilerAssignments(
     const std::string empty;
     const std::string& value = stringValue ? *stringValue : empty;
     switch (assignment.id) {
+      case OptionId::PartitionSize:
+        options.shared.partitionSize = std::get<unsigned>(assignment.value);
+        break;
+      case OptionId::Jobs:
+        options.shared.numWorkers = std::get<unsigned>(assignment.value);
+        break;
       case OptionId::Debug:
         options.shared.debugMode = true;
         break;

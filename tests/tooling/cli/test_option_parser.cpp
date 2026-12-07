@@ -556,3 +556,52 @@ TEST(ArtifactIdOptions, RejectsInvalidOverrideContexts) {
               std::string::npos);
   }
 }
+
+/** Worker options accept conventional and descriptive spellings. */
+TEST(Tooling_Cli_OptionParser, worker_limit_spellings) {
+  for (const Args& args :
+       {Args{"--jobs", "4", "main.sun"}, Args{"--jobs=4", "main.sun"},
+        Args{"-j4", "main.sun"}, Args{"-j", "4", "main.sun"},
+        Args{"--num-workers=4", "main.sun"}}) {
+    auto parsed = parseBuildRun(args);
+    EXPECT_FALSE(parsed.response.has_value());
+    EXPECT_EQ(parsed.options.shared.numWorkers, 4u);
+  }
+}
+
+/** Explicit auto is distinct from inheriting an environment override. */
+TEST(Tooling_Cli_OptionParser, automatic_workers) {
+  auto defaults = parseBuildRun({"main.sun"});
+  EXPECT_FALSE(defaults.options.shared.numWorkers.has_value());
+  auto automatic = parseBuildRun({"--jobs=auto", "main.sun"});
+  EXPECT_FALSE(automatic.response.has_value());
+  EXPECT_EQ(automatic.options.shared.numWorkers, 0u);
+}
+
+/** Invalid worker limits fail during argument parsing. */
+TEST(Tooling_Cli_OptionParser, rejects_invalid_workers) {
+  for (const auto* value : {"0", "-1", "257", "4x", "", "4294967296"}) {
+    auto parsed = parseBuildRun({"--jobs", value, "main.sun"});
+    EXPECT_TRUE(parsed.response.has_value()) << value;
+  }
+}
+
+/** Partition size accepts a positive instruction budget, independently of jobs.
+ */
+TEST(Tooling_Cli_OptionParser, partition_size) {
+  for (const Args& args : {Args{"--partition-size", "5000", "main.sun"},
+                           Args{"--partition-size=5000", "main.sun"}}) {
+    auto parsed = parseBuildRun(args);
+    ASSERT_FALSE(parsed.response.has_value());
+    EXPECT_EQ(parsed.options.shared.partitionSize, 5000u);
+    EXPECT_FALSE(parsed.options.shared.numWorkers.has_value());
+  }
+}
+
+/** Invalid partition sizes fail before compilation. */
+TEST(Tooling_Cli_OptionParser, rejects_invalid_partition_sizes) {
+  for (const auto* value : {"0", "-1", "auto", "4x", "", "4294967296"}) {
+    auto parsed = parseBuildRun({"--partition-size", value, "main.sun"});
+    EXPECT_TRUE(parsed.response.has_value()) << value;
+  }
+}

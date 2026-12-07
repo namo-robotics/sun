@@ -89,8 +89,8 @@ class DeclarationCollectionPass {
     bool variadic;
   };
 
-  /** Reject incompatible declarations of one native symbol across all scopes.
-   */
+  /** Reject incompatible native call signatures across source and imports.
+   * Differences confined to ordinary pointer contracts produce a warning. */
   void registerNativeFunction(const sun::ast::PrototypeAST &proto,
                               const std::vector<sun::types::TypePtr> &params,
                               sun::types::TypePtr returnType);

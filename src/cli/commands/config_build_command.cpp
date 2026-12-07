@@ -100,6 +100,16 @@ void runCustomBuild(const BuildRunOptions& options,
                         config.exceptionTraceDepth.value_or(
                             sun::abi::exceptions::defaultTraceDepth))));
   }
+  if (settings.shared.partitionSize) {
+    flags.push_back("--partition-size=" +
+                    std::to_string(*settings.shared.partitionSize));
+  }
+  if (settings.shared.numWorkers) {
+    flags.push_back("--jobs=" +
+                    (*settings.shared.numWorkers
+                         ? std::to_string(*settings.shared.numWorkers)
+                         : "auto"));
+  }
   if (settings.shared.debugInfo) {
     flags.push_back("-g");
   }

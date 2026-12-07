@@ -6,6 +6,7 @@
 #include <thread>
 #include <type_traits>
 
+#include "support/timing/scoped_native_compilation_unit.h"
 #include "support/timing/scoped_timing_job.h"
 #include "support/timing/timing_record.h"
 
@@ -14,6 +15,7 @@ namespace TimingStages = sun::support::timing_stages;
 
 /** Keeps timing fixtures local to this translation unit. */
 namespace {
+using sun::support::ScopedNativeCompilationUnit;
 using sun::support::ScopedTimingJob;
 using sun::support::TimingBinding;
 using sun::support::TimingSession;
@@ -57,8 +59,32 @@ TEST(Support_Timing, disabled_collection) {
   EXPECT_EQ(TimingBinding::current().currentSession, nullptr);
   {
     TimingStage stage(TimingStages::Parse);
+    ScopedNativeCompilationUnit unit(0, 0);
   }
   EXPECT_TRUE(session.records().empty());
+}
+
+/** Unit construction records scheduling identity and preserves scope nesting.
+ */
+TEST(Support_Timing, native_unit_scope_records_identity) {
+  TimingSession session(true, false);
+  {
+    TimingStage parent(TimingStages::ParallelNativeCompilation);
+    const auto parentId = TimingBinding::current().currentStageId;
+    {
+      ScopedNativeCompilationUnit unit(3, 1);
+      const auto records = session.records();
+      ASSERT_EQ(records.size(), 2u);
+      EXPECT_EQ(records.back().stage, &TimingStages::CompileNativeUnit);
+      EXPECT_EQ(records.back().parentStageId, parentId);
+      EXPECT_EQ(records.back().compilationUnitId, 3);
+      EXPECT_EQ(records.back().workerId, 1);
+      EXPECT_EQ(records.back().end, -1);
+    }
+    EXPECT_EQ(TimingBinding::current().currentStageId, parentId);
+    EXPECT_GE(session.records().back().end, 0);
+  }
+  session.finish(0);
 }
 
 /** Repeated names retain distinct identities and explicit nesting. */
@@ -114,7 +140,7 @@ TEST(Support_Timing, independent_jobs) {
     ScopedTimingJob job("app",
                         sun::support::TimingSession::OutputKind::Executable,
                         "main.sun", "", true);
-    job.cache(TimingSession::CacheStatus::Miss);
+    job.recordCacheDecision(TimingSession::CacheStatus::Miss);
     job.succeed(TimingSession::CacheStatus::Hit);
   }
   {
@@ -173,7 +199,7 @@ TEST(Support_Timing, success_preserves_cache_status) {
     ScopedTimingJob job("app",
                         sun::support::TimingSession::OutputKind::Executable,
                         "main.sun", "", false);
-    job.cache(status);
+    job.recordCacheDecision(status);
     job.succeed();
   }
   session.finish(0);
@@ -200,7 +226,7 @@ TEST(Support_Timing, cache_status_serialization) {
                         sun::support::TimingSession::OutputKind::Executable,
                         "main.sun", "", false);
     if (status != TimingSession::CacheStatus::Unknown) {
-      job.cache(status);
+      job.recordCacheDecision(status);
     }
   }
   session.finish(0);

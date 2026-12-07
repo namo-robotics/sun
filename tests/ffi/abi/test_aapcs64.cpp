@@ -442,6 +442,9 @@ TEST(Ffi_Abi_CrossTarget, emits_an_aarch64_elf_object) {
 
   std::string path = ::testing::TempDir() + "sun_cross_target_test.o";
   std::string errorMsg;
+  ASSERT_TRUE(
+      sun::driver::defineExceptionRuntimeStorage(driver->getModule(), errorMsg))
+      << errorMsg;
   ASSERT_TRUE(sun::driver::emitObjectFile(driver->getModule(), path, errorMsg))
       << errorMsg;
 

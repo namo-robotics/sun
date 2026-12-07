@@ -84,7 +84,7 @@ void appendLinkOptions(std::string& cmd, const LinkOptions& linkOpts,
  * collection. */
 bool appendExceptionRuntime(std::string& cmd, llvm::StringRef archive,
                             const llvm::Triple& target,
-                            const std::string& objectPath,
+                            const std::string& outputPath,
                             llvm::FileRemover& runtimeCleanup,
                             std::string& errorMsg) {
   TimingStage exceptionRuntimePreparationTiming(
@@ -92,7 +92,7 @@ bool appendExceptionRuntime(std::string& cmd, llvm::StringRef archive,
   llvm::SmallString<256> runtimePath;
   int runtimeFD;
   auto error = llvm::sys::fs::createUniqueFile(
-      objectPath +
+      outputPath +
           (archive.empty() ? ".runtime-%%%%%%.cpp" : ".runtime-%%%%%%.a"),
       runtimeFD, runtimePath);
   if (error) {
@@ -161,7 +161,7 @@ bool runLinkDriver(const std::string& cmd, std::string& errorMsg) {
 }
 }  // namespace
 
-bool linkExecutable(const std::string& objectPath,
+bool linkExecutable(const std::vector<std::string>& objectPaths,
                     const std::string& outputPath, std::string& errorMsg,
                     const LinkOptions& linkOpts, bool collectDebugSymbols) {
   TimingStage nativeLinkTiming(TimingStages::NativeLink);
@@ -179,8 +179,10 @@ bool linkExecutable(const std::string& objectPath,
     return false;
   }
 
-  std::string cmd =
-      linker + " -o " + shellQuote(outputPath) + " " + shellQuote(objectPath);
+  std::string cmd = linker + " -o " + shellQuote(outputPath);
+  for (const auto& object : objectPaths) {
+    cmd += " " + shellQuote(object);
+  }
   appendLinkOptions(cmd, linkOpts, triple);
   std::optional<llvm::FileRemover> runtimeCleanup(std::in_place);
   auto removeRuntimeFile = llvm::make_scope_exit(
@@ -191,7 +193,7 @@ bool linkExecutable(const std::string& objectPath,
         runtimeCleanupTiming.finish();
       });
   const auto archive = selectExceptionRuntime(linkOpts, triple, linker);
-  if (!appendExceptionRuntime(cmd, archive, triple, objectPath, *runtimeCleanup,
+  if (!appendExceptionRuntime(cmd, archive, triple, outputPath, *runtimeCleanup,
                               errorMsg)) {
     return false;
   }

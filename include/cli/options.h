@@ -28,9 +28,12 @@ struct SharedOptions {
   std::vector<std::pair<std::string, std::string>> pathVariables;
   bool debugMode = false;  // --debug
   std::optional<unsigned> exceptionTraceDepth;
-  bool optimize = true;    // cleared by -O0
-  bool emitIR = false;     // --emit-ir
-  bool debugInfo = false;  // -g
+  // --jobs: zero means auto; absent preserves the environment override.
+  std::optional<unsigned> numWorkers;
+  std::optional<unsigned> partitionSize;  // --partition-size, LLVM instructions
+  bool optimize = true;                   // cleared by -O0
+  bool emitIR = false;                    // --emit-ir
+  bool debugInfo = false;                 // -g
 };
 
 /**

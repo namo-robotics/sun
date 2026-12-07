@@ -347,15 +347,31 @@ public module wrap {
 
 The *symbol* is still global. Two modules may each declare the same C function
 under their own Sun name. Semantic analysis compares repeated declarations,
-including imported bindings, and warns when their signatures differ. The check
-compares record fields, packing, alignment, pointer pointees, and callback
-signatures structurally; independent names alone do not cause a warning.
+including imported bindings, and identifies the differing parameter or return
+type and both declaration locations.
 
-Compilation continues after this warning. Each call retains its declaration's
-argument and return handling, but all declarations still target one native
-symbol. The warning does not adapt incompatible calls or make them safe: each
-binding must correctly describe the actual C implementation. A wrong signature
-or record layout can cause undefined behavior inside an `unsafe` call.
+Differences in parameter count, variadic status, native value types, or callback
+call signatures are compilation errors. Record fields, packing, alignment, and
+callback signatures are compared structurally; independently named mirrors of
+the same native record are accepted. This is a conservative declaration check,
+not a test for every target-specific coincidence in machine representation.
+All `extern "C"` declarations use the target's C calling convention.
+
+Differences confined to ordinary pointer pointees or reference access contracts
+remain warnings. For example, `raw_ptr<u8>` and `raw_ptr<u32>` pass the same kind
+of address but describe different pointed-to storage. The warning identifies
+the parameter and explains that matching pointer representations do not imply
+matching storage requirements. Unsized array references and static pointers
+carry descriptors; they are not interchangeable with ordinary raw pointers.
+Interface references are also excluded from pointer-only warnings because their
+return representation is a fat pointer. Matching pointer representations do not
+establish that the pointed-to type is valid for FFI.
+Callback signatures are checked recursively, including their value parameters.
+
+Compilation continues for pointer-only warnings. Each binding must still
+describe the actual C implementation correctly: a wrong pointed-to type or
+record layout can cause undefined behavior inside an `unsafe` call. Sharing a
+single native binding avoids inconsistent declarations across modules.
 
 ## Carrying the C library along
 

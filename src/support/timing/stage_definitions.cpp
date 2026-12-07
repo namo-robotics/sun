@@ -106,6 +106,29 @@ constinit const StageDefinition PruneUnreachable =
         "unreachable definition removal", Category::Compiler,
         "Removes definitions unreachable from the executable entry points.");
 
+constinit const StageDefinition PartitionCompilationUnits =
+    detail::DefinitionFactory::make(
+        "compilation unit partitioning and serialization", Category::Compiler,
+        "Assigns definitions, serializes modules, and plans ThinLTO imports.");
+constinit const StageDefinition DeserializeCompilationUnit =
+    detail::DefinitionFactory::make(
+        "compilation unit deserialization", Category::Compiler,
+        "Reads bitcode into a worker-owned LLVM context.");
+constinit const StageDefinition ImportThinLTOFunctions =
+    detail::DefinitionFactory::make("ThinLTO function importing",
+                                    Category::Compiler,
+                                    "Imports selected bodies into an isolated "
+                                    "worker module for optimization.");
+constinit const StageDefinition ParallelNativeCompilation =
+    detail::DefinitionFactory::make(
+        "parallel native compilation", Category::Container,
+        "Schedules isolated optimization and object emission workers.");
+
+constinit const StageDefinition CompileNativeUnit =
+    detail::DefinitionFactory::make(
+        "native compilation unit", Category::Container,
+        "Deserializes, optimizes, and emits one independent native unit.");
+
 constinit const StageDefinition Optimize = detail::DefinitionFactory::make(
     "LLVM optimization", Category::Compiler,
     "Runs the configured LLVM optimization pipeline.");
@@ -309,6 +332,11 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &IRGeneration,
       &MoonLink,
       &PruneUnreachable,
+      &PartitionCompilationUnits,
+      &DeserializeCompilationUnit,
+      &ImportThinLTOFunctions,
+      &ParallelNativeCompilation,
+      &CompileNativeUnit,
       &Optimize,
       &Verify,
       &JITCompile,

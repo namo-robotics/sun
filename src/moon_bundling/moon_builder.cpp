@@ -536,11 +536,11 @@ MoonBuildReport MoonBuilder::build(const std::string& entrypoint,
   sun::support::ScopedTimingJob timing(
       outputPath.native(), sun::support::TimingSession::OutputKind::Moon,
       entrypoint, options.targetTriple, options.optimize);
-  timing.cache(options.forceRebuild
-                   ? sun::support::TimingSession::CacheStatus::Forced
-               : options.dumpProtoSun || options.debugMode
-                   ? sun::support::TimingSession::CacheStatus::Bypassed
-                   : sun::support::TimingSession::CacheStatus::Miss);
+  timing.recordCacheDecision(
+      options.forceRebuild ? sun::support::TimingSession::CacheStatus::Forced
+      : options.dumpProtoSun || options.debugMode
+          ? sun::support::TimingSession::CacheStatus::Bypassed
+          : sun::support::TimingSession::CacheStatus::Miss);
   abi::ValidationCacheScope validationCache({}, options.forceRebuild);
   abi::AbiValidationScope compatibility(
       {.targetTriple = options.targetTriple,

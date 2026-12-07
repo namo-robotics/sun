@@ -6,8 +6,12 @@
 #include <unistd.h>
 
 #include <cstdlib>
+#include <cstring>
 
 #include "exception_cli_fixture.h"
+#include "llvm/Object/ObjectFile.h"
+#include "llvm/Object/SymbolSize.h"
+#include "runtime/exception_sources.h"
 
 /** Keeps build-system integration separate from runtime trace assertions. */
 namespace {
@@ -69,6 +73,65 @@ TEST_F(Errors_CompilerIntegration, formatting_preserves_exceptions) {
   sun({"fmt", source});
   sun({"fmt", "--check", source});
   EXPECT_NE(ir(source).find("@sun_eh_personality"), std::string::npos);
+}
+
+/** Native source indexes contain exactly their packed records, on both formats.
+ */
+TEST_F(Errors_CompilerIntegration,
+       native_source_indexes_have_no_reserved_tail) {
+  const auto source = fixture("pretty_exception.sun");
+  for (const auto* target : {"x86_64-linux-gnu", "aarch64-linux-gnu",
+                             "x86_64-apple-darwin", "arm64-apple-darwin"}) {
+    SCOPED_TRACE(target);
+    const auto path = (directory / (std::string(target) + ".o")).string();
+    sun({"--emit-obj", "-O0", "-g", "--target", target, source, "-o", path});
+    auto object = llvm::object::ObjectFile::createObjectFile(path);
+    ASSERT_TRUE(static_cast<bool>(object));
+    auto& file = *object->getBinary();
+    bool found = false;
+    for (const auto& section : file.sections()) {
+      auto name = section.getName();
+      ASSERT_TRUE(static_cast<bool>(name));
+      if (*name != ".sun_exception_sources" && *name != "__sun_except") {
+        continue;
+      }
+      found = true;
+      auto contents = section.getContents();
+      ASSERT_TRUE(static_cast<bool>(contents));
+      sun::runtime::ExceptionSourceMap header;
+      ASSERT_GE(contents->size(), sizeof(header));
+      std::memcpy(&header, contents->data(), sizeof(header));
+      EXPECT_EQ(header.byteSize, contents->size());
+      size_t end =
+          sizeof(header) +
+          header.functionCount * sizeof(sun::runtime::ExceptionSourceFunction);
+      ASSERT_LE(end, contents->size());
+      for (unsigned index = 0; index < header.functionCount; ++index) {
+        sun::runtime::ExceptionSourceFunction function;
+        std::memcpy(
+            &function,
+            contents->data() + sizeof(header) + index * sizeof(function),
+            sizeof(function));
+        end = std::max(end, size_t(function.rows) +
+                                function.rowCount *
+                                    sizeof(sun::runtime::ExceptionSourceRow));
+      }
+      EXPECT_EQ(end, contents->size());
+      bool symbolFound = false;
+      for (const auto& [symbol, size] :
+           llvm::object::computeSymbolSizes(file)) {
+        auto symbolName = symbol.getName();
+        ASSERT_TRUE(static_cast<bool>(symbolName));
+        if (*symbolName == "__sun_exception_source_map" ||
+            *symbolName == "___sun_exception_source_map") {
+          symbolFound = true;
+          EXPECT_EQ(size, contents->size());
+        }
+      }
+      EXPECT_TRUE(symbolFound);
+    }
+    EXPECT_TRUE(found);
+  }
 }
 
 /** A compiler executable needs no adjacent runtime archive to link a program.
