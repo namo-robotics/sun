@@ -348,7 +348,9 @@ function main() i32 { return sum(10) - 55 + large(0) - 6000; }
   source.close();
   const auto quote = sun::driver::shellQuote;
   for (const auto* optimization : {"-O0", ""}) {
+#ifndef __APPLE__
     std::string serialArtifact;
+#endif
     for (unsigned workers : {1u, 2u}) {
       std::string command = "env -u SUN_CODEGEN_PARTITION_SIZE SUN_PATH=" +
                             quote(std::filesystem::current_path().string()) +
@@ -364,13 +366,18 @@ function main() i32 { return sum(10) - 55 + large(0) - 6000; }
       ASSERT_EQ(compileStatus, 0) << command << "\n" << diagnostics;
       EXPECT_EQ(diagnostics.find("compilation: 1 units"), std::string::npos)
           << diagnostics;
+#ifndef __APPLE__
+      // Mach-O includes the unique temporary runtime archive path in its
+      // symbol table, so successful links need not be byte-identical.
       std::ifstream binary(root / "program", std::ios::binary);
       const std::string artifact{std::istreambuf_iterator<char>(binary), {}};
       if (workers == 1) {
         serialArtifact = artifact;
       } else {
-        EXPECT_EQ(artifact, serialArtifact);
+        EXPECT_TRUE(artifact == serialArtifact)
+            << "Worker scheduling changed the executable bytes";
       }
+#endif
       const auto status =
           std::system(quote((root / "program").string()).c_str());
       ASSERT_TRUE(WIFEXITED(status));
