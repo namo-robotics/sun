@@ -1,6 +1,8 @@
 /** @file Validates and publishes program-owned semantic storage. */
 #include "semantic_analysis/program/semantic_program_builder.h"
 
+#include "support/error.h"
+
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 /** Implementation details for builder state transitions. */
@@ -44,28 +46,28 @@ SyntaxId SemanticProgramBuilder::addSyntax(const SourceSpan& source) {
   require(!source.file.empty() && source.begin <= source.end,
           "Invalid semantic source range");
   p.syntax_.push_back(source);
-  return p.identity_.make<SyntaxTag>(p.syntax_.size());
+  return SyntaxId(p.programId_, p.syntax_.size());
 }
 
 NodeId SemanticProgramBuilder::reserveNode() {
   auto& p = active();
   p.tree_.records_.emplace_back();
   nodes_.push_back(RecordState::Reserved);
-  return p.identity_.make<NodeTag>(p.tree_.records_.size());
+  return NodeId(p.programId_, p.tree_.records_.size());
 }
 
 TypeId SemanticProgramBuilder::reserveType() {
   auto& p = active();
   p.types_.records_.emplace_back();
   types_.push_back(RecordState::Reserved);
-  return p.identity_.make<TypeTag>(p.types_.records_.size());
+  return TypeId(p.programId_, p.types_.records_.size());
 }
 
 TypeId SemanticProgramBuilder::internType(const TypeRecord& record) {
   auto& p = active();
   for (size_t i = 0; i < p.types_.records_.size(); ++i) {
     if (types_[i] == RecordState::Complete && p.types_.records_[i] == record) {
-      return p.identity_.make<TypeTag>(i + 1);
+      return TypeId(p.programId_, i + 1);
     }
   }
   auto id = reserveType();
@@ -102,7 +104,7 @@ DeclarationId SemanticProgramBuilder::findSpecialization(
   for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
     const auto& s = p.declarations_.records_[i].specialization;
     if (declarations_[i] == RecordState::Complete && s && *s == key) {
-      return p.identity_.make<DeclarationTag>(i + 1);
+      return DeclarationId(p.programId_, i + 1);
     }
   }
   return {};
@@ -112,12 +114,12 @@ DeclarationId SemanticProgramBuilder::reserveDeclaration() {
   auto& p = active();
   p.declarations_.records_.emplace_back();
   declarations_.push_back(RecordState::Reserved);
-  return p.identity_.make<DeclarationTag>(p.declarations_.records_.size());
+  return DeclarationId(p.programId_, p.declarations_.records_.size());
 }
 
 void SemanticProgramBuilder::complete(NodeId id, const SemanticNode& node) {
   auto& p = active();
-  auto index = p.identity_.checked(id, nodes_.size());
+  auto index = id.checkedIndex(p.programId_, nodes_.size());
   require(nodes_[index] == RecordState::Reserved,
           "Semantic record is not reserved");
   p.tree_.records_[index] = node.clone();
@@ -126,40 +128,41 @@ void SemanticProgramBuilder::complete(NodeId id, const SemanticNode& node) {
 
 void SemanticProgramBuilder::complete(TypeId id, const TypeRecord& record) {
   auto& p = active();
-  finish(p.types_.records_, types_, p.identity_.checked(id, types_.size()),
-         record);
+  finish(p.types_.records_, types_,
+         id.checkedIndex(p.programId_, types_.size()), record);
 }
 
 void SemanticProgramBuilder::complete(DeclarationId id,
                                       const DeclarationRecord& record) {
   auto& p = active();
   finish(p.declarations_.records_, declarations_,
-         p.identity_.checked(id, declarations_.size()), record);
+         id.checkedIndex(p.programId_, declarations_.size()), record);
 }
 
 void SemanticProgramBuilder::fail(NodeId id) {
-  markFailed(nodes_, active().identity_.checked(id, nodes_.size()));
+  markFailed(nodes_, id.checkedIndex(active().programId_, nodes_.size()));
 }
 
 void SemanticProgramBuilder::fail(TypeId id) {
-  markFailed(types_, active().identity_.checked(id, types_.size()));
+  markFailed(types_, id.checkedIndex(active().programId_, types_.size()));
 }
 
 void SemanticProgramBuilder::fail(DeclarationId id) {
   markFailed(declarations_,
-             active().identity_.checked(id, declarations_.size()));
+             id.checkedIndex(active().programId_, declarations_.size()));
 }
 
 RecordState SemanticProgramBuilder::state(DeclarationId id) const {
-  return declarations_[active().identity_.checked(id, declarations_.size())];
+  return declarations_[id.checkedIndex(active().programId_,
+                                       declarations_.size())];
 }
 
 RecordState SemanticProgramBuilder::state(TypeId id) const {
-  return types_[active().identity_.checked(id, types_.size())];
+  return types_[id.checkedIndex(active().programId_, types_.size())];
 }
 
 RecordState SemanticProgramBuilder::state(NodeId id) const {
-  return nodes_[active().identity_.checked(id, nodes_.size())];
+  return nodes_[id.checkedIndex(active().programId_, nodes_.size())];
 }
 
 DeclarationId SemanticProgramBuilder::module(const std::string& name,
@@ -178,7 +181,7 @@ DeclarationId SemanticProgramBuilder::module(const std::string& name,
         d.kind == DeclarationKind::Module && d.name == name &&
         d.owner == owner) {
       d.origins.push_back(fragment);
-      return p.identity_.make<DeclarationTag>(i + 1);
+      return DeclarationId(p.programId_, i + 1);
     }
   }
   auto id = reserveDeclaration();

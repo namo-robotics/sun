@@ -1,10 +1,9 @@
 /** @file Validates completed semantic storage before publication. */
 #include <algorithm>
 #include <set>
-#include <type_traits>
 
-#include "semantic_analysis/program/semantic_node_visitor.h"
 #include "semantic_analysis/program/semantic_program_builder.h"
+#include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -45,7 +44,7 @@ void SemanticProgramBuilder::validate() const {
             "Semantic operand has the wrong value category");
   };
   const auto block = [&](NodeId id) {
-    require(dynamic_cast<const BlockNode*>(&p.tree().node(id)) != nullptr,
+    require(p.tree().node(id).kind() == SemanticNodeKind::Block,
             "Expected a structured semantic block");
   };
   const auto arguments = [&](DeclarationId callee, TypeId signature,
@@ -96,7 +95,7 @@ void SemanticProgramBuilder::validate() const {
                   d.kind == DeclarationKind::Enum ||
                   d.kind == DeclarationKind::Interface,
               "Nominal type has the wrong declaration kind");
-      require(d.type == p.identity_.make<TypeTag>(typeIndex + 1),
+      require(d.type == TypeId(p.programId_, typeIndex + 1),
               "Nominal declaration and type disagree");
       for (auto member : t.members) {
         require(p.declarations().get(member).owner == t.declaration,
@@ -171,7 +170,7 @@ void SemanticProgramBuilder::validate() const {
       const auto& generic = p.declarations().get(s.origin);
       require(generic.definition == DefinitionKind::Template,
               "Specialization origin is not a template");
-      require(s.origin != p.identity_.make<DeclarationTag>(i + 1),
+      require(s.origin != DeclarationId(p.programId_, i + 1),
               "Specialization cannot be its own origin");
       require(d.kind == generic.kind,
               "Specialization kind does not match its template");
@@ -203,13 +202,15 @@ void SemanticProgramBuilder::validate() const {
     const auto& n = *stored;
     p.types().get(n.type);
     origin(n.origin);
-    visitNode(n, [&](const auto& op) {
-      /** Select validation rules for the concrete resolved operation. */
-      using T = std::decay_t<decltype(op)>;
-      if constexpr (std::is_same_v<T, ConstantNode>) {
+    switch (n.kind()) {
+      case SemanticNodeKind::Constant: {
+        const auto& op = static_cast<const ConstantNode&>(n);
         require(!op.spelling.empty(), "Constant value is missing");
         require(n.category == ValueCategory::Value, "Constant is not a value");
-      } else if constexpr (std::is_same_v<T, StorageNode>) {
+        break;
+      }
+      case SemanticNodeKind::Storage: {
+        const auto& op = static_cast<const StorageNode&>(n);
         const auto& d = p.declarations().get(op.declaration);
         require(d.kind == DeclarationKind::Variable ||
                     d.kind == DeclarationKind::Reference ||
@@ -218,12 +219,18 @@ void SemanticProgramBuilder::validate() const {
                 "Storage reference does not select storage");
         require(n.category == ValueCategory::Storage && n.type == d.type,
                 "Storage type or category mismatch");
-      } else if constexpr (std::is_same_v<T, LoadNode>) {
+        break;
+      }
+      case SemanticNodeKind::Load: {
+        const auto& op = static_cast<const LoadNode&>(n);
         category(op.storage, ValueCategory::Storage);
         require(n.category == ValueCategory::Value &&
                     n.type == p.tree().node(op.storage).type,
                 "Load type or category mismatch");
-      } else if constexpr (std::is_same_v<T, FieldNode>) {
+        break;
+      }
+      case SemanticNodeKind::Field: {
+        const auto& op = static_cast<const FieldNode&>(n);
         category(op.base, ValueCategory::Storage);
         const auto& field = p.declarations().get(op.field);
         const auto& base = p.types().get(p.tree().node(op.base).type);
@@ -234,7 +241,10 @@ void SemanticProgramBuilder::validate() const {
                 "Selected field is not a member of its base");
         require(n.category == ValueCategory::Storage && n.type == field.type,
                 "Field projection type or category mismatch");
-      } else if constexpr (std::is_same_v<T, IndexNode>) {
+        break;
+      }
+      case SemanticNodeKind::Index: {
+        const auto& op = static_cast<const IndexNode&>(n);
         category(op.base, ValueCategory::Storage);
         category(op.index, ValueCategory::Value);
         require(p.types().get(p.tree().node(op.index).type).kind ==
@@ -244,22 +254,32 @@ void SemanticProgramBuilder::validate() const {
             n.category == ValueCategory::Storage &&
                 n.type == p.types().get(p.tree().node(op.base).type).element,
             "Index projection type or category mismatch");
-      } else if constexpr (std::is_same_v<T, AssignNode>) {
+        break;
+      }
+      case SemanticNodeKind::Assign: {
+        const auto& op = static_cast<const AssignNode&>(n);
         category(op.storage, ValueCategory::Storage);
         category(op.value, ValueCategory::Value);
         require(
             n.category == ValueCategory::Statement &&
                 p.tree().node(op.storage).type == p.tree().node(op.value).type,
             "Assignment requires an explicit conversion");
-      } else if constexpr (std::is_same_v<T, ConvertNode>) {
-        const bool takesStorage = op.kind == ConversionKind::Borrow ||
-                                  op.kind == ConversionKind::BorrowMutable ||
-                                  op.kind == ConversionKind::ArrayToView;
+        break;
+      }
+      case SemanticNodeKind::Convert: {
+        const auto& op = static_cast<const ConvertNode&>(n);
+        const bool takesStorage =
+            op.conversionKind == ConversionKind::Borrow ||
+            op.conversionKind == ConversionKind::BorrowMutable ||
+            op.conversionKind == ConversionKind::ArrayToView;
         category(op.value,
                  takesStorage ? ValueCategory::Storage : ValueCategory::Value);
         require(n.category == ValueCategory::Value,
                 "Conversion result is not a value");
-      } else if constexpr (std::is_same_v<T, CallNode>) {
+        break;
+      }
+      case SemanticNodeKind::Call: {
+        const auto& op = static_cast<const CallNode&>(n);
         arguments(op.callee, op.signature, op.arguments);
         require(n.category == ValueCategory::Value &&
                     n.type == p.types().get(op.signature).result,
@@ -273,7 +293,10 @@ void SemanticProgramBuilder::validate() const {
                       members[*op.interfaceSlot] == op.callee,
                   "Invalid interface dispatch slot");
         }
-      } else if constexpr (std::is_same_v<T, ConstructNode>) {
+        break;
+      }
+      case SemanticNodeKind::Construct: {
+        const auto& op = static_cast<const ConstructNode&>(n);
         const auto& d = p.declarations().get(op.constructor);
         arguments(op.constructor, d.type, op.arguments);
         const auto& constructed = p.types().get(n.type);
@@ -281,7 +304,10 @@ void SemanticProgramBuilder::validate() const {
                     constructed.kind == TypeKind::Nominal &&
                     d.owner == constructed.declaration,
                 "Constructor does not belong to the constructed nominal type");
-      } else if constexpr (std::is_same_v<T, ClosureNode>) {
+        break;
+      }
+      case SemanticNodeKind::Closure: {
+        const auto& op = static_cast<const ClosureNode&>(n);
         const auto& function = p.declarations().get(op.function);
         require(callable(function.kind) && n.category == ValueCategory::Value &&
                     n.type == function.type,
@@ -290,11 +316,17 @@ void SemanticProgramBuilder::validate() const {
           p.declarations().get(capture.declaration);
           p.tree().node(capture.value);
         }
-      } else if constexpr (std::is_same_v<T, BlockNode>) {
+        break;
+      }
+      case SemanticNodeKind::Block: {
+        const auto& op = static_cast<const BlockNode&>(n);
         for (auto child : op.operations) {
           p.tree().node(child);
         }
-      } else if constexpr (std::is_same_v<T, BranchNode>) {
+        break;
+      }
+      case SemanticNodeKind::Branch: {
+        const auto& op = static_cast<const BranchNode&>(n);
         category(op.condition, ValueCategory::Value);
         require(p.types().get(p.tree().node(op.condition).type).kind ==
                     TypeKind::Bool,
@@ -303,7 +335,10 @@ void SemanticProgramBuilder::validate() const {
         if (op.elseBlock) {
           block(op.elseBlock);
         }
-      } else if constexpr (std::is_same_v<T, LoopNode>) {
+        break;
+      }
+      case SemanticNodeKind::Loop: {
+        const auto& op = static_cast<const LoopNode&>(n);
         if (op.condition) {
           category(op.condition, ValueCategory::Value);
           require(p.types().get(p.tree().node(op.condition).type).kind ==
@@ -314,21 +349,36 @@ void SemanticProgramBuilder::validate() const {
         if (op.step) {
           p.tree().node(op.step);
         }
-      } else if constexpr (std::is_same_v<T, MatchNode>) {
+        break;
+      }
+      case SemanticNodeKind::Match: {
+        const auto& op = static_cast<const MatchNode&>(n);
         category(op.value, ValueCategory::Value);
         for (const auto& arm : op.arms) {
           p.tree().node(arm.pattern);
           block(arm.body);
         }
-      } else if constexpr (std::is_same_v<T, UnsafeNode>) {
+        break;
+      }
+      case SemanticNodeKind::Unsafe: {
+        const auto& op = static_cast<const UnsafeNode&>(n);
         block(op.body);
-      } else if constexpr (std::is_same_v<T, ReturnNode>) {
+        break;
+      }
+      case SemanticNodeKind::Return: {
+        const auto& op = static_cast<const ReturnNode&>(n);
         if (op.value) {
           category(op.value, ValueCategory::Value);
         }
-      } else if constexpr (std::is_same_v<T, ThrowNode>) {
+        break;
+      }
+      case SemanticNodeKind::Throw: {
+        const auto& op = static_cast<const ThrowNode&>(n);
         category(op.value, ValueCategory::Value);
-      } else if constexpr (std::is_same_v<T, TryNode>) {
+        break;
+      }
+      case SemanticNodeKind::Try: {
+        const auto& op = static_cast<const TryNode&>(n);
         block(op.body);
         for (const auto& handler : op.handlers) {
           require(p.declarations().get(handler.binding).kind ==
@@ -336,12 +386,15 @@ void SemanticProgramBuilder::validate() const {
                   "Exception handler lacks a binding");
           block(handler.body);
         }
-      } else if constexpr (std::is_same_v<T, LoopExitNode>) {
-        require(
-            dynamic_cast<const LoopNode*>(&p.tree().node(op.loop)) != nullptr,
-            "Loop exit does not target a loop");
+        break;
       }
-    });
+      case SemanticNodeKind::LoopExit: {
+        const auto& op = static_cast<const LoopExitNode&>(n);
+        require(p.tree().node(op.loop).kind() == SemanticNodeKind::Loop,
+                "Loop exit does not target a loop");
+        break;
+      }
+    }
   }
   // Evaluation edges must be acyclic; recursive calls and loop exits refer to
   // declarations or targets instead of recursively embedding their bodies.
@@ -361,10 +414,9 @@ void SemanticProgramBuilder::validate() const {
       require(visited[index] == 0, "Cyclic semantic evaluation graph");
       visited[index] = 1;
       pending.emplace_back(index, true);
-      for (auto child :
-           p.tree().children(p.identity_.make<NodeTag>(index + 1))) {
+      for (auto child : p.tree().children(NodeId(p.programId_, index + 1))) {
         pending.emplace_back(
-            p.identity_.checked(child, p.tree_.records_.size()), false);
+            child.checkedIndex(p.programId_, p.tree_.records_.size()), false);
       }
     }
   }

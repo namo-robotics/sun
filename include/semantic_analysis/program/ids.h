@@ -1,62 +1,97 @@
-/** @file Typed identities for records in one semantic program. */
+/** @file Concrete record IDs sharing program identity and table position. */
 #pragma once
 
 #include <cstddef>
-#include <memory>
-#include <utility>
+
+#include "semantic_analysis/program/program_id.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-/** A typed, session-local table identity; never a portable symbol identity. */
-template <typename Tag>
-class Id {
-  std::shared_ptr<const int> owner_;
+/** Shared program identity and table position for concrete record IDs.
+ * This base supplies storage and checks; each derived ID defines same-kind
+ * equality so a TypeId cannot be compared with a NodeId accidentally.
+ */
+class RecordId {
+  /** Program containing this record; zero means unassigned. */
+  ProgramId programId_ = 0;
+  /** One-based table position; zero means absent. */
   size_t index_ = 0;
-  friend class StorageIdentity;
 
-  /** Allocate an identity tied to a program's lifetime token. */
-  Id(std::shared_ptr<const int> owner, size_t index)
-      : owner_(std::move(owner)), index_(index) {}
+ protected:
+  /** Construct an absent record reference. */
+  RecordId() = default;
 
- public:
-  /** Construct an absent reference. */
-  Id() = default;
+  /** Identify a record within the supplied program. */
+  RecordId(ProgramId programId, size_t index)
+      : programId_(programId), index_(index) {}
 
-  /** Return the local table index for diagnostics, not serialization. */
-  size_t index() const { return index_; }
-
-  /** Report whether a reference is present. */
-  explicit operator bool() const { return index_ != 0; }
-
-  /** Compare both program ownership and table position. */
-  bool operator==(const Id& other) const {
-    return owner_ == other.owner_ && index_ == other.index_;
+  /** Compare storage shared by two IDs of the same concrete kind. */
+  bool sameRecord(const RecordId& other) const {
+    return programId_ == other.programId_ && index_ == other.index_;
   }
 
-  /** Report distinct program-local identities. */
-  bool operator!=(const Id& other) const { return !(*this == other); }
+ public:
+  /** Return the one-based table position, or zero for an absent index. */
+  size_t index() const { return index_; }
+
+  /** Report whether both the program identity and record index are assigned. */
+  explicit operator bool() const { return programId_ != 0 && index_ != 0; }
+
+  /** Reject absent, foreign or out-of-range references and return a zero-based
+   * vector index. */
+  size_t checkedIndex(ProgramId programId, size_t size) const;
 };
 
-/** Distinguishes syntax identities from resolved operations. */
-struct SyntaxTag {};
-
-/** Distinguishes resolved operations from other records. */
-struct NodeTag {};
-
-/** Distinguishes semantic types from other records. */
-struct TypeTag {};
-
-/** Distinguishes program declarations from legacy unscoped indices. */
-struct DeclarationTag {};
-
 /** Identifies prepared syntax, including templates shared by instances. */
-using SyntaxId = Id<SyntaxTag>;
-/** Identifies an operation in a SemanticTree. */
-using NodeId = Id<NodeTag>;
-/** Identifies a language type without a mutable TypePtr. */
-using TypeId = Id<TypeTag>;
-/** Qualifies a declaration's existing table index with program ownership. */
-using DeclarationId = Id<DeclarationTag>;
+struct SyntaxId final : RecordId {
+  /** Construct an absent reference. */
+  SyntaxId() = default;
+
+  /** Identify a record allocated by the program builder. */
+  SyntaxId(ProgramId programId, size_t index) : RecordId(programId, index) {}
+
+  /** Compare IDs of this record kind, including program identity. */
+  bool operator==(const SyntaxId& other) const { return sameRecord(other); }
+};
+
+/** Identifies a resolved node in a SemanticTree. */
+struct NodeId final : RecordId {
+  /** Construct an absent reference. */
+  NodeId() = default;
+
+  /** Identify a record allocated by the program builder. */
+  NodeId(ProgramId programId, size_t index) : RecordId(programId, index) {}
+
+  /** Compare IDs of this record kind, including program identity. */
+  bool operator==(const NodeId& other) const { return sameRecord(other); }
+};
+
+/** Identifies a language type in the program type table. */
+struct TypeId final : RecordId {
+  /** Construct an absent reference. */
+  TypeId() = default;
+
+  /** Identify a record allocated by the program builder. */
+  TypeId(ProgramId programId, size_t index) : RecordId(programId, index) {}
+
+  /** Compare IDs of this record kind, including program identity. */
+  bool operator==(const TypeId& other) const { return sameRecord(other); }
+};
+
+/** Identifies a declaration within its semantic program. */
+struct DeclarationId final : RecordId {
+  /** Construct an absent reference. */
+  DeclarationId() = default;
+
+  /** Identify a record allocated by the program builder. */
+  DeclarationId(ProgramId programId, size_t index)
+      : RecordId(programId, index) {}
+
+  /** Compare IDs of this record kind, including program identity. */
+  bool operator==(const DeclarationId& other) const {
+    return sameRecord(other);
+  }
+};
 
 }  // namespace sun::semantic_analysis::program

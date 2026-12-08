@@ -53,13 +53,20 @@ read-only [program](semantic_program.h). It does not perform borrow checking.
 Borrow checking reads that program and produces separate ownership decisions.
 Codegen then walks each function's [semantic tree](semantic_tree.h), reads its
 resolved declarations and types, and applies the borrow results when emitting
-LLVM. Tooling uses the same program for semantic queries.
+LLVM. Each handler is selected with `switch (node.kind())` and explicitly walks
+the operands it needs. `children()` lists structural edges for general traversal;
+it does not determine code generation order. Calls refer to callee declarations
+without walking their bodies. Tooling uses the same program for semantic queries.
 
 Nodes such as `CallNode`, `ReturnNode` and `BlockNode` describe what the **Sun
 program** does. They are stored data, distinct from the orange **compiler
 operations** above. They inherit common metadata from
 [SemanticNode](semantic_node.h); typed IDs connect their named children,
-declarations and types.
+declarations and types. `NodeId`, `TypeId`, `DeclarationId` and `SyntaxId` inherit
+from `RecordId`, which holds an integer `ProgramId` and a table index. Program IDs
+come from a thread-safe counter and are never reused; zero means unassigned.
+Table lookups check both values, and different ID kinds cannot be passed or
+compared interchangeably.
 
 See the [stage-decoupling plan](../../../stage-decoupling-plan.md) for the
 remaining migration work.

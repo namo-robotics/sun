@@ -15,10 +15,10 @@ namespace sun::semantic_analysis::program {
 /** Owns the read-only semantic tree, tables and whole-program metadata. */
 class SemanticProgram {
   friend class SemanticProgramBuilder;
-  StorageIdentity identity_;
-  SemanticTree tree_{identity_};
-  TypeTable types_{identity_};
-  DeclarationTable declarations_{identity_};
+  ProgramId programId_ = createProgramId();
+  SemanticTree tree_{programId_};
+  TypeTable types_{programId_};
+  DeclarationTable declarations_{programId_};
   std::vector<SourceSpan> syntax_;
   std::vector<Initialization> initialization_;
   /** Create storage privately for one builder. */
@@ -41,7 +41,7 @@ class SemanticProgram {
 
   /** Read the owned source range for prepared syntax. */
   const SourceSpan& source(SyntaxId id) const {
-    return syntax_[identity_.checked(id, syntax_.size())];
+    return syntax_[id.checkedIndex(programId_, syntax_.size())];
   }
 
   /** Return all concrete operations originating from one source node. */

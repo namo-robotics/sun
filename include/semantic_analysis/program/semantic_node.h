@@ -15,8 +15,29 @@ namespace sun::semantic_analysis::program {
 /** Distinguishes assignable storage from computed values and statements. */
 enum class ValueCategory { Storage, Value, Statement };
 
-/** Dispatches read-only semantic nodes to concrete handlers. */
-class SemanticNodeVisitor;
+/** Identifies the concrete node type for explicit dispatch during a tree walk.
+ */
+enum class SemanticNodeKind {
+  Constant,
+  Storage,
+  Load,
+  Field,
+  Index,
+  Assign,
+  Convert,
+  Call,
+  Construct,
+  Closure,
+  Block,
+  Branch,
+  Loop,
+  Match,
+  Unsafe,
+  Return,
+  Throw,
+  Try,
+  LoopExit
+};
 
 /** Shared type, value category and source information for a resolved node. */
 class SemanticNode {
@@ -40,9 +61,16 @@ class SemanticNode {
   friend struct TryNode;
   friend struct LoopExitNode;
 
+  /** Concrete type, fixed by the node constructor. */
+  const SemanticNodeKind kind_;
+
   /** Initialize common metadata for a concrete node. */
-  SemanticNode(TypeId type, ValueCategory category, SourceOrigin origin)
-      : type(type), category(category), origin(std::move(origin)) {}
+  SemanticNode(SemanticNodeKind kind, TypeId type, ValueCategory category,
+               SourceOrigin origin)
+      : kind_(kind),
+        type(type),
+        category(category),
+        origin(std::move(origin)) {}
 
   /** Allow concrete nodes to make detached copies without slicing. */
   SemanticNode(const SemanticNode&) = default;
@@ -58,8 +86,10 @@ class SemanticNode {
   SourceOrigin origin;
   /** Copy this concrete node, including its owned strings and vectors. */
   virtual std::unique_ptr<SemanticNode> clone() const = 0;
-  /** Dispatch to the visitor overload for this concrete node. */
-  virtual void accept(SemanticNodeVisitor& visitor) const = 0;
+
+  /** Return the concrete type used to select a handler and cast this node. */
+  SemanticNodeKind kind() const { return kind_; }
+
   /** Return ordered structural children, excluding declaration and loop
    * targets. */
   virtual std::vector<NodeId> children() const = 0;
@@ -73,13 +103,12 @@ struct ConstantNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   ConstantNode(TypeId type, ValueCategory category, SourceOrigin origin,
                std::string spelling = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Constant, type, category,
+                     std::move(origin)),
         spelling(std::move(spelling)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -91,13 +120,12 @@ struct StorageNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   StorageNode(TypeId type, ValueCategory category, SourceOrigin origin,
               DeclarationId declaration = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Storage, type, category,
+                     std::move(origin)),
         declaration(std::move(declaration)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -109,13 +137,11 @@ struct LoadNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   LoadNode(TypeId type, ValueCategory category, SourceOrigin origin,
            NodeId storage = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Load, type, category, std::move(origin)),
         storage(std::move(storage)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -128,14 +154,13 @@ struct FieldNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   FieldNode(TypeId type, ValueCategory category, SourceOrigin origin,
             NodeId base = {}, DeclarationId field = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Field, type, category,
+                     std::move(origin)),
         base(std::move(base)),
         field(std::move(field)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -148,14 +173,13 @@ struct IndexNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   IndexNode(TypeId type, ValueCategory category, SourceOrigin origin,
             NodeId base = {}, NodeId index = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Index, type, category,
+                     std::move(origin)),
         base(std::move(base)),
         index(std::move(index)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -169,15 +193,14 @@ struct AssignNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   AssignNode(TypeId type, ValueCategory category, SourceOrigin origin,
              NodeId storage = {}, NodeId value = {}, bool initializes = false)
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Assign, type, category,
+                     std::move(origin)),
         storage(std::move(storage)),
         value(std::move(value)),
         initializes(initializes) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -202,20 +225,19 @@ enum class ConversionKind {
 /** A selected semantic conversion, not a request for overload resolution. */
 struct ConvertNode final : SemanticNode {
   NodeId value;
-  ConversionKind kind = ConversionKind::PassValue;
+  ConversionKind conversionKind = ConversionKind::PassValue;
 
   /** Construct a resolved node with its metadata and named operands. */
   ConvertNode(TypeId type, ValueCategory category, SourceOrigin origin,
               NodeId value = {},
-              ConversionKind kind = ConversionKind::PassValue)
-      : SemanticNode(type, category, std::move(origin)),
+              ConversionKind conversionKind = ConversionKind::PassValue)
+      : SemanticNode(SemanticNodeKind::Convert, type, category,
+                     std::move(origin)),
         value(std::move(value)),
-        kind(kind) {}
+        conversionKind(conversionKind) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -233,7 +255,7 @@ struct CallNode final : SemanticNode {
            DeclarationId callee = {}, TypeId signature = {},
            std::vector<NodeId> arguments = {},
            std::optional<size_t> interfaceSlot = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Call, type, category, std::move(origin)),
         callee(std::move(callee)),
         signature(std::move(signature)),
         arguments(std::move(arguments)),
@@ -241,8 +263,6 @@ struct CallNode final : SemanticNode {
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -256,14 +276,13 @@ struct ConstructNode final : SemanticNode {
   ConstructNode(TypeId type, ValueCategory category, SourceOrigin origin,
                 DeclarationId constructor = {},
                 std::vector<NodeId> arguments = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Construct, type, category,
+                     std::move(origin)),
         constructor(std::move(constructor)),
         arguments(std::move(arguments)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -285,14 +304,13 @@ struct ClosureNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   ClosureNode(TypeId type, ValueCategory category, SourceOrigin origin,
               DeclarationId function = {}, std::vector<Capture> captures = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Closure, type, category,
+                     std::move(origin)),
         function(std::move(function)),
         captures(std::move(captures)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -304,13 +322,12 @@ struct BlockNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   BlockNode(TypeId type, ValueCategory category, SourceOrigin origin,
             std::vector<NodeId> operations = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Block, type, category,
+                     std::move(origin)),
         operations(std::move(operations)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -325,15 +342,14 @@ struct BranchNode final : SemanticNode {
   BranchNode(TypeId type, ValueCategory category, SourceOrigin origin,
              NodeId condition = {}, NodeId thenBlock = {},
              NodeId elseBlock = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Branch, type, category,
+                     std::move(origin)),
         condition(std::move(condition)),
         thenBlock(std::move(thenBlock)),
         elseBlock(std::move(elseBlock)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -347,15 +363,13 @@ struct LoopNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   LoopNode(TypeId type, ValueCategory category, SourceOrigin origin,
            NodeId condition = {}, NodeId body = {}, NodeId step = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Loop, type, category, std::move(origin)),
         condition(std::move(condition)),
         body(std::move(body)),
         step(std::move(step)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -374,14 +388,13 @@ struct MatchNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   MatchNode(TypeId type, ValueCategory category, SourceOrigin origin,
             NodeId value = {}, std::vector<MatchArm> arms = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Match, type, category,
+                     std::move(origin)),
         value(std::move(value)),
         arms(std::move(arms)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -393,13 +406,12 @@ struct UnsafeNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   UnsafeNode(TypeId type, ValueCategory category, SourceOrigin origin,
              NodeId body = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Unsafe, type, category,
+                     std::move(origin)),
         body(std::move(body)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -411,13 +423,12 @@ struct ReturnNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   ReturnNode(TypeId type, ValueCategory category, SourceOrigin origin,
              NodeId value = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Return, type, category,
+                     std::move(origin)),
         value(std::move(value)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -429,13 +440,12 @@ struct ThrowNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   ThrowNode(TypeId type, ValueCategory category, SourceOrigin origin,
             NodeId value = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Throw, type, category,
+                     std::move(origin)),
         value(std::move(value)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -454,14 +464,12 @@ struct TryNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   TryNode(TypeId type, ValueCategory category, SourceOrigin origin,
           NodeId body = {}, std::vector<Handler> handlers = {})
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::Try, type, category, std::move(origin)),
         body(std::move(body)),
         handlers(std::move(handlers)) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };
@@ -474,14 +482,13 @@ struct LoopExitNode final : SemanticNode {
   /** Construct a resolved node with its metadata and named operands. */
   LoopExitNode(TypeId type, ValueCategory category, SourceOrigin origin,
                NodeId loop = {}, bool isContinue = false)
-      : SemanticNode(type, category, std::move(origin)),
+      : SemanticNode(SemanticNodeKind::LoopExit, type, category,
+                     std::move(origin)),
         loop(std::move(loop)),
         isContinue(isContinue) {}
 
   /** Make a detached copy preserving this node's concrete type. */
   std::unique_ptr<SemanticNode> clone() const override;
-  /** Dispatch this node to its visitor overload. */
-  void accept(SemanticNodeVisitor& visitor) const override;
   /** Return this node's ordered structural children. */
   std::vector<NodeId> children() const override;
 };

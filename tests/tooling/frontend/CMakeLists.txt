@@ -16,9 +16,9 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/semantic_program_header
 
 # Each public header must compile on its own, without transitive help from a PCH.
 foreach(header IN ITEMS
-        ids storage_identity source initialization
+        ids program_id source initialization
         declaration declaration_table type type_table
-        semantic_node semantic_node_visitor semantic_tree
+        semantic_node semantic_tree
         semantic_program semantic_program_builder)
     set(header_check "${CMAKE_CURRENT_BINARY_DIR}/program_${header}_header.cpp")
     file(GENERATE OUTPUT "${header_check}" CONTENT

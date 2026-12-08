@@ -105,8 +105,8 @@ Audit actual mutations rather than relying on those comments.
 - `semantic_node.h` defines a polymorphic `SemanticNode` base and concrete
   subclasses with named operands. The tree owns `unique_ptr<const SemanticNode>` objects;
   the builder clones inputs to prevent retained mutable aliases.
-  `semantic_node_visitor.h` supplies read-only virtual dispatch and a generic
-  callable adapter.
+  Consumers switch on `SemanticNodeKind` and explicitly walk named operands;
+  there is no visitor dispatch.
 - `semantic_program_builder.h` separates construction from the published API.
   Record descriptions, IDs, source origins and initialization records have their
   own headers; see the [storage overview](include/semantic_analysis/program/README.md).
@@ -114,9 +114,14 @@ Audit actual mutations rather than relying on those comments.
   separate source queries, tree traversal, builder mutations and publication
   validation. They have no executable AST pointers, mutable type pointers or
   LLVM representations.
-- Typed syntax/node/type/declaration IDs include an owner token. Declaration
-  indices remain session-local; existing `PortableDeclarationKey` values and
-  declaration categories are reused without changing artifact spelling.
+- Concrete `SyntaxId`, `NodeId`, `TypeId` and `DeclarationId` classes inherit
+  program identity and table position from `RecordId`. `ProgramId` is a nonzero
+  process-local integer allocated by an atomic counter that rejects exhaustion
+  instead of wrapping. Table lookups check both program identity and bounds. Each
+  concrete ID defines same-kind equality. The template tags and `StorageIdentity`
+  factory are removed. Declaration indices remain session-local; existing
+  `PortableDeclarationKey` values and declaration categories are reused without
+  changing artifact spelling.
 - Node, type and declaration reservations support recursion. Completion copies
   value-owned inputs, exposes only detached builder queries, and rejects repeated
   completion. Failed records cannot publish. Complete types can be interned;

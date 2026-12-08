@@ -1,8 +1,12 @@
 /** @file Tests ownership and publication boundaries of semantic storage. */
 #include <gtest/gtest.h>
 
-#include "semantic_analysis/program/semantic_node_visitor.h"
+#include <future>
+#include <set>
+#include <vector>
+
 #include "semantic_analysis/program/semantic_program_builder.h"
+#include "support/error.h"
 
 /** Keeps program fixtures independent of the legacy analyzer. */
 namespace {
@@ -481,7 +485,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateSpecialization) {
   EXPECT_THROW(builder.publish(), SunError);
 }
 
-/** Program lifetime tokens keep stale IDs distinct after their storage is gone.
+/** Program IDs are never reused, even after their storage is gone.
  */
 TEST_F(Tooling_Frontend_SemanticStorage, DestroyedProgramIdsCannotBeReused) {
   TypeId stale;
@@ -550,30 +554,30 @@ TEST_F(Tooling_Frontend_SemanticStorage, ClonesNodeChildren) {
   EXPECT_EQ(program->tree().children(id), std::vector<NodeId>{value});
 }
 
-/** Virtual dispatch passes the concrete node and its fields to a reader. */
-TEST_F(Tooling_Frontend_SemanticStorage, VisitorDispatchesConcreteNode) {
+/** An explicit walk selects handlers by kind and follows block operands. */
+TEST_F(Tooling_Frontend_SemanticStorage, WalksTreeByNodeKind) {
   auto value = constant();
   auto body = block({value});
   auto program = builder.publish();
-  size_t constants = 0;
-  size_t blocks = 0;
-  const auto inspect = [&](const auto& node) {
-    /** Identify the concrete type supplied by visitor dispatch. */
-    using Node = std::decay_t<decltype(node)>;
-    if constexpr (std::is_same_v<Node, ConstantNode>) {
-      ++constants;
-      EXPECT_EQ(node.spelling, "1");
-    } else if constexpr (std::is_same_v<Node, BlockNode>) {
-      ++blocks;
-      EXPECT_EQ(node.operations, std::vector<NodeId>{value});
-    } else {
-      ADD_FAILURE() << "Unexpected concrete node";
+  std::vector<NodeId> visited;
+  const auto walk = [&](const auto& self, NodeId id) -> void {
+    visited.push_back(id);
+    const auto& node = program->tree().node(id);
+    switch (node.kind()) {
+      case SemanticNodeKind::Constant:
+        EXPECT_EQ(static_cast<const ConstantNode&>(node).spelling, "1");
+        break;
+      case SemanticNodeKind::Block:
+        for (auto child : static_cast<const BlockNode&>(node).operations) {
+          self(self, child);
+        }
+        break;
+      default:
+        ADD_FAILURE() << "Unexpected node kind";
     }
   };
-  visitNode(program->tree().node(body), inspect);
-  visitNode(program->tree().node(value), inspect);
-  EXPECT_EQ(constants, 1u);
-  EXPECT_EQ(blocks, 1u);
+  walk(walk, body);
+  EXPECT_EQ(visited, (std::vector<NodeId>{body, value}));
 }
 
 /** An ordinary top-level function is not a constructor for a primitive type. */
@@ -700,6 +704,67 @@ TEST_F(Tooling_Frontend_SemanticStorage, TraversalOmitsAbsentOptionalChildren) {
   EXPECT_EQ(branch.children(), (std::vector<NodeId>{condition, thenBlock}));
   ReturnNode emptyReturn{voidType, ValueCategory::Statement, {source, {}, {}}};
   EXPECT_TRUE(emptyReturn.children().empty());
+}
+
+/** Same-kind IDs compare both program identity and table position. */
+TEST(Tooling_Frontend_RecordIds, ConcreteIdsCompareProgramAndIndex) {
+  auto program = createProgramId();
+  TypeId type{program, 1};
+  EXPECT_EQ(type, (TypeId{program, 1}));
+  EXPECT_NE(type, (TypeId{program, 2}));
+  EXPECT_NE(type, (TypeId{createProgramId(), 1}));
+}
+
+/** A public ID constructor cannot bypass bounds checks on table access. */
+TEST(Tooling_Frontend_RecordIds, ConcreteIdsRejectOutOfRangeIndices) {
+  auto program = createProgramId();
+  EXPECT_EQ((TypeId{program, 1}).checkedIndex(program, 1), 0u);
+  EXPECT_THROW((TypeId{program, 2}).checkedIndex(program, 1), SunError);
+  EXPECT_THROW((TypeId{program, 0}).checkedIndex(program, 1), SunError);
+}
+
+/** A nonzero index alone does not identify a record without a program. */
+TEST(Tooling_Frontend_RecordIds, ConcreteIdsRejectAbsentPrograms) {
+  TypeId type{0, 1};
+  EXPECT_FALSE(type);
+  EXPECT_THROW(type.checkedIndex(0, 1), SunError);
+}
+
+/** Default construction leaves both parts of each record ID unassigned. */
+TEST(Tooling_Frontend_RecordIds, DefaultIdsAreAbsent) {
+  TypeId type;
+  NodeId node;
+  DeclarationId declaration;
+  SyntaxId syntax;
+  EXPECT_FALSE(type);
+  EXPECT_FALSE(node);
+  EXPECT_FALSE(declaration);
+  EXPECT_FALSE(syntax);
+  EXPECT_EQ(type, TypeId{});
+}
+
+/** Concurrent program creation cannot allocate duplicate or unassigned IDs. */
+TEST(Tooling_Frontend_RecordIds, ProgramIdsAreUniqueAcrossThreads) {
+  std::promise<void> start;
+  auto ready = start.get_future().share();
+  const auto allocate = [&] {
+    ready.wait();
+    std::vector<ProgramId> ids;
+    for (size_t i = 0; i < 64; ++i) {
+      ids.push_back(createProgramId());
+    }
+    return ids;
+  };
+  auto first = std::async(std::launch::async, allocate);
+  auto second = std::async(std::launch::async, allocate);
+  start.set_value();
+  std::set<ProgramId> unique;
+  for (const auto& batch : {first.get(), second.get()}) {
+    for (auto id : batch) {
+      EXPECT_NE(id, 0u);
+      EXPECT_TRUE(unique.insert(id).second);
+    }
+  }
 }
 
 }  // namespace
