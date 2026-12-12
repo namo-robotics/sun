@@ -1626,7 +1626,7 @@ TEST(Modules, moon_generic_over_own_type_by_value_links) {
 // compiles them; nothing renames symbols afterwards. So every function the
 // bundle defines must carry the hash its metadata records — a symbol without
 // it is one the importer could never find.
-TEST(Modules, moon_symbols_use_versioned_portable_identities) {
+TEST(Modules, moon_symbols_use_versioned_persistent_ids) {
   initTestEnvironment();
   auto moonPath = writeMoonLib("hashed", R"(
     public module hashed {

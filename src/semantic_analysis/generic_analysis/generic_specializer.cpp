@@ -196,7 +196,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   const bool compiledShape =
       !abstractShape && genericClassInfo->AST->isPrecompiled() &&
       genericClassInfo->AST->hasCompiledSpecialization(
-          sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+          sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
               instanceId, ctx_.results().declarations)
               .encoding());
   auto specializedClass = ctx_.types()->getSpecializedClass(
@@ -249,7 +249,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     sun::ast::ImplementedInterfaceAST ifaceClone;
     ifaceClone.name = ifaceRef.name;
     ifaceClone.location = ifaceRef.location;
-    ifaceClone.declarationKey = ifaceRef.declarationKey;
+    ifaceClone.declarationPersistentId = ifaceRef.declarationPersistentId;
     for (const auto& ta : ifaceRef.typeArguments) {
       ifaceClone.typeArguments.push_back(ta);
     }
@@ -308,7 +308,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   auto methodScope = specializedQName.scopePath;
   methodScope.push_back(specializedQName.baseName);
   for (size_t i = 0; i < methodsClone.size(); ++i) {
-    sema_.pipeline().prepareGenerated(
+    sema_.prepareGenerated(
         *methodsClone[i].function, methodScope, instanceId,
         genericClassInfo->AST->getMethods()[i].function.get());
   }
@@ -857,7 +857,7 @@ GenericSpecializer::instantiateGenericFunction(
     clonedFunc->setDeclarationId(instanceId);
     clonedFunc->declarationIdentity().session =
         ctx_.results().declarations.session();
-    sema_.pipeline().prepareGenerated(*clonedFunc, {}, genericFunc);
+    sema_.prepareGenerated(*clonedFunc, {}, genericFunc);
 
     // Publish the prepared callable before recursion can request it again.
     clonedFunc->setPrecompiled(false);
@@ -1080,7 +1080,7 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
   clonedFunc->setDeclarationId(instanceId);
   clonedFunc->declarationIdentity().session =
       ctx_.results().declarations.session();
-  sema_.pipeline().prepareGenerated(*clonedFunc, {}, genericMethodAST);
+  sema_.prepareGenerated(*clonedFunc, {}, genericMethodAST);
 
   // Recursive calls must see this same prototype and its prepared binders.
   clonedFunc->setPrecompiled(false);
@@ -1286,7 +1286,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         function->setDeclarationId(member->declarationId);
         function->declarationIdentity().session =
             ctx_.results().declarations.session();
-        sema_.pipeline().prepareGenerated(*function, instanceId, &original);
+        sema_.prepareGenerated(*function, instanceId, &original);
         ctx_.results().declarations.bindAstNode(member->declarationId,
                                                 function.get());
         auto& proto = const_cast<PrototypeAST&>(function->getProto());

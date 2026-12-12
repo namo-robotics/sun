@@ -24,10 +24,10 @@ enum Visibility {
 }
 
 /**
- * Portable declarations are exported explicitly; ordinary AST clones omit them.
+ * Persistent declarations are exported explicitly; ordinary AST clones omit them.
  */
 message DeclarationIdentity {
-  string key = 1;
+  string persistent_id = 1;
   repeated string parameters = 2;
   repeated string type_parameters = 3;
   repeated string lifetime_parameters = 4;
@@ -37,7 +37,7 @@ message DeclarationIdentity {
 message ASTNode {
   DeclarationIdentity declaration_identity = 102;
   // Canonical module identity for expressions and retained using targets.
-  optional string module_declaration_key = 101;
+  optional string module_declaration_persistent_id = 101;
   uint64 source_file_id = 100;
   Position location = 1;
   bool precompiled = 2;
@@ -452,7 +452,7 @@ message FunctionArg {
  * exact interface identity alongside their source spelling.
  */
 message TypeParameter {
-  optional string declaration_key = 3;
+  optional string declaration_persistent_id = 3;
   string name = 1;
   optional string constraint = 2;
   repeated TypeAnnotation constraint_arguments = 4;
@@ -626,14 +626,14 @@ message ClassMethod {
  */
 message ImplementedInterface {
   optional Position location = 4;
-  optional string declaration_key = 3;
+  optional string declaration_persistent_id = 3;
   string name = 1;
   repeated TypeAnnotation type_arguments = 2;
 }
 
 /** Stores compiled specialization data in the compiler serialization format. */
 message CompiledSpecialization {
-  string declaration_key = 1;
+  string declaration_persistent_id = 1;
   repeated string method_symbols = 2;
 }
 

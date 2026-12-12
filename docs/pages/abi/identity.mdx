@@ -5,6 +5,12 @@ of current releases. Open decisions must be resolved before stabilization.
 
 ## Declaration and symbol identity
 
+`PersistentDeclarationId` identifies a declaration in one compiled artifact;
+`PersistentTypeId` describes a concrete type using those declaration IDs.
+Original declaration IDs include the artifact hash and source ordinal, so they
+can change after edits. Cross-revision nominal correspondence separately uses
+the declared library ID and declaration path described below.
+
 Consider two independent libraries:
 
 ```text
@@ -24,7 +30,7 @@ library ID alone does not authorize replacement.
 
 | Minimal example | Level | Requirement |
 | --- | --- | --- |
-| Two revisions provide different compiled bodies for `make_point`. | MUST | Include the defining artifact and portable declaration identity; preserve embedded code and exact symbols across nominal correspondence. |
+| Two revisions provide different compiled bodies for `make_point`. | MUST | Include the defining artifact and persistent declaration identity; preserve embedded code and exact symbols across nominal correspondence. |
 | The same named library keeps its `geometry.Point` declaration across revisions. | MUST | Use an explicit persistent library ID, declaration kind, and declaration path, independent of artifact hashes and source order. |
 | A new revision keeps `Point` fields but changes its ownership rules. | MUST | Validate the required semantic ABI, layouts, call and ownership contracts, retained generic code, target, and compiler/runtime requirements before semantic import. Reject missing or ambiguous correspondence. |
 | Importing `geometry` as `g` must not create a new `Point` type. | MUST NOT | Let aliases, import order, or local names change a declaration's identity. |
@@ -57,6 +63,6 @@ See the runnable [identity example](/abi/examples).
 
 ## Open decisions
 
-Specify the portable-key encoding, symbol spelling, specialization encoding, and
+Specify the persistent ID encoding, symbol spelling, specialization encoding, and
 collision handling. Content hashes distinguish artifacts; they do not prove
 that types, layouts, or behavior are compatible.

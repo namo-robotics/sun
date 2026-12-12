@@ -41,6 +41,26 @@ SemanticProgram& SemanticProgramBuilder::active() const {
   return *program_;
 }
 
+const DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
+    DeclarationId id) const {
+  auto& p = active();
+  auto index = id.checkedIndex(p.programId_, declarations_.size());
+  if (p.declarations_.records_[index]) {
+    return *p.declarations_.records_[index];
+  }
+  return reservedDeclarationIdentities_[index];
+}
+
+DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
+    DeclarationId id) {
+  auto& p = active();
+  auto index = id.checkedIndex(p.programId_, declarations_.size());
+  if (p.declarations_.records_[index]) {
+    return *p.declarations_.records_[index];
+  }
+  return reservedDeclarationIdentities_[index];
+}
+
 SyntaxId SemanticProgramBuilder::addSyntax(const SourceSpan& source) {
   auto& p = active();
   require(!source.file.empty() && source.begin <= source.end,
@@ -49,17 +69,18 @@ SyntaxId SemanticProgramBuilder::addSyntax(const SourceSpan& source) {
   return SyntaxId(p.programId_, p.syntax_.size());
 }
 
-NodeId SemanticProgramBuilder::reserveNode() {
+SemanticNodeId SemanticProgramBuilder::reserveNode() {
   auto& p = active();
   p.tree_.records_.emplace_back();
   nodes_.push_back(RecordState::Reserved);
-  return NodeId(p.programId_, p.tree_.records_.size());
+  return SemanticNodeId(p.programId_, p.tree_.records_.size());
 }
 
 TypeId SemanticProgramBuilder::reserveType() {
   auto& p = active();
   p.types_.records_.emplace_back();
   types_.push_back(RecordState::Reserved);
+  typeIdDependents_.emplace_back();
   return TypeId(p.programId_, p.types_.records_.size());
 }
 
@@ -80,18 +101,19 @@ TypeRecord SemanticProgramBuilder::type(TypeId id) const {
   return active().types().get(id);
 }
 
-DeclarationRecord SemanticProgramBuilder::declaration(DeclarationId id) const {
+std::unique_ptr<DeclarationRecord> SemanticProgramBuilder::getDeclaration(
+    DeclarationId id) const {
   require(state(id) == RecordState::Complete,
           "Semantic declaration is incomplete");
-  return active().declarations().get(id);
+  return active().declarations().get(id).clone();
 }
 
 DeclarationId SemanticProgramBuilder::findSpecialization(
     const Specialization& key) const {
   const auto& p = active();
-  p.declarations().get(key.origin);
+  state(key.origin);
   if (key.enclosing) {
-    p.declarations().get(key.enclosing);
+    state(key.enclosing);
   }
   for (auto arg : key.arguments) {
     p.types().get(arg);
@@ -102,22 +124,43 @@ DeclarationId SemanticProgramBuilder::findSpecialization(
     }
   }
   for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
-    const auto& s = p.declarations_.records_[i].specialization;
-    if (declarations_[i] == RecordState::Complete && s && *s == key) {
+    const auto& s = getDeclarationIdentity(DeclarationId(p.programId_, i + 1))
+                        .specialization;
+    if (s && *s == key) {
       return DeclarationId(p.programId_, i + 1);
     }
   }
   return {};
 }
 
-DeclarationId SemanticProgramBuilder::reserveDeclaration() {
+DeclarationId SemanticProgramBuilder::reserveSpecialization(
+    const Specialization& key) {
+  if (auto existing = findSpecialization(key)) {
+    return existing;
+  }
+  auto id = reserveDeclaration();
+  getDeclarationIdentity(id).specialization = key;
+  trackPersistentIdDependencies(id);
+  resolvePersistentIds({true, id.index() - 1});
+  return id;
+}
+
+DeclarationId SemanticProgramBuilder::reserveDeclaration(
+    std::optional<semantic_analysis::PersistentDeclarationId> persistentId) {
   auto& p = active();
   p.declarations_.records_.emplace_back();
   declarations_.push_back(RecordState::Reserved);
-  return DeclarationId(p.programId_, p.declarations_.records_.size());
+  reservedDeclarationIdentities_.emplace_back();
+  declarationIdDependents_.emplace_back();
+  auto id = DeclarationId(p.programId_, p.declarations_.records_.size());
+  if (persistentId) {
+    bindPersistentId(id, *persistentId);
+  }
+  return id;
 }
 
-void SemanticProgramBuilder::complete(NodeId id, const SemanticNode& node) {
+void SemanticProgramBuilder::complete(SemanticNodeId id,
+                                      const SemanticNode& node) {
   auto& p = active();
   auto index = id.checkedIndex(p.programId_, nodes_.size());
   require(nodes_[index] == RecordState::Reserved,
@@ -128,18 +171,42 @@ void SemanticProgramBuilder::complete(NodeId id, const SemanticNode& node) {
 
 void SemanticProgramBuilder::complete(TypeId id, const TypeRecord& record) {
   auto& p = active();
+  auto description = record;
+  description.persistentId.reset();
   finish(p.types_.records_, types_,
-         id.checkedIndex(p.programId_, types_.size()), record);
+         id.checkedIndex(p.programId_, types_.size()), description);
+  trackPersistentIdDependencies(id);
+  resolvePersistentIds({false, id.index() - 1});
 }
 
 void SemanticProgramBuilder::complete(DeclarationId id,
                                       const DeclarationRecord& record) {
   auto& p = active();
-  finish(p.declarations_.records_, declarations_,
-         id.checkedIndex(p.programId_, declarations_.size()), record);
+  auto index = id.checkedIndex(p.programId_, declarations_.size());
+  require(declarations_[index] == RecordState::Reserved,
+          "Semantic record is not reserved");
+  const auto& reserved = getDeclarationIdentity(id).specialization;
+  require(!reserved || record.specialization == reserved,
+          "Specialization completion changed its reserved identity");
+  auto description = record.clone();
+  const auto& assigned = getDeclarationIdentity(id).persistentId;
+  require(!assigned || !description->persistentId ||
+              assigned == description->persistentId,
+          "Declaration completion changed its persistent ID");
+  if (assigned) {
+    description->persistentId = assigned;
+  }
+  const bool tracked = reserved.has_value();
+  p.declarations_.records_[index] = std::move(description);
+  declarations_[index] = RecordState::Complete;
+  reservedDeclarationIdentities_[index] = {};
+  if (!tracked) {
+    trackPersistentIdDependencies(id);
+  }
+  resolvePersistentIds({true, index});
 }
 
-void SemanticProgramBuilder::fail(NodeId id) {
+void SemanticProgramBuilder::fail(SemanticNodeId id) {
   markFailed(nodes_, id.checkedIndex(active().programId_, nodes_.size()));
 }
 
@@ -161,7 +228,7 @@ RecordState SemanticProgramBuilder::state(TypeId id) const {
   return types_[id.checkedIndex(active().programId_, types_.size())];
 }
 
-RecordState SemanticProgramBuilder::state(NodeId id) const {
+RecordState SemanticProgramBuilder::state(SemanticNodeId id) const {
   return nodes_[id.checkedIndex(active().programId_, nodes_.size())];
 }
 
@@ -171,22 +238,22 @@ DeclarationId SemanticProgramBuilder::module(const std::string& name,
   auto& p = active();
   p.source(fragment.syntax);
   if (owner) {
-    require(state(owner) == RecordState::Complete &&
-                p.declarations().get(owner).kind == DeclarationKind::Module,
-            "Module owner must be a completed module");
+    require(
+        state(owner) == RecordState::Complete &&
+            p.declarations().get(owner).getKind() == DeclarationKind::Module,
+        "Module owner must be a completed module");
   }
   for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
-    auto& d = p.declarations_.records_[i];
+    auto* d = p.declarations_.records_[i].get();
     if (declarations_[i] == RecordState::Complete &&
-        d.kind == DeclarationKind::Module && d.name == name &&
-        d.owner == owner) {
-      d.origins.push_back(fragment);
+        d->getKind() == DeclarationKind::Module && d->name == name &&
+        d->owner == owner) {
+      d->origins.push_back(fragment);
       return DeclarationId(p.programId_, i + 1);
     }
   }
   auto id = reserveDeclaration();
-  DeclarationRecord record;
-  record.kind = DeclarationKind::Module;
+  ModuleDeclarationRecord record;
   record.name = name;
   record.owner = owner;
   record.module = owner;

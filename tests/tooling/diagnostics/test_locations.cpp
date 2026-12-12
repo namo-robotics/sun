@@ -30,7 +30,7 @@ std::optional<sun::support::SunError> failureFor(sun::ast::BlockExprAST& tree) {
   auto results = std::make_shared<sun::semantic_analysis::AnalysisResults>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   try {
-    analyzer.pipeline().run(tree);
+    analyzer.analyzeProgram(tree);
   } catch (const sun::support::SunError& error) {
     return error;
   }

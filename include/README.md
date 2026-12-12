@@ -84,6 +84,7 @@ backend-owned. [`SemanticProgram`](semantic_analysis/program/semantic_program.h)
 mappings. The separate [builder](semantic_analysis/program/semantic_program_builder.h) validates and
 publishes these records through read-only interfaces. See the
 [semantic storage overview](semantic_analysis/program/README.md) for the component boundaries. Production
-analysis still carries semantic annotations and borrow decisions on syntax; its
-migration to these records is the next phase. See the [stage-decoupling plan](../stage-decoupling-plan.md)
+analysis still carries semantic annotations and borrow decisions on syntax; the next phase migrates executable programs through these records and their
+consumers. The producer representation and recursive reservation contracts are
+implemented in storage. See the [stage-decoupling plan](../stage-decoupling-plan.md)
 and the [driver overview](driver/README.md).

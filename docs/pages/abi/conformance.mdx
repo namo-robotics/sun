@@ -32,7 +32,7 @@ validated payloads continue, with one warning per rule and bundle.
 
 ## Implementation baseline and release criteria
 
-The compiler currently has portable declaration keys, C ABI lowering, serialized
+The compiler currently has persistent declaration keys, C ABI lowering, serialized
 Moon declarations and generic bodies, and an experimental bundle contract.
 The ABI subsystem checks target profiles and implementation requirements before
 semantic import; the reader also checks container ranges and immutable payload
@@ -42,7 +42,7 @@ These cover only part of this draft.
 Compatibility interfaces, implementation, and tests are in `include/abi/`,
 `src/abi/`, and `tests/abi/`, respectively.
 
-Other relevant code is in `src/semantic_analysis/portable_declaration_key.cpp`,
+Other relevant code is in `src/semantic_analysis/persistent_id.cpp`,
 `src/codegen/llvm_type_resolver.cpp`, `src/codegen/functions/functions_lambdas.cpp`,
 `src/codegen/abi/`, `include/moon_bundling/moon.proto`, and
 `src/moon_bundling/module_linker.cpp`. See [Code Generation](/architecture/codegen).

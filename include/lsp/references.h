@@ -32,8 +32,8 @@ struct DeclarationKey {
 /**
  * A location without a file belongs to `file`
  */
-DeclarationKey declarationKey(const Declaration& declaration,
-                              const std::string& file);
+DeclarationKey declarationPersistentId(const Declaration& declaration,
+                                       const std::string& file);
 
 /**
  * A member and the members it shares a name with across an `implements`

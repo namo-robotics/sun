@@ -6,7 +6,7 @@
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-const SemanticNode& SemanticTree::node(NodeId id) const {
+const SemanticNode& SemanticTree::node(SemanticNodeId id) const {
   const auto& record = records_[id.checkedIndex(programId_, records_.size())];
   if (!record) {
     support::logAndThrowError("Semantic node is incomplete");
@@ -14,7 +14,7 @@ const SemanticNode& SemanticTree::node(NodeId id) const {
   return *record;
 }
 
-std::vector<NodeId> SemanticTree::children(NodeId id) const {
+std::vector<SemanticNodeId> SemanticTree::children(SemanticNodeId id) const {
   return node(id).children();
 }
 

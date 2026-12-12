@@ -287,7 +287,8 @@ bool FunctionGenerator::fillCaptureSlots(StructType* envType,
 std::pair<Function*, llvm::StructType*> FunctionGenerator::codegen(
     const PrototypeAST& proto, llvm::StructType* envType, bool isLambda,
     llvm::Type* returnType) {
-  // Named declarations use portable symbols; anonymous closures stay internal.
+  // Named declarations use persistent symbols; anonymous closures stay
+  // internal.
   std::string funcName = state_.declarationSymbol(proto.getDeclarationId());
   const bool anonymous = proto.getName().empty();
   if (anonymous) {

@@ -110,7 +110,7 @@ class CodegenState {
     if (role == "function" && record.name == "main" && !record.owner) {
       return "main";
     }
-    return sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+    return sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                id, table)
         .symbol(role);
   }

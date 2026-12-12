@@ -1106,14 +1106,16 @@ TEST(ABI_Compatibility, CompleteImportSetRejectsMissingExternalReferences) {
   const std::string key = "$" + std::string(64, 'd') + "$_type";
   sun::moon::ModuleMetadata consumer;
   consumer.set_source_hash("consumer");
-  consumer.add_globals()->mutable_type_annotation()->set_declaration_key(key);
+  consumer.add_globals()
+      ->mutable_type_annotation()
+      ->set_declaration_persistent_id(key);
   sun::moon_bundling::MoonWriter consumerWriter(std::string(64, 'c'));
   consumerWriter.addModule(module, consumer);
   ASSERT_TRUE(consumerWriter.write(consumerPath));
   sun::moon::ModuleMetadata dependency;
   dependency.set_source_hash("dependency");
   auto* declaration = dependency.add_declarations();
-  declaration->set_key(key);
+  declaration->set_persistent_id(key);
   declaration->set_kind(sun::moon::CLASS);
   sun::moon_bundling::MoonWriter dependencyWriter(std::string(64, 'd'));
   dependencyWriter.addModule(module, dependency);

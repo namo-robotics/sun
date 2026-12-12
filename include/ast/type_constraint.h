@@ -6,7 +6,7 @@
 #include <string>
 
 #include "ast/type_annotation.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/position.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
@@ -29,7 +29,8 @@ namespace sun::ast {
  */
 struct TypeConstraint {
   std::string name;  // "_Numeric", "IShape", "_Lambda"
-  std::optional<sun::semantic_analysis::PortableDeclarationKey> declarationKey;
+  std::optional<sun::semantic_analysis::PersistentDeclarationId>
+      declarationPersistentId;
   std::vector<TypeAnnotation> typeArguments;
   sun::support::Position span{};  // where it was written, for diagnostics
 
@@ -46,8 +47,8 @@ struct TypeConstraint {
    * so two spellings of the same requirement in different files are equal.
    */
   bool operator==(const TypeConstraint& other) const {
-    return (declarationKey || other.declarationKey
-                ? declarationKey == other.declarationKey
+    return (declarationPersistentId || other.declarationPersistentId
+                ? declarationPersistentId == other.declarationPersistentId
                 : name == other.name) &&
            typeArguments == other.typeArguments;
   }
@@ -70,7 +71,7 @@ struct TypeConstraint {
   /** Represent the required interface using ordinary type syntax. */
   TypeAnnotation toAnnotation() const {
     TypeAnnotation result(name);
-    result.declarationKey = declarationKey;
+    result.declarationPersistentId = declarationPersistentId;
     result.span = span;
     for (const auto& argument : typeArguments) {
       result.typeArguments.push_back(

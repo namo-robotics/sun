@@ -1,6 +1,6 @@
 # Decouple Sun's compiler stages
 
-Continuation plan and implementation handoff, December 7, 2026.
+Continuation plan and implementation handoff, updated December 8, 2026.
 
 ## Goal and agreed scope
 
@@ -18,11 +18,15 @@ The user explicitly chose:
 
 - Implement stage decoupling first. Independent LLVM unit generation, parallel
   frontend analysis, and incremental caching come later.
-- Use direct replacement. Do not introduce a temporary annotated-AST-to-
-  SemanticTree adapter or leave a permanent legacy consumer path.
-- Preserve the current Moon wire format and existing bundle readability.
-  Translate between separate syntax and semantic metadata at the serialization
-  boundary instead of introducing a SemanticTree wire format.
+- Migrate in small working increments. Temporarily allow the existing
+  annotated-AST pipeline and migrated semantic paths to coexist, with explicit
+  boundaries and removal criteria. New producers construct semantic operations
+  directly; do not introduce an annotated-AST-to-SemanticTree adapter or leave
+  a permanent legacy consumer path.
+- Translate between separate syntax and semantic metadata at the serialization
+  boundary instead of introducing a SemanticTree wire format. Use `persistentId`
+  terminology directly; backward compatibility is not required for the identity
+  API and serialized field renames.
 - Keep language semantics, ownership and borrow rules, ABI, initialization
   ordering, diagnostics, and exception traces unchanged.
 
@@ -35,8 +39,8 @@ Inventory baseline: branch `separate_sun_types_from_llvm_layouts`, commit
 `734c4fa4ed1252b7d16c9ad82ddcb2e528490118`. See the inventory’s
 [verified branch baseline](stage-decoupling-inventory.md#verified-branch-baseline).
 
-The backend/type boundary, consumer inventory, and initial semantic storage and
-builder contracts have been implemented.
+The backend/type boundary, consumer inventory, semantic storage and builder
+contracts, and producer representation phase have been implemented.
 `sun::semantic_analysis::program::SemanticProgram` now owns resolved nodes,
 declarations, types, source mappings and initialization records.
 **The production pipeline does not construct this program yet.** Semantic analysis
@@ -46,9 +50,11 @@ nodes. The full decoupling plan is not complete.
 The completed [consumer inventory](stage-decoupling-inventory.md) maps current
 fields and consumers to their future owners, including state outside analysis
 payloads. Its [access index](stage-decoupling-access-index.md) records source and
-test access sites. The next implementation phase is direct semantic production,
-using the new storage foundation. The inventory remains the acceptance checklist
-for expanding operation/type descriptions while migrating their producers.
+test access sites. The next implementation phase migrates production analysis
+and its consumers together in working increments. The storage now supports recursive specialization
+reservations and the inventoried lifetime, iteration, constant, pattern and
+closure descriptions. The inventory remains the acceptance checklist for expanding
+operation/type descriptions while migrating their producers.
 
 Completed runtime work to preserve:
 
@@ -82,7 +88,7 @@ library's `llvm` namespace in existing codegen code. The user accepted keeping
 `sun::codegen` with LLVM-specific type names.
 
 The resolver currently keys caches by semantic object addresses. These are
-local lifetime-bound cache keys, not portable identities. Migrating published
+local lifetime-bound cache keys, not persistent identities. Migrating published
 semantic data to program-owned identifiers remains part of the work below.
 Likewise, removing LLVM caches did not make all semantic objects deeply
 immutable or remove all transitive LLVM utility dependencies from the frontend.
@@ -114,22 +120,23 @@ Audit actual mutations rather than relying on those comments.
   separate source queries, tree traversal, builder mutations and publication
   validation. They have no executable AST pointers, mutable type pointers or
   LLVM representations.
-- Concrete `SyntaxId`, `NodeId`, `TypeId` and `DeclarationId` classes inherit
+- Concrete `SyntaxId`, `SemanticNodeId`, `TypeId` and `DeclarationId` classes inherit
   program identity and table position from `RecordId`. `ProgramId` is a nonzero
   process-local integer allocated by an atomic counter that rejects exhaustion
   instead of wrapping. Table lookups check both program identity and bounds. Each
   concrete ID defines same-kind equality. The template tags and `StorageIdentity`
   factory are removed. Declaration indices remain session-local; existing
-  `PortableDeclarationKey` values and declaration categories are reused without
+  `PersistentDeclarationId` values and declaration categories are reused without
   changing artifact spelling.
 - Node, type and declaration reservations support recursion. Completion copies
   value-owned inputs, exposes only detached builder queries, and rejects repeated
   completion. Failed records cannot publish. Complete types can be interned;
   specialization lookup distinguishes an absent pack from a resolved empty pack.
-  Lookup currently finds completed instances; the producer migration must also
-  track reserved instances so recursive specialization can reuse their IDs.
+  `reserveSpecialization()` registers the key before body construction and reuses
+  reserved, completed and failed instances. Completion cannot change the reserved
+  key; failed instances retain their identity and cannot be restarted.
 - `publish()` validates completion, ownership, operand categories, signatures,
-  selected fields/callees/slots, nominal ownership, portable and specialization
+  selected fields/callees/slots, nominal ownership, persistent and specialization
   uniqueness, evaluation cycles, source origins and ordered initializer
   dependencies. It transfers storage into `unique_ptr<const SemanticProgram>`
   and disables further builder use. Publication is not borrow-check success.
@@ -142,17 +149,59 @@ Audit actual mutations rather than relying on those comments.
   without the test precompiled header; compile-time checks enforce read-only
   component access and non-copyable storage.
 
-This is a storage foundation, not a second production pipeline or an AST adapter.
-The producer migration must extend its record vocabulary for all inventoried
-language cases (including lifetime contracts, iteration protocols, constant
-images, full pattern and closure descriptions), validate serialized templates at
-that boundary, and preserve existing portable type/specialization equivalence.
-Do not infer that the initial record vocabulary already covers every Sun program.
+### Producer representation phase
+
+- Types now describe numeric precision and signedness, characters, static and
+  null pointers, slices, modules, type parameters, unsized arrays, lambda
+  environment requirements and implemented interfaces. Display names do not
+  split structural identity. Publication rejects structural type cycles while
+  preserving recursive nominal declarations.
+- Declaration-local lifetime contracts retain resolved lifetime parameter IDs,
+  nested callable positions and class lifetime arguments separately from type
+  identity. Callable parameter declarations and ordered capture environments
+  use program-owned IDs.
+- Structured iteration retains the selected factory (absent for direct
+  iterators), next method, iterator/result types, result variants and loop
+  binding. Patterns retain explicit kinds, selected variant sets, negative
+  tags, payload projections, typed bindings and wildcards. Closure construction
+  validates ordered captures against the selected function's environment.
+- Exact constant evaluation results retain scalar bits, string bytes and typed nested
+  arrays without LLVM values or host floating-point conversion. Global records
+  distinguish evaluated values, including imported values, from ordered startup operations
+  and retain evaluation refusal reasons and source origins.
+- Calls can retain indirect callable operands and initialization effects;
+  construction retains selected enum variants or selected fields in source
+  evaluation order. Capture slots preserve constness, and owned captures retain
+  the existing frame-bound lifetime restriction.
+- Retained templates are parsed and decoded using the existing Moon schema.
+  Publication rejects malformed bytes, mismatched declaration kinds, unknown
+  nested syntax nodes and missing required expression operands. Templates retain
+  the AST representation at the serialization boundary.
+- `PersistentDeclarationId` and `PersistentTypeId` replace portable-key terminology
+  throughout compiler APIs, imports and serialization fields. The `persistentId`
+  field stores the assigned identity. Declaration collection assigns original
+  IDs; construction assigns derived IDs as soon as their inputs are available.
+  Dependency notifications wake waiting types, instances and generated members.
+  Repeated preparation of a generated declaration reuses its local identity for
+  the same origin, owner and role. Regeneration after import also reuses the
+  imported declaration when the persistent ID and ownership metadata match.
+  Published queries only read stored IDs; there is no `IdentityEncoder` traversal.
+  Original IDs still depend on artifact hashes and source ordinals, so they are
+  not promised to survive arbitrary source edits. Tests compare structural
+  encodings with legacy type encodings.
+
+This remains a storage foundation, not a second production pipeline or an AST
+adapter. The producer migration must exercise and extend operation descriptions
+for each executable increment, using the inventory as its acceptance checklist.
 Borrow results, checked handles, failed-analysis tooling snapshots, and resolver
 integration remain with their corresponding consumer/driver migrations. The
 current pipeline continues to run end to end while those replacements are built.
 
 ## Target stage contracts
+
+These describe the final architecture. Each migrated path must satisfy its
+applicable contracts; unmigrated paths may retain their existing annotations
+temporarily under the migration rules below.
 
 ### Syntax and semantic analysis
 
@@ -161,7 +210,7 @@ current pipeline continues to run end to end while those replacements are built.
   bindings, specialization instances, capture analysis, conversion decisions,
   and move flags from syntax nodes.
 - Give syntax nodes session-local identities for source-to-semantic lookup.
-  These must not become portable symbol or cache identities.
+  These must not become persistent symbol or cache identities.
 - Preserve syntax lowering as a separate preparation stage. Semantic analysis
   receives read-only prepared syntax and imported declaration inputs. Generated
   declarations and specialization results belong to its own builder.
@@ -171,7 +220,7 @@ current pipeline continues to run end to end while those replacements are built.
 - Use program-owned storage and typed identifiers for semantic nodes,
   declarations, and types. Build through a mutable builder; publish through
   read-only interfaces with no mutable aliases.
-- Reuse existing portable declaration, type, and specialization identity rules.
+- Reuse existing persistent declaration, type, and specialization identity rules.
   Preserve external symbol spelling and the source-order conventions used to
   derive artifact identities.
 
@@ -231,24 +280,60 @@ current pipeline continues to run end to end while those replacements are built.
 
 ## Remaining implementation order
 
-1. **Replace semantic production.** Migrate declaration collection, type
-   resolution, body analysis, specialization, captures, global initialization,
-   and generated helpers to construct semantic data directly. Include test
-   runners and main-result adapters before publication.
-2. **Replace downstream consumers.** Port borrow checking and codegen to their
-   new inputs and integrate the existing backend type resolver. Keep LLVM
-   generation, partitioning, optimization, and linking algorithms unchanged.
-3. **Migrate driver, libraries, and tooling.** Replace analyzed-AST results and
-   callbacks with explicit syntax/semantic outputs. Update compiler API
-   documentation and tests with the implementation.
-4. **Remove old coupling.** Delete AST analysis payloads, semantic setters,
-   annotation-reset machinery, obsolete serialization hooks, and casts that
-   bypass the new read-only contracts. Leave no permanent dual representation
-   or legacy consumer path.
+1. **Migrate language features through the pipeline.** For each increment,
+   construct semantic data directly from prepared syntax, check it through
+   separate borrow results, and generate code from a checked semantic program.
+   Introduce the borrow-results and checked-handle contracts with the first
+   executable increment and integrate the existing backend type resolver.
+   Start with a bounded set of complete programs, such as scalar functions,
+   locals, calls, and returns, then expand coverage according to dependencies.
+   Cover declaration collection, type resolution, body analysis, generics,
+   captures, control flow, initialization, and generated helpers across these
+   increments. Include required test runners and main-result adapters before
+   publication. Keep LLVM generation, partitioning, optimization, and linking
+   algorithms unchanged.
+2. **Finish driver, library, and tooling migration.** Make the driver changes
+   needed to exercise each executable increment as it lands. Migrate Moon
+   import/export and tooling alongside the features they depend on, then
+   replace all remaining analyzed-AST results and callbacks with explicit
+   syntax/semantic outputs. Update compiler API documentation and tests with
+   each implementation change.
+3. **Finish removing old coupling.** Delete obsolete paths as their replacements
+   cover all callers. Remove remaining AST analysis payloads, semantic setters,
+   annotation-reset machinery, obsolete serialization hooks, temporary routing,
+   and casts that bypass the new read-only contracts. Leave no permanent dual
+   representation or legacy consumer path.
 
-Direct replacement is one coordinated migration. Intermediate development
-states may not compile, but the delivered change must work end to end. Do not
-present the already completed type/backend work as completion of these steps.
+### Rules for incremental delivery
+
+- Every delivered increment must build and preserve the existing compiler's
+  supported behavior. Storage-only increments are allowed before executable
+  migration; executable increments must work through analysis, borrow checking,
+  and code generation for their declared scope.
+- Before each executable increment, record its supported language features,
+  compilation modes, dependencies, temporary boundary, and the coverage needed
+  to remove the corresponding old path. Use the consumer inventory to track
+  migrated and remaining callers.
+- New producers resolve prepared syntax directly into semantic operations.
+  Do not translate annotated executable ASTs into the SemanticTree, reconstruct
+  executable ASTs from semantic operations, or make migrated consumers recover
+  missing information from AST annotations.
+- If a program needs an unmigrated feature or compilation mode, select the
+  existing pipeline before semantic analysis. Initially route whole compilation
+  requests rather than mixing representations within an executable body.
+  Never retry a semantic-analysis, borrow-checking, or code-generation failure
+  through the old pipeline; migration must not hide diagnostics or safety errors.
+- Published semantic programs must be complete for the selected compilation
+  request. Do not weaken publication validation or publish unfinished records
+  to accommodate migration. Semantic codegen requires successful borrow checking.
+- Temporary coexistence is a delivery mechanism, not the target architecture.
+  Remove the old implementation for each path once all its callers and supported
+  modes have migrated; document any remaining caller that prevents deletion.
+
+The December 8 incremental approach replaces the earlier requirement to deliver
+all stages in one coordinated change. The final contracts and compatibility
+requirements are unchanged. Do not present storage work or the already completed
+type/backend separation as completion of production migration.
 
 ### Moon and tooling compatibility
 
@@ -267,10 +352,10 @@ produce a checked program or reach codegen.
 - `include/ast/analysis.h` and `include/ast/expr_ast.h`: current semantic
   payloads, lazy allocation, identity access, and move flags on syntax nodes.
 - `include/semantic_analysis/analysis_results.h`, `declaration_table.h`,
-  `type_registry.h`, and `semantic_pipeline.h`: session ownership, lazy type
+  `type_registry.h`, and `semantic_analyzer.h`: session ownership, lazy type
   creation, specialization identity, and analysis pass ordering.
 - `src/driver/pipeline/analysis.cpp`, `execution.cpp`, and `main_entry.cpp`:
-  lowering, import preparation, portable identities, generated entry points,
+  lowering, import preparation, persistent identities, generated entry points,
   borrow checking, metadata callbacks, and emission order.
 - `src/borrow_checker/borrow_checker.cpp`: existing move annotations and
   speculative match-move discovery, which must not mutate published input.
@@ -279,6 +364,14 @@ produce a checked program or reach codegen.
 - `src/lsp/`: current reads of annotated syntax for editor features.
 
 ## Validation and acceptance
+
+For each implementation increment, run focused checks and the full compiler
+suite. For executable increments, exercise the new path explicitly and verify
+that unsupported requests still select the existing pipeline without changing
+behavior. Test the routing boundary and prove that failures on the new path do
+not fall back. Apply the checks below to migrated coverage as it lands, then
+repeat them across all supported modes before removing the final old path.
+Record coverage and remaining limitations with each increment.
 
 - Verify semantic analysis leaves its input syntax unchanged, borrow checking
   leaves semantic data unchanged, and codegen leaves semantic and borrow results
@@ -308,6 +401,32 @@ separate borrow results, semantic types without LLVM representations, and no
 codegen dependency on AST annotations.
 
 ### Validation already recorded
+
+- Persistent-ID assignment and terminology: build and all 110 focused identity,
+  storage and Moon regression checks passed. Full CTest reported zero failures
+  out of 3,969 enabled entries (eight skipped), with two disabled benchmarks.
+  Coverage includes assignment before body completion, dependency notifications,
+  stored-only reads, identity cycles, generated binder reuse, and regeneration
+  of imported default methods. The interface inheritance and Moon JSON
+  regressions found during the first full run were fixed and passed the final
+  full run. Changed-line formatting, renamed references, local documentation
+  links and whitespace checks passed. Logs: `../../build/persistent-id-build.log`,
+  `../../build/persistent-id-focused.log` and `../../build/persistent-id-tests.log`.
+  Native linking and test execution required sandbox escalation. No performance
+  improvement is claimed; unavailable platform coverage is unchanged.
+
+- Producer representation phase: compiler build and all 77 focused storage
+  tests passed, including recursive reservations, absent/empty packs, persistent
+  encodings, lifetime references, iteration, patterns, captures, construction,
+  constant evaluation results and retained-template validation. Independent semantic header
+  compilation, scoped C++ formatting, Markdown links and whitespace checks passed.
+  Full CTest reported zero failures out of 3,955 enabled entries (eight skipped),
+  with two disabled benchmarks. Logs: `../../build/semantic-representation-build.log`,
+  `../../build/semantic-representation-focused.log` and
+  `../../build/semantic-representation-tests.log`. Native linking and full-suite
+  execution required sandbox escalation. Cross-target execution/linking, QEMU
+  static linking, macOS dSYM and LLDB coverage remain unavailable. This is
+  storage-only validation; no production migration or performance gain is claimed.
 
 - Semantic storage review: build and all 42 focused tests passed. Regression
   tests first reproduced invalid constructor ownership, closure signatures and
@@ -369,7 +488,7 @@ was edited externally during one build; rebuilding against the updated working
 tree resolved the resulting precompiled-header failure.
 
 Remove completed action items from the remaining-work list as they land, and
-retain implementation evidence separately. The next chat should begin with
-direct semantic production using the storage foundation, completed inventory and
-its representation requirements. Do not repeat the
-completed LLVM/type separation or start parallel compilation.
+retain implementation evidence separately. The next implementation should select
+the first bounded executable increment under the migration rules above, using
+the completed representation foundation and consumer inventory. Do not repeat
+the completed LLVM/type separation or start parallel compilation.

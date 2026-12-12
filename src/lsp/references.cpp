@@ -54,8 +54,8 @@ DeclarationKey keyIn(const Declaration& declaration,
 }  // namespace
 
 /** Builds the key used to group references to the same declaration. */
-DeclarationKey declarationKey(const Declaration& declaration,
-                              const std::string& file) {
+DeclarationKey declarationPersistentId(const Declaration& declaration,
+                                       const std::string& file) {
   return keyIn(declaration,
                normalizePath(declaration.location.filePath.value_or(file)));
 }
@@ -165,7 +165,7 @@ class Collector {
   }
 
   /**
-   * declarationKey with the path normalization cached
+   * declarationPersistentId with the path normalization cached
    */
   DeclarationKey keyOf(const Declaration& declaration,
                        const std::string& file) {
@@ -673,12 +673,13 @@ class GroupBuilder {
   /** Reports whether both nominal types refer to the same declaration identity.
    */
   bool sameDeclaration(const Declaration& a, const Declaration& b) const {
-    return declarationKey(a, documentPath_) == declarationKey(b, documentPath_);
+    return declarationPersistentId(a, documentPath_) ==
+           declarationPersistentId(b, documentPath_);
   }
 
   /** Adds a declaration to the related-member rename group. */
   void add(const Declaration& declaration) {
-    DeclarationKey key = declarationKey(declaration, documentPath_);
+    DeclarationKey key = declarationPersistentId(declaration, documentPath_);
     if (std::find(keys_.begin(), keys_.end(), key) != keys_.end()) {
       return;
     }

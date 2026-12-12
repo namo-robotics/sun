@@ -5,7 +5,7 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
 
-using sun::semantic_analysis::PortableDeclarationKey;
+using sun::semantic_analysis::PersistentDeclarationId;
 using sun::types::ClassType;
 using sun::types::InterfaceType;
 
@@ -53,10 +53,10 @@ GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
       llvm::StructType::get(ctx.getContext(), slotTypes);
 
   std::string vtableName =
-      PortableDeclarationKey::inInstance(
-          PortableDeclarationKey::fromDeclaration(
+      PersistentDeclarationId::inInstance(
+          PersistentDeclarationId::fromDeclaration(
               ifaceType->getDeclarationId(), state_.analysis->declarations),
-          PortableDeclarationKey::fromDeclaration(
+          PersistentDeclarationId::fromDeclaration(
               classType->getDeclarationId(), state_.analysis->declarations))
           .symbol("vtable");
   Constant* vtableInit = ConstantStruct::get(vtableType, vtableEntries);

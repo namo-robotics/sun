@@ -9,7 +9,7 @@
 #include "driver/driver.h"
 #include "moon_bundling/library_cache.h"
 #include "parsing/lowering_pass.h"
-#include "semantic_analysis/semantic_pipeline.h"
+#include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
 #include "support/content_hash.h"
@@ -368,8 +368,8 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
     if (artifactHash.empty()) {
       artifactHash = computeOwnSourceHash(blockAst);
     }
-    analyzer->pipeline().run(blockAst, [&] {
-      sun::semantic_analysis::PortableDeclarationKey::assignOriginals(
+    analyzer->analyzeProgram(blockAst, [&] {
+      sun::semantic_analysis::PersistentDeclarationId::assignOriginals(
           blockAst, analysisResults->declarations, artifactHash);
     });
   }

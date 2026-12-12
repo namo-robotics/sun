@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/ids.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -21,26 +23,55 @@ enum class TypeKind {
   Reference,
   Pointer,
   Array,
-  Function
+  Function,
+  Lambda,
+  Char,
+  StaticPointer,
+  NullPointer,
+  Slice,
+  Module,
+  TypeParameter
 };
 
 /** An immutable-by-publication type description with ID-only edges. */
 struct TypeRecord {
   TypeKind kind = TypeKind::Void;
   std::string name;
+  /** Assigned by the builder from the type description; ignored on input. */
+  std::optional<semantic_analysis::PersistentTypeId> persistentId;
+  /** Numeric precision; zero for nonnumeric types. */
+  unsigned bitWidth = 0;
+  bool isSigned = false;
+  /** Distinguishes a frame-bound lambda from an environment-free lambda. */
+  bool hasRefEnvironment = false;
   DeclarationId declaration;
   TypeId element;
+  /** Empty dimensions denote an unsized array, never an unresolved extent. */
   std::vector<uint64_t> dimensions;
   std::vector<TypeId> parameters;
   TypeId result;
   std::vector<DeclarationId> members;
+  /** Implemented interface types in semantic declaration order. */
+  std::vector<TypeId> interfaces;
   bool isMutable = false;
   bool canThrow = false;
   bool requiresUnsafe = false;
   bool packed = false;
   std::optional<uint64_t> alignment;
+
   /** Compare language descriptions when interning complete types. */
-  bool operator==(const TypeRecord&) const = default;
+  bool operator==(const TypeRecord& other) const {
+    return std::tie(kind, bitWidth, isSigned, hasRefEnvironment, declaration,
+                    element, dimensions, parameters, result, members,
+                    interfaces, isMutable, canThrow, requiresUnsafe, packed,
+                    alignment) ==
+           std::tie(other.kind, other.bitWidth, other.isSigned,
+                    other.hasRefEnvironment, other.declaration, other.element,
+                    other.dimensions, other.parameters, other.result,
+                    other.members, other.interfaces, other.isMutable,
+                    other.canThrow, other.requiresUnsafe, other.packed,
+                    other.alignment);
+  }
 };
 
 }  // namespace sun::semantic_analysis::program

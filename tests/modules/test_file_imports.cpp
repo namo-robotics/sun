@@ -20,8 +20,8 @@
 using sun::moon_bundling::MoonBuilder;
 using sun::moon_bundling::MoonImport;
 using sun::moon_bundling::MoonReader;
-using sun::semantic_analysis::PortableDeclarationKey;
-using sun::semantic_analysis::PortableTypeKey;
+using sun::semantic_analysis::PersistentDeclarationId;
+using sun::semantic_analysis::PersistentTypeId;
 
 using sun::ast::VariableCreationAST;
 using sun::driver::compileFiles;
@@ -334,11 +334,12 @@ namespace {
 /** Inspect canonical module annotations throughout exported metadata. */
 void visitModuleReferences(
     const google::protobuf::Message& message,
-    const std::function<void(const PortableDeclarationKey&)>& visit) {
+    const std::function<void(const PersistentDeclarationId&)>& visit) {
   if (message.GetDescriptor() == sun::proto::ast::ASTNode::descriptor()) {
     const auto& node = static_cast<const sun::proto::ast::ASTNode&>(message);
-    if (node.has_module_declaration_key()) {
-      visit(PortableDeclarationKey::fromString(node.module_declaration_key()));
+    if (node.has_module_declaration_persistent_id()) {
+      visit(PersistentDeclarationId::fromString(
+          node.module_declaration_persistent_id()));
     }
   }
   auto* reflection = message.GetReflection();
@@ -361,12 +362,12 @@ void visitModuleReferences(
 }
 
 /** Find the original key exported for a source declaration. */
-PortableDeclarationKey exportedKey(MoonReader& reader,
-                                   const std::string& name) {
+PersistentDeclarationId exportedKey(MoonReader& reader,
+                                    const std::string& name) {
   for (const auto& module : reader.listModules()) {
     for (const auto& record : reader.getMetadata(module)->declarations()) {
       if (record.name() == name) {
-        return PortableDeclarationKey::fromString(record.key());
+        return PersistentDeclarationId::fromString(record.persistent_id());
       }
     }
   }
@@ -578,7 +579,7 @@ TEST_F(MoonExactTypes,
       for (const auto& field : cls.fields()) {
         if (field.name() == "parameter") {
           symbolic = field.type().base_name() == "T" &&
-                     !field.type().has_declaration_key();
+                     !field.type().has_declaration_persistent_id();
         }
         if (field.name() == "values") {
           array = field.type().array_dimensions_size() == 2 &&
@@ -589,7 +590,7 @@ TEST_F(MoonExactTypes,
     }
     for (const auto& global : md->globals()) {
       inferred = global.has_type_annotation() &&
-                 global.type_annotation().has_declaration_key() &&
+                 global.type_annotation().has_declaration_persistent_id() &&
                  !global.has_value();
     }
   }
@@ -733,14 +734,14 @@ TEST_F(MoonExactTypes, incorrect_declaration_kind_is_rejected_before_codegen) {
       if (constraint) {
         for (auto& function : *md.mutable_functions()) {
           for (auto& param : *function.mutable_proto()->mutable_type_params()) {
-            param.set_declaration_key(wrongName.encoding());
+            param.set_declaration_persistent_id(wrongName.encoding());
             changed = true;
           }
         }
       } else {
         for (auto& cls : *md.mutable_classes()) {
           for (auto& impl : *cls.mutable_implemented_interfaces()) {
-            impl.set_declaration_key(wrongName.encoding());
+            impl.set_declaration_persistent_id(wrongName.encoding());
             changed = true;
           }
         }
@@ -809,8 +810,8 @@ TEST(MoonMetadata,
      canonical_type_round_trip_preserves_spelling_and_qualifiers) {
   /** Identify a nominal type without recursively expanding its fields. */
   sun::ast::TypeAnnotation nominal("build_alias.Value");
-  nominal.declarationKey =
-      PortableDeclarationKey::original(std::string(64, 'a'), 3);
+  nominal.declarationPersistentId =
+      PersistentDeclarationId::original(std::string(64, 'a'), 3);
   nominal.typeArguments.push_back(
       std::make_unique<sun::ast::TypeAnnotation>("T"));
   nominal.lifetimeArguments = {"a"};
@@ -842,19 +843,20 @@ TEST(MoonMetadata,
           .type_annotation()
           .SerializeAsString(),
       serialized.variable_creation().type_annotation().SerializeAsString());
-  ASSERT_TRUE(assigned.returnType->declarationKey);
-  EXPECT_EQ(assigned.returnType->declarationKey, nominal.declarationKey);
+  ASSERT_TRUE(assigned.returnType->declarationPersistentId);
+  EXPECT_EQ(assigned.returnType->declarationPersistentId,
+            nominal.declarationPersistentId);
   EXPECT_EQ(assigned.returnType->baseName, "build_alias.Value");
 }
 
 TEST(MoonMetadata, interface_requirement_does_not_apply_to_type_arguments) {
-  auto view = PortableDeclarationKey::original(std::string(64, 'a'), 2);
-  auto value = PortableDeclarationKey::original(std::string(64, 'a'), 3);
+  auto view = PersistentDeclarationId::original(std::string(64, 'a'), 2);
+  auto value = PersistentDeclarationId::original(std::string(64, 'a'), 3);
   sun::proto::ast::ImplementedInterface impl;
-  impl.set_declaration_key(view.encoding());
-  impl.add_type_arguments()->set_declaration_key(value.encoding());
+  impl.set_declaration_persistent_id(view.encoding());
+  impl.add_type_arguments()->set_declaration_persistent_id(value.encoding());
   std::vector<
-      std::pair<PortableDeclarationKey, std::optional<sun::types::Type::Kind>>>
+      std::pair<PersistentDeclarationId, std::optional<sun::types::Type::Kind>>>
       uses;
   sun::serialization::visitDeclarationKeys(
       impl, [&](const auto& name, auto kind, const auto&) {
@@ -983,7 +985,7 @@ TEST_F(MoonExactTypes, explicit_nested_alias_preserves_ordinary_children) {
 }
 
 TEST(MoonMetadata, module_reference_round_trip_preserves_source_spelling) {
-  auto module = PortableDeclarationKey::original(std::string(64, 'a'), 4);
+  auto module = PersistentDeclarationId::original(std::string(64, 'a'), 4);
   /** Identify a mutable or immutable reference to another type. */
   sun::ast::VariableReferenceAST reference("build_alias.inner");
   reference.setModuleDeclaration(module);
@@ -1321,7 +1323,7 @@ TEST_F(MoonExactTypes, malformed_bundle_digest_is_rejected) {
 }
 
 TEST_F(MoonExactTypes,
-       portable_symbols_survive_independent_specialization_order) {
+       persistent_symbols_survive_independent_specialization_order) {
   auto shared = bundle("shared", R"(
     public module shared {
       public class Box<T> {
@@ -1357,9 +1359,9 @@ TEST_F(MoonExactTypes,
   auto firstReader = MoonReader::open(first);
   auto secondReader = MoonReader::open(second);
   ASSERT_TRUE(dependency && firstReader && secondReader);
-  const auto instance = PortableDeclarationKey::specialization(
-      exportedKey(*dependency, "Box"), {PortableTypeKey::primitive("i32")});
-  const auto getter = PortableDeclarationKey::inInstance(
+  const auto instance = PersistentDeclarationId::specialization(
+      exportedKey(*dependency, "Box"), {PersistentTypeId::primitive("i32")});
+  const auto getter = PersistentDeclarationId::inInstance(
                           exportedKey(*dependency, "get"), instance)
                           .symbol("function");
   llvm::LLVMContext firstContext, secondContext;
@@ -1372,14 +1374,14 @@ TEST_F(MoonExactTypes,
   ASSERT_NE(secondModule->getFunction(getter), nullptr);
   const auto constant = exportedKey(*dependency, "constant");
   const auto privateFirst =
-      PortableDeclarationKey::specialization(
+      PersistentDeclarationId::specialization(
           constant,
-          {PortableTypeKey::nominal(exportedKey(*firstReader, "Secret"))})
+          {PersistentTypeId::nominal(exportedKey(*firstReader, "Secret"))})
           .symbol("function");
   const auto privateSecond =
-      PortableDeclarationKey::specialization(
+      PersistentDeclarationId::specialization(
           constant,
-          {PortableTypeKey::nominal(exportedKey(*secondReader, "Secret"))})
+          {PersistentTypeId::nominal(exportedKey(*secondReader, "Secret"))})
           .symbol("function");
   EXPECT_NE(privateFirst, privateSecond);
   EXPECT_NE(firstModule->getFunction(privateFirst), nullptr);

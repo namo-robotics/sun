@@ -5,6 +5,10 @@
 
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/passes/declaration_identity_pass.h"
+#include "semantic_analysis/passes/declaration_naming_pass.h"
+#include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -36,7 +40,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     passes::DeclarationIdentityPass(results->declarations).run(*tree);
     passes::DeclarationNamingPass().run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
-    analyzer.pipeline().declarations().run(*tree);
+    analyzer.getDeclarationCollector().run(*tree);
   }
 
   /** Prepare one concrete function specialization without checking its body. */
@@ -164,8 +168,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionDepthRestoresAfterFailure) {
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
 
-/** A pipeline failure discards jobs prepared before the failing declaration. */
-TEST_F(TypeAnalysis_SpecializationBodies, PipelineFailureDiscardsPendingJobs) {
+/** An analysis failure discards jobs prepared before the failing declaration.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, AnalysisFailureDiscardsPendingJobs) {
   prepare(R"(
     /** Queues an otherwise valid body. */
     function queued<T>() i32 { return 1; }
@@ -173,7 +178,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, PipelineFailureDiscardsPendingJobs) {
   function("queued");
   EXPECT_TRUE(analyzer.generics().hasPendingBodies());
   EXPECT_THROW(
-      analyzer.pipeline().run(
+      analyzer.analyzeProgram(
           *tree,
           [] { throw std::runtime_error("declarations callback failed"); }),
       std::runtime_error);
@@ -200,15 +205,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
       analyzer.generics().instantiateGenericClass(*generic, {parameter}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 
-  PortableDeclarationKey::assignOriginals(*tree, results->declarations,
-                                          std::string(64, 'a'));
+  PersistentDeclarationId::assignOriginals(*tree, results->declarations,
+                                           std::string(64, 'a'));
   auto& ast = const_cast<sun::ast::ClassDefinitionAST&>(*generic->AST);
   ast.setPrecompiled(true);
   ast.addCompiledSpecialization(
-      PortableDeclarationKey::specialization(
-          PortableDeclarationKey::fromDeclaration(ast.getDeclarationId(),
-                                                  results->declarations),
-          {PortableTypeKey::primitive("i32")})
+      PersistentDeclarationId::specialization(
+          PersistentDeclarationId::fromDeclaration(ast.getDeclarationId(),
+                                                   results->declarations),
+          {PersistentTypeId::primitive("i32")})
           .encoding());
   ASSERT_NO_THROW(
       analyzer.generics().instantiateGenericClass(*generic, {Types::Int32()}));

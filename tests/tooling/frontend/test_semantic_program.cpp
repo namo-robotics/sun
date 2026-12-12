@@ -5,8 +5,10 @@
 #include <set>
 #include <vector>
 
+#include "ast.pb.h"
 #include "semantic_analysis/program/semantic_program_builder.h"
 #include "support/error.h"
+#include "types/type_factory.h"
 
 /** Keeps program fixtures independent of the legacy analyzer. */
 namespace {
@@ -26,12 +28,48 @@ class Tooling_Frontend_SemanticStorage : public testing::Test {
     TypeRecord number;
     number.kind = TypeKind::Integer;
     number.name = "i32";
+    number.bitWidth = 32;
+    number.isSigned = true;
     builder.complete(integer, number);
     builder.complete(voidType, TypeRecord{});
   }
 
+  /** Encode an owned generic declaration with the existing Moon schema. */
+  std::string templateSyntax() {
+    sun::proto::ast::ASTNode node;
+    auto* function = node.mutable_function_def();
+    function->mutable_proto()->set_name("identity");
+    function->set_body_present(true);
+    function->mutable_body();
+    return node.SerializeAsString();
+  }
+
+  /** Reserve a generic function with real retained syntax. */
+  DeclarationId genericFunction() {
+    auto id = builder.reserveDeclaration();
+    auto record = createRecord<FunctionDeclarationRecord>();
+    record.type = {};
+    record.definition = DefinitionKind::Template;
+    record.generic = TemplateRecord{templateSyntax(), {}};
+    builder.complete(id, record);
+    return id;
+  }
+
+  /** Describe a bodyless imported callable with its concrete signature. */
+  FunctionDeclarationRecord createFunction(
+      TypeId result, std::vector<TypeId> parameters = {}) {
+    TypeRecord signature;
+    signature.kind = TypeKind::Function;
+    signature.result = result;
+    signature.parameters = std::move(parameters);
+    auto record = createRecord<FunctionDeclarationRecord>();
+    record.definition = DefinitionKind::Imported;
+    record.type = builder.internType(signature);
+    return record;
+  }
+
   /** Add a literal with a known source and integer type. */
-  NodeId constant() {
+  SemanticNodeId constant() {
     auto id = builder.reserveNode();
     builder.complete(
         id, ConstantNode{integer, ValueCategory::Value, {source, {}, {}}, "1"});
@@ -39,7 +77,7 @@ class Tooling_Frontend_SemanticStorage : public testing::Test {
   }
 
   /** Create a structured body with explicitly ordered operations. */
-  NodeId block(std::vector<NodeId> operations = {}) {
+  SemanticNodeId block(std::vector<SemanticNodeId> operations = {}) {
     auto id = builder.reserveNode();
     builder.complete(
         id,
@@ -49,10 +87,13 @@ class Tooling_Frontend_SemanticStorage : public testing::Test {
   }
 
   /** Describe a source global without publishing caller-owned references. */
-  DeclarationRecord variable() {
-    DeclarationRecord record;
+  template <typename Record = VariableDeclarationRecord>
+  Record createRecord() {
+    Record record;
     record.name = "x";
-    record.type = integer;
+    if constexpr (std::is_base_of_v<TypedDeclarationRecord, Record>) {
+      record.type = integer;
+    }
     record.origins.push_back({source, {}, {}});
     return record;
   }
@@ -108,7 +149,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, FailedRecordCannotPublishOrComplete) {
   auto reserved = builder.reserveDeclaration();
   builder.fail(reserved);
   EXPECT_EQ(builder.state(reserved), RecordState::Failed);
-  EXPECT_THROW(builder.complete(reserved, variable()), SunError);
+  EXPECT_THROW(builder.complete(reserved, createRecord()), SunError);
   EXPECT_THROW(builder.publish(), SunError);
 }
 
@@ -121,13 +162,60 @@ TEST_F(Tooling_Frontend_SemanticStorage, CompletedRecordCannotBeOverwritten) {
 /** Caller mutations cannot reach completed or published storage. */
 TEST_F(Tooling_Frontend_SemanticStorage, RecordsDoNotRetainMutableAliases) {
   auto id = builder.reserveDeclaration();
-  auto record = variable();
+  auto record = createRecord();
   builder.complete(id, record);
   record.name = "changed";
   record.origins.clear();
   auto program = builder.publish();
   EXPECT_EQ(program->declarations().get(id).name, "x");
   EXPECT_EQ(program->declarations().get(id).origins.size(), 1u);
+}
+
+/** Cloned builder queries retain concrete fields without aliasing stored data.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage, ClonesConcreteDeclarationRecords) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  TypeRecord signature;
+  signature.kind = TypeKind::Lambda;
+  signature.result = integer;
+  auto record = createRecord<LambdaDeclarationRecord>();
+  record.type = builder.internType(signature);
+  record.definition = DefinitionKind::Imported;
+  record.captures = {{local, integer, true}};
+  record.lifetimes.lifetime.kind = LifetimeKind::Static;
+  auto id = builder.reserveDeclaration();
+  builder.complete(id, record);
+  record.captures.clear();
+  record.lifetimes = {};
+
+  auto copy = builder.getDeclaration(id);
+  auto* lambda = dynamic_cast<LambdaDeclarationRecord*>(copy.get());
+  ASSERT_NE(lambda, nullptr);
+  ASSERT_EQ(lambda->captures.size(), 1u);
+  EXPECT_EQ(lambda->lifetimes.lifetime.kind, LifetimeKind::Static);
+  lambda->captures.front().isConst = false;
+  lambda->lifetimes = {};
+
+  auto program = builder.publish();
+  const auto& stored = program->declarations().get<LambdaDeclarationRecord>(id);
+  EXPECT_EQ(stored.getKind(), DeclarationKind::Lambda);
+  ASSERT_EQ(stored.captures.size(), 1u);
+  EXPECT_TRUE(stored.captures.front().isConst);
+  EXPECT_EQ(stored.lifetimes.lifetime.kind, LifetimeKind::Static);
+}
+
+/** Typed lookup must reject a different declaration even when both have types.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsWrongConcreteDeclarationLookup) {
+  auto id = builder.reserveDeclaration();
+  builder.complete(id, createRecord());
+  auto program = builder.publish();
+  EXPECT_THROW(program->declarations().get<FieldDeclarationRecord>(id),
+               SunError);
+  EXPECT_EQ(program->declarations().get<TypedDeclarationRecord>(id).type,
+            integer);
 }
 
 /** Nominal declarations and reference types can be mutually recursive. */
@@ -145,19 +233,18 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesRecursiveNominalTypes) {
   type.declaration = declaration;
   type.members.push_back(field);
   builder.complete(nominal, type);
-  auto member = variable();
-  member.kind = DeclarationKind::Field;
+  auto member = createRecord<FieldDeclarationRecord>();
   member.owner = declaration;
   member.type = reference;
   builder.complete(field, member);
-  auto record = variable();
-  record.kind = DeclarationKind::Class;
+  auto record = createRecord<ClassDeclarationRecord>();
   record.type = nominal;
   builder.complete(declaration, record);
   auto program = builder.publish();
-  EXPECT_EQ(
-      program->types().get(program->declarations().get(field).type).element,
-      nominal);
+  EXPECT_EQ(program->types()
+                .get(program->declarations().get(field).getType())
+                .element,
+            nominal);
 }
 
 /** Calls may select declarations reserved before either body is finished. */
@@ -185,8 +272,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesMutuallyRecursiveFunctions) {
                                         signature,
                                         {},
                                         {}});
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.definition = DefinitionKind::Executable;
   record.type = signature;
   record.body = block({firstCall});
@@ -196,10 +282,14 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesMutuallyRecursiveFunctions) {
   builder.complete(second, record);
   auto program = builder.publish();
   const auto& tree = program->tree();
-  EXPECT_EQ(tree.children(program->declarations().get(first).body),
-            std::vector<NodeId>{firstCall});
-  EXPECT_EQ(tree.children(program->declarations().get(second).body),
-            std::vector<NodeId>{secondCall});
+  EXPECT_EQ(
+      tree.children(
+          program->declarations().get<CallableDeclarationRecord>(first).body),
+      std::vector<SemanticNodeId>{firstCall});
+  EXPECT_EQ(
+      tree.children(
+          program->declarations().get<CallableDeclarationRecord>(second).body),
+      std::vector<SemanticNodeId>{secondCall});
   EXPECT_TRUE(tree.children(firstCall).empty());
   EXPECT_TRUE(tree.children(secondCall).empty());
 }
@@ -224,7 +314,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   auto first = constant();
   auto second = constant();
   auto program = builder.publish();
-  EXPECT_EQ(program->instances(source), (std::vector<NodeId>{first, second}));
+  EXPECT_EQ(program->instances(source),
+            (std::vector<SemanticNodeId>{first, second}));
   EXPECT_EQ(program->tree().node(second).origin.syntax, source);
   EXPECT_EQ(program->source(source).file, "test.sun");
 }
@@ -247,8 +338,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, SourceFunctionRequiresBody) {
   type.result = voidType;
   builder.complete(signature, type);
   auto id = builder.reserveDeclaration();
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.type = signature;
   record.definition = DefinitionKind::Executable;
   builder.complete(id, record);
@@ -263,8 +353,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ImportedFunctionMayOmitBody) {
   type.result = voidType;
   builder.complete(signature, type);
   auto id = builder.reserveDeclaration();
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.type = signature;
   record.definition = DefinitionKind::Imported;
   record.origins.clear();
@@ -275,7 +364,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ImportedFunctionMayOmitBody) {
 /** Loads explicitly bridge storage and value categories. */
 TEST_F(Tooling_Frontend_SemanticStorage, LoadsResolvedStorage) {
   auto variableId = builder.reserveDeclaration();
-  builder.complete(variableId, variable());
+  builder.complete(variableId, createRecord());
   auto storage = builder.reserveNode();
   builder.complete(
       storage,
@@ -297,11 +386,12 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsLoadFromValue) {
   EXPECT_THROW(builder.publish(), SunError);
 }
 
-/** Duplicate portable keys cannot silently change artifact ownership. */
-TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicatePortableIdentity) {
-  auto record = variable();
-  record.portableKey = sun::semantic_analysis::PortableDeclarationKey::original(
-      std::string(64, 'a'), 1);
+/** Duplicate persistent keys cannot silently change artifact ownership. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicatePersistentIdentity) {
+  auto record = createRecord();
+  record.persistentId =
+      sun::semantic_analysis::PersistentDeclarationId::original(
+          std::string(64, 'a'), 1);
   builder.complete(builder.reserveDeclaration(), record);
   builder.complete(builder.reserveDeclaration(), record);
   EXPECT_THROW(builder.publish(), SunError);
@@ -311,8 +401,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicatePortableIdentity) {
 TEST_F(Tooling_Frontend_SemanticStorage, PreservesInitializationOrder) {
   auto first = builder.reserveDeclaration();
   auto second = builder.reserveDeclaration();
-  builder.complete(first, variable());
-  builder.complete(second, variable());
+  builder.complete(first, createRecord());
+  builder.complete(second, createRecord());
   auto body = block();
   builder.addInitialization({second, body, {}});
   builder.addInitialization({first, body, {}});
@@ -324,7 +414,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, PreservesInitializationOrder) {
 /** Repeated global initialization cannot be published. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateInitialization) {
   auto global = builder.reserveDeclaration();
-  builder.complete(global, variable());
+  builder.complete(global, createRecord());
   auto body = block();
   builder.addInitialization({global, body, {}});
   builder.addInitialization({global, body, {}});
@@ -335,7 +425,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateInitialization) {
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsCyclicDeclarationOwnership) {
   auto first = builder.reserveDeclaration();
   auto second = builder.reserveDeclaration();
-  auto record = variable();
+  auto record = createRecord();
   record.owner = second;
   builder.complete(first, record);
   record.owner = first;
@@ -349,6 +439,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, InternsEqualTypes) {
   auto record = builder.type(integer);
   EXPECT_EQ(builder.internType(record), integer);
   record.name = "i64";
+  record.bitWidth = 64;
   EXPECT_NE(builder.internType(record), integer);
   EXPECT_NO_THROW(builder.publish());
 }
@@ -377,8 +468,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsCallWithMissingArgument) {
   type.parameters.push_back(integer);
   builder.complete(signature, type);
   auto callee = builder.reserveDeclaration();
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.type = signature;
   record.definition = DefinitionKind::Imported;
   builder.complete(callee, record);
@@ -398,8 +488,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
        RejectsInitializationBeforeDependency) {
   auto first = builder.reserveDeclaration();
   auto second = builder.reserveDeclaration();
-  builder.complete(first, variable());
-  builder.complete(second, variable());
+  builder.complete(first, createRecord());
+  builder.complete(second, createRecord());
   auto body = block();
   builder.addInitialization({second, body, {first}});
   builder.addInitialization({first, body, {}});
@@ -438,11 +528,10 @@ TEST_F(Tooling_Frontend_SemanticStorage, PermitsStructuredLoopBackReference) {
 TEST_F(Tooling_Frontend_SemanticStorage,
        RetainsTemplateAndConcreteInstanceContext) {
   auto generic = builder.reserveDeclaration();
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.type = {};
   record.definition = DefinitionKind::Template;
-  record.generic = TemplateRecord{"serialized-template", {}};
+  record.generic = TemplateRecord{templateSyntax(), {}};
   builder.complete(generic, record);
   auto signature = builder.reserveType();
   TypeRecord type;
@@ -473,12 +562,11 @@ TEST_F(Tooling_Frontend_SemanticStorage,
 /** Two declarations cannot publish the same concrete specialization. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateSpecialization) {
   auto generic = builder.reserveDeclaration();
-  auto record = variable();
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.definition = DefinitionKind::Template;
-  record.generic = TemplateRecord{"serialized-template", {}};
+  record.generic = TemplateRecord{templateSyntax(), {}};
   builder.complete(generic, record);
-  record.definition = DefinitionKind::Data;
-  record.generic.reset();
+  record = createFunction(integer);
   record.specialization = Specialization{generic, {}, {integer}, std::nullopt};
   builder.complete(builder.reserveDeclaration(), record);
   builder.complete(builder.reserveDeclaration(), record);
@@ -508,7 +596,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, TreePreservesChildOrder) {
   auto body = block({second, first});
   auto program = builder.publish();
   EXPECT_EQ(program->tree().children(body),
-            (std::vector<NodeId>{second, first}));
+            (std::vector<SemanticNodeId>{second, first}));
   EXPECT_TRUE(program->tree().children(first).empty());
 }
 
@@ -551,7 +639,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ClonesNodeChildren) {
   builder.complete(id, input);
   auto program = builder.publish();
   input.operations.clear();
-  EXPECT_EQ(program->tree().children(id), std::vector<NodeId>{value});
+  EXPECT_EQ(program->tree().children(id), std::vector<SemanticNodeId>{value});
 }
 
 /** An explicit walk selects handlers by kind and follows block operands. */
@@ -559,8 +647,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, WalksTreeByNodeKind) {
   auto value = constant();
   auto body = block({value});
   auto program = builder.publish();
-  std::vector<NodeId> visited;
-  const auto walk = [&](const auto& self, NodeId id) -> void {
+  std::vector<SemanticNodeId> visited;
+  const auto walk = [&](const auto& self, SemanticNodeId id) -> void {
     visited.push_back(id);
     const auto& node = program->tree().node(id);
     switch (node.kind()) {
@@ -577,7 +665,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, WalksTreeByNodeKind) {
     }
   };
   walk(walk, body);
-  EXPECT_EQ(visited, (std::vector<NodeId>{body, value}));
+  EXPECT_EQ(visited, (std::vector<SemanticNodeId>{body, value}));
 }
 
 /** An ordinary top-level function is not a constructor for a primitive type. */
@@ -585,8 +673,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsUnownedConstructor) {
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.result = integer;
-  auto function = variable();
-  function.kind = DeclarationKind::Function;
+  auto function = createRecord<FunctionDeclarationRecord>();
   function.definition = DefinitionKind::Imported;
   function.type = builder.internType(signature);
   auto callee = builder.reserveDeclaration();
@@ -602,8 +689,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsClosureWithWrongSignature) {
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.result = integer;
-  auto function = variable();
-  function.kind = DeclarationKind::Function;
+  auto function = createRecord<FunctionDeclarationRecord>();
   function.definition = DefinitionKind::Imported;
   function.type = builder.internType(signature);
   auto callee = builder.reserveDeclaration();
@@ -620,13 +706,12 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsClosureWithWrongSignature) {
 /** An instance must have the same declaration role as its generic origin. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsSpecializationOfAnotherKind) {
   auto generic = builder.reserveDeclaration();
-  auto record = variable();
-  record.kind = DeclarationKind::Function;
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.type = {};
   record.definition = DefinitionKind::Template;
-  record.generic = TemplateRecord{"serialized-template", {}};
+  record.generic = TemplateRecord{templateSyntax(), {}};
   builder.complete(generic, record);
-  auto instance = variable();
+  auto instance = createRecord();
   instance.specialization =
       Specialization{generic, {}, {integer}, std::nullopt};
   builder.complete(builder.reserveDeclaration(), instance);
@@ -643,18 +728,17 @@ TEST_F(Tooling_Frontend_SemanticStorage, AcceptsOwnedConstructor) {
   type.declaration = owner;
   type.members = {constructor};
   builder.complete(nominal, type);
-  auto record = variable();
-  record.kind = DeclarationKind::Class;
+  auto record = createRecord<ClassDeclarationRecord>();
   record.type = nominal;
   builder.complete(owner, record);
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.result = voidType;
-  record.kind = DeclarationKind::Function;
-  record.owner = owner;
-  record.type = builder.internType(signature);
-  record.definition = DefinitionKind::Imported;
-  builder.complete(constructor, record);
+  auto callableRecord = createRecord<FunctionDeclarationRecord>();
+  callableRecord.owner = owner;
+  callableRecord.type = builder.internType(signature);
+  callableRecord.definition = DefinitionKind::Imported;
+  builder.complete(constructor, callableRecord);
   builder.complete(
       builder.reserveNode(),
       ConstructNode{
@@ -667,8 +751,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, AcceptsClosureWithMatchingSignature) {
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.result = integer;
-  auto function = variable();
-  function.kind = DeclarationKind::Function;
+  auto function = createRecord<FunctionDeclarationRecord>();
   function.definition = DefinitionKind::Imported;
   function.type = builder.internType(signature);
   auto callee = builder.reserveDeclaration();
@@ -683,9 +766,9 @@ TEST_F(Tooling_Frontend_SemanticStorage, AcceptsClosureWithMatchingSignature) {
 /** A generic origin must be a separate declaration from its instance. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsSelfSpecialization) {
   auto generic = builder.reserveDeclaration();
-  auto record = variable();
+  auto record = createRecord<FunctionDeclarationRecord>();
   record.definition = DefinitionKind::Template;
-  record.generic = TemplateRecord{"serialized-template", {}};
+  record.generic = TemplateRecord{templateSyntax(), {}};
   record.specialization = Specialization{generic, {}, {integer}, std::nullopt};
   builder.complete(generic, record);
   EXPECT_THROW(builder.publish(), SunError);
@@ -701,7 +784,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, TraversalOmitsAbsentOptionalChildren) {
                     {source, {}, {}},
                     condition,
                     thenBlock};
-  EXPECT_EQ(branch.children(), (std::vector<NodeId>{condition, thenBlock}));
+  EXPECT_EQ(branch.children(),
+            (std::vector<SemanticNodeId>{condition, thenBlock}));
   ReturnNode emptyReturn{voidType, ValueCategory::Statement, {source, {}, {}}};
   EXPECT_TRUE(emptyReturn.children().empty());
 }
@@ -733,7 +817,7 @@ TEST(Tooling_Frontend_RecordIds, ConcreteIdsRejectAbsentPrograms) {
 /** Default construction leaves both parts of each record ID unassigned. */
 TEST(Tooling_Frontend_RecordIds, DefaultIdsAreAbsent) {
   TypeId type;
-  NodeId node;
+  SemanticNodeId node;
   DeclarationId declaration;
   SyntaxId syntax;
   EXPECT_FALSE(type);
@@ -765,6 +849,930 @@ TEST(Tooling_Frontend_RecordIds, ProgramIdsAreUniqueAcrossThreads) {
       EXPECT_TRUE(unique.insert(id).second);
     }
   }
+}
+
+/** Recursive instances are discoverable before their bodies or enclosing
+ * instance finish. */
+TEST_F(Tooling_Frontend_SemanticStorage, ReusesReservedSpecializations) {
+  auto generic = genericFunction();
+  Specialization key{generic, {}, {integer}, std::nullopt};
+  auto instance = builder.reserveSpecialization(key);
+  EXPECT_EQ(builder.state(instance), RecordState::Reserved);
+  EXPECT_EQ(builder.findSpecialization(key), instance);
+  EXPECT_EQ(builder.reserveSpecialization(key), instance);
+  auto nestedKey = key;
+  nestedKey.enclosing = instance;
+  auto nested = builder.reserveSpecialization(nestedKey);
+  EXPECT_NE(nested, instance);
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(instance, record);
+  record.specialization = nestedKey;
+  builder.complete(nested, record);
+  EXPECT_EQ(builder.findSpecialization(key), instance);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** A failed recursive instance retains its identity and cannot publish or
+ * restart. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       FailedSpecializationRemainsDiscoverable) {
+  Specialization key{genericFunction(), {}, {integer}, std::nullopt};
+  auto instance = builder.reserveSpecialization(key);
+  builder.fail(instance);
+  EXPECT_EQ(builder.reserveSpecialization(key), instance);
+  EXPECT_EQ(builder.state(instance), RecordState::Failed);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Completion cannot overwrite the key used by recursive references. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsChangedReservationKey) {
+  Specialization key{genericFunction(), {}, {integer}, std::nullopt};
+  auto instance = builder.reserveSpecialization(key);
+  auto record = createFunction(integer);
+  record.specialization = key;
+  record.specialization->variadic.emplace();
+  EXPECT_THROW(builder.complete(instance, record), SunError);
+  EXPECT_EQ(builder.state(instance), RecordState::Reserved);
+  record.specialization = key;
+  builder.complete(instance, record);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Absent packs and resolved empty packs reserve distinct concrete instances.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage, ReservationsDistinguishEmptyPacks) {
+  Specialization key{genericFunction(), {}, {integer}, std::nullopt};
+  auto absent = builder.reserveSpecialization(key);
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(absent, record);
+  key.variadic.emplace();
+  auto empty = builder.reserveSpecialization(key);
+  EXPECT_NE(absent, empty);
+  record.specialization = key;
+  builder.complete(empty, record);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** A reservation validates nested IDs before allocating any instance. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignReservationArgument) {
+  SemanticProgramBuilder other;
+  Specialization key{
+      genericFunction(), {}, {other.reserveType()}, std::nullopt};
+  EXPECT_THROW(builder.reserveSpecialization(key), SunError);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Nonempty arbitrary bytes are not retained Moon syntax. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsMalformedTemplateBytes) {
+  auto record = createRecord<FunctionDeclarationRecord>();
+  record.definition = DefinitionKind::Template;
+  record.generic = TemplateRecord{"invalid protobuf", {}};
+  builder.complete(builder.reserveDeclaration(), record);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Valid wire syntax must describe the declaration retaining it. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsTemplateOfWrongSyntaxKind) {
+  auto record = createRecord<ClassDeclarationRecord>();
+  record.definition = DefinitionKind::Template;
+  record.generic = TemplateRecord{templateSyntax(), {}};
+  builder.complete(builder.reserveDeclaration(), record);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Display names cannot split structural type or specialization identity. */
+TEST_F(Tooling_Frontend_SemanticStorage, TypeIdentityIgnoresDisplayNames) {
+  auto description = builder.type(integer);
+  description.name = "IntegerAlias";
+  EXPECT_EQ(builder.internType(description), integer);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** New type descriptions preserve the existing structural artifact encoding. */
+TEST_F(Tooling_Frontend_SemanticStorage, PersistentTypesMatchLegacyEncoding) {
+  using sun::types::Types;
+  sun::semantic_analysis::DeclarationTable legacy;
+  std::vector<std::pair<TypeId, sun::types::TypePtr>> cases;
+  cases.emplace_back(integer, Types::Int32());
+  cases.emplace_back(voidType, Types::Void());
+  TypeRecord type;
+  type.kind = TypeKind::Float;
+  type.bitWidth = 64;
+  cases.emplace_back(builder.internType(type), Types::Float64());
+  type = {};
+  type.kind = TypeKind::Reference;
+  type.element = integer;
+  type.isMutable = true;
+  cases.emplace_back(builder.internType(type),
+                     Types::Reference(Types::Int32(), true));
+  type = {};
+  type.kind = TypeKind::Array;
+  type.element = integer;
+  cases.emplace_back(builder.internType(type),
+                     Types::Array(Types::Int32(), {}));
+  type.dimensions = {2, 3};
+  cases.emplace_back(builder.internType(type),
+                     Types::Array(Types::Int32(), {2, 3}));
+  type = {};
+  type.kind = TypeKind::StaticPointer;
+  type.element = integer;
+  cases.emplace_back(builder.internType(type),
+                     Types::StaticPointer(Types::Int32()));
+  type = {};
+  type.kind = TypeKind::Lambda;
+  type.result = integer;
+  type.parameters = {integer};
+  type.canThrow = true;
+  type.requiresUnsafe = true;
+  type.hasRefEnvironment = true;
+  auto lambda = std::make_shared<sun::types::LambdaType>(
+      Types::Int32(), std::vector<sun::types::TypePtr>{Types::Int32()}, true,
+      true);
+  lambda->setHasRefCaptures(true);
+  cases.emplace_back(builder.internType(type), lambda);
+  auto program = builder.publish();
+  for (const auto& [id, old] : cases) {
+    EXPECT_EQ(program->persistentId(id),
+              sun::semantic_analysis::PersistentTypeId::fromType(*old, legacy));
+  }
+}
+
+/** Lifetime use metadata remains declaration-local and does not split type
+ * identity. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RetainsLifetimeContractsOutsideTypeIdentity) {
+  auto callable = builder.reserveDeclaration();
+  auto lifetime = builder.reserveDeclaration();
+  auto parameter = createRecord<LifetimeParameterDeclarationRecord>();
+  parameter.owner = callable;
+  builder.complete(lifetime, parameter);
+  auto record = createFunction(integer);
+  record.lifetimeParameters = {lifetime};
+  record.lifetimes.lifetime = {LifetimeKind::Parameter, lifetime};
+  builder.complete(callable, record);
+  auto program = builder.publish();
+  EXPECT_EQ(program->declarations()
+                .get<TypedDeclarationRecord>(callable)
+                .lifetimes.lifetime.parameter,
+            lifetime);
+}
+
+/** Ordinary variables cannot be used as lifetime parameters. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsInvalidLifetimeParameter) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  auto record = createFunction(integer);
+  record.lifetimes.lifetime = {LifetimeKind::Parameter, local};
+  builder.complete(builder.reserveDeclaration(), record);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Floating constants retain a NaN payload without passing through a host
+ * float. */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsExactFloatBits) {
+  TypeRecord type;
+  type.kind = TypeKind::Float;
+  type.bitWidth = 64;
+  auto floating = builder.internType(type);
+  ConstantNode node{floating, ValueCategory::Value, {source, {}, {}}};
+  node.constantEvalResult = ConstantEvalResult{
+      floating, ConstantEvalResultKind::Float, 0x7ff8000000000042};
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  node.constantEvalResult->bits = 0;
+  auto program = builder.publish();
+  EXPECT_EQ(static_cast<const ConstantNode&>(program->tree().node(id))
+                .constantEvalResult->bits,
+            0x7ff8000000000042u);
+}
+
+/** Exact scalar values cannot silently truncate excess bits. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsOversizedConstantEvalResult) {
+  ConstantNode node{integer, ValueCategory::Value, {source, {}, {}}};
+  node.constantEvalResult = ConstantEvalResult{
+      integer, ConstantEvalResultKind::Integer, uint64_t{1} << 32};
+  builder.complete(builder.reserveNode(), node);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Nested constant arrays retain typed rows and source-order element values. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RetainsMultidimensionalConstantEvalResult) {
+  TypeRecord type;
+  type.kind = TypeKind::Array;
+  type.element = integer;
+  type.dimensions = {2};
+  auto rowType = builder.internType(type);
+  type.dimensions = {1, 2};
+  auto matrixType = builder.internType(type);
+  ConstantEvalResult row{rowType, ConstantEvalResultKind::Array};
+  row.elements = {{integer, ConstantEvalResultKind::Integer, 1},
+                  {integer, ConstantEvalResultKind::Integer, 2}};
+  ConstantEvalResult matrix{matrixType, ConstantEvalResultKind::Array};
+  matrix.elements = {row};
+  auto global = builder.reserveDeclaration();
+  auto record = createRecord();
+  record.type = matrixType;
+  builder.complete(global, record);
+  Initialization initialization{global, {}, {}};
+  initialization.constantEvalResult = matrix;
+  initialization.isConst = true;
+  builder.addInitialization(initialization);
+  initialization.constantEvalResult->elements.clear();
+  auto program = builder.publish();
+  EXPECT_EQ(program->initializationOrder()
+                .front()
+                .constantEvalResult->elements.front()
+                .elements.back()
+                .bits,
+            2u);
+}
+
+/** A declared array extent must agree with the stored number of elements. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsConstantEvalResultShapeMismatch) {
+  TypeRecord type;
+  type.kind = TypeKind::Array;
+  type.element = integer;
+  type.dimensions = {2};
+  auto array = builder.internType(type);
+  ConstantNode node{array, ValueCategory::Value, {source, {}, {}}};
+  node.constantEvalResult =
+      ConstantEvalResult{array, ConstantEvalResultKind::Array};
+  node.constantEvalResult->elements = {
+      {integer, ConstantEvalResultKind::Integer, 1}};
+  builder.complete(builder.reserveNode(), node);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** An indirect call evaluates its selected callable before its converted
+ * arguments. */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsIndirectCallEvaluationOrder) {
+  auto record = createFunction(integer, {integer});
+  auto functionId = builder.reserveDeclaration();
+  builder.complete(functionId, record);
+  auto callable = builder.reserveNode();
+  builder.complete(
+      callable,
+      ClosureNode{
+          record.type, ValueCategory::Value, {source, {}, {}}, functionId});
+  auto argument = constant();
+  CallNode call{integer, ValueCategory::Value, {source, {}, {}},
+                {},      record.type,          {argument}};
+  call.callable = callable;
+  auto id = builder.reserveNode();
+  builder.complete(id, call);
+  auto program = builder.publish();
+  EXPECT_EQ(program->tree().children(id),
+            (std::vector<SemanticNodeId>{callable, argument}));
+}
+
+/** Supplies a resolved optional payload enum for pattern and protocol tests. */
+class Tooling_Frontend_SemanticRepresentation
+    : public Tooling_Frontend_SemanticStorage {
+ protected:
+  TypeId option;
+  DeclarationId some, none;
+
+  /** Build a nominal enum with a negative payload tag and a distinct empty
+   * case. */
+  void SetUp() override {
+    Tooling_Frontend_SemanticStorage::SetUp();
+    auto owner = builder.reserveDeclaration();
+    option = builder.reserveType();
+    some = builder.reserveDeclaration();
+    none = builder.reserveDeclaration();
+    TypeRecord type;
+    type.kind = TypeKind::Nominal;
+    type.declaration = owner;
+    type.members = {some, none};
+    builder.complete(option, type);
+    auto record = createRecord<EnumDeclarationRecord>();
+    record.type = option;
+    builder.complete(owner, record);
+    auto variant = createRecord<VariantDeclarationRecord>();
+    variant.type = option;
+    variant.owner = owner;
+    variant.variantTag = -7;
+    variant.payloadTypes = {integer};
+    builder.complete(some, variant);
+    variant.variantTag = 0;
+    variant.payloadTypes.clear();
+    builder.complete(none, variant);
+  }
+
+  /** Create a loaded enum discriminant with no dependence on executable syntax.
+   */
+  SemanticNodeId discriminant() {
+    auto declaration = builder.reserveDeclaration();
+    auto record = createRecord();
+    record.type = option;
+    builder.complete(declaration, record);
+    auto storage = builder.reserveNode();
+    builder.complete(
+        storage,
+        StorageNode{
+            option, ValueCategory::Storage, {source, {}, {}}, declaration});
+    auto value = builder.reserveNode();
+    builder.complete(
+        value,
+        LoadNode{option, ValueCategory::Value, {source, {}, {}}, storage});
+    return value;
+  }
+
+  /** Describe a variant pattern with its explicitly selected payload
+   * projection. */
+  MatchArm payloadArm() {
+    auto binding = builder.reserveDeclaration();
+    auto record = createRecord<BindingDeclarationRecord>();
+    builder.complete(binding, record);
+    MatchArm arm{{}, block()};
+    arm.kind = PatternKind::Variant;
+    arm.origin = {source, {}, {}};
+    arm.variants = {some};
+    arm.bindings = {{binding, 0, integer, {source, {}, {}}}};
+    return arm;
+  }
+
+  /** Build a complete iteration protocol, optionally through a separate
+   * factory. */
+  IterateNode iteration(bool withFactory) {
+    auto owner = builder.reserveDeclaration();
+    auto container = builder.reserveType();
+    auto iteratorOwner = withFactory ? builder.reserveDeclaration() : owner;
+    auto iterator = withFactory ? builder.reserveType() : container;
+    auto next = builder.reserveDeclaration();
+    auto factory = withFactory ? builder.reserveDeclaration() : DeclarationId{};
+    TypeRecord type;
+    type.kind = TypeKind::Nominal;
+    type.declaration = owner;
+    type.members = withFactory ? std::vector<DeclarationId>{factory}
+                               : std::vector<DeclarationId>{next};
+    builder.complete(container, type);
+    auto record = createRecord<ClassDeclarationRecord>();
+    record.type = container;
+    builder.complete(owner, record);
+    if (withFactory) {
+      type.declaration = iteratorOwner;
+      type.members = {next};
+      builder.complete(iterator, type);
+      record.type = iterator;
+      builder.complete(iteratorOwner, record);
+      auto factoryRecord = createFunction(iterator);
+      factoryRecord.owner = owner;
+      builder.complete(factory, factoryRecord);
+    }
+    type = {};
+    type.kind = TypeKind::Reference;
+    type.element = container;
+    type.isMutable = true;
+    auto nextRecord = createFunction(option, {builder.internType(type)});
+    nextRecord.owner = iteratorOwner;
+    builder.complete(next, nextRecord);
+    auto storageDeclaration = builder.reserveDeclaration();
+    auto storageRecord = createRecord();
+    storageRecord.type = container;
+    builder.complete(storageDeclaration, storageRecord);
+    auto storage = builder.reserveNode();
+    builder.complete(storage, StorageNode{container,
+                                          ValueCategory::Storage,
+                                          {source, {}, {}},
+                                          storageDeclaration});
+    auto binding = builder.reserveDeclaration();
+    auto bindingRecord = createRecord<BindingDeclarationRecord>();
+    builder.complete(binding, bindingRecord);
+    return IterateNode{voidType,
+                       ValueCategory::Statement,
+                       {source, {}, {}},
+                       storage,
+                       block(),
+                       binding,
+                       {factory, next, iterator, option, some, none}};
+  }
+};
+
+/** Variant patterns retain negative tags, payload positions and wildcard arm
+ * order. */
+TEST_F(Tooling_Frontend_SemanticRepresentation, RetainsResolvedVariantPattern) {
+  auto arm = payloadArm();
+  auto body = arm.body;
+  MatchArm wildcard{{}, block()};
+  wildcard.kind = PatternKind::Wildcard;
+  wildcard.origin = {source, {}, {}};
+  auto value = discriminant();
+  auto id = builder.reserveNode();
+  builder.complete(id, MatchNode{voidType,
+                                 ValueCategory::Statement,
+                                 {source, {}, {}},
+                                 value,
+                                 {arm, wildcard}});
+  auto program = builder.publish();
+  EXPECT_EQ(
+      program->declarations().get<VariantDeclarationRecord>(some).variantTag,
+      -7);
+  EXPECT_EQ(program->tree().children(id),
+            (std::vector<SemanticNodeId>{value, body, wildcard.body}));
+}
+
+/** Payload projection indices are checked against the selected variant. */
+TEST_F(Tooling_Frontend_SemanticRepresentation,
+       RejectsInvalidPayloadProjection) {
+  auto arm = payloadArm();
+  arm.bindings.front().payloadIndex = 1;
+  builder.complete(builder.reserveNode(), MatchNode{voidType,
+                                                    ValueCategory::Statement,
+                                                    {source, {}, {}},
+                                                    discriminant(),
+                                                    {arm}});
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Typed patterns retain the selected variant set and resolved binding type. */
+TEST_F(Tooling_Frontend_SemanticRepresentation, RetainsTypedPattern) {
+  auto arm = payloadArm();
+  arm.kind = PatternKind::Type;
+  arm.bindingType = integer;
+  builder.complete(builder.reserveNode(), MatchNode{voidType,
+                                                    ValueCategory::Statement,
+                                                    {source, {}, {}},
+                                                    discriminant(),
+                                                    {arm}});
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Direct iterators keep an absent factory and the resolved next/result
+ * protocol. */
+TEST_F(Tooling_Frontend_SemanticRepresentation, RetainsDirectIterator) {
+  auto node = iteration(false);
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  const auto& stored =
+      static_cast<const IterateNode&>(program->tree().node(id));
+  EXPECT_FALSE(stored.protocol.factory);
+  EXPECT_EQ(program->tree().children(id),
+            (std::vector<SemanticNodeId>{node.iterable, node.body}));
+}
+
+/** Iterable factories may select a separate iterator class. */
+TEST_F(Tooling_Frontend_SemanticRepresentation, RetainsIteratorFactory) {
+  auto node = iteration(true);
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  EXPECT_TRUE(static_cast<const IterateNode&>(program->tree().node(id))
+                  .protocol.factory);
+}
+
+/** The iterator's yielded payload must agree with its resolved loop binding. */
+TEST_F(Tooling_Frontend_SemanticRepresentation,
+       RejectsIteratorBindingMismatch) {
+  auto node = iteration(false);
+  auto record = createRecord<BindingDeclarationRecord>();
+  record.type = voidType;
+  node.binding = builder.reserveDeclaration();
+  builder.complete(node.binding, record);
+  builder.complete(builder.reserveNode(), node);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** A payload-free result case cannot be used as the yielded case. */
+TEST_F(Tooling_Frontend_SemanticRepresentation,
+       RejectsIteratorVariantMismatch) {
+  auto node = iteration(false);
+  std::swap(node.protocol.someVariant, node.protocol.noneVariant);
+  builder.complete(builder.reserveNode(), node);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Closure environments preserve captured storage and explicit borrow mode. */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsBorrowedClosureEnvironment) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  auto storage = builder.reserveNode();
+  builder.complete(
+      storage,
+      StorageNode{integer, ValueCategory::Storage, {source, {}, {}}, local});
+  TypeRecord reference;
+  reference.kind = TypeKind::Reference;
+  reference.element = integer;
+  auto borrowed = builder.internType(reference);
+  TypeRecord signature;
+  signature.kind = TypeKind::Lambda;
+  signature.result = integer;
+  signature.hasRefEnvironment = true;
+  auto record = createFunction(integer);
+  record.type = builder.internType(signature);
+  record.captures = {{local, borrowed}};
+  auto function = builder.reserveDeclaration();
+  builder.complete(function, record);
+  ClosureNode node{record.type,
+                   ValueCategory::Value,
+                   {source, {}, {}},
+                   function,
+                   {{local, storage, CaptureMode::Borrow}}};
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  EXPECT_EQ(program->tree().children(id),
+            (std::vector<SemanticNodeId>{storage}));
+  EXPECT_EQ(program->declarations()
+                .get<CallableDeclarationRecord>(function)
+                .captures.front()
+                .type,
+            borrowed);
+}
+
+/** Closure creation must supply the environment its selected function expects.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsMissingClosureCapture) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  auto record = createFunction(integer);
+  auto signature = builder.type(record.type);
+  signature.kind = TypeKind::Lambda;
+  record.type = builder.internType(signature);
+  record.captures = {{local, integer}};
+  auto function = builder.reserveDeclaration();
+  builder.complete(function, record);
+  builder.complete(
+      builder.reserveNode(),
+      ClosureNode{
+          record.type, ValueCategory::Value, {source, {}, {}}, function});
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Nested specializations retain the established enclosing-instance and pack
+ * spelling. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       PersistentSpecializationsPreserveExistingKeys) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  using sun::semantic_analysis::PersistentTypeId;
+  auto generic = builder.reserveDeclaration();
+  auto record = createRecord<FunctionDeclarationRecord>();
+  record.definition = DefinitionKind::Template;
+  record.generic = TemplateRecord{templateSyntax(), {}};
+  auto origin = PersistentDeclarationId::original(std::string(64, 'a'), 1);
+  record.persistentId = origin;
+  builder.complete(generic, record);
+  Specialization key{generic, {}, {integer}, std::nullopt};
+  auto outer = builder.reserveSpecialization(key);
+  record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(outer, record);
+  key.enclosing = outer;
+  key.variadic.emplace();
+  auto nested = builder.reserveSpecialization(key);
+  record.specialization = key;
+  builder.complete(nested, record);
+  auto program = builder.publish();
+  auto integerKey = PersistentTypeId::primitive("i32");
+  auto outerKey = PersistentDeclarationId::specialization(origin, {integerKey});
+  auto nestedKey = PersistentDeclarationId::specialization(
+      PersistentDeclarationId::inInstance(origin, outerKey), {integerKey},
+      std::vector<PersistentTypeId>{});
+  EXPECT_EQ(program->persistentId(outer), outerKey);
+  EXPECT_EQ(program->persistentId(nested), nestedKey);
+}
+
+/** A nested expression cannot omit a required operand in retained syntax. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsIncompleteNestedTemplateSyntax) {
+  sun::proto::ast::ASTNode syntax;
+  ASSERT_TRUE(syntax.ParseFromString(templateSyntax()));
+  syntax.mutable_function_def()
+      ->mutable_body()
+      ->add_body()
+      ->mutable_binary_expr();
+  auto record = createRecord<FunctionDeclarationRecord>();
+  record.definition = DefinitionKind::Template;
+  record.generic = TemplateRecord{syntax.SerializeAsString(), {}};
+  builder.complete(builder.reserveDeclaration(), record);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Recursive nominal declarations are allowed, but recursive structural types
+ * are not. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsStructuralTypeCycle) {
+  auto id = builder.reserveType();
+  TypeRecord type;
+  type.kind = TypeKind::Reference;
+  type.element = id;
+  builder.complete(id, type);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** String values preserve embedded zero bytes independently of target layout.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsStringConstantBytes) {
+  TypeRecord type;
+  type.kind = TypeKind::Integer;
+  type.bitWidth = 8;
+  auto byte = builder.internType(type);
+  type = {};
+  type.kind = TypeKind::StaticPointer;
+  type.element = byte;
+  auto string = builder.internType(type);
+  ConstantNode node{string, ValueCategory::Value, {source, {}, {}}};
+  node.constantEvalResult =
+      ConstantEvalResult{string, ConstantEvalResultKind::String};
+  node.constantEvalResult->text = std::string("a\0b", 3);
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  EXPECT_EQ(static_cast<const ConstantNode&>(program->tree().node(id))
+                .constantEvalResult->text,
+            std::string("a\0b", 3));
+}
+
+/** Imported constant globals can retain values without requesting startup code.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsImportedConstantEvalResult) {
+  auto global = builder.reserveDeclaration();
+  auto record = createRecord();
+  record.definition = DefinitionKind::Imported;
+  builder.complete(global, record);
+  Initialization initialization{global, {}, {}};
+  initialization.constantEvalResult =
+      ConstantEvalResult{integer, ConstantEvalResultKind::Integer, 42};
+  builder.addInitialization(initialization);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Enum construction selects its variant and converts payloads before
+ * publication. */
+TEST_F(Tooling_Frontend_SemanticRepresentation,
+       RetainsEnumPayloadConstruction) {
+  auto value = constant();
+  ConstructNode node{
+      option, ValueCategory::Value, {source, {}, {}}, {}, {value}};
+  node.variant = some;
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  EXPECT_EQ(static_cast<const ConstructNode&>(program->tree().node(id)).variant,
+            some);
+  EXPECT_EQ(program->tree().children(id), (std::vector<SemanticNodeId>{value}));
+}
+
+/** A selected payload variant cannot publish an omitted payload. */
+TEST_F(Tooling_Frontend_SemanticRepresentation, RejectsMissingEnumPayload) {
+  ConstructNode node{option, ValueCategory::Value, {source, {}, {}}};
+  node.variant = some;
+  builder.complete(builder.reserveNode(), node);
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Field literals retain evaluation order even when it differs from member
+ * order. */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsFieldConstructionOrder) {
+  auto owner = builder.reserveDeclaration();
+  auto first = builder.reserveDeclaration();
+  auto second = builder.reserveDeclaration();
+  auto nominal = builder.reserveType();
+  TypeRecord type;
+  type.kind = TypeKind::Nominal;
+  type.declaration = owner;
+  type.members = {first, second};
+  builder.complete(nominal, type);
+  auto record = createRecord<ClassDeclarationRecord>();
+  record.type = nominal;
+  builder.complete(owner, record);
+  auto fieldRecord = createRecord<FieldDeclarationRecord>();
+  fieldRecord.owner = owner;
+  builder.complete(first, fieldRecord);
+  builder.complete(second, fieldRecord);
+  auto firstValue = constant();
+  auto secondValue = constant();
+  ConstructNode node{nominal,
+                     ValueCategory::Value,
+                     {source, {}, {}},
+                     {},
+                     {secondValue, firstValue}};
+  node.fields = {second, first};
+  auto id = builder.reserveNode();
+  builder.complete(id, node);
+  auto program = builder.publish();
+  EXPECT_EQ(program->tree().children(id),
+            (std::vector<SemanticNodeId>{secondValue, firstValue}));
+  EXPECT_EQ(static_cast<const ConstructNode&>(program->tree().node(id)).fields,
+            (std::vector<DeclarationId>{second, first}));
+}
+
+/** Primitive copied captures remain valid without an explicit frame-bound
+ * marker. */
+TEST_F(Tooling_Frontend_SemanticStorage, RetainsCopiedCaptureConstness) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  TypeRecord signature;
+  signature.kind = TypeKind::Lambda;
+  signature.result = integer;
+  auto record = createFunction(integer);
+  record.type = builder.internType(signature);
+  record.captures = {{local, integer, true}};
+  auto callable = builder.reserveDeclaration();
+  builder.complete(callable, record);
+  auto value = constant();
+  builder.complete(builder.reserveNode(),
+                   ClosureNode{record.type,
+                               ValueCategory::Value,
+                               {source, {}, {}},
+                               callable,
+                               {{local, value, CaptureMode::Copy}}});
+  auto program = builder.publish();
+  EXPECT_TRUE(program->declarations()
+                  .get<CallableDeclarationRecord>(callable)
+                  .captures.front()
+                  .isConst);
+}
+
+/** An owned capture must retain the existing frame-bound lifetime restriction.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsOwnedCaptureWithoutEnvironmentMarker) {
+  auto local = builder.reserveDeclaration();
+  builder.complete(local, createRecord());
+  TypeRecord signature;
+  signature.kind = TypeKind::Lambda;
+  signature.result = integer;
+  auto record = createFunction(integer);
+  record.type = builder.internType(signature);
+  record.captures = {{local, integer}};
+  auto callable = builder.reserveDeclaration();
+  builder.complete(callable, record);
+  auto value = constant();
+  builder.complete(builder.reserveNode(),
+                   ClosureNode{record.type,
+                               ValueCategory::Value,
+                               {source, {}, {}},
+                               callable,
+                               {{local, value, CaptureMode::Move}}});
+  EXPECT_THROW(builder.publish(), SunError);
+}
+
+/** Primitive IDs are stored when the type is completed, before publication. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       AssignsPrimitivePersistentIdImmediately) {
+  auto expected = sun::semantic_analysis::PersistentTypeId::primitive("i32");
+  EXPECT_EQ(builder.persistentId(integer), expected);
+  EXPECT_EQ(builder.type(integer).persistentId, expected);
+  auto program = builder.publish();
+  EXPECT_EQ(program->persistentId(integer), expected);
+  EXPECT_EQ(&program->persistentId(integer),
+            &*program->types().get(integer).persistentId);
+}
+
+/** A specialization's identity does not depend on completing its executable
+ * body. */
+TEST_F(Tooling_Frontend_SemanticStorage, AssignsReservedInstancePersistentId) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  using sun::semantic_analysis::PersistentTypeId;
+  auto generic = genericFunction();
+  auto sourceId = PersistentDeclarationId::original(std::string(64, 'a'), 2);
+  builder.bindPersistentId(generic, sourceId);
+  Specialization key{generic, {}, {integer}, std::nullopt};
+  auto instance = builder.reserveSpecialization(key);
+  auto expected = PersistentDeclarationId::specialization(
+      sourceId, {PersistentTypeId::primitive("i32")});
+  EXPECT_EQ(builder.state(instance), RecordState::Reserved);
+  EXPECT_EQ(builder.persistentId(instance), expected);
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(instance, record);
+  EXPECT_EQ(builder.getDeclaration(instance)->persistentId, expected);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Finishing a forward type wakes both waiting instances and nested instances.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       AssignsWaitingInstanceIdsOnTypeCompletion) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  auto generic = genericFunction();
+  builder.bindPersistentId(
+      generic, PersistentDeclarationId::original(std::string(64, 'a'), 2));
+  auto argument = builder.reserveType();
+  Specialization key{generic, {}, {argument}, std::nullopt};
+  auto outer = builder.reserveSpecialization(key);
+  auto nestedKey = key;
+  nestedKey.enclosing = outer;
+  auto nested = builder.reserveSpecialization(nestedKey);
+  EXPECT_THROW(builder.persistentId(outer), SunError);
+  EXPECT_THROW(builder.persistentId(nested), SunError);
+  TypeRecord type;
+  type.kind = TypeKind::Bool;
+  builder.complete(argument, type);
+  EXPECT_NO_THROW(builder.persistentId(outer));
+  EXPECT_NO_THROW(builder.persistentId(nested));
+  EXPECT_NE(builder.persistentId(outer), builder.persistentId(nested));
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(outer, record);
+  record.specialization = nestedKey;
+  builder.complete(nested, record);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Binding a source ID wakes nominal types and wrappers without waiting for
+ * bodies. */
+TEST_F(Tooling_Frontend_SemanticStorage, LateSourceIdWakesDependentTypes) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  using sun::semantic_analysis::PersistentTypeId;
+  auto declaration = builder.reserveDeclaration();
+  TypeRecord nominal;
+  nominal.kind = TypeKind::Nominal;
+  nominal.declaration = declaration;
+  auto type = builder.internType(nominal);
+  TypeRecord reference;
+  reference.kind = TypeKind::Reference;
+  reference.element = type;
+  auto ref = builder.internType(reference);
+  EXPECT_THROW(builder.persistentId(ref), SunError);
+  auto sourceId = PersistentDeclarationId::original(std::string(64, 'a'), 2);
+  builder.bindPersistentId(declaration, sourceId);
+  auto expected =
+      PersistentTypeId::reference(PersistentTypeId::nominal(sourceId), false);
+  EXPECT_EQ(builder.persistentId(ref), expected);
+  EXPECT_EQ(builder.state(declaration), RecordState::Reserved);
+  auto record = createRecord<ClassDeclarationRecord>();
+  record.type = type;
+  builder.complete(declaration, record);
+  auto program = builder.publish();
+  EXPECT_EQ(program->persistentId(ref), expected);
+}
+
+/** Known original identities can be assigned at reservation and survive
+ * completion. */
+TEST_F(Tooling_Frontend_SemanticStorage, ReservesOriginalWithPersistentId) {
+  auto expected = sun::semantic_analysis::PersistentDeclarationId::original(
+      std::string(64, 'a'), 2);
+  auto declaration = builder.reserveDeclaration(expected);
+  EXPECT_EQ(builder.persistentId(declaration), expected);
+  builder.complete(declaration, createRecord());
+  EXPECT_EQ(builder.getDeclaration(declaration)->persistentId, expected);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Changing a detached type description must not reuse its old computed ID. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RecomputesPersistentIdForChangedTypeDescription) {
+  auto type = builder.type(integer);
+  ASSERT_TRUE(type.persistentId);
+  type.bitWidth = 64;
+  auto wide = builder.internType(type);
+  EXPECT_EQ(builder.persistentId(wide),
+            sun::semantic_analysis::PersistentTypeId::primitive("i64"));
+  EXPECT_NE(builder.persistentId(wide), builder.persistentId(integer));
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** A completed record cannot replace the persistent identity used by recursive
+ * references. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsPersistentIdChangeOnCompletion) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  auto original = PersistentDeclarationId::original(std::string(64, 'a'), 2);
+  auto declaration = builder.reserveDeclaration(original);
+  auto record = createRecord();
+  record.persistentId =
+      PersistentDeclarationId::original(std::string(64, 'a'), 3);
+  EXPECT_THROW(builder.complete(declaration, record), SunError);
+  EXPECT_EQ(builder.persistentId(declaration), original);
+  record.persistentId.reset();
+  builder.complete(declaration, record);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** ID reads do not derive missing identities in a published local-only program.
+ */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       PersistentIdReadDoesNotAssignMissingIdentity) {
+  auto generic = genericFunction();
+  auto key = Specialization{generic, {}, {integer}, std::nullopt};
+  auto instance = builder.reserveSpecialization(key);
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.complete(instance, record);
+  auto program = builder.publish();
+  EXPECT_FALSE(program->declarations().get(instance).persistentId);
+  EXPECT_THROW(program->persistentId(instance), SunError);
+  EXPECT_FALSE(program->declarations().get(instance).persistentId);
+}
+
+/** Cyclic enclosing identities cannot be published as merely missing IDs. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsPersistentIdentityCycle) {
+  auto generic = genericFunction();
+  auto first = builder.reserveDeclaration();
+  auto second = builder.reserveDeclaration();
+  auto record = createFunction(integer);
+  record.specialization =
+      Specialization{generic, second, {integer}, std::nullopt};
+  builder.complete(first, record);
+  record.specialization->enclosing = first;
+  builder.complete(second, record);
+  EXPECT_THROW(builder.publish(), SunError);
 }
 
 }  // namespace

@@ -5,7 +5,7 @@
 #include "abi/semantic_requirements.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
 #include "types/types.h"
 
@@ -26,7 +26,7 @@ sun::proto::ast::TypeAnnotation substitute(
   if (depth > 128) {
     sun::support::logAndThrowError("Unsupported ABI type nesting depth");
   }
-  if (!annotation.has_declaration_key()) {
+  if (!annotation.has_declaration_persistent_id()) {
     if (const auto found = bindings.find(annotation.base_name());
         found != bindings.end()) {
       return found->second;
@@ -68,13 +68,14 @@ class MetadataLayouts {
       : context_(context), resolver_(context, &layout), layout_(layout) {
     for (const auto* module : modules) {
       for (const auto& cls : module->classes()) {
-        classes_.emplace(cls.declaration_identity().key(), &cls);
+        classes_.emplace(cls.declaration_identity().persistent_id(), &cls);
       }
       for (const auto& interface : module->interfaces()) {
-        interfaces_.insert(interface.declaration_identity().key());
+        interfaces_.insert(interface.declaration_identity().persistent_id());
       }
       for (const auto& enumeration : module->enums()) {
-        enums_.emplace(enumeration.declaration_identity().key(), &enumeration);
+        enums_.emplace(enumeration.declaration_identity().persistent_id(),
+                       &enumeration);
       }
     }
   }
@@ -94,7 +95,7 @@ class MetadataLayouts {
       return nullptr;
     }
     const auto& name = annotation.base_name();
-    if (!annotation.has_declaration_key()) {
+    if (!annotation.has_declaration_persistent_id()) {
       if (auto primitive = sun::types::Types::fromString(name)) {
         return resolver_.resolve(primitive);
       }
@@ -115,15 +116,16 @@ class MetadataLayouts {
           element.array_dimensions().empty()) {
         return sun::codegen::LLVMValueLayouts::getArrayViewType(context_);
       }
-      if (returned && interfaces_.contains(element.declaration_key())) {
+      if (returned &&
+          interfaces_.contains(element.declaration_persistent_id())) {
         return sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
             context_);
       }
       // An unavailable nominal declaration may be an interface borrow returned
       // by value. Check it once its source layout is available, not as a
       // pointer.
-      if (returned && element.has_declaration_key() &&
-          !classes_.contains(element.declaration_key())) {
+      if (returned && element.has_declaration_persistent_id() &&
+          !classes_.contains(element.declaration_persistent_id())) {
         return nullptr;
       }
       return pointer;
@@ -146,17 +148,18 @@ class MetadataLayouts {
       }
       return element;
     }
-    if (interfaces_.contains(annotation.declaration_key())) {
+    if (interfaces_.contains(annotation.declaration_persistent_id())) {
       return sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(context_);
     }
-    if (const auto enumeration = enums_.find(annotation.declaration_key());
+    if (const auto enumeration =
+            enums_.find(annotation.declaration_persistent_id());
         enumeration != enums_.end()) {
       const auto& definition = *enumeration->second;
       if (definition.type_params_size() != annotation.type_arguments_size()) {
         return nullptr;
       }
       Bindings arguments;
-      std::string identity = annotation.declaration_key();
+      std::string identity = annotation.declaration_persistent_id();
       for (int i = 0; i < definition.type_params_size(); ++i) {
         auto type = substitute(annotation.type_arguments(i), bindings);
         const auto encoded = type.SerializeAsString();
@@ -194,7 +197,7 @@ class MetadataLayouts {
       }
       return resolver_.resolve(underlying);
     }
-    const auto found = classes_.find(annotation.declaration_key());
+    const auto found = classes_.find(annotation.declaration_persistent_id());
     if (found == classes_.end()) {
       return nullptr;
     }
@@ -203,7 +206,7 @@ class MetadataLayouts {
       return nullptr;
     }
     Bindings arguments;
-    std::string identity = annotation.declaration_key();
+    std::string identity = annotation.declaration_persistent_id();
     for (int i = 0; i < cls.type_params_size(); ++i) {
       auto type = substitute(annotation.type_arguments(i), bindings);
       const auto encoded = type.SerializeAsString();
@@ -237,12 +240,12 @@ void checkFunction(const sun::proto::ast::FunctionDef& declaration,
   const auto& proto = declaration.proto();
   if (declaration.is_c_extern() || declaration.is_test() ||
       proto.type_params_size() || proto.has_variadic_param_name() ||
-      proto.declaration_identity().key().empty()) {
+      proto.declaration_identity().persistent_id().empty()) {
     return;
   }
   const auto symbol =
-      sun::semantic_analysis::PortableDeclarationKey::fromString(
-          proto.declaration_identity().key())
+      sun::semantic_analysis::PersistentDeclarationId::fromString(
+          proto.declaration_identity().persistent_id())
           .symbol("function");
   auto* result = layouts.decode(proto.return_type(), true);
   if (!result) {
@@ -288,7 +291,7 @@ void validatePayloadDeclarations(
       if (cls.type_params_size()) {
         continue;
       }
-      const auto& identity = cls.declaration_identity().key();
+      const auto& identity = cls.declaration_identity().persistent_id();
       if (!identity.empty()) {
         const auto emitted = emittedLayouts.find(identity);
         if (emitted == emittedLayouts.end()) {
@@ -297,7 +300,7 @@ void validatePayloadDeclarations(
         }
         sun::proto::ast::TypeAnnotation annotation;
         annotation.set_base_name(cls.name());
-        annotation.set_declaration_key(identity);
+        annotation.set_declaration_persistent_id(identity);
         if (auto* expected = layouts.decode(annotation);
             expected &&
             machineTypeName(expected) != machineTypeName(emitted->second)) {

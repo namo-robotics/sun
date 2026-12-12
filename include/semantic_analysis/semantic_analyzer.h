@@ -1,8 +1,9 @@
 /**
  * Owns a semantic analysis session and its cooperating analyzers.
- * The pipeline orders declaration preparation and body analysis. The single
- * node entry point establishes source context and dispatches to declaration,
- * statement, or expression checking; specialized analyzers own the rules.
+ * The analyzer coordinates declaration preparation and body analysis. The
+ * single node entry point establishes source context and dispatches to
+ * declaration, statement, or expression checking; specialized analyzers own the
+ * rules.
  */
 
 #pragma once
@@ -12,6 +13,7 @@ namespace sun::support {
 struct Position;
 }
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -33,7 +35,6 @@ struct Position;
 #include "semantic_analysis/interface_analysis/interface_analyzer.h"
 #include "semantic_analysis/passes/declaration_collection_pass.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_pipeline.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -57,17 +58,11 @@ namespace sun::semantic_analysis {
  */
 using QualifiedName = sun::semantic_analysis::QualifiedName;
 
-/**
- * Own the semantic context, pipeline, and expression-checking helpers.
- * The pipeline owns the passes, which share this session's state and helpers.
- */
+/** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
-  // Scopes, symbol tables, the type registry and the current class. Shared by
-  // reference with everything else this analysis run is made of.
   SemanticContext ctx_;
-
-  // One persistent pipeline owns all passes for this analysis session.
-  sun::semantic_analysis::SemanticPipeline pipeline_{*this};
+  // Native signatures must be shared across imports, source and generated code.
+  passes::DeclarationCollectionPass collector_{ctx_, *this};
 
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodies_{ctx_, *this};
@@ -92,9 +87,21 @@ class SemanticAnalyzer {
   // Resolves and checks every form of call.
   CallAnalyzer calls_{ctx_, *this, generics_, resolver_};
 
+  /** Register and check loaded bundles before visiting source declarations. */
+  void prepareImports(sun::ast::BlockExprAST &block);
+  /** Assign identities and names before registering source globals. */
+  void prepareDeclarations(sun::ast::BlockExprAST &block,
+                           const std::function<void()> &declarationsReady);
+  /** Register source types before resolving fields and callable signatures. */
+  void resolveTypesAndSignatures(sun::ast::BlockExprAST &block);
+  /** Check specializations requested by signatures, then bodies and their
+   * requests. */
+  void analyzeBodies(sun::ast::BlockExprAST &block);
+  /** Determine constant values and startup work after bodies are available. */
+  void evaluateGlobalInitializers(sun::ast::BlockExprAST &block);
+
  public:
-  /** Create the shared context, checking helpers, and pipeline for a program.
-   */
+  /** Create the shared context and checking helpers for a program. */
   explicit SemanticAnalyzer(
       std::shared_ptr<sun::semantic_analysis::AnalysisResults> results)
       : ctx_(std::move(results)) {}
@@ -108,8 +115,28 @@ class SemanticAnalyzer {
   /** Scopes, symbol tables and the type registry of this analysis run. */
   SemanticContext &context() { return ctx_; }
 
-  /** The persistent pipeline that owns and orders this session's passes. */
-  sun::semantic_analysis::SemanticPipeline &pipeline() { return pipeline_; }
+  /** Analyze prepared syntax and loaded imports in this session.
+   * For example, the driver binds persistent IDs before signature resolution.
+   * @param block Complete program with loaded Moon imports.
+   * @param declarationsReady Called once source declarations have local IDs.
+   */
+  void analyzeProgram(sun::ast::BlockExprAST &block,
+                      const std::function<void()> &declarationsReady = {});
+
+  /** Assign identities to newly generated syntax before resolving it. */
+  void prepareGenerated(const ExprAST &expression, DeclarationId owner = {},
+                        const ExprAST *origin = nullptr);
+
+  /** Prepare generated method identities and names in their enclosing scope. */
+  void prepareGenerated(ExprAST &expression,
+                        const std::vector<std::string> &scope,
+                        DeclarationId owner = {},
+                        const ExprAST *origin = nullptr);
+
+  /** Share declaration registration with on-demand and generated code. */
+  passes::DeclarationCollectionPass &getDeclarationCollector() {
+    return collector_;
+  }
 
   /** Recursive statement and function-body checking. */
   BodyAnalyzer &bodies() { return bodies_; }

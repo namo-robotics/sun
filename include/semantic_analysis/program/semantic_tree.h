@@ -29,7 +29,7 @@ class SemanticTree {
 
   /** Read an existing record after validating its program identity and range.
    */
-  const SemanticNode& node(NodeId id) const;
+  const SemanticNode& node(SemanticNodeId id) const;
 
   /** Report how many records this storage contains. */
   size_t size() const { return records_.size(); }
@@ -38,7 +38,7 @@ class SemanticTree {
    * alternatives; callers choose their execution behavior. Declaration
    * references and loop-exit targets are not children. The returned list is a
    * detached copy. */
-  std::vector<NodeId> children(NodeId id) const;
+  std::vector<SemanticNodeId> children(SemanticNodeId id) const;
 };
 
 }  // namespace sun::semantic_analysis::program

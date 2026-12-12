@@ -1,0 +1,17 @@
+/** @file Copying and structural traversal for FieldNode. */
+#include "semantic_analysis/program/nodes/field_node.h"
+
+#include "children.h"
+
+/** Owns resolved compiler data independently of syntax and LLVM. */
+namespace sun::semantic_analysis::program {
+
+std::unique_ptr<SemanticNode> FieldNode::clone() const {
+  return std::make_unique<FieldNode>(*this);
+}
+
+std::vector<SemanticNodeId> FieldNode::children() const {
+  return detail::collectPresentChildren({base});
+}
+
+}  // namespace sun::semantic_analysis::program

@@ -52,7 +52,7 @@ immutable semantic publication or separate borrow results.
   own session-local identity, separate from declaration identity.
 - **Declarations** are program-owned records for modules, functions, variables,
   parameters, fields, variants, aliases and generated declarations. They retain
-  portable identity, artifact provenance, symbol spelling and source mappings.
+  persistent identity, artifact provenance, symbol spelling and source mappings.
 - **Types** are program-owned language descriptions addressed by typed IDs.
   Recursive nominal types are reserved before their members are completed.
 - **Operations** are resolved SemanticTree nodes: values, storage, calls,
@@ -73,7 +73,7 @@ fields unless a different producer is specified.
 
 | Current field | Current production and consumption | Replacement owner and obligation |
 | --- | --- | --- |
-| `ExprAnalysis::declaration` | Declaration identity/import passes; naming, scopes, specialization, constant evaluation, emission, export and tooling through AST identity access | Declarations plus source mapping. Preserve parameter identities, session checking and portable ownership links; functions and prototypes denote one declaration. |
+| `ExprAnalysis::declaration` | Declaration identity/import passes; naming, scopes, specialization, constant evaluation, emission, export and tooling through AST identity access | Declarations plus source mapping. Preserve parameter identities, session checking and persistent ownership links; functions and prototypes denote one declaration. |
 | `ExprAnalysis::targetDeclaration` | Expression/call/member resolution; codegen symbol selection and constant evaluator declaration lookup | Explicit declaration operand on references, storage and calls. Do not recover the selected declaration from a written name. |
 | `ExprAnalysis::resolvedType` | Type/body analysis and generated nodes; nearly all codegen and borrow visitors, constants, hover and export | Type ID on each typed operation/declaration. Written annotations remain syntax. |
 | `ExprAnalysis::moved` | Borrow checker writes, including speculative match traversal; cleanup, assignment, calls, arrays, returns and matching read | Borrow results keyed by operation ID. Discovery must not modify published operations or final decisions. |
@@ -105,7 +105,7 @@ fields unless a different producer is specified.
 | `GenericCallAnalysis::argConversions` | Generic call analysis; argument emission | Same conversion representation as ordinary calls. |
 | `DeclareTypeAnalysis::resolvedDeclaredType` | Alias resolution; declaration consumers and hover | Alias declaration's target type ID. |
 | `VariableAnalysis::qualifiedName` | Naming/variable resolution; variable/reference/assignment wrappers, codegen and tooling | Declaration name plus selected storage declaration on uses. |
-| `VariableAnalysis::globalInit` | Constant evaluator and imported constant adoption; startup validation, array-size resolution, global emission and Moon extraction | Program global-initialization table, with constant image or runtime initializer and ordered startup records. Cloned syntax must no longer share this record. |
+| `VariableAnalysis::globalInit` | Constant evaluator and imported constant adoption; startup validation, array-size resolution, global emission and Moon extraction | Program global-initialization table, with constant value or runtime initializer and ordered startup records. Cloned syntax must no longer share this record. |
 
 ## Semantic state outside the analysis structs
 
@@ -113,14 +113,14 @@ fields unless a different producer is specified.
 | --- | --- | --- |
 | `ExprAST::moduleDeclaration_` | Import resolution, naming and type lookup; serializer/deserializer | Import environment and resolved module reference. Keep original spelling for diagnostics and navigation. |
 | `precompiled_`, `skipCodegen_`, `symbolPrefix_` | Imports, duplicate suppression, codegen and wire common fields | Declaration artifact provenance and emission policy. Preserve bundle isolation and duplicate behavior. |
-| `DeclarationIdentity` members | `declaration_id.h`: imported identity, session, declaration ID, fixed/variadic/type/lifetime parameter IDs; identity pass and serialization | Program declaration ownership; imported portable identity in import records. Local IDs never become artifact keys. |
+| `DeclarationIdentity` members | `declaration_id.h`: imported identity, session, declaration ID, fixed/variadic/type/lifetime parameter IDs; identity pass and serialization | Program declaration ownership; imported persistent identity in import records. Local IDs never become artifact keys. |
 | Class/interface field and enum variant `declaration` members | Identity allocation, member selection, type registration and serialization | Member declarations, indexed by source slot. |
 | `EnumDefinitionAST::specializations_`, enum/module `qualifiedName` | Generic enum analysis, naming, emission and reset | Concrete declarations and types in the existing tables, and declaration names. Logical module identity can cover multiple syntax fragments/files. |
-| `ClassDefinitionAST::compiledSpecializations_` | Import/export, generic class analysis and emission; mutable method access clears it | Artifact availability records keyed by the existing portable specialization encoding. Do not confuse compiled availability with semantic instantiation. |
+| `ClassDefinitionAST::compiledSpecializations_` | Import/export, generic class analysis and emission; mutable method access clears it | Artifact availability records keyed by the existing persistent specialization encoding. Do not confuse compiled availability with semantic instantiation. |
 | `PatternBinding::resolvedType`, `declaration` | Enum/control-flow analysis; borrow checking, enum/match emission, hover and identity reset | Semantic binding declarations with source spans and payload projection operations. |
 | `MatchArm::resolvedVariantTag`, `matchedVariantTags` | Enum/control-flow analysis, expression properties, borrow checking and enum emission | Resolved arm pattern data. Preserve negative tags, multiple covered variants and arm order. `bindingType` remains written syntax. |
 | `ArrayDimension::size` when named | `type_resolver.cpp` writes through a const annotation; serializers read dimensions | Resolved array type extent. Numeric literal extent remains syntax; named extent resolution must not overwrite syntax. |
-| `TypeAnnotation::declarationKey`, constraint/interface portable keys | Deserialization, generic cloning, type resolution, serialization | Imported type-reference records/environment. Export combines these with source annotations at the wire boundary. |
+| `TypeAnnotation::declarationPersistentId`, constraint/interface persistent keys | Deserialization, generic cloning, type resolution, serialization | Imported type-reference records/environment. Export combines these with source annotations at the wire boundary. |
 | `VariableCreationAST::importedConstant_` | Deserializer sets; declaration collection adopts its resolved type | Semantic import record, then typed constant/global-init record. |
 | `FunctionAST::fieldInitializerCount_`, `synthesizedConstructor_` | Field-initializer preparation, specialization, initialization checking, serialization | Generated constructor declaration/body provenance and initialization metadata. Keep generated operations out of input syntax. |
 | Prototype capture clauses, link name and written signature | Parser, serialization, lowering and import preparation; extern link names can be rewritten by driver | Source clauses stay syntax; computed capture descriptors, bound native symbol and concrete signature belong to declarations. |
@@ -137,7 +137,7 @@ node enum would retain the coupling.
 
 ### Semantic production and constant evaluation
 
-`semantic_pipeline.h` orders imports, identities, names, registration, bodies,
+`semantic_analyzer.h` orders imports, identities, names, registration, bodies,
 specialization bodies and global initialization. Its `prepareGenerated()` paths
 must reserve and build semantic declarations without annotating generated syntax.
 `AnalysisResults` currently contains a declaration table and shared mutable
@@ -147,7 +147,7 @@ must reserve and build semantic declarations without annotating generated syntax
 `constants/constant_evaluator.cpp` follows resolved declaration IDs to function
 and global AST nodes, interprets bodies, writes global decisions, and validates
 source-order startup reads. It must evaluate resolved operations through builder
-access, with cycle/step state private to the evaluator. Preserve image versus
+access, with cycle/step state private to the evaluator. Preserve the distinction between evaluated values and
 startup decisions, refusal reasons, imported constants and evaluation order.
 Do not replace source-order startup semantics with dependency reordering.
 
@@ -157,7 +157,7 @@ registry access (for example generic construction in `classes/classes.cpp`) must
 be replaced with read-only type lookup. `SpecializationKey` retains its existing
 source, enclosing declaration, type arguments and optional variadic-pack meaning;
 convert its type references to program-owned IDs without changing equality or
-portable encoding rules.
+persistent encoding rules.
 
 ### Borrow checking and cleanup
 
@@ -209,7 +209,7 @@ reach it.
 ### Moon, cloning and reset
 
 `serialization/ast_serializer.cpp` already serializes syntax rather than every
-computed analysis member, but common metadata, portable declarations, named array
+computed analysis member, but common metadata, persistent declarations, named array
 dimensions and constructor metadata cross the boundary. `metadata_extractor.cpp`
 adds resolved exported signatures, global types/constants and specialization
 availability. Its protobuf mutations are output construction, not evidence that
@@ -224,7 +224,7 @@ still needs immutable template source plus its declaration environment.
 explicit cloning/substitution. `clearComputedAnalysis()`, `resetAnalysisSession()`
 and `src/ast/ast_utils.cpp` reset state with different identity-retention rules.
 Remove these annotation paths after direct semantic production replaces them;
-do not lose imported portable identities when rebuilding a session.
+do not lose imported persistent identities when rebuilding a session.
 
 ### Editor features and diagnostics
 
@@ -250,7 +250,7 @@ These are requirements for the next implementation phase, not new runtime APIs
 introduced by this inventory.
 
 1. Allocate typed syntax, semantic-node and semantic-type IDs under a program
-   owner. Preserve declaration IDs and portable identity rules. Validate ownership
+   owner. Preserve declaration IDs and persistent identity rules. Validate ownership
    as well as range; equal numeric IDs from separate programs are not interchangeable.
 2. Reserve declarations and nominal types before filling signatures, members and
    bodies. Builder state distinguishes reserved, complete and failed records.

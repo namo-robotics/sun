@@ -17,7 +17,7 @@
 #include "serialization/ast_serializer.h"
 
 using sun::semantic_analysis::DeclarationId;
-using sun::semantic_analysis::PortableDeclarationKey;
+using sun::semantic_analysis::PersistentDeclarationId;
 using sun::semantic_analysis::Visibility;
 
 using sun::ast::ASTNodeType;
@@ -118,15 +118,15 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
     }
     const auto& declarations = analysis.declarations;
     auto* candidate = classDef->add_compiled_specializations();
-    candidate->set_declaration_key(
-        PortableDeclarationKey::fromDeclaration(instanceId, declarations)
+    candidate->set_declaration_persistent_id(
+        PersistentDeclarationId::fromDeclaration(instanceId, declarations)
             .encoding());
     for (const auto& method :
          analysis.types->getClass(instanceId)->getMethods()) {
       if (method.isGeneric()) {
         continue;
       }
-      candidate->add_method_symbols(PortableDeclarationKey::fromDeclaration(
+      candidate->add_method_symbols(PersistentDeclarationId::fromDeclaration(
                                         method.declarationId, declarations)
                                         .symbol("function"));
     }
@@ -249,7 +249,7 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
     const std::string& bundleHash) {
   auto& ctx = analyzer.context();
   auto& declarations = ctx.results().declarations;
-  PortableDeclarationKey::assignOriginals(program, declarations, bundleHash);
+  PersistentDeclarationId::assignOriginals(program, declarations, bundleHash);
   ASTSerializer serializer(
       {.declarations = &declarations, .include_location = true});
   std::vector<moon::ModuleMetadata> result;
@@ -273,7 +273,7 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
           break;
         }
         modules.push_back(
-            PortableDeclarationKey::fromDeclaration(module, declarations)
+            PersistentDeclarationId::fromDeclaration(module, declarations)
                 .encoding());
         module = record.owner;
       }
@@ -360,23 +360,23 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
       };
   walk(program, "", Visibility::Private);
   if (!result.empty()) {
-    std::map<PortableDeclarationKey, DeclarationId> originals;
+    std::map<PersistentDeclarationId, DeclarationId> originals;
     for (size_t i = 1; i <= declarations.size(); ++i) {
       const auto id = DeclarationId(i);
       const auto& record = declarations.get(id);
-      if (record.portableKey && record.bundleHash == bundleHash) {
-        originals.emplace(*record.portableKey, id);
+      if (record.persistentId && record.bundleHash == bundleHash) {
+        originals.emplace(*record.persistentId, id);
       }
     }
     auto key = [&](DeclarationId id) {
-      return id ? PortableDeclarationKey::fromDeclaration(id, declarations)
+      return id ? PersistentDeclarationId::fromDeclaration(id, declarations)
                       .encoding()
                 : std::string{};
     };
-    for (const auto& [portable, id] : originals) {
+    for (const auto& [persistent, id] : originals) {
       const auto& record = declarations.get(id);
       auto* out = result.front().add_declarations();
-      out->set_key(portable.encoding());
+      out->set_persistent_id(persistent.encoding());
       out->set_kind(static_cast<sun::moon::DeclarationKind>(record.kind));
       out->set_name(record.name);
       out->set_owner(key(record.owner));

@@ -104,7 +104,7 @@ void ClassAnalyzer::analyzeClassDefinition(
   bool shapeRegistered =
       ctx_.declarations().hasClassShape(classDef.getDeclarationId());
   if (!shapeRegistered) {
-    sema_.pipeline().declarations().registerClassShape(classDef, qualifiedClass,
+    sema_.getDeclarationCollector().registerClassShape(classDef, qualifiedClass,
                                                        classType);
   }
 
