@@ -1,0 +1,50 @@
+/** @file Checks semantic storage headers independently of the test PCH. */
+#include "semantic_analysis/program/semantic_program_builder.h"
+
+#ifdef LLVM_IR_TYPE_H
+#error "Semantic storage must not depend on LLVM IR types"
+#endif
+
+#include <type_traits>
+
+/** Short name for the storage API under test. */
+namespace program = sun::semantic_analysis::program;
+
+static_assert(!std::is_constructible_v<program::TypeId, size_t>);
+static_assert(!std::is_convertible_v<program::NodeId, program::TypeId>);
+static_assert(!std::is_copy_constructible_v<program::SemanticProgram>);
+static_assert(!std::is_copy_constructible_v<program::SemanticProgramBuilder>);
+
+static_assert(!std::is_copy_constructible_v<program::SemanticTree>);
+static_assert(!std::is_copy_constructible_v<program::TypeTable>);
+static_assert(!std::is_copy_constructible_v<program::DeclarationTable>);
+static_assert(std::is_same_v<
+              decltype(std::declval<const program::SemanticProgram&>().tree()),
+              const program::SemanticTree&>);
+static_assert(std::is_same_v<
+              decltype(std::declval<const program::SemanticProgram&>().types()),
+              const program::TypeTable&>);
+static_assert(
+    std::is_same_v<decltype(std::declval<const program::SemanticProgram&>()
+                                .declarations()),
+                   const program::DeclarationTable&>);
+
+static_assert(std::has_virtual_destructor_v<program::SemanticNode>);
+static_assert(std::is_abstract_v<program::SemanticNode>);
+static_assert(
+    std::is_same_v<decltype(std::declval<const program::SemanticTree&>().node(
+                       std::declval<program::NodeId>())),
+                   const program::SemanticNode&>);
+
+/** Detect either equality operator between record kinds. */
+template <typename Left, typename Right>
+concept ComparableRecordIds = requires(const Left& left, const Right& right) {
+  left == right;
+} || requires(const Left& left, const Right& right) { left != right; };
+
+static_assert(!ComparableRecordIds<program::TypeId, program::NodeId>);
+static_assert(!ComparableRecordIds<program::TypeId, program::DeclarationId>);
+static_assert(!ComparableRecordIds<program::TypeId, program::SyntaxId>);
+static_assert(!ComparableRecordIds<program::NodeId, program::DeclarationId>);
+static_assert(!ComparableRecordIds<program::NodeId, program::SyntaxId>);
+static_assert(!ComparableRecordIds<program::DeclarationId, program::SyntaxId>);
