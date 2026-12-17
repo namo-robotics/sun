@@ -208,8 +208,10 @@ void BodyAnalyzer::declareGenericParameters(const PrototypeAST& proto) {
       const auto& tp = proto.getTypeParameters()[i];
       typeParams.push_back(tp.name);
       typeParamTypes.push_back(sun::semantic_analysis::makeTypeParameter(
-          tp, ctx_.state().declarations,
-          ctx_.declarationRegistry().identity(proto).typeParameters.at(i)));
+          tp, ctx_.state().declarationRegistry,
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(proto)
+              .typeParameters.at(i)));
     }
     ctx_.currentScope().declareTypeParameters(typeParams, typeParamTypes);
   }
@@ -225,7 +227,8 @@ void BodyAnalyzer::declareParameters(const PrototypeAST& proto,
                  : sema_.typeResolver().typeAnnotationToType(argType);
     ctx_.currentScope().declareVariable(
         argName, paramType, true, false,
-        ctx_.declarationRegistry().identity(proto).parameters.at(i));
+        ctx_.declarationRegistry().getDeclarationIdentity(proto).parameters.at(
+            i));
   }
 }
 
@@ -340,7 +343,8 @@ void BodyAnalyzer::analyzeMethodWithBindings(
       methodReturnType ? methodReturnType : sun::types::Types::Void(),
       substitutedParamTypes,
       {}};
-  signature.declarationId = ctx_.declarationRegistry().id(methodFunc);
+  signature.declarationId =
+      ctx_.declarationRegistry().getDeclarationId(methodFunc);
   signature.canThrow = proto.canThrow();
   sema_.builder().beginFunctionDeclarationConstruction(methodFunc, signature);
   sema_.builder().beginFunctionConstruction(methodFunc);

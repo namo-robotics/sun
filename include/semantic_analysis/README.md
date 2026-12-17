@@ -96,7 +96,7 @@ flowchart TD
 flowchart TD
     State["SemanticAnalysisState"] -->|owns| Registry["DeclarationRegistry"]
     Registry --> Entries["entries_<br/>Optional source record + persistent ID"]
-    Registry --> Handles["ids_ · positions_<br/>DeclarationId ↔ storage position"]
+    Registry --> Handles["ids_ · declarationIdToEntryIndex_<br/>DeclarationId ↔ storage position"]
     Handles --> Entries
     Registry --> Syntax["syntaxBindings_<br/>SyntaxIdentity → DeclarationIdentity"]
     Registry --> Names["modules_ · globals_ · globalBaseNames_<br/>Module and source-global lookup"]
@@ -118,9 +118,9 @@ flowchart TD
 
 | Field | Type | Data held |
 | --- | --- | --- |
-| `entries_` | `std::deque<Entry>` | Source records and persistent identities; either can be absent while a handle is reserved. |
+| `entries_` | `std::deque<DeclarationEntry>` | Source records and persistent identities; either can be absent while a handle is reserved. |
 | `ids_` | `std::vector<DeclarationId>` | Handles in allocation order. |
-| `positions_` | `std::unordered_map<DeclarationId, size_t>` | Private storage position for each handle. |
+| `declarationIdToEntryIndex_` | `std::unordered_map<DeclarationId, size_t>` | Private storage position for each handle. |
 | `syntaxBindings_` | `std::unordered_map<ast::SyntaxIdentity, DeclarationIdentity>` | Declaration and binder identities associated with source syntax. |
 | `session_` | `std::shared_ptr<const int>` | Identity token for this analysis session. |
 | `modules_` | `std::map<std::pair<DeclarationId, std::string>, DeclarationId>` | Module handle indexed by owner and name; reopened fragments reuse it. |
@@ -131,7 +131,7 @@ flowchart TD
 | `derivations_` | `std::map<DeclarationId, Derivation>` | Inputs for deriving each declaration’s persistent identity. |
 | `dependents_` | `std::map<DeclarationId, std::set<DeclarationId>>` | Declarations whose identity recipes depend on a given handle. |
 
-### Entry
+### DeclarationEntry
 
 | Field | Type | Data held |
 | --- | --- | --- |

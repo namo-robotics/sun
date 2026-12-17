@@ -581,11 +581,9 @@ void SemanticProgramBuilder::validate() const {
     }
     require(!d.origins.empty() || d.definition == DefinitionKind::Imported,
             "Source declaration has no source origin");
-    if (registry_->persistentId(p.declarations_.ids_[i])) {
-      require(!registry_->persistentId(p.declarations_.ids_[i])->empty() &&
-                  persistentIds
-                      .insert(*registry_->persistentId(p.declarations_.ids_[i]))
-                      .second,
+    const auto& persistentId = registry_->getPersistentId(p.declarations_.ids_[i]);
+    if (persistentId) {
+      require(!persistentId->empty() && persistentIds.insert(*persistentId).second,
               "Duplicate or empty persistent declaration identity");
     }
     if (callable(d.getKind()) && d.definition != DefinitionKind::Template) {

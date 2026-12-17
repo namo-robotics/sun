@@ -133,7 +133,7 @@ void GenericSpecializer::checkTypeParameterConstraints(
 const GenericClassInfo* GenericSpecializer::lookupGenericClassOf(
     const ClassType& specialized) const {
   return ctx_.lookupGenericClass(
-      specialized.sourceDeclaration(ctx_.state().declarations));
+      specialized.sourceDeclaration(ctx_.state().declarationRegistry));
 }
 
 // Scope a class's template was declared in: for a specialization, the
@@ -187,14 +187,15 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   // Only concrete specializations may have their bodies checked and emitted.
   const bool abstractShape = anyMentionsTypeParameter(typeArgs);
 
-  SpecializationKey key{ctx_.declarationRegistry().id(*(genericClassInfo->AST)),
-                        {},
-                        typeArgs,
-                        std::nullopt};
+  SpecializationKey key{
+      ctx_.declarationRegistry().getDeclarationId(*(genericClassInfo->AST)),
+      {},
+      typeArgs,
+      std::nullopt};
   if (auto existingId = ctx_.types()->findSpecialization(key)) {
     auto existing = ctx_.types()->getClass(existingId);
     const auto& instances = ctx_.state().classes.instances(
-        ctx_.declarationRegistry().id(*(genericClassInfo->AST)));
+        ctx_.declarationRegistry().getDeclarationId(*(genericClassInfo->AST)));
     if (auto found = instances.find(existingId); found != instances.end()) {
       sema_.builder().constructClassDefinition(existing, found->second.get());
       sema_.builder().completeClassContracts(existing->getDeclarationId());
@@ -209,7 +210,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       !abstractShape && genericClassInfo->AST->isPrecompiled() &&
       genericClassInfo->AST->hasCompiledSpecialization(
           sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-              instanceId, ctx_.state().declarations)
+              instanceId, ctx_.state().declarationRegistry)
               .encoding());
   auto specializedClass = ctx_.types()->getSpecializedClass(
       instanceId, specializedQName, genericClassInfo->qualifiedName, typeArgs);
@@ -236,10 +237,15 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       // Checked per specialization: whether a type argument is packable is
       // only knowable once T is substituted
       checkPackedFieldType(*genericClassInfo->AST, field, fieldType);
-      auto id = ctx_.state().declarations.add(
+      auto id = ctx_.state().declarationRegistry.registerDeclaration(
           DeclarationKind::Field, field.name, instanceId,
-          ctx_.state().declarations.get(instanceId).module, {},
-          ctx_.declarationRegistry().identity(field.declaration).id);
+          ctx_.state()
+              .declarationRegistry.getDeclarationRecord(instanceId)
+              .module,
+          {},
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(field.declaration)
+              .id);
       specializedClass->addField(field.name, fieldType, id).visibility =
           field.visibility;
     }
@@ -284,10 +290,11 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
   for (size_t i = 0; i < fieldsClone.size(); ++i) {
     auto& field = fieldsClone[i];
-    ctx_.declarationRegistry().identity(field.declaration).id =
+    ctx_.declarationRegistry().getDeclarationIdentity(field.declaration).id =
         specializedClass->getField(field.name)->declarationId;
-    ctx_.declarationRegistry().identity(field.declaration).session =
-        ctx_.state().declarations.session();
+    ctx_.declarationRegistry()
+        .getDeclarationIdentity(field.declaration)
+        .session = ctx_.state().declarationRegistry.getSessionIdentity();
   }
 
   // Clone methods for specialized AST - each specialization gets its own
@@ -348,7 +355,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     auto& method = specializedClass->addMethod(
         proto.getName(), returnType, paramTypes, methodClone.isConstructor,
         proto.getTypeParameterNames(), proto.canThrow());
-    method.declarationId = ctx_.declarationRegistry().id(proto);
+    method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     if (proto.getName() == "deinit") {
       specializedClass->deinitializer = method.declarationId;
     }
@@ -389,21 +396,27 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       methodParamTypes.push_back(pt);
     }
     FunctionInfo methodInfo{returnType, methodParamTypes, {}};
-    methodInfo.declarationId = ctx_.declarationRegistry().id(proto);
+    methodInfo.declarationId =
+        ctx_.declarationRegistry().getDeclarationId(proto);
     ctx_.currentScope().declareFunction(methodNameForScope, methodInfo,
                                         ctx_.currentLocation());
   }
 
   sun::semantic_analysis::DeclarationIdentity identity;
   identity.id = instanceId;
-  identity.session = ctx_.state().declarations.session();
+  identity.session = ctx_.state().declarationRegistry.getSessionIdentity();
   for (auto source : ctx_.declarationRegistry()
-                         .identity(*(genericClassInfo->AST))
+                         .getDeclarationIdentity(*(genericClassInfo->AST))
                          .lifetimeParameters) {
-    const auto& parameter = ctx_.state().declarations.get(source);
-    identity.lifetimeParameters.push_back(ctx_.state().declarations.add(
-        DeclarationKind::LifetimeParameter, parameter.name, instanceId,
-        ctx_.state().declarations.get(instanceId).module, {}, source));
+    const auto& parameter =
+        ctx_.state().declarationRegistry.getDeclarationRecord(source);
+    identity.lifetimeParameters.push_back(
+        ctx_.state().declarationRegistry.registerDeclaration(
+            DeclarationKind::LifetimeParameter, parameter.name, instanceId,
+            ctx_.state()
+                .declarationRegistry.getDeclarationRecord(instanceId)
+                .module,
+            {}, source));
   }
 
   // Compiled shapes need local signatures, but their bodies and constructor
@@ -416,7 +429,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
         baseName, std::vector<sun::ast::TypeParameter>{},
         std::move(interfacesClone), std::move(fieldsClone),
         std::move(methodsClone), genericClassInfo->AST->isPrecompiled());
-    ctx_.declarationRegistry().identity(*(specializedAST)) = identity;
+    ctx_.declarationRegistry().getDeclarationIdentity(*(specializedAST)) =
+        identity;
     specializedAST->setLifetimeParameters(
         genericClassInfo->AST->getLifetimeParameters());
     specializedAST->setIsPacked(genericClassInfo->AST->isPacked());
@@ -427,8 +441,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // resolved.
     if (!abstractShape) {
       ctx_.state().classes.retain(
-          ctx_.declarationRegistry().id(*(genericClassInfo->AST)), instanceId,
-          specializedAST);
+          ctx_.declarationRegistry().getDeclarationId(*(genericClassInfo->AST)),
+          instanceId, specializedAST);
     }
 
     // Imported instances still need local requirement-to-method identities.
@@ -458,7 +472,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       std::move(interfacesClone), std::move(fieldsClone),
       std::move(methodsClone),  // cloned methods
       false);                   // NOT precompiled - needs codegen
-  ctx_.declarationRegistry().identity(*(specializedAST)) = identity;
+  ctx_.declarationRegistry().getDeclarationIdentity(*(specializedAST)) =
+      identity;
   // Lifetime declarations are erased from specialization keys but stay on
   // specialized syntax so construction can publish each class's contracts.
   specializedAST->setLifetimeParameters(
@@ -479,8 +494,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   // resolved.
   if (!abstractShape) {
     ctx_.state().classes.retain(
-        ctx_.declarationRegistry().id(*(genericClassInfo->AST)), instanceId,
-        specializedAST);
+        ctx_.declarationRegistry().getDeclarationId(*(genericClassInfo->AST)),
+        instanceId, specializedAST);
   }
 
   // An abstract shape's bodies are never checked here. Only its members are
@@ -504,7 +519,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
         ctx_.state().prototypes.get(proto).getResolvedReturnType(),
         ctx_.state().prototypes.get(proto).getResolvedParamTypes(),
         {}};
-    signature.declarationId = ctx_.declarationRegistry().id(*(method.function));
+    signature.declarationId =
+        ctx_.declarationRegistry().getDeclarationId(*(method.function));
     signature.canThrow = proto.canThrow();
     sema_.builder().beginFunctionDeclarationConstruction(*method.function,
                                                          signature);
@@ -525,16 +541,16 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 void GenericSpecializer::analyzePendingBodies() {
   try {
     while (!pendingBodies_.empty()) {
-      const auto next =
-          std::find_if(pendingBodies_.begin(), pendingBodies_.end(),
-                       [&](const auto& candidate) {
-                         return std::visit(
-                             [&](const auto& syntax) {
-                               return sema_.builder().needsSemanticBody(
-                                   ctx_.declarationRegistry().id(*syntax));
-                             },
-                             candidate.ast);
-                       });
+      const auto next = std::find_if(
+          pendingBodies_.begin(), pendingBodies_.end(),
+          [&](const auto& candidate) {
+            return std::visit(
+                [&](const auto& syntax) {
+                  return sema_.builder().needsSemanticBody(
+                      ctx_.declarationRegistry().getDeclarationId(*syntax));
+                },
+                candidate.ast);
+          });
       if (next == pendingBodies_.end()) {
         break;
       }
@@ -567,10 +583,14 @@ void GenericSpecializer::analyzePendingBodies() {
             } else {
               const auto owner =
                   ctx_.state()
-                      .declarations.get(ctx_.declarationRegistry().id(*(ast)))
+                      .declarationRegistry
+                      .getDeclarationRecord(
+                          ctx_.declarationRegistry().getDeclarationId(*(ast)))
                       .owner;
-              if (owner && ctx_.state().declarations.get(owner).kind ==
-                               DeclarationKind::Interface) {
+              if (owner &&
+                  ctx_.state()
+                          .declarationRegistry.getDeclarationRecord(owner)
+                          .kind == DeclarationKind::Interface) {
                 sema_.analyzeTemplateBody(*ast);
               } else {
                 analyzeCallableBody(*ast, job.ownerClass, job.isMethod);
@@ -604,8 +624,10 @@ void GenericSpecializer::analyzeClassBody(
         proto.getName(),
         ctx_.state().prototypes.get(proto).getResolvedParamTypes());
     if (member && member->defaultImplementation) {
-      auto module =
-          ctx_.state().declarations.get(member->defaultImplementation).module;
+      auto module = ctx_.state()
+                        .declarationRegistry
+                        .getDeclarationRecord(member->defaultImplementation)
+                        .module;
       ctx_.enterScope(module ? *ctx_.lookupModuleScope(module)
                              : ctx_.rootScope());
     }
@@ -634,7 +656,7 @@ void GenericSpecializer::analyzeCallableBody(
       ctx_.state().prototypes.get(proto).getResolvedParamTypes();
   auto returnType = ctx_.state().prototypes.get(proto).getResolvedReturnType();
   FunctionInfo signature{returnType, paramTypes, {}};
-  signature.declarationId = ctx_.declarationRegistry().id(ast);
+  signature.declarationId = ctx_.declarationRegistry().getDeclarationId(ast);
   signature.canThrow = proto.canThrow();
   sema_.builder().beginFunctionDeclarationConstruction(ast, signature);
   if (proto.isConstMethod()) {
@@ -654,7 +676,8 @@ void GenericSpecializer::analyzeCallableBody(
   for (size_t i = 0; i < proto.getArgs().size(); ++i) {
     ctx_.currentScope().declareVariable(
         proto.getArgs()[i].first, paramTypes[i], true, false,
-        ctx_.declarationRegistry().identity(proto).parameters.at(i));
+        ctx_.declarationRegistry().getDeclarationIdentity(proto).parameters.at(
+            i));
   }
   for (const auto& capture : ctx_.state().prototypes.get(proto).getCaptures()) {
     ctx_.currentScope().declareVariable(capture.name, capture.type, false,
@@ -693,9 +716,11 @@ void GenericSpecializer::declareVariadicPack(const PrototypeAST& proto) {
   // Its elements, under the names codegen gives the parameters. The expansion
   // rewrites `args...` into references to exactly these.
   for (size_t i = 0; i < types.size(); ++i) {
-    ctx_.currentScope().declareVariable(
-        pack.elementName(i), types[i], true, false,
-        ctx_.declarationRegistry().identity(proto).variadicParameters.at(i));
+    ctx_.currentScope().declareVariable(pack.elementName(i), types[i], true,
+                                        false,
+                                        ctx_.declarationRegistry()
+                                            .getDeclarationIdentity(proto)
+                                            .variadicParameters.at(i));
   }
 }
 
@@ -831,8 +856,10 @@ GenericSpecializer::instantiateGenericFunction(
                                    : genericInfo.qualifiedName.display();
   const auto& specializedName = genericInfo.qualifiedName;
 
-  SpecializationKey key{
-      ctx_.declarationRegistry().id(proto), {}, typeArgs, variadicArgTypes};
+  SpecializationKey key{ctx_.declarationRegistry().getDeclarationId(proto),
+                        {},
+                        typeArgs,
+                        variadicArgTypes};
   auto instanceId = ctx_.types()->specialize(key);
   ctx_.state().resolvingSpecializations.insert(instanceId);
   auto finishSignature = llvm::make_scope_exit(
@@ -957,16 +984,17 @@ GenericSpecializer::instantiateGenericFunction(
 
     // Clear resolved types for fresh analysis
     ctx_.expressionFacts().clearTree(*clonedFunc);
-    ctx_.declarationRegistry().setId(*(clonedFunc), instanceId);
-    ctx_.declarationRegistry().identity(*(clonedFunc)).session =
-        ctx_.state().declarations.session();
+    ctx_.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
+    ctx_.declarationRegistry().getDeclarationIdentity(*(clonedFunc)).session =
+        ctx_.state().declarationRegistry.getSessionIdentity();
     sema_.prepareGenerated(*clonedFunc, {}, genericFunc);
 
     // Publish the prepared callable before recursion can request it again.
     clonedFunc->setPrecompiled(false);
     result.specializedAST = clonedFunc;
-    ctx_.state().functions.retain(ctx_.declarationRegistry().id(*(genericFunc)),
-                                  instanceId, clonedFunc);
+    ctx_.state().functions.retain(
+        ctx_.declarationRegistry().getDeclarationId(*(genericFunc)), instanceId,
+        clonedFunc);
     specializedFunctionCache_.emplace(instanceId, result);
     sema_.builder().beginFunctionDeclarationConstruction(
         *clonedFunc, result.asFunctionInfo());
@@ -1010,7 +1038,7 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
     auto* genericInfo = lookupGenericClassOf(*classType);
     if (genericInfo && genericInfo->AST) {
       auto specAST = ctx_.state().classes.find(
-          ctx_.declarationRegistry().id(*(genericInfo->AST)),
+          ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
           classType->getDeclarationId());
       classDef = specAST ? specAST.get() : genericInfo->AST;
     }
@@ -1024,7 +1052,10 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
 
   if (!classDef) {
     classDef = dynamic_cast<const ClassDefinitionAST*>(
-        ctx_.state().declarations.get(classType->getDeclarationId()).astNode);
+        ctx_.state()
+            .declarationRegistry
+            .getDeclarationRecord(classType->getDeclarationId())
+            .astNode);
   }
   if (!classDef) {
     return nullptr;
@@ -1083,7 +1114,7 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
     return nullptr;
   }
 
-  SpecializationKey key{ctx_.declarationRegistry().id(proto),
+  SpecializationKey key{ctx_.declarationRegistry().getDeclarationId(proto),
                         classType->getDeclarationId(), methodTypeArgs,
                         variadicArgTypes};
   auto instanceId = ctx_.types()->specialize(key);
@@ -1188,9 +1219,9 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
 
   // Clear any stale resolved types from previous specializations
   ctx_.expressionFacts().clearTree(*clonedFunc);
-  ctx_.declarationRegistry().setId(*(clonedFunc), instanceId);
-  ctx_.declarationRegistry().identity(*(clonedFunc)).session =
-      ctx_.state().declarations.session();
+  ctx_.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
+  ctx_.declarationRegistry().getDeclarationIdentity(*(clonedFunc)).session =
+      ctx_.state().declarationRegistry.getSessionIdentity();
   sema_.prepareGenerated(*clonedFunc, {}, genericMethodAST);
 
   // Recursive calls must see this same prototype and its prepared binders.
@@ -1207,8 +1238,8 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
   }
   result.specializedAST = clonedFunc;
   ctx_.state().functions.retain(
-      ctx_.declarationRegistry().id(*(genericMethodAST)), instanceId,
-      clonedFunc);
+      ctx_.declarationRegistry().getDeclarationId(*(genericMethodAST)),
+      instanceId, clonedFunc);
   specializedFunctionCache_.emplace(instanceId, result);
   sema_.builder().beginFunctionDeclarationConstruction(*clonedFunc,
                                                        result.asFunctionInfo());
@@ -1263,10 +1294,11 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
                                   "generic interface", baseName);
   }
 
-  SpecializationKey key{ctx_.declarationRegistry().id(*(genericInfo->AST)),
-                        {},
-                        typeArgs,
-                        std::nullopt};
+  SpecializationKey key{
+      ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
+      {},
+      typeArgs,
+      std::nullopt};
   if (auto existingId = ctx_.types()->findSpecialization(key)) {
     auto existing = ctx_.types()->getInterface(existingId);
 
@@ -1301,10 +1333,15 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     // Add fields with substituted types
     for (const auto& field : genericInfo->AST->getFields()) {
       auto fieldType = sema_.typeResolver().typeAnnotationToType(field.type);
-      auto id = ctx_.state().declarations.add(
+      auto id = ctx_.state().declarationRegistry.registerDeclaration(
           DeclarationKind::Field, field.name, instanceId,
-          ctx_.state().declarations.get(instanceId).module, {},
-          ctx_.declarationRegistry().identity(field.declaration).id);
+          ctx_.state()
+              .declarationRegistry.getDeclarationRecord(instanceId)
+              .module,
+          {},
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(field.declaration)
+              .id);
       specializedInterface->addField(field.name, fieldType, id).visibility =
           field.visibility;
     }
@@ -1313,19 +1350,21 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     for (const auto& methodDecl : genericInfo->AST->getMethods()) {
       const PrototypeAST& proto = methodDecl.function->getProto();
 
-      auto& declarations = ctx_.state().declarations;
-      auto methodId =
-          declarations.add(DeclarationKind::Function, proto.getName(),
-                           instanceId, declarations.get(instanceId).module, {},
-                           ctx_.declarationRegistry().id(proto));
+      auto& declarations = ctx_.state().declarationRegistry;
+      auto methodId = declarations.registerDeclaration(
+          DeclarationKind::Function, proto.getName(), instanceId,
+          declarations.getDeclarationRecord(instanceId).module, {},
+          ctx_.declarationRegistry().getDeclarationId(proto));
       SemanticContext::ScopeSwitchGuard methodScope(ctx_, ctx_.scope());
       std::vector<TypePtr> methodArguments;
       for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
         const auto& parameter = proto.getTypeParameters()[i];
-        auto binder = declarations.add(
+        auto binder = declarations.registerDeclaration(
             DeclarationKind::TypeParameter, parameter.name, methodId,
-            declarations.get(instanceId).module, {},
-            ctx_.declarationRegistry().identity(proto).typeParameters.at(i));
+            declarations.getDeclarationRecord(instanceId).module, {},
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(proto)
+                .typeParameters.at(i));
         methodArguments.push_back(sun::semantic_analysis::makeTypeParameter(
             parameter, declarations, binder));
       }
@@ -1369,10 +1408,12 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     sema_.interfaces().mergeInterfaceParent(*specializedInterface,
                                             *genericInfo->AST);
     if (!mentionsTypeParameter(specializedInterface)) {
-      auto receiverId = ctx_.state().declarations.add(
+      auto receiverId = ctx_.state().declarationRegistry.registerDeclaration(
           DeclarationKind::Class, "__interface_receiver", instanceId,
-          ctx_.state().declarations.get(instanceId).module, {}, instanceId,
-          "interface-receiver");
+          ctx_.state()
+              .declarationRegistry.getDeclarationRecord(instanceId)
+              .module,
+          {}, instanceId, "interface-receiver");
       auto receiver = ctx_.types()->getClass(receiverId);
       for (const auto& field : specializedInterface->getFields()) {
         receiver->addField(field.name, field.type, field.declarationId)
@@ -1392,8 +1433,11 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         const auto& original = *declaration.function;
         const sun::types::InterfaceMethod* member = nullptr;
         for (const auto& candidate : specializedInterface->getMethods()) {
-          if (ctx_.state().declarations.get(candidate.declarationId).origin ==
-              ctx_.declarationRegistry().id(original)) {
+          if (ctx_.state()
+                  .declarationRegistry
+                  .getDeclarationRecord(candidate.declarationId)
+                  .origin ==
+              ctx_.declarationRegistry().getDeclarationId(original)) {
             member = &candidate;
             break;
           }
@@ -1405,11 +1449,12 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         auto function = std::shared_ptr<FunctionAST>(
             static_cast<FunctionAST*>(clone.release()));
         ctx_.expressionFacts().clearTree(*function);
-        ctx_.declarationRegistry().setId(*(function), member->declarationId);
-        ctx_.declarationRegistry().identity(*(function)).session =
-            ctx_.state().declarations.session();
+        ctx_.declarationRegistry().setDeclarationId(*(function),
+                                                    member->declarationId);
+        ctx_.declarationRegistry().getDeclarationIdentity(*(function)).session =
+            ctx_.state().declarationRegistry.getSessionIdentity();
         sema_.prepareGenerated(*function, instanceId, &original);
-        ctx_.state().declarations.bindAstNode(member->declarationId,
+        ctx_.state().declarationRegistry.bindAstNode(member->declarationId,
                                               function.get());
         auto& proto = const_cast<PrototypeAST&>(function->getProto());
         ctx_.expressionFacts().setName(
@@ -1425,8 +1470,9 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         }
         ctx_.state().prototypes.get(proto).setTypeBindings(std::move(bindings));
         function->setPrecompiled(false);
-        ctx_.state().functions.retain(ctx_.declarationRegistry().id(original),
-                                      member->declarationId, function);
+        ctx_.state().functions.retain(
+            ctx_.declarationRegistry().getDeclarationId(original),
+            member->declarationId, function);
         if (declaration.hasDefaultImpl && !function->getProto().isGeneric()) {
           pendingBodies_.push_back({ctx_.scope(), receiver, function, true});
         }
@@ -1485,10 +1531,11 @@ GenericSpecializer::instantiateGenericEnum(
   // concrete enum specializations for code generation.
   const bool abstractShape = anyMentionsTypeParameter(typeArgs);
 
-  SpecializationKey key{ctx_.declarationRegistry().id(*(genericInfo->AST)),
-                        {},
-                        typeArgs,
-                        std::nullopt};
+  SpecializationKey key{
+      ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
+      {},
+      typeArgs,
+      std::nullopt};
   if (auto existingId = ctx_.types()->findSpecialization(key)) {
     auto existing = ctx_.types()->getEnum(existingId);
 
@@ -1521,10 +1568,15 @@ GenericSpecializer::instantiateGenericEnum(
     ctx_.enterTypeParamScope(typeParameterNames(genericInfo->typeParameters),
                              typeArgs);
     for (const auto& variant : genericInfo->AST->getVariants()) {
-      auto variantId = ctx_.state().declarations.add(
+      auto variantId = ctx_.state().declarationRegistry.registerDeclaration(
           DeclarationKind::Variant, variant.name, instanceId,
-          ctx_.state().declarations.get(instanceId).module, {},
-          ctx_.declarationRegistry().identity(variant.declaration).id);
+          ctx_.state()
+              .declarationRegistry.getDeclarationRecord(instanceId)
+              .module,
+          {},
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(variant.declaration)
+              .id);
       specialized->addVariant(variant.name, variant.value, variantId);
       if (!variant.hasPayload()) {
         continue;

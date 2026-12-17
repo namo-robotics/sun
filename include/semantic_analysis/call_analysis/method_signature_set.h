@@ -29,9 +29,9 @@ class MethodSignatureSet {
     const auto& binders = prototype.getTypeParameters();
     if (!binders.empty()) {
       for (size_t i = binders_.size(); i < binders.size(); ++i) {
-        binders_.push_back(
-            context_.declarationRegistry().identity(prototype).typeParameters.at(
-                i));
+        binders_.push_back(context_.declarationRegistry()
+                               .getDeclarationIdentity(prototype)
+                               .typeParameters.at(i));
       }
       std::vector<sun::types::TypePtr> bindings;
       for (size_t i = 0; i < binders.size(); ++i) {

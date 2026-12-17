@@ -9,7 +9,7 @@ the starting architecture.
 | Written declarations and imported persistent IDs | `ast::SourceDeclaration`, reached through `sourceDeclaration()`; contains no local analysis IDs |
 | Declaration identity across stages | One `DeclarationId` allocated at registration and preserved in published records; table positions remain private |
 | Declaration records and persistent identities | One session-owned `DeclarationRegistry`; publication copies keys onto immutable semantic declaration records |
-| Source declaration and binder bindings | `DeclarationRegistry::identity()` and `id()`, keyed by source identity |
+| Source declaration and binder bindings | `DeclarationRegistry::getDeclarationIdentity()` and `getDeclarationId()`, keyed by source identity |
 | Semantic construction | The shared `SemanticAnalysisState::construction` group owns the builder and temporary traversal data; the analyzer borrows it |
 | Inferred expression types and selected targets | `ExpressionFacts`, owned by `SemanticAnalysisState` |
 | Computed names and global initialization decisions | `ExpressionFacts`; imported original names remain source metadata |

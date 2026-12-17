@@ -364,7 +364,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveCallee(
       if (callee.getType() == ASTNodeType::QUALIFIED_NAME &&
           ctx_.expressionFacts().target(callee) &&
           ctx_.state()
-                  .declarations.get(ctx_.expressionFacts().target(callee))
+                  .declarationRegistry
+                  .getDeclarationRecord(ctx_.expressionFacts().target(callee))
                   .kind == sun::semantic_analysis::DeclarationKind::Function) {
         ctx_.expressionFacts().setTarget(callExpr,
                                          ctx_.expressionFacts().target(callee));
@@ -658,8 +659,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         mutableClassType, methodName, typeArgPtrs, packArgTypes);
     if (specialized) {
       ctx_.expressionFacts().setTarget(
-          memberAccess, ctx_.declarationRegistry().id(*(specialized)));
-      out.methodDeclaration = ctx_.declarationRegistry().id(*(specialized));
+          memberAccess,
+          ctx_.declarationRegistry().getDeclarationId(*(specialized)));
+      out.methodDeclaration =
+          ctx_.declarationRegistry().getDeclarationId(*(specialized));
     }
 
     if (const ClassMethod* method =
@@ -709,8 +712,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       std::vector<TypePtr> parameters;
       if (specialized) {
         ctx_.expressionFacts().setTarget(
-            memberAccess, ctx_.declarationRegistry().id(*(specialized)));
-        out.methodDeclaration = ctx_.declarationRegistry().id(*(specialized));
+            memberAccess,
+            ctx_.declarationRegistry().getDeclarationId(*(specialized)));
+        out.methodDeclaration =
+            ctx_.declarationRegistry().getDeclarationId(*(specialized));
         result = ctx_.state()
                      .prototypes.get(specialized->getProto())
                      .getResolvedReturnType();

@@ -65,14 +65,20 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& second = static_cast<const FunctionAST&>(*ast->getBody()[1]);
   const auto& firstLocal = *first.getBody().getBody()[0];
   const auto& secondLocal = *second.getBody().getBody()[0];
-  EXPECT_NE(table.id(firstLocal), table.id(secondLocal));
-  EXPECT_EQ(table.get(table.id(firstLocal)).owner, table.id(first));
-  EXPECT_EQ(table.get(table.id(secondLocal)).owner, table.id(second));
+  EXPECT_NE(table.getDeclarationId(firstLocal),
+            table.getDeclarationId(secondLocal));
+  EXPECT_EQ(
+      table.getDeclarationRecord(table.getDeclarationId(firstLocal)).owner,
+      table.getDeclarationId(first));
+  EXPECT_EQ(
+      table.getDeclarationRecord(table.getDeclarationId(secondLocal)).owner,
+      table.getDeclarationId(second));
   EXPECT_FALSE(prototypeFacts.get(first.getProto()).hasResolvedParamTypes());
-  EXPECT_EQ(table.id(first), table.id(first.getProto()));
-  auto size = table.size();
+  EXPECT_EQ(table.getDeclarationId(first),
+            table.getDeclarationId(first.getProto()));
+  auto size = table.getDeclarationCount();
   pass.run(*ast);
-  EXPECT_EQ(table.size(), size);
+  EXPECT_EQ(table.getDeclarationCount(), size);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -82,17 +88,17 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   DeclarationRegistry table;
   DeclarationIdentityPass(table, prototypeFacts).run(*ast);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
-  const auto id = table.id(function);
-  const auto parameter = table.identity(function).parameters[0];
-  EXPECT_EQ(table.id(function), id);
-  EXPECT_EQ(table.identity(function).parameters[0], parameter);
+  const auto id = table.getDeclarationId(function);
+  const auto parameter = table.getDeclarationIdentity(function).parameters[0];
+  EXPECT_EQ(table.getDeclarationId(function), id);
+  EXPECT_EQ(table.getDeclarationIdentity(function).parameters[0], parameter);
   DeclarationRegistry next;
   DeclarationIdentityPass(next, prototypeFacts).run(*ast);
-  EXPECT_TRUE(next.id(function));
-  EXPECT_EQ(table.id(function), id);
-  EXPECT_NE(table.identity(function).session.lock(),
-            next.identity(function).session.lock());
-  EXPECT_EQ(next.size(), table.size());
+  EXPECT_TRUE(next.getDeclarationId(function));
+  EXPECT_EQ(table.getDeclarationId(function), id);
+  EXPECT_NE(table.getDeclarationIdentity(function).session.lock(),
+            next.getDeclarationIdentity(function).session.lock());
+  EXPECT_EQ(next.getDeclarationCount(), table.getDeclarationCount());
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity, cloning_does_not_copy_session_ids) {
@@ -103,14 +109,14 @@ TEST(Tooling_Frontend_DeclarationIdentity, cloning_does_not_copy_session_ids) {
   pass.run(*ast);
   const auto& original = static_cast<const FunctionAST&>(*ast->getBody()[0]);
   auto clone = original.clone();
-  EXPECT_FALSE(table.id(*(clone)));
+  EXPECT_FALSE(table.getDeclarationId(*(clone)));
   pass.run(*clone);
   const auto& copied = static_cast<const FunctionAST&>(*clone);
-  EXPECT_NE(table.id(copied), table.id(original));
-  EXPECT_NE(table.id(*(copied.getBody().getBody()[0])),
-            table.id(*(original.getBody().getBody()[0])));
-  EXPECT_NE(table.identity(copied).parameters[0],
-            table.identity(original).parameters[0]);
+  EXPECT_NE(table.getDeclarationId(copied), table.getDeclarationId(original));
+  EXPECT_NE(table.getDeclarationId(*(copied.getBody().getBody()[0])),
+            table.getDeclarationId(*(original.getBody().getBody()[0])));
+  EXPECT_NE(table.getDeclarationIdentity(copied).parameters[0],
+            table.getDeclarationIdentity(original).parameters[0]);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity, members_retain_module_ownership) {
@@ -127,14 +133,21 @@ TEST(Tooling_Frontend_DeclarationIdentity, members_retain_module_ownership) {
   const auto& cls =
       static_cast<const ClassDefinitionAST&>(*module.getBody().getBody()[0]);
   const auto& field = cls.getFields()[0];
-  EXPECT_EQ(table.get(table.identity(field.declaration).id).owner,
-            table.id(cls));
-  EXPECT_EQ(table.get(table.identity(field.declaration).id).module,
-            table.id(module));
+  EXPECT_EQ(table
+                .getDeclarationRecord(
+                    table.getDeclarationIdentity(field.declaration).id)
+                .owner,
+            table.getDeclarationId(cls));
+  EXPECT_EQ(table
+                .getDeclarationRecord(
+                    table.getDeclarationIdentity(field.declaration).id)
+                .module,
+            table.getDeclarationId(module));
   const auto& method = *cls.getMethods()[0].function;
-  EXPECT_EQ(table.get(table.id(method)).owner, table.id(cls));
-  auto fieldId = table.identity(field.declaration).id;
-  EXPECT_EQ(table.identity(field.declaration).id, fieldId);
+  EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(method)).owner,
+            table.getDeclarationId(cls));
+  auto fieldId = table.getDeclarationIdentity(field.declaration).id;
+  EXPECT_EQ(table.getDeclarationIdentity(field.declaration).id, fieldId);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -144,7 +157,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   DeclarationRegistry first;
   DeclarationRegistry second;
   DeclarationIdentityPass(first, prototypeFacts).run(*ast);
-  second.add(DeclarationKind::Function, "unrelated");
+  second.registerDeclaration(DeclarationKind::Function, "unrelated");
   EXPECT_NO_THROW(DeclarationIdentityPass(second, prototypeFacts).run(*ast));
   EXPECT_NO_THROW(DeclarationIdentityPass(second, prototypeFacts).run(*ast));
 }
@@ -155,7 +168,8 @@ TEST(Tooling_Frontend_DeclarationIdentity, reopened_modules_share_identity) {
       "module m { function a() void {} } module m { function b() void {} }");
   DeclarationRegistry table;
   DeclarationIdentityPass(table, prototypeFacts).run(*ast);
-  EXPECT_EQ(table.id(*(ast->getBody()[0])), table.id(*(ast->getBody()[1])));
+  EXPECT_EQ(table.getDeclarationId(*(ast->getBody()[0])),
+            table.getDeclarationId(*(ast->getBody()[1])));
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -169,13 +183,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& function =
       static_cast<const FunctionAST&>(*result.ast->getBody()[0]);
   const auto& main = static_cast<const FunctionAST&>(*result.ast->getBody()[1]);
-  const auto variableId =
-      result.state->declarations.id(*(main.getBody().getBody()[0]));
+  const auto variableId = result.state->declarationRegistry.getDeclarationId(
+      *(main.getBody().getBody()[0]));
   size_t checked = 0;
   std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
     if (node.getType() == ASTNodeType::CALL) {
       EXPECT_EQ(result.state->expressions.target(node),
-                result.state->declarations.id(function));
+                result.state->declarationRegistry.getDeclarationId(function));
       ++checked;
     }
     if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
@@ -184,7 +198,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       if (reference.getName() == "x") {
         EXPECT_EQ(
             result.state->expressions.target(reference),
-            result.state->declarations.identity(function).parameters[0]);
+            result.state->declarationRegistry.getDeclarationIdentity(function)
+                .parameters[0]);
         ++checked;
       }
       if (reference.getName() == "value") {
@@ -211,14 +226,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_NE(first.state->types, second.state->types);
   driver.reset();
   const auto& function = *first.ast->getBody()[0];
-  EXPECT_EQ(
-      first.state->declarations.get(first.state->declarations.id(function))
-          .name,
-      "f");
-  EXPECT_FALSE(
-      first.state->declarations.identity(function).session.expired());
+  EXPECT_EQ(first.state->declarationRegistry
+                .getDeclarationRecord(
+                    first.state->declarationRegistry.getDeclarationId(function))
+                .name,
+            "f");
+  EXPECT_FALSE(first.state->declarationRegistry.getDeclarationIdentity(function)
+                   .session.expired());
   EXPECT_NO_THROW(
-      DeclarationIdentityPass(second.state->declarations, prototypeFacts)
+      DeclarationIdentityPass(second.state->declarationRegistry, prototypeFacts)
           .run(*first.ast));
 }
 
@@ -229,11 +245,13 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_precede_names) {
   )");
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  DeclarationIdentityPass(results.declarations, results.prototypes).run(*ast);
+  DeclarationIdentityPass(results.declarationRegistry, results.prototypes).run(*ast);
   auto& first = static_cast<FunctionAST&>(*ast->getBody()[0]);
   auto& second = static_cast<FunctionAST&>(*ast->getBody()[1]);
-  auto a = results.declarations.id(*(first.getBody().getBody()[0]));
-  auto b = results.declarations.id(*(second.getBody().getBody()[0]));
+  auto a = results.declarationRegistry.getDeclarationId(
+      *(first.getBody().getBody()[0]));
+  auto b = results.declarationRegistry.getDeclarationId(
+      *(second.getBody().getBody()[0]));
   auto firstType = types.getClass(a);
   auto secondType = types.getClass(b);
   EXPECT_NE(firstType, secondType);
@@ -248,12 +266,16 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_distinguish_sessions) {
   TypeRegistry& first = *firstResults.types;
   SemanticAnalysisState secondResults;
   TypeRegistry& second = *secondResults.types;
-  auto a = firstResults.declarations.add(DeclarationKind::Interface, "Local");
-  auto b = secondResults.declarations.add(DeclarationKind::Interface, "Local");
+  auto a = firstResults.declarationRegistry.registerDeclaration(
+      DeclarationKind::Interface, "Local");
+  auto b = secondResults.declarationRegistry.registerDeclaration(
+      DeclarationKind::Interface, "Local");
   ASSERT_NE(a, b);
   EXPECT_FALSE(first.getInterface(a)->equals(*second.getInterface(b)));
-  auto e = firstResults.declarations.add(DeclarationKind::Enum, "Value");
-  auto f = firstResults.declarations.add(DeclarationKind::Enum, "Value");
+  auto e = firstResults.declarationRegistry.registerDeclaration(
+      DeclarationKind::Enum, "Value");
+  auto f = firstResults.declarationRegistry.registerDeclaration(
+      DeclarationKind::Enum, "Value");
   EXPECT_FALSE(first.getEnum(e)->equals(*first.getEnum(f)));
   EXPECT_ANY_THROW(first.getClass(a));
   EXPECT_ANY_THROW(first.getEnum(DeclarationId{}));
@@ -267,15 +289,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
   analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
-  auto id = results->declarations.id(function);
+  auto id = results->declarationRegistry.getDeclarationId(function);
   ASSERT_TRUE(id);
-  auto count = results->declarations.size();
+  auto count = results->declarationRegistry.getDeclarationCount();
   auto info = analyzer.declarations().getFunctionInfo(function);
   EXPECT_EQ(info.declarationId, id);
-  EXPECT_EQ(results->declarations.size(), count);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
   analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
-  EXPECT_EQ(results->declarations.id(function), id);
-  EXPECT_EQ(results->declarations.size(), count);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationId(function), id);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -289,12 +311,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& generic =
       static_cast<const FunctionAST&>(*result.ast->getBody()[0]);
   ASSERT_EQ(result.state->functions
-                .instances(result.state->declarations.id(generic))
+                .instances(
+                    result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
-  const auto target = result.state->declarations.id(
+  const auto target = result.state->declarationRegistry.getDeclarationId(
       *(result.state->functions
-            .instances(result.state->declarations.id(generic))
+            .instances(
+                result.state->declarationRegistry.getDeclarationId(generic))
             .begin()
             ->second));
   ASSERT_TRUE(target);
@@ -321,10 +345,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(result.error);
   const auto& first = static_cast<const ModuleAST&>(*result.ast->getBody()[0]);
   const auto& second = static_cast<const ModuleAST&>(*result.ast->getBody()[1]);
-  auto firstId =
-      result.state->declarations.id(*(first.getBody().getBody()[0]));
-  auto secondId =
-      result.state->declarations.id(*(second.getBody().getBody()[0]));
+  auto firstId = result.state->declarationRegistry.getDeclarationId(
+      *(first.getBody().getBody()[0]));
+  auto secondId = result.state->declarationRegistry.getDeclarationId(
+      *(second.getBody().getBody()[0]));
   auto firstType = result.state->types->getInterface(firstId);
   auto secondType = result.state->types->getInterface(secondId);
   EXPECT_NE(firstType, secondType);
@@ -337,12 +361,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      specialization_keys_distinguish_nominal_arguments_and_templates) {
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  auto templateId = results.declarations.add(DeclarationKind::Class, "Box");
-  auto otherTemplate = results.declarations.add(DeclarationKind::Class, "Box");
-  auto first =
-      types.getClass(results.declarations.add(DeclarationKind::Class, "Local"));
-  auto second =
-      types.getClass(results.declarations.add(DeclarationKind::Class, "Local"));
+  auto templateId = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Box");
+  auto otherTemplate = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Box");
+  auto first = types.getClass(results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Local"));
+  auto second = types.getClass(results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Local"));
   SpecializationKey key{templateId, {}, {first}, std::nullopt};
   auto instance = types.specialize(key);
   EXPECT_EQ(types.specialize(key), instance);
@@ -350,8 +376,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
             instance);
   EXPECT_NE(types.specialize({otherTemplate, {}, {first}, std::nullopt}),
             instance);
-  ASSERT_TRUE(results.declarations.get(instance).specialization);
-  EXPECT_EQ(results.declarations.get(instance).specialization->source,
+  ASSERT_TRUE(results.declarationRegistry.getDeclarationRecord(instance)
+                  .specialization);
+  EXPECT_EQ(results.declarationRegistry.getDeclarationRecord(instance)
+                .specialization->source,
             templateId);
   first->addField("recursive", Types::Reference(first));
   EXPECT_EQ(types.specialize(key), instance);
@@ -361,8 +389,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      specialization_keys_compare_structure_and_variadic_packs) {
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  auto source = results.declarations.add(DeclarationKind::Function, "work");
-  auto owner = results.declarations.add(DeclarationKind::Class, "Owner");
+  auto source = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Function, "work");
+  auto owner = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Owner");
   SpecializationKey key{
       source, {}, {Types::Reference(Types::Int32())}, std::nullopt};
   auto instance = types.specialize(key);
@@ -377,7 +407,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   equal.enclosing = owner;
   auto owned = types.specialize(equal);
   EXPECT_NE(owned, instance);
-  EXPECT_EQ(results.declarations.get(owned).owner, owner);
+  EXPECT_EQ(results.declarationRegistry.getDeclarationRecord(owned).owner,
+            owner);
   equal = key;
   equal.variadic = std::vector<sun::types::TypePtr>{};
   auto emptyPack = types.specialize(equal);
@@ -397,31 +428,39 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
   ASSERT_EQ(result.state->classes
-                .instances(result.state->declarations.id(generic))
+                .instances(
+                    result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
   const auto& [id, instance] =
       *result.state->classes
-           .instances(result.state->declarations.id(generic))
+           .instances(
+               result.state->declarationRegistry.getDeclarationId(generic))
            .begin();
-  EXPECT_EQ(result.state->declarations.id(*(instance)), id);
+  EXPECT_EQ(result.state->declarationRegistry.getDeclarationId(*(instance)),
+            id);
   EXPECT_EQ(result.state->types->getClass(id)->getDeclarationId(), id);
   ASSERT_TRUE(result.semantic);
   ASSERT_TRUE(result.semantic->declarations().get(id).specialization);
   EXPECT_EQ(result.semantic->declarations().get(id).specialization->origin,
-            result.state->declarations.id(generic));
-  EXPECT_EQ(result.state->declarations.get(id).specialization->source,
-            result.state->declarations.id(generic));
+            result.state->declarationRegistry.getDeclarationId(generic));
+  EXPECT_EQ(result.state->declarationRegistry.getDeclarationRecord(id)
+                .specialization->source,
+            result.state->declarationRegistry.getDeclarationId(generic));
   for (const auto& method : instance->getMethods()) {
-    EXPECT_EQ(result.state->declarations
-                  .get(result.state->declarations.id(*(method.function)))
+    EXPECT_EQ(result.state->declarationRegistry
+                  .getDeclarationRecord(
+                      result.state->declarationRegistry.getDeclarationId(
+                          *(method.function)))
                   .owner,
               id);
   }
   for (const auto& field : instance->getFields()) {
     EXPECT_EQ(
-        result.state->declarations
-            .get(result.state->declarations.identity(field.declaration).id)
+        result.state->declarationRegistry
+            .getDeclarationRecord(result.state->declarationRegistry
+                                      .getDeclarationIdentity(field.declaration)
+                                      .id)
             .owner,
         id);
   }
@@ -438,13 +477,16 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
   ASSERT_EQ(result.state->classes
-                .instances(result.state->declarations.id(generic))
+                .instances(
+                    result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
-  const auto id = result.state->classes
-                      .instances(result.state->declarations.id(generic))
-                      .begin()
-                      ->first;
+  const auto id =
+      result.state->classes
+          .instances(
+              result.state->declarationRegistry.getDeclarationId(generic))
+          .begin()
+          ->first;
   auto type = result.state->types->getClass(id);
   ASSERT_EQ(type->getFields().size(), 1u);
   auto next = std::static_pointer_cast<sun::types::RawPointerType>(
@@ -456,12 +498,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      interface_conformance_uses_session_ids) {
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  auto first = types.getInterface(
-      results.declarations.add(DeclarationKind::Interface, "Readable"));
-  auto second = types.getInterface(
-      results.declarations.add(DeclarationKind::Interface, "Readable"));
+  auto first =
+      types.getInterface(results.declarationRegistry.registerDeclaration(
+          DeclarationKind::Interface, "Readable"));
+  auto second =
+      types.getInterface(results.declarationRegistry.registerDeclaration(
+          DeclarationKind::Interface, "Readable"));
   auto implementation =
-      types.getClass(results.declarations.add(DeclarationKind::Class, "Value"));
+      types.getClass(results.declarationRegistry.registerDeclaration(
+          DeclarationKind::Class, "Value"));
   implementation->addImplementedInterface(*first);
   EXPECT_TRUE(implementation->implementsInterface(*first));
   EXPECT_FALSE(implementation->implementsInterface(*second));
@@ -472,8 +517,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_TRUE(implementation->implementsInterface(*first));
   SemanticAnalysisState otherResults;
   TypeRegistry& other = *otherResults.types;
-  auto foreign = other.getInterface(
-      otherResults.declarations.add(DeclarationKind::Interface, "Readable"));
+  auto foreign =
+      other.getInterface(otherResults.declarationRegistry.registerDeclaration(
+          DeclarationKind::Interface, "Readable"));
   ASSERT_NE(first->getDeclarationId(), foreign->getDeclarationId());
   EXPECT_FALSE(implementation->implementsInterface(*foreign));
   EXPECT_ANY_THROW(implementation->addImplementedInterface(*foreign));
@@ -484,17 +530,20 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
   sun::ast::TypeParameter parameter("T");
-  auto a = results.declarations.add(DeclarationKind::TypeParameter, "T");
-  auto b = results.declarations.add(DeclarationKind::TypeParameter, "T");
+  auto a = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::TypeParameter, "T");
+  auto b = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::TypeParameter, "T");
   auto first = sun::semantic_analysis::makeTypeParameter(
-      parameter, results.declarations, a);
+      parameter, results.declarationRegistry, a);
   auto repeated = sun::semantic_analysis::makeTypeParameter(
-      parameter, results.declarations, a);
+      parameter, results.declarationRegistry, a);
   auto second = sun::semantic_analysis::makeTypeParameter(
-      parameter, results.declarations, b);
+      parameter, results.declarationRegistry, b);
   EXPECT_TRUE(first->equals(*repeated));
   EXPECT_FALSE(first->equals(*second));
-  auto source = results.declarations.add(DeclarationKind::Class, "Box");
+  auto source = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Box");
   auto instance = types.specialize({source, {}, {first}, std::nullopt});
   EXPECT_EQ(instance, types.specialize({source, {}, {repeated}, std::nullopt}));
   EXPECT_NE(instance, types.specialize({source, {}, {second}, std::nullopt}));
@@ -525,23 +574,37 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto clone = source.clone();
   pass.run(*clone, {}, {}, &source);
   const auto& generated = static_cast<const FunctionAST&>(*clone);
-  EXPECT_EQ(table.get(table.id(generated)).origin, table.id(source));
-  EXPECT_EQ(table.get(table.identity(generated).parameters[0]).origin,
-            table.identity(source).parameters[0]);
-  EXPECT_EQ(table.get(table.identity(generated).typeParameters[0]).origin,
-            table.identity(source).typeParameters[0]);
+  EXPECT_EQ(
+      table.getDeclarationRecord(table.getDeclarationId(generated)).origin,
+      table.getDeclarationId(source));
+  EXPECT_EQ(table
+                .getDeclarationRecord(
+                    table.getDeclarationIdentity(generated).parameters[0])
+                .origin,
+            table.getDeclarationIdentity(source).parameters[0]);
+  EXPECT_EQ(table
+                .getDeclarationRecord(
+                    table.getDeclarationIdentity(generated).typeParameters[0])
+                .origin,
+            table.getDeclarationIdentity(source).typeParameters[0]);
   auto& local =
       static_cast<const ClassDefinitionAST&>(*generated.getBody().getBody()[0]);
   auto& originalLocal =
       static_cast<const ClassDefinitionAST&>(*source.getBody().getBody()[0]);
-  EXPECT_EQ(table.get(table.id(local)).owner, table.id(generated));
-  EXPECT_EQ(table.get(table.id(local)).origin, table.id(originalLocal));
+  EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(local)).owner,
+            table.getDeclarationId(generated));
+  EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(local)).origin,
+            table.getDeclarationId(originalLocal));
   EXPECT_EQ(
-      table.get(table.identity(local.getFields()[0].declaration).id).origin,
-      table.identity(originalLocal.getFields()[0].declaration).id);
-  auto size = table.size();
+      table
+          .getDeclarationRecord(
+              table.getDeclarationIdentity(local.getFields()[0].declaration).id)
+          .origin,
+      table.getDeclarationIdentity(originalLocal.getFields()[0].declaration)
+          .id);
+  auto size = table.getDeclarationCount();
   pass.run(*clone, {}, {}, &source);
-  EXPECT_EQ(table.size(), size);
+  EXPECT_EQ(table.getDeclarationCount(), size);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -559,9 +622,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*first.getBody().getBody()[0]);
   ASSERT_EQ(
-      results->classes.instances(results->declarations.id(generic)).size(), 1u);
+      results->classes
+          .instances(results->declarationRegistry.getDeclarationId(generic))
+          .size(),
+      1u);
   auto instance = types->getClass(
-      results->classes.instances(results->declarations.id(generic))
+      results->classes
+          .instances(results->declarationRegistry.getDeclarationId(generic))
           .begin()
           ->first);
   instance->setGenericQualifiedName({{"second"}, "Box"});
@@ -575,7 +642,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_NE(analyzer.generics().findGenericMethodAST(instance.get(), "echo"),
             nullptr);
   auto unknown =
-      types->getClass(results->declarations.add(DeclarationKind::Class, "Box"));
+      types->getClass(results->declarationRegistry.registerDeclaration(
+          DeclarationKind::Class, "Box"));
   unknown->setQualifiedName({{"first"}, "Box"});
   EXPECT_EQ(analyzer.generics().lookupGenericClassOf(*unknown), nullptr);
   analyzer.context().exitScope();
@@ -595,7 +663,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     const auto& function = static_cast<const FunctionAST&>(*declaration);
     const auto& local = static_cast<const ClassDefinitionAST&>(
         *function.getBody().getBody()[0]);
-    auto type = types->getClass(results->declarations.id(local));
+    auto type =
+        types->getClass(results->declarationRegistry.getDeclarationId(local));
     type->setQualifiedName({{}, "unrelated"});
     auto* info = analyzer.generics().lookupGenericClassOf(*type);
     ASSERT_NE(info, nullptr);
@@ -617,25 +686,24 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(result.error);
   const auto& plain = static_cast<const sun::ast::EnumDefinitionAST&>(
       *result.ast->getBody()[0]);
-  auto plainType =
-      result.state->types->getEnum(result.state->declarations.id(plain));
+  auto plainType = result.state->types->getEnum(
+      result.state->declarationRegistry.getDeclarationId(plain));
   for (size_t i = 0; i < plain.getVariants().size(); ++i) {
     EXPECT_EQ(plainType->getVariants()[i].declarationId,
-              result.state->declarations
-                  .identity(plain.getVariants()[i].declaration)
+              result.state->declarationRegistry
+                  .getDeclarationIdentity(plain.getVariants()[i].declaration)
                   .id);
   }
   const auto& generic = static_cast<const sun::ast::EnumDefinitionAST&>(
       *result.ast->getBody()[1]);
   size_t instances = 0;
   std::set<DeclarationId> variants;
-  for (size_t index = 1; index <= result.state->declarations.size();
-       ++index) {
-    const DeclarationId id(index);
-    const auto& instance = result.state->declarations.get(id);
+  for (const auto id : result.state->declarationRegistry.getDeclarationIds()) {
+    const auto& instance =
+        result.state->declarationRegistry.getDeclarationRecord(id);
     if (!instance.specialization ||
         instance.specialization->source !=
-            result.state->declarations.id(generic)) {
+            result.state->declarationRegistry.getDeclarationId(generic)) {
       continue;
     }
     ++instances;
@@ -643,12 +711,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     for (size_t i = 0; i < type->getVariants().size(); ++i) {
       auto variantId = type->getVariants()[i].declarationId;
       EXPECT_TRUE(variants.insert(variantId).second);
-      const auto& record = result.state->declarations.get(variantId);
+      const auto& record =
+          result.state->declarationRegistry.getDeclarationRecord(variantId);
       EXPECT_EQ(record.owner, id);
-      EXPECT_EQ(record.origin,
-                result.state->declarations
-                    .identity(generic.getVariants()[i].declaration)
-                    .id);
+      EXPECT_EQ(record.origin, result.state->declarationRegistry
+                                   .getDeclarationIdentity(
+                                       generic.getVariants()[i].declaration)
+                                   .id);
     }
   }
   EXPECT_EQ(instances, 2u);
@@ -674,12 +743,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& instance = static_cast<const ClassDefinitionAST&>(*clone);
   const auto& sourceMethod = *original.getMethods()[0].function;
   const auto& method = *instance.getMethods()[0].function;
-  ASSERT_EQ(table.identity(method).lifetimeParameters.size(), 1u);
-  auto lifetime = table.identity(method).lifetimeParameters[0];
-  EXPECT_EQ(table.get(lifetime).owner, table.id(method));
-  EXPECT_EQ(table.get(lifetime).origin,
-            table.identity(sourceMethod).lifetimeParameters[0]);
-  EXPECT_EQ(table.get(table.id(method)).owner, table.id(instance));
+  ASSERT_EQ(table.getDeclarationIdentity(method).lifetimeParameters.size(), 1u);
+  auto lifetime = table.getDeclarationIdentity(method).lifetimeParameters[0];
+  EXPECT_EQ(table.getDeclarationRecord(lifetime).owner,
+            table.getDeclarationId(method));
+  EXPECT_EQ(table.getDeclarationRecord(lifetime).origin,
+            table.getDeclarationIdentity(sourceMethod).lifetimeParameters[0]);
+  EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(method)).owner,
+            table.getDeclarationId(instance));
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity, captures_follow_analysis_lifetime) {
@@ -705,8 +776,10 @@ TEST(Tooling_Frontend_DeclarationIdentity, captures_follow_analysis_lifetime) {
   const auto& proto = lambda->getProto();
   ASSERT_EQ(first.state->prototypes.get(proto).getCaptures().size(), 1u);
   const auto capture = first.state->prototypes.get(proto).getCaptures()[0];
-  const auto id = first.state->declarations.id(*(lambda));
-  EXPECT_EQ(first.state->declarations.get(capture.declarationId).name,
+  const auto id = first.state->declarationRegistry.getDeclarationId(*(lambda));
+  EXPECT_EQ(first.state->declarationRegistry
+                .getDeclarationRecord(capture.declarationId)
+                .name,
             "value");
   EXPECT_TRUE(capture.type->equals(*Types::Int32()));
 
@@ -721,13 +794,16 @@ TEST(Tooling_Frontend_DeclarationIdentity, captures_follow_analysis_lifetime) {
   driver.reset();
   EXPECT_EQ(first.state->prototypes.get(proto).getCaptures()[0].declarationId,
             capture.declarationId);
-  EXPECT_EQ(first.state->declarations.get(capture.declarationId).name,
+  EXPECT_EQ(first.state->declarationRegistry
+                .getDeclarationRecord(capture.declarationId)
+                .name,
             "value");
-  EXPECT_FALSE(first.state->declarations.identity(proto).session.expired());
+  EXPECT_FALSE(first.state->declarationRegistry.getDeclarationIdentity(proto)
+                   .session.expired());
   EXPECT_NE(first.state->types, second.state->types);
 
   first.state->prototypes.erase(proto);
-  EXPECT_EQ(first.state->declarations.id(*(lambda)), id);
+  EXPECT_EQ(first.state->declarationRegistry.getDeclarationId(*(lambda)), id);
   EXPECT_FALSE(first.state->prototypes.get(proto).hasClosure());
   EXPECT_FALSE(first.state->prototypes.get(proto).hasRefCaptures());
   EXPECT_EQ(proto.getConstRefCaptureNames(), std::vector<std::string>{"value"});
@@ -737,7 +813,7 @@ TEST(Tooling_Frontend_DeclarationIdentity, captures_follow_analysis_lifetime) {
       second.state->prototypes.get(lambda->getProto()).getCaptures().size(),
       1u);
   second.state->prototypes.erase(lambda->getProto());
-  EXPECT_TRUE(second.state->declarations.id(*(lambda)));
+  EXPECT_TRUE(second.state->declarationRegistry.getDeclarationId(*(lambda)));
   EXPECT_FALSE(second.state->prototypes.get(lambda->getProto()).hasClosure());
   EXPECT_EQ(lambda->getProto().getConstRefCaptureNames(),
             std::vector<std::string>{"value"});
@@ -817,14 +893,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& enumeration = *function.getBody().getBody()[0];
   const auto& interface = *function.getBody().getBody()[1];
   auto* enumInfo = analyzer.context().lookupGenericEnum(
-      results->declarations.id(enumeration));
+      results->declarationRegistry.getDeclarationId(enumeration));
   auto* interfaceInfo = analyzer.context().lookupGenericInterface(
-      results->declarations.id(interface));
+      results->declarationRegistry.getDeclarationId(interface));
   ASSERT_NE(enumInfo, nullptr);
   ASSERT_NE(interfaceInfo, nullptr);
-  auto binder = results->declarations.add(DeclarationKind::TypeParameter, "U");
-  auto argument =
-      Types::TypeParameter("U", {}, binder, results->declarations.session());
+  auto binder = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::TypeParameter, "U");
+  auto argument = Types::TypeParameter(
+      "U", {}, binder, results->declarationRegistry.getSessionIdentity());
   auto abstractEnum =
       analyzer.generics().instantiateGenericEnum(*enumInfo, {argument});
   auto abstractInterface = analyzer.generics().instantiateGenericInterface(
@@ -860,9 +937,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   }
   SemanticAnalysisState foreignResults;
   TypeRegistry& foreign = *foreignResults.types;
-  EXPECT_ANY_THROW(borrowed->sourceDeclaration(foreignResults.declarations));
+  EXPECT_ANY_THROW(borrowed->sourceDeclaration(foreignResults.declarationRegistry));
   EXPECT_ANY_THROW(
-      abstractInterface->sourceDeclaration(foreignResults.declarations));
+      abstractInterface->sourceDeclaration(foreignResults.declarationRegistry));
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -900,17 +977,18 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )";
   auto first = parse(source), second = parse(source);
   DeclarationRegistry a, b;
-  b.add(DeclarationKind::Variable, "unrelated");
+  b.registerDeclaration(DeclarationKind::Variable, "unrelated");
   DeclarationIdentityPass(a, prototypeFacts).run(*first);
   DeclarationIdentityPass(b, prototypeFacts).run(*second);
   PersistentDeclarationId::assignOriginals(*first, a, std::string(64, 'a'));
   PersistentDeclarationId::assignOriginals(*second, b, std::string(64, 'a'));
-  for (auto id : a.ids()) {
+  for (auto id : a.getDeclarationIds()) {
     const auto key = PersistentDeclarationId::fromDeclaration(id, a);
-    const auto imported = b.findPersistentId(key);
+    const auto imported = b.findDeclarationByPersistentId(key);
     ASSERT_TRUE(imported);
     EXPECT_NE(imported, id);
-    EXPECT_EQ(a.get(id).name, b.get(imported).name);
+    EXPECT_EQ(a.getDeclarationRecord(id).name,
+              b.getDeclarationRecord(imported).name);
   }
 }
 
@@ -932,8 +1010,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
                     .encoding()
               : std::string{};
   };
-  for (auto id : original.ids()) {
-    const auto& record = original.get(id);
+  for (auto id : original.getDeclarationIds()) {
+    const auto& record = original.getDeclarationRecord(id);
     records.push_back({key(id), static_cast<uint32_t>(record.kind), record.name,
                        key(record.owner), key(record.module)});
   }
@@ -942,20 +1020,20 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   DeclarationIdentityPass(first, prototypeFacts).run(*imported);
   auto& function =
       *static_cast<sun::ast::BlockExprAST&>(*imported).getBody()[0];
-  const auto persistent =
-      PersistentDeclarationId::fromDeclaration(first.id(function), first);
-  const auto oldId = first.id(function);
+  const auto persistent = PersistentDeclarationId::fromDeclaration(
+      first.getDeclarationId(function), first);
+  const auto oldId = first.getDeclarationId(function);
   ASSERT_TRUE(function.sourceDeclaration().imported);
   DeclarationRegistry second;
-  second.add(DeclarationKind::Variable, "unrelated");
+  second.registerDeclaration(DeclarationKind::Variable, "unrelated");
   second.importLibraryDeclarationRecords(records);
   DeclarationIdentityPass(second, prototypeFacts).run(*imported);
-  EXPECT_NE(second.id(function), oldId);
-  EXPECT_EQ(
-      PersistentDeclarationId::fromDeclaration(second.id(function), second),
-      persistent);
+  EXPECT_NE(second.getDeclarationId(function), oldId);
+  EXPECT_EQ(PersistentDeclarationId::fromDeclaration(
+                second.getDeclarationId(function), second),
+            persistent);
   auto clone = function.clone();
-  EXPECT_FALSE(second.id(*(clone)));
+  EXPECT_FALSE(second.getDeclarationId(*(clone)));
   EXPECT_FALSE(clone->sourceDeclaration().imported);
 }
 
@@ -963,11 +1041,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      visibility_follows_module_ids_instead_of_qualified_names) {
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  auto& table = results.declarations;
-  auto library = table.module("library");
-  auto child = table.module("nested", library);
-  auto unrelated = table.module("unrelated");
-  auto source = table.add(DeclarationKind::Class, "Box", library, library);
+  auto& table = results.declarationRegistry;
+  auto library = table.getOrCreateModule("library");
+  auto child = table.getOrCreateModule("nested", library);
+  auto unrelated = table.getOrCreateModule("unrelated");
+  auto source = table.registerDeclaration(DeclarationKind::Class, "Box",
+                                          library, library);
   auto type = types.getClass(source, {{"unrelated", "SomeClass"}, "Renamed"});
   auto& field = type->addField("hidden", Types::Int32());
   field.visibility = sun::semantic_analysis::Visibility::Private;
@@ -987,7 +1066,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   specializedField.visibility = sun::semantic_analysis::Visibility::Private;
   const auto specializedItem =
       sun::semantic_analysis::fieldRef(*specialized, specializedField);
-  EXPECT_EQ(table.get(instance).module, library);
+  EXPECT_EQ(table.getDeclarationRecord(instance).module, library);
   EXPECT_TRUE(
       sun::semantic_analysis::isAccessible(child, specializedItem, table));
   EXPECT_FALSE(
@@ -998,8 +1077,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      overload_keys_use_exact_type_identity) {
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  auto firstId = results.declarations.add(DeclarationKind::Class, "Same");
-  auto secondId = results.declarations.add(DeclarationKind::Class, "Same");
+  auto firstId = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Same");
+  auto secondId = results.declarationRegistry.registerDeclaration(
+      DeclarationKind::Class, "Same");
   auto first = types.getClass(firstId, {{}, "Same"});
   auto second = types.getClass(secondId, {{}, "Same"});
   std::unordered_map<CallableSignature, int,
@@ -1044,7 +1125,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& function =
       static_cast<const FunctionAST&>(*analyzed.ast->getBody()[0]);
   const auto& variable = *function.getBody().getBody()[0];
-  const auto id = analyzed.state->declarations.id(variable);
+  const auto id =
+      analyzed.state->declarationRegistry.getDeclarationId(variable);
   EXPECT_EQ(analyzed.semantic->declarations().get(id).name, "x");
   bool found = false;
   for (auto nodeId : analyzed.semantic->tree().ids()) {
@@ -1063,9 +1145,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity,
      independent_tables_reject_foreign_identity) {
   DeclarationRegistry first, second;
-  const auto a = first.add(DeclarationKind::Variable, "x");
-  const auto b = second.add(DeclarationKind::Variable, "x");
+  const auto a = first.registerDeclaration(DeclarationKind::Variable, "x");
+  const auto b = second.registerDeclaration(DeclarationKind::Variable, "x");
   EXPECT_NE(a, b);
-  EXPECT_ANY_THROW(first.get(b));
-  EXPECT_ANY_THROW(second.get(a));
+  EXPECT_ANY_THROW(first.getDeclarationRecord(b));
+  EXPECT_ANY_THROW(second.getDeclarationRecord(a));
 }

@@ -107,7 +107,7 @@ SemanticProgramBuilder::readyPersistentId(TypeId id) const {
       return Id::primitive("f" + std::to_string(t.bitWidth));
     case TypeKind::Nominal:
       if (p.declarations_.contains(t.declaration)) {
-        const auto& key = registry_->persistentId(t.declaration);
+        const auto& key = registry_->getPersistentId(t.declaration);
         if (key) {
           return Id::nominal(*key);
         }
@@ -196,7 +196,7 @@ void SemanticProgramBuilder::registerIdentity(DeclarationId id) {
       outputs->push_back(std::move(recipe));
     }
   }
-  auto canonical = registry_->specialize(
+  auto canonical = registry_->registerSpecialization(
       id, s.origin, s.enclosing, std::move(arguments), std::move(variadic));
   if (canonical != id) {
     support::logAndThrowError(
@@ -215,7 +215,7 @@ void SemanticProgramBuilder::resolvePersistentIds(PersistentIdTarget target) {
     if (declaration) {
       auto id = p.declarations_.ids_[index];
       registerIdentity(id);
-      if (registry_->persistentId(id)) {
+      if (registry_->getPersistentId(id)) {
         changed = resolvedDeclarations_.insert(id).second;
       }
     } else {

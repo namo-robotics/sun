@@ -43,7 +43,7 @@ SemanticAnalyzer::analyzeProgram(
     prepareImports(block);
     analyzePreparedProgram(block, artifactHash);
     // Expanded interface defaults retain derived identities in exported syntax.
-    PersistentDeclarationId::assignOriginals(block, ctx_.state().declarations,
+    PersistentDeclarationId::assignOriginals(block, ctx_.state().declarationRegistry,
                                              artifactHash);
     return builder().finishProgramConstruction();
   } catch (...) {

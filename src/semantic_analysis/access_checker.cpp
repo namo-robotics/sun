@@ -13,7 +13,7 @@ namespace {
  */
 DeclarationId ownerModule(const ItemRef& item,
                           const DeclarationRegistry& table) {
-  return item.declaration ? table.get(item.declaration).module
+  return item.declaration ? table.getDeclarationRecord(item.declaration).module
                           : DeclarationId{};
 }
 
@@ -21,8 +21,8 @@ DeclarationId ownerModule(const ItemRef& item,
 ModulePath ownerPath(const ItemRef& item, const DeclarationRegistry& table) {
   ModulePath path;
   for (auto module = ownerModule(item, table); module;
-       module = table.get(module).owner) {
-    const auto& record = table.get(module);
+       module = table.getDeclarationRecord(module).owner) {
+    const auto& record = table.getDeclarationRecord(module);
     if (record.kind != DeclarationKind::Module) {
       sun::support::logAndThrowError(
           "Visibility ownership must refer to a module");
@@ -75,7 +75,8 @@ bool isAccessible(DeclarationId from, const ItemRef& item,
   if (!owner) {
     return true;
   }
-  for (auto module = from; module; module = table.get(module).owner) {
+  for (auto module = from; module;
+       module = table.getDeclarationRecord(module).owner) {
     if (module == owner) {
       return true;
     }

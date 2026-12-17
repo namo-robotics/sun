@@ -67,13 +67,13 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         name != "lambda") {
       sun::semantic_analysis::DeclarationId ref;
       if (auto* generic = ctx.lookupGenericClass(name)) {
-        ref = ctx.declarationRegistry().id(*generic->AST);
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto* generic = ctx.lookupGenericInterface(name)) {
-        ref = ctx.declarationRegistry().id(*generic->AST);
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto* generic = ctx.lookupGenericEnum(name)) {
-        ref = ctx.declarationRegistry().id(*generic->AST);
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto type = ctx.findTypeAlias(name)) {
-        auto expanded = exportType(type, ctx.state().declarations);
+        auto expanded = exportType(type, ctx.state().declarationRegistry);
         expanded.set_can_error(annotation.can_error() || expanded.can_error());
         if (!annotation.lifetime_arguments().empty()) {
           *expanded.mutable_lifetime_arguments() =
@@ -81,11 +81,11 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         }
         annotation = std::move(expanded);
       } else if (auto type = ctx.lookupClass(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (auto type = ctx.lookupInterface(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (auto type = ctx.lookupEnum(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (!inBody) {
         sun::support::logAndThrowError(
             "Cannot bind exported type '" + name + "'", ctx.currentLocation());
@@ -93,7 +93,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
       if (ref) {
         annotation.set_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-                ref, ctx.state().declarations)
+                ref, ctx.state().declarationRegistry)
                 .encoding());
       }
     }

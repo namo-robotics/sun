@@ -2293,7 +2293,8 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
   DeclarationRegistry declarations;
   sun::ast::VariableCreationAST later("later", nullptr);
-  const auto laterId = declarations.add(DeclarationKind::Variable, "later");
+  const auto laterId =
+      declarations.registerDeclaration(DeclarationKind::Variable, "later");
   declarations.bindAstNode(laterId, &later);
   declarations.registerGlobal(QualifiedName({}, "later"), laterId);
   ExpressionFacts expressionFacts;

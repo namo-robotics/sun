@@ -319,7 +319,8 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
         if (auto specialized = sema_.generics().instantiateGenericMethod(
                 mutableClassType, memberName, typeArgPtrs)) {
           ctx_.expressionFacts().setTarget(
-              memberAccess, ctx_.declarationRegistry().id(*(specialized)));
+              memberAccess,
+              ctx_.declarationRegistry().getDeclarationId(*(specialized)));
         }
 
         ctx_.enterTypeParamScope(typeParams, typeArgPtrs);
@@ -598,7 +599,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
 }
 
 TypePtr ExpressionAnalyzer::resolveModuleReference(const ExprAST& expr) {
-  auto id = ctx_.state().declarations.findPersistentId(
+  auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
       *expr.getModuleDeclaration());
   auto* module = ctx_.lookupModuleScope(id);
   ctx_.requireModuleAccessible(*module, expr.getLocation());

@@ -23,6 +23,11 @@ A file for guiding coding agents.
 
 - Errors: `logError()` / `logAndThrowError()` for compilation errors.
 
+## Naming Conventions
+
+- Use names that describe their purpose or contents, including private helpers and variables. Method names should typically start with a verb; prefer `getDeclarationRecord()` over `get()`. Avoid unnecessary abbreviations; preserve names required by external interfaces.
+- Boolean methods should start with `is`, `has`, `can`, or a similar predicate.
+
 ## Code Comments (all code, including .sun files)
 
 - All code comments should be written in clear, unambiguous plain English, describing how the code works and its purpose.

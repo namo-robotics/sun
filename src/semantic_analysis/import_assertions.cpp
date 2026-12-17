@@ -10,8 +10,8 @@ void SemanticAnalyzer::prepareImportedAssertions(
   for (const auto& expression : block.getBody()) {
     if (const auto* module =
             dynamic_cast<const ast::ModuleAST*>(expression.get())) {
-      auto* scope =
-          ctx_.lookupModuleScope(ctx_.declarationRegistry().id(*module));
+      auto* scope = ctx_.lookupModuleScope(
+          ctx_.declarationRegistry().getDeclarationId(*module));
       SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
       prepareImportedAssertions(module->getBody());
     } else if (expression->getType() == ast::ASTNodeType::CALL ||
@@ -26,8 +26,8 @@ void SemanticAnalyzer::prepareConstructionInputs(
   for (const auto& expression : block.getBody()) {
     if (const auto* moon =
             dynamic_cast<const ast::MoonScopeAST*>(expression.get())) {
-      auto* scope =
-          ctx_.lookupModuleScope(ctx_.declarationRegistry().id(*moon));
+      auto* scope = ctx_.lookupModuleScope(
+          ctx_.declarationRegistry().getDeclarationId(*moon));
       SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
       if (moon->isOwnBundle()) {
         prepareConstructionInputs(moon->getBody());
@@ -36,8 +36,8 @@ void SemanticAnalyzer::prepareConstructionInputs(
       }
     } else if (const auto* module =
                    dynamic_cast<const ast::ModuleAST*>(expression.get())) {
-      auto* scope =
-          ctx_.lookupModuleScope(ctx_.declarationRegistry().id(*module));
+      auto* scope = ctx_.lookupModuleScope(
+          ctx_.declarationRegistry().getDeclarationId(*module));
       SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
       prepareConstructionInputs(module->getBody());
     } else if (const auto* interface =
@@ -45,7 +45,7 @@ void SemanticAnalyzer::prepareConstructionInputs(
                        expression.get());
                interface && !interface->isGeneric()) {
       interfaces_.ensureInterfaceShape(
-          ctx_.declarationRegistry().id(*interface));
+          ctx_.declarationRegistry().getDeclarationId(*interface));
     }
   }
 }

@@ -2,6 +2,31 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "sun: configure debug compiler",
+            "type": "process",
+            "command": "cmake",
+            "args": ["-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Debug"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "sun: build debug compiler",
+            "type": "shell",
+            "command": "cmake --build build --target sun stdlib_moon -j$(($(nproc)/2))",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "/bin/bash",
+                    "args": ["-c"]
+                }
+            },
+            "dependsOn": "sun: configure debug compiler",
+            "problemMatcher": ["$gcc"],
+            "group": "build"
+        },
+        {
             // Builds the example (or any main.sun) whose file is open in the
             // active editor, with DWARF debug info
             "label": "sun: build open example (-g)",

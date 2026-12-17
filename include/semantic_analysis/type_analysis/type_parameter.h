@@ -16,9 +16,9 @@ namespace sun::semantic_analysis {
 inline sun::types::TypePtr makeTypeParameter(
     const ast::TypeParameter& parameter, const DeclarationRegistry& table,
     DeclarationId id) {
-  table.get(id);
+  table.getDeclarationRecord(id);
   return sun::types::Types::TypeParameter(
       parameter.name, parameter.constraint.value_or(ast::TypeConstraint{}), id,
-      table.session());
+      table.getSessionIdentity());
 }
 }  // namespace sun::semantic_analysis

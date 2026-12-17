@@ -312,7 +312,7 @@ void ExpressionAnalyzer::checkIntegerDivision(
       !rightType->isIntegral()) {
     return;
   }
-  constants::ConstantEvaluator evaluator(ctx_.state().declarations,
+  constants::ConstantEvaluator evaluator(ctx_.state().declarationRegistry,
                                          ctx_.expressionFacts(),
                                          ctx_.state().prototypes);
   auto divisor = evaluator.evaluateExpression(rhs);

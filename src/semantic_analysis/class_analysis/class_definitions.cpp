@@ -90,7 +90,8 @@ bool ClassAnalyzer::registerClassTemplate(
   // generic methods (needed for instantiateGenericMethod to find the def)
   if (classDef.isGeneric() || classDef.hasGenericMethods()) {
     GenericClassInfo genericInfo;
-    genericInfo.declarationId = ctx_.declarationRegistry().id(classDef);
+    genericInfo.declarationId =
+        ctx_.declarationRegistry().getDeclarationId(classDef);
     genericInfo.AST = &classDef;
     genericInfo.typeParameters = classDef.getTypeParameters();
     genericInfo.definitionScope = ctx_.scope()->shared_from_this();
@@ -113,7 +114,7 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
   // Create the class type with the qualified name
   auto classType = ctx_.types()->getClass(
-      ctx_.declarationRegistry().id(classDef), qualifiedClass);
+      ctx_.declarationRegistry().getDeclarationId(classDef), qualifiedClass);
 
   // Record language-level storage constraints before analyzing class members.
   classType->setException(classDef.isException());
@@ -131,7 +132,7 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   // declaration pre-pass (registerClassShape); classes analyzed outside a
   // pre-passed block register them here.
   bool shapeRegistered = ctx_.declarations().hasClassShape(
-      ctx_.declarationRegistry().id(classDef));
+      ctx_.declarationRegistry().getDeclarationId(classDef));
   if (!shapeRegistered) {
     sema_.getDeclarationCollector().registerClassShape(classDef, qualifiedClass,
                                                        classType);
@@ -240,7 +241,8 @@ void ClassAnalyzer::declareClassMethods(
             ? ctx_.state().prototypes.get(proto).getResolvedReturnType()
             : Types::Void();
     FunctionInfo methodInfo{returnType, methodParamTypes, {}};
-    methodInfo.declarationId = ctx_.declarationRegistry().id(proto);
+    methodInfo.declarationId =
+        ctx_.declarationRegistry().getDeclarationId(proto);
     ctx_.currentScope().declareFunction(methodNameForScope, methodInfo,
                                         ctx_.currentLocation());
   }
@@ -274,8 +276,10 @@ void ClassAnalyzer::analyzeClassMethods(
         proto.getName(),
         ctx_.state().prototypes.get(proto).getResolvedParamTypes());
     if (member && member->defaultImplementation) {
-      auto module =
-          ctx_.state().declarations.get(member->defaultImplementation).module;
+      auto module = ctx_.state()
+                        .declarationRegistry
+                        .getDeclarationRecord(member->defaultImplementation)
+                        .module;
       auto* scope = module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
       SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
       std::vector<std::string> names;
@@ -377,7 +381,7 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
           proto.getName(), methodInfo.returnType, methodInfo.paramTypes,
           methodDecl.isConstructor, proto.getTypeParameterNames(),
           proto.canThrow());
-      method.declarationId = ctx_.declarationRegistry().id(proto);
+      method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
       if (proto.getName() == "deinit") {
         existingClass->deinitializer = method.declarationId;
       }
@@ -425,12 +429,12 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
 
     // Merge methods into primary AST so codegen generates them
     for (auto* s = ctx_.scope(); s != nullptr; s = s->parent) {
-      auto it =
-          std::find_if(s->classDefinitions.begin(), s->classDefinitions.end(),
-                       [&](const auto& entry) {
-                         return ctx_.declarationRegistry().id(*entry.second) ==
-                                ctx_.expressionFacts().target(classDef);
-                       });
+      auto it = std::find_if(
+          s->classDefinitions.begin(), s->classDefinitions.end(),
+          [&](const auto& entry) {
+            return ctx_.declarationRegistry().getDeclarationId(*entry.second) ==
+                   ctx_.expressionFacts().target(classDef);
+          });
       if (it != s->classDefinitions.end()) {
         for (auto& extMethod : classDef.getMutableMethods()) {
           it->second->getMutableMethods().push_back(std::move(extMethod));

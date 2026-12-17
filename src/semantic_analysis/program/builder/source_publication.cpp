@@ -92,9 +92,9 @@ SemanticProgramBuilder::finishProgramConstruction() {
       templateEnvironment.emplace();
       const auto& registry = sourceContext().declarationRegistry();
       for (auto source : construction_.declarations) {
-        const auto& identity = registry.get(source);
+        const auto& identity = registry.getDeclarationRecord(source);
         if (!identity.owner ||
-            registry.get(identity.owner).kind ==
+            registry.getDeclarationRecord(identity.owner).kind ==
                 semantic_analysis::DeclarationKind::Module) {
           templateEnvironment->push_back(source);
         }
@@ -147,7 +147,8 @@ SemanticProgramBuilder::finishProgramConstruction() {
     }
   }
   for (auto source : construction_.declarations) {
-    const auto& identity = sourceContext().declarationRegistry().get(source);
+    const auto& identity =
+        sourceContext().declarationRegistry().getDeclarationRecord(source);
     if (this->state(source) != program::RecordState::Complete) {
       support::logAndThrowError("Incomplete semantic declaration: " +
                                 identity.name);

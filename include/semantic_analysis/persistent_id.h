@@ -88,6 +88,8 @@ class PersistentDeclarationId {
       DeclarationId id, const DeclarationRegistry& table);
   /** Retain an artifact identifier unchanged; reject an unset identifier. */
   static PersistentDeclarationId fromString(const std::string& value);
+  /** Retain an optional artifact identifier, treating an empty string as unset. */
+  static PersistentDeclarationId fromOptionalString(const std::string& value);
   /** Identify an original declaration in a content-addressed artifact. */
   static PersistentDeclarationId original(const std::string& bundleHash,
                                           uint64_t declarationNumber);

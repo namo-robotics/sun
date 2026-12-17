@@ -563,13 +563,13 @@ class SemanticContext : public AccessContext {
   /** Access declaration bindings while resolving source and generated syntax.
    */
   sun::semantic_analysis::DeclarationRegistry &declarationRegistry() {
-    return state().declarations;
+    return state().declarationRegistry;
   }
 
   /** Read the declaration table used for lookup and access checking. */
   const sun::semantic_analysis::DeclarationRegistry &declarationRegistry()
       const override {
-    return state_->declarations;
+    return state_->declarationRegistry;
   }
 
   /** Report that `item` is not reachable from here, pointing at source. */

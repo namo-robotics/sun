@@ -10,7 +10,7 @@ sun::semantic_analysis::DeclarationId NominalType::sourceDeclaration(
   if (!belongsTo(table)) {
     logAndThrowError("Nominal type belongs to another analysis session");
   }
-  const auto& record = table.get(getDeclarationId());
+  const auto& record = table.getDeclarationRecord(getDeclarationId());
   return record.specialization ? record.specialization->source
                                : getDeclarationId();
 }

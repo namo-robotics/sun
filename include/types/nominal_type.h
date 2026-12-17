@@ -47,7 +47,7 @@ class NominalType : public Type {
 
   /** Check that a boundary is using this nominal type's owning session. */
   bool belongsTo(const DeclarationRegistry& table) const {
-    return declarationSession_ == table.session();
+    return declarationSession_ == table.getSessionIdentity();
   }
 };
 

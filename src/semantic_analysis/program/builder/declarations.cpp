@@ -92,9 +92,9 @@ DeclarationId SemanticProgramBuilder::reserveSpecialization(
 
 DeclarationId SemanticProgramBuilder::reserveDeclaration(
     std::optional<semantic_analysis::PersistentDeclarationId> persistentId) {
-  return reserveDeclaration(persistentId
-                                ? registry_->importIdentity(*persistentId)
-                                : registry_->create());
+  return reserveDeclaration(
+      persistentId ? registry_->importPersistentIdentity(*persistentId)
+                   : registry_->allocateDeclarationId());
 }
 
 DeclarationId SemanticProgramBuilder::reserveDeclaration(
@@ -102,7 +102,7 @@ DeclarationId SemanticProgramBuilder::reserveDeclaration(
     std::optional<semantic_analysis::PersistentDeclarationId> persistentId) {
   auto& p = active();
   require(bool(id), "Cannot reserve an absent declaration identity");
-  registry_->reserve(id);
+  registry_->reserveDeclarationId(id);
   if (p.declarations_.contains(id)) {
     if (persistentId) {
       bindPersistentId(id, *persistentId);

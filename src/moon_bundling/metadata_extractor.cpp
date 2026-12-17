@@ -65,7 +65,7 @@ class ExportRecords {
   void signature(const FunctionAST& source, pbc::Prototype& output) const {
     const auto& function =
         program.declarations().get<semantic::FunctionDeclarationRecord>(
-            id(syntaxDeclarations.id(source)));
+            id(syntaxDeclarations.getDeclarationId(source)));
     if (function.definition == semantic::DefinitionKind::Template) {
       return;
     }
@@ -165,7 +165,8 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
     *classDef->mutable_location() = node.location();
   }
 
-  const auto sourceId = records.id(records.syntaxDeclarations.id(cls));
+  const auto sourceId =
+      records.id(records.syntaxDeclarations.getDeclarationId(cls));
   // The writer verifies these selected instances against the emitted code.
   for (auto instanceId : records.program.declarations().ids()) {
     const auto& instance = records.program.declarations().get(instanceId);
@@ -190,9 +191,10 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
     for (size_t i = 0; i < cls.getFields().size(); ++i) {
       const auto& field =
           records.program.declarations().get<semantic::FieldDeclarationRecord>(
-              records.id(records.syntaxDeclarations
-                             .identity(cls.getFields()[i].declaration)
-                             .id));
+              records.id(
+                  records.syntaxDeclarations
+                      .getDeclarationIdentity(cls.getFields()[i].declaration)
+                      .id));
       *classDef->mutable_fields(i)->mutable_type() =
           exportSemanticType(records.program, field.type, field.lifetimes);
     }
@@ -210,10 +212,11 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
   // Consumers regenerate inherited generic defaults in their own class context.
   if (!cls.isGeneric()) {
     for (size_t i = cls.getMethods().size(); i > 0; --i) {
-      const auto& method = records.program.declarations()
-                               .get<semantic::FunctionDeclarationRecord>(
-                                   records.id(records.syntaxDeclarations.id(
-                                       *(cls.getMethods()[i - 1].function))));
+      const auto& method =
+          records.program.declarations()
+              .get<semantic::FunctionDeclarationRecord>(
+                  records.id(records.syntaxDeclarations.getDeclarationId(
+                      *(cls.getMethods()[i - 1].function))));
       if (method.definition == semantic::DefinitionKind::Template &&
           method.isInheritedDefault) {
         classDef->mutable_methods()->DeleteSubrange(static_cast<int>(i - 1), 1);
@@ -243,9 +246,10 @@ void extractInterface(const InterfaceDefinitionAST& iface,
     for (size_t i = 0; i < iface.getFields().size(); ++i) {
       const auto& field =
           records.program.declarations().get<semantic::FieldDeclarationRecord>(
-              records.id(records.syntaxDeclarations
-                             .identity(iface.getFields()[i].declaration)
-                             .id));
+              records.id(
+                  records.syntaxDeclarations
+                      .getDeclarationIdentity(iface.getFields()[i].declaration)
+                      .id));
       *ifaceDef->mutable_fields(i)->mutable_type() =
           exportSemanticType(records.program, field.type, field.lifetimes);
     }
@@ -276,7 +280,7 @@ void extractGlobal(const VariableCreationAST& var,
   pbc::ASTNode node = serializer.serialize(var);
   pbc::VariableCreation* global = metadata.add_globals();
   *global = std::move(*node.mutable_variable_creation());
-  const auto id = records.id(records.syntaxDeclarations.id(var));
+  const auto id = records.id(records.syntaxDeclarations.getDeclarationId(var));
   const auto& declaration =
       records.program.declarations().get<semantic::VariableDeclarationRecord>(
           id);
@@ -316,7 +320,8 @@ void extractEnum(const EnumDefinitionAST& enumDef,
           records.program.declarations()
               .get<semantic::VariantDeclarationRecord>(
                   records.id(records.syntaxDeclarations
-                                 .identity(enumDef.getVariants()[i].declaration)
+                                 .getDeclarationIdentity(
+                                     enumDef.getVariants()[i].declaration)
                                  .id));
       auto* output = enumProto->mutable_variants(i);
       output->clear_payload_types();
@@ -335,7 +340,7 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
     const BlockExprAST& program, sun::semantic_analysis::SemanticContext& ctx,
     const semantic::SemanticProgram& semanticProgram,
     const std::string& bundleHash) {
-  auto& declarations = ctx.state().declarations;
+  auto& declarations = ctx.state().declarationRegistry;
   const ExportRecords records(semanticProgram, declarations);
   ASTSerializer serializer(
       {.declarations = &declarations, .include_location = true});
@@ -355,7 +360,7 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
       auto module = moduleIdentities[path];
       std::vector<std::string> modules;
       while (module) {
-        const auto& record = declarations.get(module);
+        const auto& record = declarations.getDeclarationRecord(module);
         if (record.name.starts_with("$")) {
           break;
         }
@@ -391,7 +396,8 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
                   dynamic_cast<const sun::ast::ModuleAST*>(stmt.get())) {
             auto nested = path.empty() ? module->getName()
                                        : path + "." + module->getName();
-            moduleIdentities[nested] = records.syntaxDeclarations.id(*(module));
+            moduleIdentities[nested] =
+                records.syntaxDeclarations.getDeclarationId(*(module));
             entry(nested, *module)
                 .set_visibility(module->isPublic() ? pbc::PUBLIC
                                                    : pbc::PRIVATE);
@@ -448,10 +454,10 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
   walk(program, "", Visibility::Private);
   if (!result.empty()) {
     std::map<PersistentDeclarationId, DeclarationId> originals;
-    for (auto id : declarations.ids()) {
-      const auto& record = declarations.get(id);
-      if (declarations.persistentId(id) && record.bundleHash == bundleHash) {
-        originals.emplace(*declarations.persistentId(id), id);
+    for (auto id : declarations.getDeclarationIds()) {
+      const auto& record = declarations.getDeclarationRecord(id);
+      if (declarations.getPersistentId(id) && record.bundleHash == bundleHash) {
+        originals.emplace(*declarations.getPersistentId(id), id);
       }
     }
     auto key = [&](DeclarationId id) {
@@ -460,7 +466,7 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
                 : std::string{};
     };
     for (const auto& [persistent, id] : originals) {
-      const auto& record = declarations.get(id);
+      const auto& record = declarations.getDeclarationRecord(id);
       auto* out = result.front().add_declarations();
       out->set_persistent_id(persistent.encoding());
       out->set_kind(static_cast<sun::moon::DeclarationKind>(record.kind));

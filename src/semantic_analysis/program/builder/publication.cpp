@@ -17,7 +17,7 @@ void SemanticProgramBuilder::retainDeclarationIdentities() {
   for (auto id : p.declarations_.ids()) {
     auto& record = p.declarations_.records_[p.declarations_.position(id)];
     if (record) {
-      record->persistentId = registry_->persistentId(id);
+      record->persistentId = registry_->getPersistentId(id);
     }
   }
 }

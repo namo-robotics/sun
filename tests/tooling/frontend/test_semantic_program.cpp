@@ -1773,7 +1773,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, AssignsReservedInstancePersistentId) {
   auto record = createFunction(integer);
   record.specialization = key;
   builder.complete(instance, record);
-  EXPECT_EQ(builder.declarationRegistry().persistentId(instance), expected);
+  EXPECT_EQ(builder.declarationRegistry().getPersistentId(instance), expected);
   EXPECT_NO_THROW(builder.publish());
 }
 
@@ -1843,7 +1843,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesOriginalWithPersistentId) {
   auto declaration = builder.reserveDeclaration(expected);
   EXPECT_EQ(builder.persistentId(declaration), expected);
   builder.complete(declaration, createRecord());
-  EXPECT_EQ(builder.declarationRegistry().persistentId(declaration), expected);
+  EXPECT_EQ(builder.declarationRegistry().getPersistentId(declaration),
+            expected);
   EXPECT_NO_THROW(builder.publish());
 }
 

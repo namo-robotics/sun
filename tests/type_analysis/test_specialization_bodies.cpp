@@ -38,7 +38,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     tree = parser.parseString(source);
     sun::parsing::LoweringPass().run(*tree);
     passes::FieldInitializerPreparationPass().run(*tree);
-    passes::DeclarationIdentityPass(results->declarations, results->prototypes)
+    passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
         .run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
@@ -202,20 +202,22 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
   auto* generic = context.lookupGenericClass("Box");
   ASSERT_NE(generic, nullptr);
   auto parameter = sun::semantic_analysis::makeTypeParameter(
-      generic->typeParameters[0], results->declarations,
-      results->declarations.identity(*(generic->AST)).typeParameters[0]);
+      generic->typeParameters[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationIdentity(*(generic->AST))
+          .typeParameters[0]);
   ASSERT_NO_THROW(
       analyzer.generics().instantiateGenericClass(*generic, {parameter}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 
-  PersistentDeclarationId::assignOriginals(*tree, results->declarations,
+  PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
                                            std::string(64, 'a'));
   auto& ast = const_cast<sun::ast::ClassDefinitionAST&>(*generic->AST);
   ast.setPrecompiled(true);
   ast.addCompiledSpecialization(
       PersistentDeclarationId::specialization(
           PersistentDeclarationId::fromDeclaration(
-              results->declarations.id(ast), results->declarations),
+              results->declarationRegistry.getDeclarationId(ast),
+              results->declarationRegistry),
           {PersistentTypeId::primitive("i32")})
           .encoding());
   ASSERT_NO_THROW(
@@ -264,8 +266,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
   )");
   const auto* box = context.lookupGenericClass("Box");
   auto parameter = sun::semantic_analysis::makeTypeParameter(
-      box->typeParameters[0], results->declarations,
-      results->declarations.identity(*(box->AST)).typeParameters[0]);
+      box->typeParameters[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationIdentity(*(box->AST))
+          .typeParameters[0]);
   auto callable = analyzer.generics().instantiateGenericFunction(
       *context.lookupGenericFunction("identity"), {parameter});
   EXPECT_FALSE(callable);

@@ -105,11 +105,12 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   if (enumDef.isGeneric()) {
     if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
       ctx_.currentScope().declareGenericEnum(
-          enumDef.getName(), {&enumDef,
-                              enumDef.getTypeParameters(),
-                              ctx_.expressionFacts().name(enumDef),
-                              {},
-                              ctx_.declarationRegistry().id(enumDef)});
+          enumDef.getName(),
+          {&enumDef,
+           enumDef.getTypeParameters(),
+           ctx_.expressionFacts().name(enumDef),
+           {},
+           ctx_.declarationRegistry().getDeclarationId(enumDef)});
     }
     ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
     ctx_.expressionFacts().set(enumDef, Types::Void());
@@ -117,8 +118,9 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   }
 
   // Create the enum type
-  auto enumType = ctx_.types()->getEnum(ctx_.declarationRegistry().id(enumDef),
-                                        ctx_.expressionFacts().name(enumDef));
+  auto enumType = ctx_.types()->getEnum(
+      ctx_.declarationRegistry().getDeclarationId(enumDef),
+      ctx_.expressionFacts().name(enumDef));
   enumType->setBaseName(enumDef.getName());
   enumType->setUnderlyingType(
       Types::fromString(enumDef.getUnderlyingTypeName()));
@@ -128,9 +130,10 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   // Add variants to the enum type (idempotent: declaration collection
   // already registered them)
   for (const auto& variant : enumDef.getVariants()) {
-    enumType->addVariant(
-        variant.name, variant.value,
-        ctx_.declarationRegistry().identity(variant.declaration).id);
+    enumType->addVariant(variant.name, variant.value,
+                         ctx_.declarationRegistry()
+                             .getDeclarationIdentity(variant.declaration)
+                             .id);
   }
 
   resolveEnumPayloads(enumDef, enumType);
@@ -349,8 +352,9 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   // in that context, including literal byte views and numeric literals.
   if (auto expected =
           std::dynamic_pointer_cast<EnumType>(unwrapRef(expectedType));
-      expected && expected->sourceDeclaration(ctx_.state().declarations) ==
-                      ctx_.declarationRegistry().id(*(genericInfo.AST))) {
+      expected &&
+      expected->sourceDeclaration(ctx_.state().declarationRegistry) ==
+          ctx_.declarationRegistry().getDeclarationId(*(genericInfo.AST))) {
     ctx_.expressionFacts().set(*memberAccess.getObject(), expected);
     analyzeEnumVariantConstruction(callExpr, memberAccess, expected);
     return;
@@ -419,8 +423,8 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   EnumType* expectedEnum = nullptr;
   if (expected && expected->isEnum()) {
     auto* et = static_cast<EnumType*>(expected.get());
-    if (et->sourceDeclaration(ctx_.state().declarations) ==
-        ctx_.declarationRegistry().id(*(genericEnum->AST))) {
+    if (et->sourceDeclaration(ctx_.state().declarationRegistry) ==
+        ctx_.declarationRegistry().getDeclarationId(*(genericEnum->AST))) {
       expectedEnum = et;
     }
   }
@@ -555,7 +559,9 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       if (!binding.isWildcard) {
         ctx_.currentScope().declareVariable(
             binding.name, bindingType, false, false,
-            ctx_.declarationRegistry().identity(binding.declaration).id);
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
       sema_.analyzeExpr(*arm.body, expectedType);
       ctx_.exitScope();
@@ -584,8 +590,9 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       if (!objectType) {
         const auto* genericEnum = ctx_.lookupGenericEnum(enumName);
         if (genericEnum) {
-          if (ctx_.declarationRegistry().id(*(genericEnum->AST)) !=
-              enumType->sourceDeclaration(ctx_.state().declarations)) {
+          if (ctx_.declarationRegistry().getDeclarationId(
+                  *(genericEnum->AST)) !=
+              enumType->sourceDeclaration(ctx_.state().declarationRegistry)) {
             logAndThrowError("Pattern does not match discriminant enum '" +
                                  enumType->getDisplayName() + "'",
                              arm.pattern->getLocation());
@@ -660,7 +667,9 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
         // Registered by plain name, like catch-clause bindings
         ctx_.currentScope().declareVariable(
             binding.name, variant->payloadTypes[i], false, false,
-            ctx_.declarationRegistry().identity(binding.declaration).id);
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
     }
     if (enumType->hasPayload()) {

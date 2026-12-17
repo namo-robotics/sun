@@ -23,7 +23,7 @@ pbc::DeclarationIdentity ASTSerializer::serializeIdentity(
   if (!config_.declarations || !identity.id) {
     return result;
   }
-  if (identity.session.lock() != config_.declarations->session()) {
+  if (identity.session.lock() != config_.declarations->getSessionIdentity()) {
     sun::support::logAndThrowError(
         "Cannot export declarations from another analysis session");
   }
@@ -147,9 +147,9 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
   if (config_.include_location) {
     *node->mutable_location() = serializePosition(expr.getLocation());
   }
-  if (config_.declarations && config_.declarations->id(expr)) {
+  if (config_.declarations && config_.declarations->getDeclarationId(expr)) {
     *node->mutable_declaration_identity() =
-        serializeIdentity(config_.declarations->identity(expr));
+        serializeIdentity(config_.declarations->getDeclarationIdentity(expr));
   }
   node->set_source_file_id(expr.getSourceFileId());
   if (expr.getModuleDeclaration()) {
@@ -201,7 +201,7 @@ pbc::Prototype ASTSerializer::serializePrototype(
   pbc::Prototype result;
   if (config_.declarations) {
     *result.mutable_declaration_identity() =
-        serializeIdentity(config_.declarations->identity(proto));
+        serializeIdentity(config_.declarations->getDeclarationIdentity(proto));
   }
   result.set_name(proto.getName());
 
@@ -730,9 +730,9 @@ void ASTSerializer::serializeMatch(const sun::ast::MatchExprAST& expr,
     for (const auto& binding : arm.bindings) {
       auto* bindingProto = armProto->add_bindings();
       if (config_.declarations &&
-          config_.declarations->id(binding.declaration)) {
+          config_.declarations->getDeclarationId(binding.declaration)) {
         *bindingProto->mutable_declaration_identity() = serializeIdentity(
-            config_.declarations->identity(binding.declaration));
+            config_.declarations->getDeclarationIdentity(binding.declaration));
       }
       bindingProto->set_name(binding.name);
       bindingProto->set_is_wildcard(binding.isWildcard);
@@ -1030,7 +1030,7 @@ void ASTSerializer::serializeEnumDef(const sun::ast::EnumDefinitionAST& expr,
     auto* variantProto = enumDef->add_variants();
     if (config_.declarations) {
       *variantProto->mutable_declaration_identity() = serializeIdentity(
-          config_.declarations->identity(variant.declaration));
+          config_.declarations->getDeclarationIdentity(variant.declaration));
     }
     variantProto->set_name(variant.name);
     variantProto->set_value(variant.value);

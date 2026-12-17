@@ -78,7 +78,8 @@ program::TypeId SemanticProgramBuilder::type(
       return found->second;
     }
     const auto id = reserveSemanticDeclaration(localId);
-    const auto& identity = sourceContext().declarationRegistry().get(localId);
+    const auto& identity =
+        sourceContext().declarationRegistry().getDeclarationRecord(localId);
     record.kind = program::TypeKind::Nominal;
     record.name = enumeration.getDisplayName();
     record.declaration = id;
@@ -174,7 +175,8 @@ void SemanticProgramBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   }
   const auto selected = type(resolved);
   const auto id = reserveSemanticDeclaration(localId);
-  const auto& identity = sourceContext().declarationRegistry().get(localId);
+  const auto& identity =
+      sourceContext().declarationRegistry().getDeclarationRecord(localId);
   this->setEnumRepresentation(selected, {});
   program::EnumDeclarationRecord definition;
   definition.name = identity.name;
@@ -192,7 +194,10 @@ void SemanticProgramBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   const auto* syntax = identity.astNode;
   if (identity.specialization) {
     const auto& instance = *identity.specialization;
-    syntax = sourceContext().declarationRegistry().get(instance.source).astNode;
+    syntax = sourceContext()
+                 .declarationRegistry()
+                 .getDeclarationRecord(instance.source)
+                 .astNode;
     program::Specialization key;
     key.origin = reserveSemanticDeclaration(instance.source);
     key.enclosing = instance.enclosing

@@ -56,7 +56,7 @@ void SemanticScopeBase::declareVariable(
   const auto* declarations = context ? &context->declarationRegistry() : nullptr;
   std::optional<Position> location;
   for (auto id = declarationId; declarations && id && !location;) {
-    const auto& record = declarations->get(id);
+    const auto& record = declarations->getDeclarationRecord(id);
     if (record.astNode) {
       location = record.astNode->getLocation();
     }

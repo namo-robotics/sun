@@ -378,18 +378,20 @@ TEST(Tooling_Frontend_DeclarationNames,
   EXPECT_EQ(
       analyzer.context().expressionFacts().name(first.getProto()).lookupName(),
       "work");
-  EXPECT_NE(analyzer.context().declarationRegistry().id(first),
-            analyzer.context().declarationRegistry().id(second));
+  EXPECT_NE(analyzer.context().declarationRegistry().getDeclarationId(first),
+            analyzer.context().declarationRegistry().getDeclarationId(second));
   for (size_t i = 0; i < first.getBody().getBody().size(); ++i) {
     const auto& a = *first.getBody().getBody()[i];
     const auto& b = *second.getBody().getBody()[i];
-    EXPECT_NE(analyzer.context().declarationRegistry().id(a),
-              analyzer.context().declarationRegistry().id(b));
+    EXPECT_NE(analyzer.context().declarationRegistry().getDeclarationId(a),
+              analyzer.context().declarationRegistry().getDeclarationId(b));
   }
-  auto a = types->getClass(analyzer.context().declarationRegistry().id(
-      *(first.getBody().getBody()[0])));
-  auto b = types->getClass(analyzer.context().declarationRegistry().id(
-      *(second.getBody().getBody()[0])));
+  auto a =
+      types->getClass(analyzer.context().declarationRegistry().getDeclarationId(
+          *(first.getBody().getBody()[0])));
+  auto b =
+      types->getClass(analyzer.context().declarationRegistry().getDeclarationId(
+          *(second.getBody().getBody()[0])));
   EXPECT_EQ(a->getQualifiedName(), b->getQualifiedName());
   EXPECT_FALSE(sun::semantic_analysis::type_analysis::isAssignableTo(a, b));
   EXPECT_FALSE(sun::semantic_analysis::type_analysis::isAssignableTo(b, a));
@@ -489,17 +491,20 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
   ASSERT_EQ(
       analyzer.context()
           .state()
-          .functions.instances(analyzer.context().declarationRegistry().id(source))
+          .functions
+          .instances(
+              analyzer.context().declarationRegistry().getDeclarationId(source))
           .size(),
       2u);
   sun::semantic_analysis::DeclarationId previous;
   for (const auto& [id, instance] :
        analyzer.context().state().functions.instances(
-           analyzer.context().declarationRegistry().id(source))) {
+           analyzer.context().declarationRegistry().getDeclarationId(source))) {
     ASSERT_TRUE(instance);
     EXPECT_EQ(analyzer.context().expressionFacts().name(instance->getProto()),
               analyzer.context().expressionFacts().name(source.getProto()));
-    EXPECT_NE(id, analyzer.context().declarationRegistry().id(source));
+    EXPECT_NE(
+        id, analyzer.context().declarationRegistry().getDeclarationId(source));
     EXPECT_NE(id, previous);
     previous = id;
   }

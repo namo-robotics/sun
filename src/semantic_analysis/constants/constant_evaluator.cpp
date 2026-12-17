@@ -943,9 +943,11 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
   }
 
   DeclarationId target = expressionFacts_.target(call);
-  const ExprAST* node = target ? declarations_.get(target).astNode : nullptr;
+  const ExprAST* node =
+      target ? declarations_.getDeclarationRecord(target).astNode : nullptr;
   if (!node || node->getType() != ASTNodeType::FUNCTION ||
-      declarations_.get(target).kind != DeclarationKind::Function) {
+      declarations_.getDeclarationRecord(target).kind !=
+          DeclarationKind::Function) {
     return refuse("calls something other than a plain function");
   }
 
@@ -979,7 +981,7 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
   }
   if (call.getArgs().size() !=
           prototypes_.get(proto).getResolvedParamTypes().size() ||
-      declarations_.identity(proto).parameters.size() !=
+      declarations_.getDeclarationIdentity(proto).parameters.size() !=
           call.getArgs().size()) {
     return refuse("calls " + name + " in a form the compiler cannot evaluate");
   }
@@ -1006,7 +1008,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
   // parameters, converted as a call converts them.
   Frame frame;
   const auto& paramTypes = prototypes_.get(proto).getResolvedParamTypes();
-  const auto& paramIds = declarations_.identity(proto).parameters;
+  const auto& paramIds = declarations_.getDeclarationIdentity(proto).parameters;
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
     auto argument = evaluateExpression(*call.getArgs()[i]);
     if (argument) {
@@ -1147,7 +1149,7 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
       if (!value) {
         return Flow::Failed;
       }
-      frames_.back()[declarations_.id(local)] = std::move(*value);
+      frames_.back()[declarations_.getDeclarationId(local)] = std::move(*value);
       return Flow::Next;
     }
 

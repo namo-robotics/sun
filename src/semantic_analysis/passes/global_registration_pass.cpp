@@ -12,11 +12,12 @@ void GlobalRegistrationPass::run(const sun::ast::BlockExprAST& block) const {
       block, [&](const sun::ast::VariableCreationAST& global) {
         // A library's globals and C globals have no initializer to analyze
         if (global.isPrecompiled() || global.isCExtern() ||
-            !expressionFacts_.hasName(global) || !declarations_.id(global)) {
+            !expressionFacts_.hasName(global) ||
+            !declarations_.getDeclarationId(global)) {
           return;
         }
         declarations_.registerGlobal(expressionFacts_.name(global),
-                                     declarations_.id(global));
+                                     declarations_.getDeclarationId(global));
       });
 }
 

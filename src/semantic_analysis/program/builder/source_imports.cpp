@@ -19,7 +19,8 @@ bool SemanticProgramBuilder::isImportedDeclaration(DeclarationId id) const {
     if (construction_.importedRoots.contains(id)) {
       return true;
     }
-    const auto& record = sourceContext().declarationRegistry().get(id);
+    const auto& record =
+        sourceContext().declarationRegistry().getDeclarationRecord(id);
     id = record.owner ? record.owner : record.module;
   }
   return false;
@@ -42,12 +43,13 @@ void SemanticProgramBuilder::ensureImportedDeclaration(DeclarationId id) {
   }
   auto finish =
       llvm::make_scope_exit([&] { construction_.completingImports.erase(id); });
-  const auto& identity = sourceContext().declarationRegistry().get(id);
+  const auto& identity =
+      sourceContext().declarationRegistry().getDeclarationRecord(id);
   const auto* syntax = identity.astNode;
   if (!syntax && identity.specialization) {
     syntax = sourceContext()
                  .declarationRegistry()
-                 .get(identity.specialization->source)
+                 .getDeclarationRecord(identity.specialization->source)
                  .astNode;
   }
   if (identity.specialization && identity.kind == DeclarationKind::Class) {

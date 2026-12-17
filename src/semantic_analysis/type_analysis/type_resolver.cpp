@@ -227,7 +227,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         auto* info = ctx_.lookupGenericInterface(
-            it->sourceDeclaration(ctx_.state().declarations));
+            it->sourceDeclaration(ctx_.state().declarationRegistry));
         if (!info) {
           logAndThrowError("Selected generic interface is not registered");
         }
@@ -254,7 +254,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         auto* info = ctx_.lookupGenericEnum(
-            et->sourceDeclaration(ctx_.state().declarations));
+            et->sourceDeclaration(ctx_.state().declarationRegistry));
         if (!info) {
           logAndThrowError("Selected generic enum is not registered");
         }
@@ -376,7 +376,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.state().declarations.get(id).kind;
+    auto kind = ctx_.state().declarationRegistry.getDeclarationRecord(id).kind;
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
         auto* info = ctx_.lookupGenericClass(id);
@@ -680,9 +680,10 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // This is a reference to a generic class without type arguments
     // Return a type parameter type (this should really be an error in most
     // contexts)
-    return Types::TypeParameter(annot.baseName, {},
-                                ctx_.declarationRegistry().id(*(genericInfo->AST)),
-                                ctx_.state().declarations.session());
+    return Types::TypeParameter(
+        annot.baseName, {},
+        ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
+        ctx_.state().declarationRegistry.getSessionIdentity());
   }
 
   // Check for user-defined interface types
@@ -741,7 +742,7 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
       return type;
     }
     auto* info = ctx_.lookupGenericEnum(
-        enumType->sourceDeclaration(ctx_.state().declarations));
+        enumType->sourceDeclaration(ctx_.state().declarationRegistry));
     if (!info) {
       logAndThrowError("Selected generic enum is not registered");
     }

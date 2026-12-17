@@ -1,0 +1,5 @@
+/** Returns a small integer as the program's exit status. */
+function main() i32 {
+    var value = 42;
+    return value;
+}

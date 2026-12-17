@@ -75,7 +75,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
       sema_.builder().beginCatchConstruction(binding, type);
       ctx_.currentScope().declareVariable(
           binding.getName(), type, false, false,
-          ctx_.declarationRegistry().id(binding));
+          ctx_.declarationRegistry().getDeclarationId(binding));
       ctx_.currentScope().lookupVariable(binding.getName())->isCatchBinding =
           true;
     } else {

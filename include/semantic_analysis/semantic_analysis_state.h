@@ -34,7 +34,7 @@ namespace sun::semantic_analysis {
 struct SemanticAnalysisState {
   // Who is declared: the identity of every declaration in the program.
   // Declared before `types`, which is built on top of it.
-  DeclarationRegistry declarations;
+  DeclarationRegistry declarationRegistry;
   /** Inferred expression types keyed by stable syntax identity. */
   ExpressionFacts expressions;
   /** Resolved signatures and captures keyed by prototype syntax identity. */
@@ -44,7 +44,7 @@ struct SemanticAnalysisState {
   // specializations of generic ones. Shared, because a nominal type can
   // outlive the code that looked it up.
   std::shared_ptr<TypeRegistry> types =
-      std::make_shared<TypeRegistry>(declarations);
+      std::make_shared<TypeRegistry>(declarationRegistry);
 
   /** Specializations whose frontend signatures are still being resolved. */
   std::set<DeclarationId> resolvingSpecializations;

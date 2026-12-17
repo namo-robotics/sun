@@ -169,7 +169,7 @@ void InterfaceAnalyzer::mergeInterfaceParent(
   if (!definition.getParent()) {
     return;
   }
-  const auto root = ctx_.declarationRegistry().id(definition);
+  const auto root = ctx_.declarationRegistry().getDeclarationId(definition);
   if (!resolvingInterfaceParents_.insert(root).second) {
     logAndThrowError(
         "Interface inheritance cycle involving '" + definition.getName() + "'",
@@ -326,10 +326,12 @@ void InterfaceAnalyzer::inheritInterfaceFields(
       }
       // Add interface field to class with the interface's visibility
       const auto owner = classType->getDeclarationId();
-      auto id = ctx_.state().declarations.add(
+      auto id = ctx_.state().declarationRegistry.registerDeclaration(
           sun::semantic_analysis::DeclarationKind::Field, field.name, owner,
-          ctx_.state().declarations.get(field.declarationId).module, {},
-          field.declarationId);
+          ctx_.state()
+              .declarationRegistry.getDeclarationRecord(field.declarationId)
+              .module,
+          {}, field.declarationId);
       classType->addField(field.name, field.type, id).visibility =
           field.visibility;
     }
@@ -387,9 +389,10 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
           std::vector<TypePtr> parameters;
           for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
             parameters.push_back(sun::semantic_analysis::makeTypeParameter(
-                proto.getTypeParameters()[i], ctx_.state().declarations,
-                ctx_.declarationRegistry().identity(proto).typeParameters.at(
-                    i)));
+                proto.getTypeParameters()[i], ctx_.state().declarationRegistry,
+                ctx_.declarationRegistry()
+                    .getDeclarationIdentity(proto)
+                    .typeParameters.at(i)));
           }
           ctx_.enterTypeParamScope(interfaceMethod.typeParameters, parameters);
           requiredReturnType =
@@ -401,7 +404,8 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
         auto* candidate = classType->getMethodForArgs(interfaceMethod.name,
                                                       requiredParamTypes);
         if (candidate &&
-            candidate->declarationId == ctx_.declarationRegistry().id(proto)) {
+            candidate->declarationId ==
+                ctx_.declarationRegistry().getDeclarationId(proto)) {
           classMethodInfo = candidate;
           break;
         }
@@ -584,13 +588,15 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
                                               interfaceMethod.returnType,
                                               interfaceMethod.paramTypes, false,
                                               interfaceMethod.typeParameters);
-          method.declarationId = ctx_.state().declarations.add(
-              sun::semantic_analysis::DeclarationKind::Function,
-              interfaceMethod.name, classType->getDeclarationId(),
-              ctx_.state()
-                  .declarations.get(classType->getDeclarationId())
-                  .module,
-              {}, interfaceMethod.declarationId);
+          method.declarationId =
+              ctx_.state().declarationRegistry.registerDeclaration(
+                  sun::semantic_analysis::DeclarationKind::Function,
+                  interfaceMethod.name, classType->getDeclarationId(),
+                  ctx_.state()
+                      .declarationRegistry
+                      .getDeclarationRecord(classType->getDeclarationId())
+                      .module,
+                  {}, interfaceMethod.declarationId);
           if (method.name == "deinit") {
             classType->deinitializer = method.declarationId;
           }
@@ -599,7 +605,8 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
           // inherited field offsets and calls to overridden methods correct.
           const auto* original = dynamic_cast<const sun::ast::FunctionAST*>(
               ctx_.state()
-                  .declarations.get(interfaceMethod.declarationId)
+                  .declarationRegistry
+                  .getDeclarationRecord(interfaceMethod.declarationId)
                   .astNode);
           if (original && original->hasBody() &&
               (!classDef.isPrecompiled() || interfaceMethod.isGeneric())) {
@@ -607,12 +614,15 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
             auto function = std::unique_ptr<sun::ast::FunctionAST>(
                 static_cast<sun::ast::FunctionAST*>(copy.release()));
             ctx_.expressionFacts().clearTree(*function);
-            ctx_.declarationRegistry().setId(*(function), method.declarationId);
-            ctx_.declarationRegistry().identity(*(function)).session =
-                ctx_.state().declarations.session();
+            ctx_.declarationRegistry().setDeclarationId(*(function),
+                                                        method.declarationId);
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(*(function))
+                .session =
+                ctx_.state().declarationRegistry.getSessionIdentity();
             sema_.prepareGenerated(*function, classType->getDeclarationId(),
                                    original);
-            ctx_.state().declarations.bindAstNode(method.declarationId,
+            ctx_.state().declarationRegistry.bindAstNode(method.declarationId,
                                                   function.get());
             auto& proto =
                 const_cast<sun::ast::PrototypeAST&>(function->getProto());
@@ -728,7 +738,8 @@ void InterfaceAnalyzer::prepareInterfaceShape(
   if (interfaceDef.isGeneric()) {
     // Register as generic interface template for later instantiation
     GenericInterfaceInfo info;
-    info.declarationId = ctx_.declarationRegistry().id(interfaceDef);
+    info.declarationId =
+        ctx_.declarationRegistry().getDeclarationId(interfaceDef);
     info.AST = &interfaceDef;
     info.typeParameters = interfaceDef.getTypeParameters();
     info.qualifiedName = qualifiedInterface;
@@ -737,8 +748,8 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     // Create a generic interface type (for type checking generic
     // references)
     auto interfaceType = ctx_.types()->getGenericInterface(
-        ctx_.declarationRegistry().id(interfaceDef), qualifiedInterface,
-        interfaceDef.getTypeParameterNames());
+        ctx_.declarationRegistry().getDeclarationId(interfaceDef),
+        qualifiedInterface, interfaceDef.getTypeParameterNames());
     interfaceType->visibility = interfaceDef.getVisibility();
     interfaceType->setQualifiedName(qualifiedInterface);
     ctx_.currentScope().declareInterface(interfaceDef.getName(), interfaceType);
@@ -747,9 +758,10 @@ void InterfaceAnalyzer::prepareInterfaceShape(
       std::vector<TypePtr> arguments;
       for (size_t i = 0; i < interfaceDef.getTypeParameters().size(); ++i) {
         arguments.push_back(sun::semantic_analysis::makeTypeParameter(
-            interfaceDef.getTypeParameters()[i], ctx_.state().declarations,
+            interfaceDef.getTypeParameters()[i],
+            ctx_.state().declarationRegistry,
             ctx_.declarationRegistry()
-                .identity(interfaceDef)
+                .getDeclarationIdentity(interfaceDef)
                 .typeParameters.at(i)));
       }
       generics_.instantiateGenericInterface(
@@ -761,7 +773,8 @@ void InterfaceAnalyzer::prepareInterfaceShape(
 
   // Non-generic interface: create the interface type directly
   auto interfaceType = ctx_.types()->getInterface(
-      ctx_.declarationRegistry().id(interfaceDef), qualifiedInterface);
+      ctx_.declarationRegistry().getDeclarationId(interfaceDef),
+      qualifiedInterface);
   interfaceType->setLifetimeParams(
       sun::ast::lifetimeParameterNames(interfaceDef.getLifetimeParameters()));
   // Store the user-written base name for error messages
@@ -776,7 +789,9 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     TypePtr fieldType = resolver_.typeAnnotationToType(field.type);
     interfaceType
         ->addField(field.name, fieldType,
-                   ctx_.declarationRegistry().identity(field.declaration).id)
+                   ctx_.declarationRegistry()
+                       .getDeclarationIdentity(field.declaration)
+                       .id)
         .visibility = field.visibility;
   }
 
@@ -801,12 +816,14 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     auto& method = interfaceType->addMethod(
         proto.getName(), methodInfo.returnType, methodInfo.paramTypes,
         methodDecl.hasDefaultImpl, proto.getTypeParameterNames());
-    method.declarationId = ctx_.declarationRegistry().id(proto);
+    method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
       method.genericArguments.push_back(
           sun::semantic_analysis::makeTypeParameter(
-              proto.getTypeParameters()[i], ctx_.state().declarations,
-              ctx_.declarationRegistry().identity(proto).typeParameters.at(i)));
+              proto.getTypeParameters()[i], ctx_.state().declarationRegistry,
+              ctx_.declarationRegistry()
+                  .getDeclarationIdentity(proto)
+                  .typeParameters.at(i)));
     }
     {
       SemanticContext::ScopeSwitchGuard constraints(ctx_, ctx_.scope());
@@ -832,7 +849,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
 
 void InterfaceAnalyzer::analyzeInterfaceDefinition(
     sun::ast::InterfaceDefinitionAST& interfaceDef) {
-  auto id = ctx_.declarationRegistry().id(interfaceDef);
+  auto id = ctx_.declarationRegistry().getDeclarationId(interfaceDef);
   ctx_.interfaceDefinitions.emplace(
       id, SemanticContext::InterfaceDefinition{&interfaceDef, ctx_.scope()});
   ensureInterfaceShape(id);
@@ -872,11 +889,12 @@ std::shared_ptr<sun::types::ClassType>
 InterfaceAnalyzer::createInterfaceReceiver(
     const sun::ast::InterfaceDefinitionAST& interfaceDef,
     const std::shared_ptr<InterfaceType>& interfaceType) {
-  const auto id = ctx_.declarationRegistry().id(interfaceDef);
-  auto pseudoId = ctx_.state().declarations.add(
+  const auto id = ctx_.declarationRegistry().getDeclarationId(interfaceDef);
+  auto pseudoId = ctx_.state().declarationRegistry.registerDeclaration(
       sun::semantic_analysis::DeclarationKind::Class,
       "__interface_" + interfaceDef.getName(), id,
-      ctx_.state().declarations.get(id).module, {}, id, "interface-receiver");
+      ctx_.state().declarationRegistry.getDeclarationRecord(id).module, {}, id,
+      "interface-receiver");
   auto pseudoClass = ctx_.types()->getClass(pseudoId);
   for (const auto& field : interfaceType->getFields()) {
     pseudoClass->addField(field.name, field.type, field.declarationId)

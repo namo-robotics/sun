@@ -95,8 +95,10 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
     std::vector<TypePtr> parameters;
     for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
       parameters.push_back(sun::semantic_analysis::makeTypeParameter(
-          proto.getTypeParameters()[i], ctx_.state().declarations,
-          ctx_.declarationRegistry().identity(proto).typeParameters.at(i)));
+          proto.getTypeParameters()[i], ctx_.state().declarationRegistry,
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(proto)
+              .typeParameters.at(i)));
     }
     ctx_.enterTypeParamScope(proto.getTypeParameterNames(), parameters);
   }
@@ -134,7 +136,7 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
   info.paramTypes = std::move(paramTypes);
   info.captures = std::move(captures);
   info.qualifiedName = qualifiedName;
-  info.declarationId = ctx_.declarationRegistry().id(proto);
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
   info.canThrow = proto.canThrow();
   info.isCVariadic = proto.isCVariadic();
   info.isCExtern = func.isCExtern();

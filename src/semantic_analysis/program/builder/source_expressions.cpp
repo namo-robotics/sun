@@ -1040,7 +1040,8 @@ void SemanticProgramBuilder::constructVariable(
     return;
   }
   const auto source = origin(variable);
-  const auto localId = sourceContext().declarationRegistry().id(variable);
+  const auto localId =
+      sourceContext().declarationRegistry().getDeclarationId(variable);
   if ((variable.isPrecompiled() || variable.isCExtern()) &&
       this->state(reserveSemanticDeclaration(localId)) ==
           program::RecordState::Complete) {
@@ -1065,9 +1066,12 @@ void SemanticProgramBuilder::constructVariable(
 }
 
 bool SemanticProgramBuilder::isGlobalVariable(DeclarationId id) const {
-  const auto owner = sourceContext().declarationRegistry().get(id).owner;
-  return !owner || sourceContext().declarationRegistry().get(owner).kind ==
-                       DeclarationKind::Module;
+  const auto owner =
+      sourceContext().declarationRegistry().getDeclarationRecord(id).owner;
+  return !owner || sourceContext()
+                           .declarationRegistry()
+                           .getDeclarationRecord(owner)
+                           .kind == DeclarationKind::Module;
 }
 
 program::VariableDeclarationRecord
@@ -1075,12 +1079,14 @@ SemanticProgramBuilder::resolveSemanticVariable(
     const ast::VariableCreationAST& variable,
     sun::types::TypePtr resolvedType) {
   using namespace program;
-  const auto localId = sourceContext().declarationRegistry().id(variable);
+  const auto localId =
+      sourceContext().declarationRegistry().getDeclarationId(variable);
   const auto source = origin(variable);
   VariableDeclarationRecord record;
   record.name = variable.getName();
   record.isConst = variable.isConst();
-  const auto owner = sourceContext().declarationRegistry().get(localId).owner;
+  const auto owner =
+      sourceContext().declarationRegistry().getDeclarationRecord(localId).owner;
   const bool global = isGlobalVariable(localId);
   if (global && resolvedType->isEnum() &&
       static_cast<const sun::types::EnumType&>(*resolvedType).hasPayload()) {
@@ -1090,7 +1096,10 @@ SemanticProgramBuilder::resolveSemanticVariable(
   }
   record.owner =
       owner ? this->reserveSemanticDeclaration(owner) : DeclarationId{};
-  const auto module = sourceContext().declarationRegistry().get(localId).module;
+  const auto module = sourceContext()
+                          .declarationRegistry()
+                          .getDeclarationRecord(localId)
+                          .module;
   record.module =
       module ? this->reserveSemanticDeclaration(module) : DeclarationId{};
   record.type = this->type(resolvedType);
@@ -1102,7 +1111,8 @@ SemanticProgramBuilder::resolveSemanticVariable(
   const auto id = this->reserveSemanticDeclaration(localId);
   if (global) {
     record.externalSymbol =
-        sourceContext().state().declarations.linkerSymbol(id, "global");
+        sourceContext().state().declarationRegistry.getLinkerSymbol(id,
+                                                                    "global");
   }
   if (variable.isPrecompiled() || variable.isCExtern()) {
     record.definition = variable.isCExtern() ? DefinitionKind::Foreign
@@ -1110,8 +1120,10 @@ SemanticProgramBuilder::resolveSemanticVariable(
     if (variable.isCExtern()) {
       record.externalSymbol = variable.getLinkName();
     }
-    record.bundleHash =
-        sourceContext().declarationRegistry().get(localId).bundleHash;
+    record.bundleHash = sourceContext()
+                            .declarationRegistry()
+                            .getDeclarationRecord(localId)
+                            .bundleHash;
   }
   return record;
 }
@@ -1123,8 +1135,10 @@ void SemanticProgramBuilder::constructReference(
   }
   using namespace program;
   const auto source = this->origin(reference);
-  const auto localId = sourceContext().declarationRegistry().id(reference);
-  const auto& selected = sourceContext().declarationRegistry().get(localId);
+  const auto localId =
+      sourceContext().declarationRegistry().getDeclarationId(reference);
+  const auto& selected =
+      sourceContext().declarationRegistry().getDeclarationRecord(localId);
   VariableDeclarationRecord record;
   record.name = reference.getName();
   record.owner = this->reserveSemanticDeclaration(selected.owner);
@@ -1153,7 +1167,7 @@ void SemanticProgramBuilder::constructGlobalInitialization(
   }
   program::Initialization initialization;
   initialization.declaration = this->reserveSemanticDeclaration(
-      sourceContext().declarationRegistry().id(variable));
+      sourceContext().declarationRegistry().getDeclarationId(variable));
   initialization.isConst = decision.isConst;
   if (decision.value) {
     initialization.constantEvalResult = this->constantResult(*decision.value);

@@ -135,7 +135,7 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
     }
     QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
     if (ctx_.declarations().hasClassShape(
-            ctx_.declarationRegistry().id(classDef))) {
+            ctx_.declarationRegistry().getDeclarationId(classDef))) {
       continue;
     }
     auto classType = ctx_.lookupClass(classDef.getName());
@@ -144,7 +144,8 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
     }
     // A duplicate name resolves to the first declaration. Body checking
     // reports the duplicate; do not register its fields on that first type.
-    if (classType->getDeclarationId() != ctx_.declarationRegistry().id(classDef)) {
+    if (classType->getDeclarationId() !=
+        ctx_.declarationRegistry().getDeclarationId(classDef)) {
       continue;
     }
     registerClassShape(classDef, qualifiedClass, classType);
@@ -207,7 +208,7 @@ void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
   info.returnType = returnType;
   info.paramTypes = std::move(paramTypes);
   info.qualifiedName = qualifiedName;
-  info.declarationId = ctx_.declarationRegistry().id(proto);
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
   info.canThrow = proto.canThrow();
   info.isCVariadic = proto.isCVariadic();
   info.isCExtern = func.isCExtern();
@@ -434,14 +435,14 @@ void DeclarationCollectionPass::collectExternVariable(
   }
 
   VariableInfo info{type, true, false, false};
-  info.declarationId = ctx_.declarationRegistry().id(varCreate);
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
   info.visibility = varCreate.getVisibility();
   info.qualifiedName = qualified;
   info.isCExtern = true;
   ctx_.scope()->variables[varCreate.getName()] = info;
   ctx_.currentScope().declareModuleVariable(
       qualified, type, varCreate.getVisibility(), false, true,
-      ctx_.declarationRegistry().id(varCreate));
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
 }
 
 void DeclarationCollectionPass::registerPrecompiledModuleVariable(
@@ -475,7 +476,7 @@ void DeclarationCollectionPass::registerPrecompiledModuleVariable(
   // normally populate; there is no body to analyze here.
   const std::string& name = varCreate.getName();
   VariableInfo info{type, true, false, false};
-  info.declarationId = ctx_.declarationRegistry().id(varCreate);
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
   info.visibility = varCreate.getVisibility();
   info.isConst = varCreate.isConst();
   info.isCExtern = varCreate.isCExtern();
@@ -487,7 +488,7 @@ void DeclarationCollectionPass::registerPrecompiledModuleVariable(
   ctx_.currentScope().declareModuleVariable(
       ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
       varCreate.isConst(), varCreate.isCExtern(),
-      ctx_.declarationRegistry().id(varCreate));
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
   sema_.builder().constructVariable(varCreate, type);
 }
 
@@ -496,7 +497,7 @@ void DeclarationCollectionPass::registerUsing(sun::ast::UsingAST& usingDecl) {
   std::string namespacePath = usingDecl.getNamespacePathString();
   std::string target = usingDecl.getTarget();
   if (usingDecl.getModuleDeclaration()) {
-    auto id = ctx_.state().declarations.findPersistentId(
+    auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
         *usingDecl.getModuleDeclaration());
     // A retained using may serve only a body already compiled into the bundle.
     // Actual nominal and module references still require their exact
@@ -541,7 +542,7 @@ void DeclarationCollectionPass::registerClassShape(
     ClassDefinitionAST& classDef, const QualifiedName& qualifiedClass,
     std::shared_ptr<sun::types::ClassType> classType) {
   if (!ctx_.declarations().noteClassShape(
-          ctx_.declarationRegistry().id(classDef))) {
+          ctx_.declarationRegistry().getDeclarationId(classDef))) {
     return;
   }
 
@@ -609,7 +610,9 @@ void DeclarationCollectionPass::registerClassShape(
     checkPackedFieldType(classDef, field, fieldType);
     classType
         ->addField(field.name, fieldType,
-                   ctx_.declarationRegistry().identity(field.declaration).id)
+                   ctx_.declarationRegistry()
+                       .getDeclarationIdentity(field.declaration)
+                       .id)
         .visibility = field.visibility;
   }
 
@@ -652,7 +655,7 @@ void DeclarationCollectionPass::registerClassShape(
         classType->addMethod(proto.getName(), methodInfo.returnType,
                              methodInfo.paramTypes, methodDecl.isConstructor,
                              proto.getTypeParameterNames(), proto.canThrow());
-    method.declarationId = ctx_.declarationRegistry().id(proto);
+    method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     if (proto.getName() == "deinit") {
       classType->deinitializer = method.declarationId;
     }

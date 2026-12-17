@@ -142,21 +142,22 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.context();
     ASSERT_NO_THROW(isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
-    EXPECT_TRUE(session->declarations.findPersistentId(key('b')));
+    EXPECT_TRUE(session->declarationRegistry.findDeclarationByPersistentId(key('b')));
     EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
       const auto& type = *moon.getBody().getBody()[0];
-      EXPECT_TRUE(session->declarations.id(type));
+      EXPECT_TRUE(session->declarationRegistry.getDeclarationId(type));
       ASSERT_TRUE(isolated.expressionFacts().get(type));
-      auto prepared = session->types->getClass(session->declarations.id(type));
+      auto prepared = session->types->getClass(
+          session->declarationRegistry.getDeclarationId(type));
       ASSERT_NE(prepared->getField("value"), nullptr);
     }
     auto importerType = session->types->getClass(
-        session->declarations.findPersistentId(key('a')));
+        session->declarationRegistry.findDeclarationByPersistentId(key('a')));
     EXPECT_EQ(importerType->getField("value")->type,
               session->types->getClass(
-                  session->declarations.findPersistentId(key('b'))));
+                  session->declarationRegistry.findDeclarationByPersistentId(key('b'))));
   }
 }
 
@@ -193,7 +194,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, UnusedGenericRequirement) {
       {key('b'), "Value", sun::types::Type::Kind::Interface});
   expectDependencyError();
   EXPECT_EQ(context.lookupGenericClass("Value"), nullptr);
-  EXPECT_FALSE(results->declarations.id(*(moon.getBody().getBody()[0])));
+  EXPECT_FALSE(results->declarationRegistry.getDeclarationId(
+      *(moon.getBody().getBody()[0])));
 }
 
 /** Own-bundle metadata is ignored while its source declarations are analyzed.
@@ -221,7 +223,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   EXPECT_TRUE(context.expressionFacts().get(*sourceType));
   EXPECT_TRUE(context.expressionFacts().get(*ownType));
-  EXPECT_FALSE(results->declarations.findPersistentId(key('b')));
+  EXPECT_FALSE(results->declarationRegistry.findDeclarationByPersistentId(key('b')));
 }
 
 /** Import preparation attaches template identities without specializing them.
@@ -230,17 +232,24 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
   auto& moon = add(bundle('a', true));
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
-  const auto expected = results->declarations.findPersistentId(key('a'));
-  const auto count = results->declarations.size();
+  const auto expected = results->declarationRegistry.findDeclarationByPersistentId(key('a'));
+  const auto count = results->declarationRegistry.getDeclarationCount();
   const auto& type =
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
-  EXPECT_EQ(results->declarations.id(type), expected);
-  EXPECT_EQ(results->declarations.identity(type.getFields()[0].declaration).id,
-            results->declarations.findPersistentId(key('a', 3)));
-  ASSERT_EQ(results->declarations.identity(type).typeParameters.size(), 1u);
-  EXPECT_EQ(results->declarations.identity(type).typeParameters[0],
-            results->declarations.findPersistentId(key('a', 4)));
-  EXPECT_EQ(results->declarations.size(), count);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationId(type), expected);
+  EXPECT_EQ(
+      results->declarationRegistry
+          .getDeclarationIdentity(type.getFields()[0].declaration)
+          .id,
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 3)));
+  ASSERT_EQ(results->declarationRegistry.getDeclarationIdentity(type)
+                .typeParameters.size(),
+            1u);
+  EXPECT_EQ(
+      results->declarationRegistry.getDeclarationIdentity(type)
+          .typeParameters[0],
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 4)));
+  EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
   EXPECT_TRUE(context.expressionFacts().get(type));
   const auto* generic = context.lookupGenericClass(expected);
   ASSERT_NE(generic, nullptr);
@@ -293,7 +302,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
                 .getResolvedReturnType(),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
-      results->declarations.findPersistentId(key('a', 11)));
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 11)));
   ASSERT_NE(interfaceType->getField("size"), nullptr);
   EXPECT_EQ(interfaceType->getField("size")->type, sun::types::Types::Int32());
 }
@@ -310,10 +319,12 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, AnalyzerSkipsCompletedImports) {
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   const auto& importedType = *moon.getBody().getBody()[0];
   ASSERT_TRUE(context.expressionFacts().get(importedType));
-  EXPECT_TRUE(results->types->getClass(results->declarations.id(importedType))
+  EXPECT_TRUE(results->types
+                  ->getClass(results->declarationRegistry.getDeclarationId(
+                      importedType))
                   ->hasField("value"));
-  EXPECT_NE(results->declarations.id(*sourceType),
-            results->declarations.id(importedType));
+  EXPECT_NE(results->declarationRegistry.getDeclarationId(*sourceType),
+            results->declarationRegistry.getDeclarationId(importedType));
   EXPECT_TRUE(context.expressionFacts().get(*sourceType));
 }
 
@@ -353,15 +364,15 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   add(std::move(moon));
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   auto* scope = context.lookupModuleScope(
-      results->declarations.findPersistentId(key('a', 10)));
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 10)));
   ASSERT_NE(scope, nullptr);
   auto* variable = scope->lookupVariable("shared");
   ASSERT_NE(variable, nullptr);
   EXPECT_EQ(variable->type,
             results->types->getClass(
-                results->declarations.findPersistentId(key('a'))));
+                results->declarationRegistry.findDeclarationByPersistentId(key('a'))));
   EXPECT_EQ(variable->declarationId,
-            results->declarations.id(*(importedGlobal)));
+            results->declarationRegistry.getDeclarationId(*(importedGlobal)));
   EXPECT_FALSE(importedGlobal->getValue());
 }
 
@@ -403,25 +414,25 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
                                      BlockKind::Module)));
 
   passes::FieldInitializerPreparationPass fields;
-  passes::DeclarationIdentityPass identities(results->declarations,
+  passes::DeclarationIdentityPass identities(results->declarationRegistry,
                                              results->prototypes);
   fields.run(tree, /*skipImportedMoons=*/true);
   identities.run(tree, /*skipImportedMoons=*/true);
-  EXPECT_TRUE(results->declarations.id(*(sourceClass)));
-  EXPECT_TRUE(results->declarations.id(*(ownClass)));
-  EXPECT_FALSE(results->declarations.id(imported));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(sourceClass)));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(ownClass)));
+  EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
   passes::DeclarationNamingPass names(results->expressions);
   names.run(tree, {}, true, /*skipImportedMoons=*/true);
   EXPECT_TRUE(results->expressions.hasName(*(sourceClass)));
   EXPECT_TRUE(results->expressions.hasName(*(ownClass)));
   EXPECT_FALSE(results->expressions.hasName(*(retainedClass)));
   EXPECT_EQ(retainedClass->getConstructor(), nullptr);
-  EXPECT_FALSE(results->declarations.id(*(retainedClass)));
-  EXPECT_FALSE(results->declarations.id(imported));
+  EXPECT_FALSE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
+  EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
   ASSERT_NE(sourceClass->getConstructor(), nullptr);
   ASSERT_NE(ownClass->getConstructor(), nullptr);
-  EXPECT_TRUE(results->declarations.id(*(sourceClass)));
-  EXPECT_TRUE(results->declarations.id(*(ownClass)));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(sourceClass)));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(ownClass)));
 
   // The default traversal also prepares imported declarations.
   fields.run(tree);
@@ -429,8 +440,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
   names.run(tree);
   EXPECT_TRUE(results->expressions.hasName(*(retainedClass)));
   ASSERT_NE(retainedClass->getConstructor(), nullptr);
-  EXPECT_TRUE(results->declarations.id(*(retainedClass)));
-  EXPECT_TRUE(results->declarations.id(imported));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
+  EXPECT_TRUE(results->declarationRegistry.getDeclarationId(imported));
   EXPECT_EQ(sourceClass->getConstructor()->function->getFieldInitializerCount(),
             1u);
   EXPECT_EQ(ownClass->getConstructor()->function->getFieldInitializerCount(),

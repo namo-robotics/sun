@@ -109,7 +109,9 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
       if (!binding.isWildcard) {
         ctx_.currentScope().declareVariable(
             binding.name, bindingType, false, false,
-            ctx_.declarationRegistry().identity(binding.declaration).id);
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
       sema_.analyzeExpr(*arm.body, expectedType);
       ctx_.exitScope();
@@ -190,10 +192,12 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   bool implementsIterable = false;
   // The iteration protocols are recognized by their declarations' source names.
   for (auto interfaceId : classType->getImplementedInterfaces()) {
-    const auto& instance = ctx_.state().declarations.get(interfaceId);
+    const auto& instance =
+        ctx_.state().declarationRegistry.getDeclarationRecord(interfaceId);
     const auto& source =
         instance.specialization
-            ? ctx_.state().declarations.get(instance.specialization->source)
+            ? ctx_.state().declarationRegistry.getDeclarationRecord(
+                  instance.specialization->source)
             : instance;
     if (source.name == "IIterator") {
       implementsIterator = true;
@@ -295,9 +299,10 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   // Create scope for loop body with loop variable
   sema_.builder().beginIterationConstruction(forInExpr, loopVarType);
   ctx_.enterScope();
-  ctx_.currentScope().declareVariable(forInExpr.getLoopVar(), loopVarType,
-                                      /*isParam=*/false, forInExpr.isConst(),
-                                      ctx_.declarationRegistry().id(forInExpr));
+  ctx_.currentScope().declareVariable(
+      forInExpr.getLoopVar(), loopVarType,
+      /*isParam=*/false, forInExpr.isConst(),
+      ctx_.declarationRegistry().getDeclarationId(forInExpr));
   sema_.analyzeExpr(const_cast<ExprAST&>(*forInExpr.getBody()));
   ctx_.exitScope();
 

@@ -40,9 +40,10 @@ void DeclarationAnalyzer::analyzeVariableCreation(
 bool DeclarationAnalyzer::isTrackedGlobal(
     const sun::ast::VariableCreationAST& varCreate) {
   return ctx_.isAtModuleLevel() && ctx_.expressionFacts().hasName(varCreate) &&
-         ctx_.declarationRegistry().id(varCreate) &&
-         ctx_.declarationRegistry().findGlobal(ctx_.expressionFacts().name(
-             varCreate)) == ctx_.declarationRegistry().id(varCreate);
+         ctx_.declarationRegistry().getDeclarationId(varCreate) &&
+         ctx_.declarationRegistry().findGlobal(
+             ctx_.expressionFacts().name(varCreate)) ==
+             ctx_.declarationRegistry().getDeclarationId(varCreate);
 }
 
 void DeclarationAnalyzer::verifyGlobalVarIsNotRepeated(
@@ -117,7 +118,7 @@ void DeclarationAnalyzer::registerModuleVariable(
     ctx_.currentScope().declareModuleVariable(
         ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
         varCreate.isConst(), varCreate.isCExtern(),
-        ctx_.declarationRegistry().id(varCreate));
+        ctx_.declarationRegistry().getDeclarationId(varCreate));
   }
 }
 
@@ -165,9 +166,10 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
       resolveVariableBinding(varCreate, declaredType, initializerType);
   validateVariableStorageType(varCreate, type);
 
-  ctx_.currentScope().declareVariable(varCreate.getName(), type,
-                                      /*isParam=*/false, varCreate.isConst(),
-                                      ctx_.declarationRegistry().id(varCreate));
+  ctx_.currentScope().declareVariable(
+      varCreate.getName(), type,
+      /*isParam=*/false, varCreate.isConst(),
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
   ctx_.expressionFacts().set(varCreate, type);
   sema_.builder().constructVariable(varCreate, type);
 }
@@ -321,9 +323,9 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
           targetType, refCreate.isMutable()),
       refCreate.getLocation(), "Cannot determine reference target type");
   // Declare the reference variable
-  ctx_.currentScope().declareVariable(refCreate.getName(), refType, false,
-                                      false,
-                                      ctx_.declarationRegistry().id(refCreate));
+  ctx_.currentScope().declareVariable(
+      refCreate.getName(), refType, false, false,
+      ctx_.declarationRegistry().getDeclarationId(refCreate));
   // Set the resolved type
   ctx_.expressionFacts().set(refCreate, refType);
   sema_.builder().constructReference(refCreate, refType);

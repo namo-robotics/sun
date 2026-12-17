@@ -60,8 +60,9 @@ void SemanticProgramBuilder::beginIterationConstruction(
     return;
   }
   program::BindingDeclarationRecord binding;
-  const auto& identity = sourceContext().declarationRegistry().get(
-      sourceContext().declarationRegistry().id(loop));
+  const auto& identity =
+      sourceContext().declarationRegistry().getDeclarationRecord(
+          sourceContext().declarationRegistry().getDeclarationId(loop));
   binding.name = loop.getLoopVar();
   binding.type = this->type(bindingType);
   binding.owner = this->reserveSemanticDeclaration(identity.owner);
@@ -70,10 +71,12 @@ void SemanticProgramBuilder::beginIterationConstruction(
                        : DeclarationId{};
   binding.origins = {this->origin(loop)};
   construction_.declarationTypes.emplace(
-      sourceContext().declarationRegistry().id(loop), binding.type);
-  this->complete(this->reserveSemanticDeclaration(
-                     sourceContext().declarationRegistry().id(loop)),
-                 binding);
+      sourceContext().declarationRegistry().getDeclarationId(loop),
+      binding.type);
+  this->complete(
+      this->reserveSemanticDeclaration(
+          sourceContext().declarationRegistry().getDeclarationId(loop)),
+      binding);
   beginLoopConstruction();
 }
 
@@ -88,15 +91,17 @@ void SemanticProgramBuilder::finishIterationConstruction(
   const auto unit = this->type(sun::types::Types::Void());
   const auto id = construction_.loops.back();
   construction_.loops.pop_back();
-  const auto& identity = sourceContext().declarationRegistry().get(
-      sourceContext().declarationRegistry().id(loop));
+  const auto& identity =
+      sourceContext().declarationRegistry().getDeclarationRecord(
+          sourceContext().declarationRegistry().getDeclarationId(loop));
   std::vector<SemanticNodeId> operations;
   /** Retain one computed owner until the enclosing iteration scope exits. */
   auto retain = [&](SemanticNodeId value, const std::string& name) {
-    const auto local = sourceContext().state().declarations.add(
-        semantic_analysis::DeclarationKind::Variable, name, identity.owner,
-        identity.module, {}, sourceContext().declarationRegistry().id(loop),
-        name);
+    const auto local =
+        sourceContext().state().declarationRegistry.registerDeclaration(
+            semantic_analysis::DeclarationKind::Variable, name, identity.owner,
+            identity.module, {},
+            sourceContext().declarationRegistry().getDeclarationId(loop), name);
     VariableDeclarationRecord record;
     record.name = name;
     record.type = this->getNode(value)->type;
@@ -159,12 +164,13 @@ void SemanticProgramBuilder::finishIterationConstruction(
   some.origin = source;
   some.variants = {this->reserveSemanticDeclaration(
       option.getVariant("Some")->declarationId)};
-  some.bindings = {{this->reserveSemanticDeclaration(
-                        sourceContext().declarationRegistry().id(loop)),
-                    0,
-                    construction_.declarationTypes.at(
-                        sourceContext().declarationRegistry().id(loop)),
-                    source}};
+  some.bindings = {
+      {this->reserveSemanticDeclaration(
+           sourceContext().declarationRegistry().getDeclarationId(loop)),
+       0,
+       construction_.declarationTypes.at(
+           sourceContext().declarationRegistry().getDeclarationId(loop)),
+       source}};
   some.body = this->node(*loop.getBody());
   if (this->getNode(some.body)->kind() != SemanticNodeKind::Block) {
     some.body =
@@ -530,9 +536,10 @@ void SemanticProgramBuilder::constructEnumPattern(
     if (!binding.isWildcard) {
       const auto local = sourceContext()
                              .declarationRegistry()
-                             .identity(binding.declaration)
+                             .getDeclarationIdentity(binding.declaration)
                              .id;
-      const auto& identity = sourceContext().declarationRegistry().get(local);
+      const auto& identity =
+          sourceContext().declarationRegistry().getDeclarationRecord(local);
       program::BindingDeclarationRecord record;
       record.name = binding.name;
       record.owner = this->reserveSemanticDeclaration(identity.owner);
@@ -580,9 +587,12 @@ void SemanticProgramBuilder::constructTypedPattern(
   payload.type = selected.bindingType;
   payload.origin = this->origin(binding.location);
   if (!binding.isWildcard) {
-    const auto local =
-        sourceContext().declarationRegistry().identity(binding.declaration).id;
-    const auto& identity = sourceContext().declarationRegistry().get(local);
+    const auto local = sourceContext()
+                           .declarationRegistry()
+                           .getDeclarationIdentity(binding.declaration)
+                           .id;
+    const auto& identity =
+        sourceContext().declarationRegistry().getDeclarationRecord(local);
     program::BindingDeclarationRecord record;
     record.name = binding.name;
     record.owner = this->reserveSemanticDeclaration(identity.owner);
@@ -604,8 +614,10 @@ void SemanticProgramBuilder::beginCatchConstruction(
   if (!constructionEnabled()) {
     return;
   }
-  const auto local = sourceContext().declarationRegistry().id(binding);
-  const auto& identity = sourceContext().declarationRegistry().get(local);
+  const auto local =
+      sourceContext().declarationRegistry().getDeclarationId(binding);
+  const auto& identity =
+      sourceContext().declarationRegistry().getDeclarationRecord(local);
   program::BindingDeclarationRecord record;
   record.name = binding.getName();
   record.type = this->type(type);
@@ -649,7 +661,8 @@ void SemanticProgramBuilder::constructTry(const ast::TryCatchAST& statement) {
     handlers.push_back(
         {handler.binding
              ? this->reserveSemanticDeclaration(
-                   sourceContext().declarationRegistry().id(*(handler.binding)))
+                   sourceContext().declarationRegistry().getDeclarationId(
+                       *(handler.binding)))
              : DeclarationId{},
          this->node(*handler.body)});
   }

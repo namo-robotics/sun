@@ -56,11 +56,17 @@ struct LibraryDeclarationIdentity {
 
 /** One original declaration exported with its persistent ownership links. */
 struct LibraryDeclarationRecord {
+  /** Serialized persistent identity of this declaration. */
   std::string persistentId;
+  /** Numeric DeclarationKind value identifying the declaration's role. */
   uint32_t kind = 0;
+  /** Name of the declaration within its enclosing scope. */
   std::string name;
+  /** Persistent identity of the owning declaration, or empty if absent. */
   std::string owner;
+  /** Persistent identity of the containing module, or empty if absent. */
   std::string module;
+  /** Content hash of the library bundle that owns this declaration. */
   std::string bundleHash;
 };
 

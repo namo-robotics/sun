@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
-#include <deque>
 #include <map>
 #include <set>
 #include <vector>
@@ -14,6 +13,7 @@
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
+#include "support/topological_sort.h"
 
 /** Describes the declarations and retained bodies interpreted by an importer.
  */
@@ -177,15 +177,16 @@ const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
   static const auto records = [] {
     auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
     sun::semantic_analysis::SemanticContext context(results);
-    const auto& table = results->declarations;
+    const auto& table = results->declarationRegistry;
     std::vector<moon::DeclarationRecord> records;
-    for (auto id : table.ids()) {
-      const auto& source = table.get(id);
-      if (!table.persistentId(id)) {
+    for (auto id : table.getDeclarationIds()) {
+      const auto& source = table.getDeclarationRecord(id);
+      const auto& persistentId = table.getPersistentId(id);
+      if (!persistentId) {
         continue;
       }
       auto& record = records.emplace_back();
-      record.set_persistent_id(table.persistentId(id)->encoding());
+      record.set_persistent_id(persistentId->encoding());
       record.set_kind(static_cast<moon::DeclarationKind>(source.kind));
       record.set_name(source.name);
     }
@@ -367,11 +368,13 @@ void validateDeclarationGraph(
   for (const auto* module : modules) {
     validateReferences(*module, records, bundleScopes, completeImportSet, 0);
   }
-  std::map<std::string, size_t> pending;
-  std::map<std::string, std::vector<std::string>> dependents;
-  std::deque<std::string> ready;
+  std::map<std::string, size_t> recordIndexByPersistentId;
   for (const auto& [key, record] : records) {
-    auto& count = pending[key];
+    recordIndexByPersistentId.emplace(key, recordIndexByPersistentId.size());
+  }
+  std::vector<std::vector<size_t>> dependencies(records.size());
+  for (const auto& [key, record] : records) {
+    auto& recordDependencies = dependencies[recordIndexByPersistentId.at(key)];
     for (const auto* reference : {&record->owner(), &record->module()}) {
       if (reference->empty()) {
         continue;
@@ -386,25 +389,10 @@ void validateDeclarationGraph(
         sun::support::logAndThrowError(
             "Declaration module reference does not name a module");
       }
-      ++count;
-      dependents[*reference].push_back(key);
-    }
-    if (!count) {
-      ready.push_back(key);
+      recordDependencies.push_back(recordIndexByPersistentId.at(*reference));
     }
   }
-  size_t completed = 0;
-  while (!ready.empty()) {
-    const auto key = std::move(ready.front());
-    ready.pop_front();
-    ++completed;
-    for (const auto& dependent : dependents[key]) {
-      if (--pending[dependent] == 0) {
-        ready.push_back(dependent);
-      }
-    }
-  }
-  if (completed != records.size()) {
+  if (!sun::support::topologicalSort(dependencies)) {
     sun::support::logAndThrowError("Declaration ownership contains a cycle");
   }
   for (const auto* module : modules) {
