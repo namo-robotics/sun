@@ -26,8 +26,127 @@ void ClassAnalyzer::analyzeClassDefinition(
     return;
   }
 
-  const QualifiedName& qualifiedClass = classDef.getQualifiedName();
+  const QualifiedName& qualifiedClass = ctx_.expressionFacts().name(classDef);
 
+  validateClassDeclaration(classDef);
+
+  if (registerClassTemplate(classDef)) {
+    return;
+  }
+
+  const auto classType = registerClassShape(classDef);
+  mergeClassExtensions(classDef);
+
+  // Save old class context and set new one
+  auto savedClass = ctx_.getCurrentClass();
+  ctx_.setCurrentClass(classType);
+
+  // Enter a Class scope to contain all method scopes in the tree
+  ctx_.enterClassScope(qualifiedClass);
+
+  // The class's lifetime names are usable in every member signature
+  {
+    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
+    for (const auto& lp : classDef.getLifetimeParameters()) {
+      ctx_.declareLifetime(lp.name);
+    }
+
+    // Install defaults before checking bodies that may call them.
+    sema_.interfaces().validateInterfaceImplementation(classDef, classType);
+    sema_.builder().constructClassDefinition(classType, &classDef);
+    sema_.builder().completeClassContracts(classType->getDeclarationId());
+
+    declareClassMethods(classDef, classType);
+
+    prepareClassMethods(classDef, classType);
+    analyzeClassMethods(classDef, classType);
+
+    checkClassConstructors(classDef, classType);
+  }
+  ctx_.exitScope();  // Class scope
+
+  // Restore old class context
+  ctx_.setCurrentClass(savedClass);
+
+  // Track symbol for redefinition detection
+  ctx_.declarations().noteDeclared(baseName, ctx_.scope());
+
+  // Store primary AST for partial class merging (if a partial appears
+  // later)
+  ctx_.currentScope().declareClassDefinition(baseName, classDef);
+
+  // Set resolved type to the class type so codegen can get the qualified
+  // name
+  ctx_.expressionFacts().set(classDef, classType);
+  sema_.builder().constructClassDefinition(classType);
+  sema_.builder().completeClassContracts(classType->getDeclarationId());
+}
+
+bool ClassAnalyzer::registerClassTemplate(
+    sun::ast::ClassDefinitionAST& classDef) {
+  const auto& baseName = classDef.getName();
+  const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
+  // Register in generic class table if this is a generic class or has
+  // generic methods (needed for instantiateGenericMethod to find the def)
+  if (classDef.isGeneric() || classDef.hasGenericMethods()) {
+    GenericClassInfo genericInfo;
+    genericInfo.declarationId = ctx_.declarationRegistry().id(classDef);
+    genericInfo.AST = &classDef;
+    genericInfo.typeParameters = classDef.getTypeParameters();
+    genericInfo.definitionScope = ctx_.scope()->shared_from_this();
+    genericInfo.qualifiedName = qualifiedClass;
+    ctx_.currentScope().declareGenericClass(baseName, genericInfo);
+
+    // Generic class templates are not analyzed further until instantiated
+    if (classDef.isGeneric()) {
+      ctx_.expressionFacts().set(classDef, Types::Void());
+      return true;
+    }
+  }
+
+  return false;
+}
+
+std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
+    sun::ast::ClassDefinitionAST& classDef) {
+  const auto& baseName = classDef.getName();
+  const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
+  // Create the class type with the qualified name
+  auto classType = ctx_.types()->getClass(
+      ctx_.declarationRegistry().id(classDef), qualifiedClass);
+
+  // Record language-level storage constraints before analyzing class members.
+  classType->setException(classDef.isException());
+  classType->setPacked(classDef.isPacked());
+  classType->setAlignment(classDef.getAlignment());
+  classType->visibility = classDef.getVisibility();
+  classType->setLifetimeParams(
+      sun::ast::lifetimeParameterNames(classDef.getLifetimeParameters()));
+
+  // Register the class BEFORE processing fields to allow self-referential
+  // types (e.g., var next: raw_ptr<Node> inside class Node)
+  ctx_.currentScope().declareClass(baseName, classType);
+
+  // Fields and method signatures are normally registered by the
+  // declaration pre-pass (registerClassShape); classes analyzed outside a
+  // pre-passed block register them here.
+  bool shapeRegistered = ctx_.declarations().hasClassShape(
+      ctx_.declarationRegistry().id(classDef));
+  if (!shapeRegistered) {
+    sema_.getDeclarationCollector().registerClassShape(classDef, qualifiedClass,
+                                                       classType);
+  }
+
+  // Inherit interface fields BEFORE analyzing methods
+  // This adds interface fields to the class, which methods may access
+  sema_.interfaces().inheritInterfaceFields(classDef, classType);
+
+  return classType;
+}
+
+void ClassAnalyzer::validateClassDeclaration(
+    const sun::ast::ClassDefinitionAST& classDef) {
+  const auto& baseName = classDef.getName();
   // Forbid redefinition of a class in the same scope
   if (ctx_.declarations().isDeclared(baseName, ctx_.scope())) {
     logAndThrowError("Redefinition of class '" + baseName + "'",
@@ -64,54 +183,11 @@ void ClassAnalyzer::analyzeClassDefinition(
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
     }
   }
+}
 
-  // Register in generic class table if this is a generic class or has
-  // generic methods (needed for instantiateGenericMethod to find the def)
-  if (classDef.isGeneric() || classDef.hasGenericMethods()) {
-    GenericClassInfo genericInfo;
-    genericInfo.AST = &classDef;
-    genericInfo.typeParameters = classDef.getTypeParameters();
-    genericInfo.definitionScope = ctx_.scope()->shared_from_this();
-    genericInfo.qualifiedName = qualifiedClass;
-    ctx_.currentScope().declareGenericClass(baseName, genericInfo);
-
-    // Generic class templates are not analyzed further until instantiated
-    if (classDef.isGeneric()) {
-      classDef.setResolvedType(Types::Void());
-      return;
-    }
-  }
-
-  // Create the class type with the qualified name
-  auto classType =
-      ctx_.types()->getClass(classDef.getDeclarationId(), qualifiedClass);
-
-  // Record language-level storage constraints before analyzing class members.
-  classType->setException(classDef.isException());
-  classType->setPacked(classDef.isPacked());
-  classType->setAlignment(classDef.getAlignment());
-  classType->visibility = classDef.getVisibility();
-  classType->setLifetimeParams(
-      sun::ast::lifetimeParameterNames(classDef.getLifetimeParameters()));
-
-  // Register the class BEFORE processing fields to allow self-referential
-  // types (e.g., var next: raw_ptr<Node> inside class Node)
-  ctx_.currentScope().declareClass(baseName, classType);
-
-  // Fields and method signatures are normally registered by the
-  // declaration pre-pass (registerClassShape); classes analyzed outside a
-  // pre-passed block register them here.
-  bool shapeRegistered =
-      ctx_.declarations().hasClassShape(classDef.getDeclarationId());
-  if (!shapeRegistered) {
-    sema_.getDeclarationCollector().registerClassShape(classDef, qualifiedClass,
-                                                       classType);
-  }
-
-  // Inherit interface fields BEFORE analyzing methods
-  // This adds interface fields to the class, which methods may access
-  sema_.interfaces().inheritInterfaceFields(classDef, classType);
-
+void ClassAnalyzer::mergeClassExtensions(
+    sun::ast::ClassDefinitionAST& classDef) {
+  const auto& baseName = classDef.getName();
   // Merge methods from any pending class extensions
   // Extensions are collected during import processing and merged here
   // so all methods (primary + extensions) can call each other
@@ -143,109 +219,119 @@ void ClassAnalyzer::analyzeClassDefinition(
     // Clear the pending extensions for this class (they're now merged)
     ctx_.declarations().clearPendingExtensions(baseName);
   }
+}
 
-  // Save old class context and set new one
-  auto savedClass = ctx_.getCurrentClass();
-  ctx_.setCurrentClass(classType);
-
-  // Enter a Class scope to contain all method scopes in the tree
-  ctx_.enterClassScope(qualifiedClass);
-
-  // The class's lifetime names are usable in every member signature
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-    for (const auto& lp : classDef.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
+void ClassAnalyzer::declareClassMethods(
+    sun::ast::ClassDefinitionAST& classDef,
+    const std::shared_ptr<sun::types::ClassType>& classType) {
+  // PASS 1: Make the (already registered) method signatures resolvable
+  // by source name inside the class scope
+  for (const auto& methodDecl : classDef.getMethods()) {
+    const PrototypeAST& proto = methodDecl.function->getProto();
+    std::string methodNameForScope = proto.getName();
+    std::vector<TypePtr> methodParamTypes;
+    methodParamTypes.push_back(classType);  // this parameter
+    for (const auto& pt :
+         ctx_.state().prototypes.get(proto).getResolvedParamTypes()) {
+      methodParamTypes.push_back(pt);
     }
+    TypePtr returnType =
+        ctx_.state().prototypes.get(proto).hasResolvedReturnType()
+            ? ctx_.state().prototypes.get(proto).getResolvedReturnType()
+            : Types::Void();
+    FunctionInfo methodInfo{returnType, methodParamTypes, {}};
+    methodInfo.declarationId = ctx_.declarationRegistry().id(proto);
+    ctx_.currentScope().declareFunction(methodNameForScope, methodInfo,
+                                        ctx_.currentLocation());
+  }
+}
 
-    // Install defaults before checking bodies that may call them.
-    sema_.interfaces().validateInterfaceImplementation(classDef, classType);
+void ClassAnalyzer::prepareClassMethods(
+    sun::ast::ClassDefinitionAST& classDef,
+    const std::shared_ptr<sun::types::ClassType>& classType) {
+  for (const auto& methodDecl : classDef.getMethods()) {
+    const auto& proto = methodDecl.function->getProto();
+    const auto* member = classType->getMethodForArgs(
+        proto.getName(),
+        ctx_.state().prototypes.get(proto).getResolvedParamTypes());
+    if (!member) {
+      continue;
+    }
+    FunctionInfo signature{member->returnType, member->paramTypes, {}};
+    signature.declarationId = member->declarationId;
+    signature.canThrow = member->canThrow;
+    sema_.builder().beginFunctionDeclarationConstruction(*methodDecl.function,
+                                                         signature);
+  }
+}
 
-    // PASS 1: Make the (already registered) method signatures resolvable
-    // by source name inside the class scope
-    for (const auto& methodDecl : classDef.getMethods()) {
-      const PrototypeAST& proto = methodDecl.function->getProto();
-      std::string methodNameForScope = proto.getName();
-      std::vector<TypePtr> methodParamTypes;
-      methodParamTypes.push_back(classType);  // this parameter
-      for (const auto& pt : proto.getResolvedParamTypes()) {
-        methodParamTypes.push_back(pt);
+void ClassAnalyzer::analyzeClassMethods(
+    sun::ast::ClassDefinitionAST& classDef,
+    const std::shared_ptr<sun::types::ClassType>& classType) {
+  for (const auto& methodDecl : classDef.getMethods()) {
+    const auto& proto = methodDecl.function->getProto();
+    auto* member = classType->getMethodForArgs(
+        proto.getName(),
+        ctx_.state().prototypes.get(proto).getResolvedParamTypes());
+    if (member && member->defaultImplementation) {
+      auto module =
+          ctx_.state().declarations.get(member->defaultImplementation).module;
+      auto* scope = module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
+      SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
+      std::vector<std::string> names;
+      std::vector<TypePtr> arguments;
+      for (const auto& [name, argument] :
+           ctx_.state().prototypes.get(proto).getTypeBindings()) {
+        names.push_back(name);
+        arguments.push_back(argument);
       }
-      TypePtr returnType = proto.hasResolvedReturnType()
-                               ? proto.getResolvedReturnType()
-                               : Types::Void();
-      FunctionInfo methodInfo{returnType, methodParamTypes, {}};
-      methodInfo.declarationId = proto.getDeclarationId();
-      ctx_.currentScope().declareFunction(methodNameForScope, methodInfo,
-                                          ctx_.currentLocation());
-    }
-
-    // PASS 2: Analyze all method bodies using their assigned names.
-    for (const auto& methodDecl : classDef.getMethods()) {
-      const auto& proto = methodDecl.function->getProto();
-      auto* member = classType->getMethodForArgs(proto.getName(),
-                                                 proto.getResolvedParamTypes());
-      if (member && member->defaultImplementation) {
-        auto module = ctx_.results()
-                          .declarations.get(member->defaultImplementation)
-                          .module;
-        auto* scope =
-            module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
-        SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
-        std::vector<std::string> names;
-        std::vector<TypePtr> arguments;
-        for (const auto& [name, argument] : proto.getTypeBindings()) {
-          names.push_back(name);
-          arguments.push_back(argument);
+      if (proto.isGeneric()) {
+        if (!names.empty()) {
+          ctx_.enterTypeParamScope(names, arguments);
         }
-        if (proto.isGeneric()) {
-          if (!names.empty()) {
-            ctx_.enterTypeParamScope(names, arguments);
-          }
-          auto info =
-              sema_.declarations().getFunctionInfo(*methodDecl.function);
-          sema_.declarations().applyFunctionInfoToProto(
-              const_cast<PrototypeAST&>(proto), info);
-          sema_.bodies().analyzeFunction(*methodDecl.function);
-        } else {
-          sema_.bodies().analyzeMethodWithBindings(*methodDecl.function,
-                                                   classType, names, arguments);
-        }
+        auto info = sema_.declarations().getFunctionInfo(*methodDecl.function);
+        sema_.declarations().applyFunctionInfoToProto(
+            const_cast<PrototypeAST&>(proto), info);
+        sema_.builder().beginFunctionDeclarationConstruction(
+            *methodDecl.function, info);
+        sema_.analyzeTemplateBody(*methodDecl.function);
       } else {
-        sema_.bodies().analyzeFunction(*methodDecl.function);
+        sema_.bodies().analyzeMethodWithBindings(*methodDecl.function,
+                                                 classType, names, arguments);
       }
-    }
-
-    // PASS 3: check constructors, now that every method body is analyzed — the
-    // walk follows constructor calls into helper bodies, and what it finds
-    // there (a bound method reference, say) is only marked once the helper has
-    // been analyzed. A precompiled class carries signatures without bodies; its
-    // constructors were checked when the bundle was built.
-    if (!classDef.isPrecompiled()) {
-      for (const auto& methodDecl : classDef.getMethods()) {
-        if (!methodDecl.isConstructor) {
-          continue;
-        }
-        sun::semantic_analysis::checkFieldInitialization(
-            *methodDecl.function, *classType, classDef.getMethods());
-      }
+    } else if (ctx_.state().prototypes.isTemplate(proto)) {
+      sema_.analyzeTemplateBody(*methodDecl.function);
+    } else {
+      sema_.builder().beginFunctionConstruction(*methodDecl.function);
+      sema_.bodies().analyzeFunction(*methodDecl.function);
+      sema_.builder().finishFunctionConstruction(*methodDecl.function);
     }
   }
-  ctx_.exitScope();  // Class scope
+}
 
-  // Restore old class context
-  ctx_.setCurrentClass(savedClass);
-
-  // Track symbol for redefinition detection
-  ctx_.declarations().noteDeclared(baseName, ctx_.scope());
-
-  // Store primary AST for partial class merging (if a partial appears
-  // later)
-  ctx_.currentScope().declareClassDefinition(baseName, classDef);
-
-  // Set resolved type to the class type so codegen can get the qualified
-  // name
-  classDef.setResolvedType(classType);
+void ClassAnalyzer::checkClassConstructors(
+    const sun::ast::ClassDefinitionAST& classDef,
+    const std::shared_ptr<sun::types::ClassType>& classType) {
+  // PASS 3: check constructors, now that every method body is analyzed — the
+  // walk follows constructor calls into helper bodies, and what it finds
+  // there (a bound method reference, say) is only marked once the helper has
+  // been analyzed. A precompiled class carries signatures without bodies; its
+  // constructors were checked when the bundle was built.
+  if (!classDef.isPrecompiled()) {
+    for (const auto& methodDecl : classDef.getMethods()) {
+      if (!methodDecl.isConstructor) {
+        continue;
+      }
+      sun::semantic_analysis::checkFieldInitialization(
+          ctx_.expressionFacts(), ctx_.state().prototypes, *methodDecl.function,
+          *classType, classDef.getMethods(),
+          [&](const sun::ast::MemberAssignmentAST& assignment,
+              bool startsLife) {
+            sema_.builder().constructFieldInitialization(assignment,
+                                                         startsLife);
+          });
+    }
+  }
 }
 
 void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
@@ -258,7 +344,8 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
       logAndThrowError("Partial classes cannot extend exception declarations",
                        classDef.getLocation());
     }
-    classDef.setTargetDeclarationId(existingClass->getDeclarationId());
+    ctx_.expressionFacts().setTarget(classDef,
+                                     existingClass->getDeclarationId());
     // Primary already analyzed — validate and merge methods now
     for (const auto& extMethod : classDef.getMethods()) {
       const std::string& methodName = extMethod.function->getProto().getName();
@@ -290,13 +377,15 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
           proto.getName(), methodInfo.returnType, methodInfo.paramTypes,
           methodDecl.isConstructor, proto.getTypeParameterNames(),
           proto.canThrow());
-      method.declarationId = proto.getDeclarationId();
+      method.declarationId = ctx_.declarationRegistry().id(proto);
       if (proto.getName() == "deinit") {
         existingClass->deinitializer = method.declarationId;
       }
       method.visibility = methodVisibility(*methodDecl.function);
       method.isConst = methodDecl.isConst;
       method.isUnsafe = methodDecl.function->getProto().isUnsafeMethod();
+      sema_.builder().beginFunctionDeclarationConstruction(*methodDecl.function,
+                                                           methodInfo);
       std::string methodNameForScope = proto.getName();
       std::vector<TypePtr> methodParamTypes;
       methodParamTypes.push_back(existingClass);
@@ -310,7 +399,13 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
 
     // Analyze extension method bodies
     for (const auto& methodDecl : classDef.getMethods()) {
-      sema_.bodies().analyzeFunction(*methodDecl.function);
+      if (ctx_.state().prototypes.isTemplate(methodDecl.function->getProto())) {
+        sema_.analyzeTemplateBody(*methodDecl.function);
+      } else {
+        sema_.builder().beginFunctionConstruction(*methodDecl.function);
+        sema_.bodies().analyzeFunction(*methodDecl.function);
+        sema_.builder().finishFunctionConstruction(*methodDecl.function);
+      }
     }
     // The parser rejects constructors in a partial class, so this is only a
     // backstop — and like the primary path it runs after every body is
@@ -321,6 +416,7 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
           continue;
         }
         sun::semantic_analysis::checkFieldInitialization(
+            ctx_.expressionFacts(), ctx_.state().prototypes,
             *methodDecl.function, *existingClass, classDef.getMethods());
       }
     }
@@ -329,11 +425,12 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
 
     // Merge methods into primary AST so codegen generates them
     for (auto* s = ctx_.scope(); s != nullptr; s = s->parent) {
-      auto it = std::find_if(s->classDefinitions.begin(),
-                             s->classDefinitions.end(), [&](const auto& entry) {
-                               return entry.second->getDeclarationId() ==
-                                      classDef.getTargetDeclarationId();
-                             });
+      auto it =
+          std::find_if(s->classDefinitions.begin(), s->classDefinitions.end(),
+                       [&](const auto& entry) {
+                         return ctx_.declarationRegistry().id(*entry.second) ==
+                                ctx_.expressionFacts().target(classDef);
+                       });
       if (it != s->classDefinitions.end()) {
         for (auto& extMethod : classDef.getMutableMethods()) {
           it->second->getMutableMethods().push_back(std::move(extMethod));
@@ -342,12 +439,14 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
       }
     }
 
+    sema_.builder().constructClassDefinition(existingClass);
+    sema_.builder().completeClassContracts(existingClass->getDeclarationId());
     ctx_.setCurrentClass(savedClass);
   } else {
     // Primary not yet seen — stash for merging when primary is analyzed
     ctx_.declarations().deferExtension(baseName, &classDef);
   }
-  expr.setResolvedType(Types::Void());
+  ctx_.expressionFacts().set(expr, Types::Void());
 }
 
 }  // namespace sun::semantic_analysis

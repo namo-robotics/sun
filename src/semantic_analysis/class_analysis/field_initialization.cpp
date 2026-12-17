@@ -42,7 +42,6 @@
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "support/error.h"
 
-using sun::ast::FieldWriteKind;
 
 using sun::ast::ASTNodeType;
 using sun::ast::CallExprAST;
@@ -163,16 +162,33 @@ void mergeInto(FieldStates& target, const FieldStates& other) {
  */
 class ClassInitInfo {
  public:
+  const ExpressionFacts& expressionFacts;
+  const PrototypeFacts& prototypes;
   /** Collects class fields and methods needed to check constructor
    * initialization. */
-  ClassInitInfo(const ClassType& classType,
-                const std::vector<ClassMethodDecl>& methods)
-      : classType_(classType), methods_(methods) {
+  ClassInitInfo(const ExpressionFacts& types, const PrototypeFacts& signatures,
+                const ClassType& classType,
+                const std::vector<ClassMethodDecl>& methods,
+                FieldWriteObserver observer)
+      : expressionFacts(types),
+        prototypes(signatures),
+        classType_(classType),
+        observer_(std::move(observer)),
+        methods_(methods) {
     for (const auto& field : classType.getFields()) {
       allFields_.insert(field.name);
       if (typeNeedsDrop(field.type)) {
         owningFields_.insert(field.name);
       }
+    }
+  }
+
+  /** Publish each selected write behavior while the existing walk resolves it.
+   */
+  void recordWrite(const MemberAssignmentAST& assignment,
+                   bool startsLife) const {
+    if (observer_) {
+      observer_(assignment, startsLife);
     }
   }
 
@@ -213,6 +229,7 @@ class ClassInitInfo {
 
  private:
   const ClassType& classType_;
+  FieldWriteObserver observer_;
   const std::vector<ClassMethodDecl>& methods_;
   std::set<std::string> allFields_;
   std::set<std::string> owningFields_;
@@ -378,23 +395,27 @@ void BodyWalk::walkFieldWrite(const MemberAssignmentAST& assign,
   walk(*assign.getValue());
 
   FieldStatus status = statusOf(field);
+  /** Publish whether the write starts the field's lifetime. */
+  auto selectWrite = [&](bool startsLife) {
+    info_.recordWrite(assign, startsLife);
+  };
 
   if (!info_.fieldOwns(field)) {
     // Nothing to release either way, so the tag does not matter
-    assign.setFieldWriteKind(FieldWriteKind::ReplacesValue);
+    selectWrite(false);
   } else if (inMethodBody_) {
     // A method's write means one thing for every caller: it replaces what
     // the field holds and drops it. During construction, before the field's
     // first value, the storage is all zero — the state an owning deinit must
     // treat as nothing to release — so the same write is safe to come first,
     // and it discharges the constructor's obligation.
-    assign.setFieldWriteKind(FieldWriteKind::ReplacesValue);
+    selectWrite(false);
   } else if (status == FieldStatus::Unknown) {
     rejectUncertainAssignment(field, assign.getLocation());
   } else if (status == FieldStatus::Uninitialized) {
-    assign.setFieldWriteKind(FieldWriteKind::StartsLife);
+    selectWrite(true);
   } else {
-    assign.setFieldWriteKind(FieldWriteKind::ReplacesValue);
+    selectWrite(false);
   }
 
   states_[field] = FieldStatus::Initialized;
@@ -427,7 +448,8 @@ void BodyWalk::walkCallOnThis(const CallExprAST& call,
 
   // A result-returning helper can fail after writing only some fields. Its
   // signature does not expose those partial writes to the caller.
-  auto returned = body->getProto().getResolvedReturnType();
+  auto returned =
+      info_.prototypes.get(body->getProto()).getResolvedReturnType();
   if (returned && returned->isEnum()) {
     const auto& variants =
         static_cast<const sun::types::EnumType&>(*returned).getVariants();
@@ -445,13 +467,6 @@ void BodyWalk::walkCallOnThis(const CallExprAST& call,
   walk(body->getBody());
   inMethodBody_ = wasInMethod;
   inProgress_.erase(methodName);
-  std::vector<sun::semantic_analysis::DeclarationId> initialized;
-  for (const auto& field : info_.classType().getFields()) {
-    if (statusOf(field.name) == FieldStatus::Initialized) {
-      initialized.push_back(field.declarationId);
-    }
-  }
-  call.setInitializedFields(std::move(initialized));
 }
 
 void BodyWalk::requireEveryFieldAtEnd(const ExprAST& body,
@@ -574,7 +589,7 @@ void BodyWalk::walk(const ExprAST& expr) {
       if (isThis(access.getObject())) {
         // A method in value position outlives the body it is taken in and
         // can reach every field, so it needs the whole object
-        if (access.isBoundMethodRef()) {
+        if (info_.expressionFacts.isBoundMethod(access)) {
           noteObjectUse(
               "take a reference to method '" + access.getMemberName() + "'",
               expr.getLocation());
@@ -608,17 +623,18 @@ void BodyWalk::walk(const ExprAST& expr) {
       if (inMethodBody_) {
         return;
       }
-      if (ret.getTargetType() && ret.getTargetType()->isEnum()) {
+      if (info_.expressionFacts.returnTarget(ret) &&
+          info_.expressionFacts.returnTarget(ret)->isEnum()) {
         auto* call = dynamic_cast<const sun::ast::CallExprAST*>(ret.getValue());
         auto* variant =
             call ? dynamic_cast<const MemberAccessAST*>(call->getCallee())
                  : nullptr;
-        if (variant &&
-            variant->getMemberName() !=
-                static_cast<const sun::types::EnumType&>(*ret.getTargetType())
-                    .getVariants()
-                    .front()
-                    .name) {
+        if (variant && variant->getMemberName() !=
+                           static_cast<const sun::types::EnumType&>(
+                               *info_.expressionFacts.returnTarget(ret))
+                               .getVariants()
+                               .front()
+                               .name) {
           return;
         }
       }
@@ -708,9 +724,12 @@ void BodyWalk::walk(const ExprAST& expr) {
 }  // namespace
 
 /** Checks that constructors initialize fields before they are read. */
-void checkFieldInitialization(const FunctionAST& constructor,
+void checkFieldInitialization(const ExpressionFacts& expressionFacts,
+                              const PrototypeFacts& prototypes,
+                              const FunctionAST& constructor,
                               const ClassType& classType,
-                              const std::vector<ClassMethodDecl>& methods) {
+                              const std::vector<ClassMethodDecl>& methods,
+                              FieldWriteObserver observer) {
   if (!constructor.hasBody()) {
     return;
   }
@@ -720,7 +739,8 @@ void checkFieldInitialization(const FunctionAST& constructor,
         "An explicit init is required for inherited fields without defaults",
         constructor.getLocation());
   }
-  ClassInitInfo info(classType, methods);
+  ClassInitInfo info(expressionFacts, prototypes, classType, methods,
+                     std::move(observer));
   BodyWalk walk(info);
   walk.walk(constructor.getBody());
   walk.requireEveryFieldAtEnd(constructor.getBody(), constructor.getLocation());

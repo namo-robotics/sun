@@ -4,6 +4,7 @@
 
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -29,12 +30,13 @@ class MethodSignatureSet {
     if (!binders.empty()) {
       for (size_t i = binders_.size(); i < binders.size(); ++i) {
         binders_.push_back(
-            prototype.declarationIdentity().typeParameters.at(i));
+            context_.declarationRegistry().identity(prototype).typeParameters.at(
+                i));
       }
       std::vector<sun::types::TypePtr> bindings;
       for (size_t i = 0; i < binders.size(); ++i) {
-        bindings.push_back(
-            binders[i].toSunType(context_.declarationTable(), binders_[i]));
+        bindings.push_back(sun::semantic_analysis::makeTypeParameter(
+            binders[i], context_.declarationRegistry(), binders_[i]));
       }
       context_.enterTypeParamScope(prototype.getTypeParameterNames(), bindings);
       signature.parameters.clear();

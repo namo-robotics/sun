@@ -395,6 +395,7 @@ TEST(Enums, RejectInvalidExplicitValues) {
   }
 }
 
+/** Checks enum decoding before narrowing signed and unsigned inputs. */
 TEST(Enums, CheckedIntegerDecoding) {
   EXPECT_EQ(executeStringWithStdlib(R"(
     using std;

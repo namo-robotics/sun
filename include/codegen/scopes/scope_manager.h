@@ -37,24 +37,9 @@ class CodegenVisitor;
 
 #include "codegen/codegen_state.h"
 #include "support/position.h"
-#include "types/types.h"
 
 /** Provides the scope manager responsible for variable storage and cleanup. */
 namespace sun::codegen::scopes {
-using sun::semantic_analysis::DeclarationId;
-using sun::types::ClassType;
-using sun::types::TypePtr;
-
-/**
- * A heap allocation the current scope owns and must free on the way out.
- */
-struct OwnedAllocation {
-  llvm::Value* ptrAlloca;  // Alloca storing the heap pointer
-  std::string varName;     // Variable name (for debugging)
-  bool moved;              // If true, ownership was transferred - don't free
-  TypePtr pointeeType;     // Type of the pointed-to object (for recursive
-                           // field cleanup)
-};
 
 /**
  * A stack value the current scope must run drop code for: a class instance
@@ -68,15 +53,23 @@ struct ClassAllocation {
   llvm::Value* alloca;
   std::string varName;  // Variable name (for debugging)
   bool moved;           // If true, ownership transferred - don't drop
-  TypePtr type;         // Class or payload-enum type
 
   // Created on a move so later conditional assignments can restore ownership.
-  llvm::AllocaInst* dropFlag = nullptr;
+  llvm::Value* dropFlag = nullptr;
 
   // Where the value became owned, so a drop flag can be set there if one is
   // ever needed: an instruction to insert after, or the block to insert at the
   // top of. Weak, because it is only consulted when a move needs a flag.
   llvm::WeakTrackingVH ownedAt;
+  /** Last explicit ownership release, used to omit cleanup on dominated paths.
+   */
+  llvm::WeakTrackingVH releasedAt;
+
+  /** Published value type for allocations produced by the semantic pipeline. */
+  sun::semantic_analysis::program::TypeId semanticType;
+  /** Cleanup belongs to a caller's closure environment, while this function may
+   * update its ownership. */
+  bool externalOwner = false;
 
   bool isField = false;  // Field cleanup belongs to the containing value.
   bool unwindOnly =
@@ -87,14 +80,9 @@ struct ClassAllocation {
  * One scope's variables and the values it is responsible for releasing.
  */
 struct CodegenScope {
-  std::map<DeclarationId, llvm::AllocaInst*> variables;
   bool isFunctionBoundary = false;  // True for scopes marking function entry
   bool hasDebugScope = false;  // True when a DILexicalBlock was opened with it
-  std::vector<OwnedAllocation> ownedAllocations;
   std::vector<ClassAllocation> classAllocations;
-  // Bindings whose alloca holds a pointer to the value rather than the value
-  // itself (compound match-payload bindings borrow the payload slot in place)
-  std::set<DeclarationId> indirectBindings;
 };
 
 /**
@@ -170,104 +158,46 @@ class ScopeManager {
     return scopes_.empty() ? 0 : scopes_.size() - 1;
   }
 
-  // ---------------------------------------------------------------
-  // Finding variables
-  // ---------------------------------------------------------------
-
-  /**
-   * Finds a variable in the current scope chain.
-   * Respects function boundaries - doesn't search past outer function scopes.
-   * Variables from outer functions should be accessed via closures instead.
+  /** Track an owned semantic value, or a constructor field released only on
+   * unwind.
+   * @param storage Address of the initialized value.
+   * @param name Diagnostic name of its storage.
+   * @param type Published value type.
+   * @param unwindOnly Keep a constructor field in the function scope until
+   * construction completes.
    */
-  llvm::AllocaInst* findVariable(DeclarationId id);
-
-  /**
-   * True if this declaration has indirect storage in the current function
-   * — its alloca holds the value's address, not the value
+  void trackSemanticAllocation(llvm::Value* storage, const std::string& name,
+                               sun::semantic_analysis::program::TypeId type,
+                               bool unwindOnly = false);
+  /** Share ownership flags for a captured value and its owned class fields.
+   * For example, releasing a captured field suppresses its creator's cleanup.
+   * @param storage Captured value's address in the environment.
+   * @param name Diagnostic name of the captured value.
+   * @param type Published value type.
+   * @param flags Existing flag table in the callable, or null in its creator.
+   * @return Address of the shared table of ownership flag pointers.
    */
-  bool isIndirectBinding(DeclarationId id) const;
-
-  /**
-   * Storage address of a compound local: the alloca itself, or for an
-   * indirect binding the pointer it holds
+  llvm::Value* trackSemanticCapture(
+      llvm::Value* storage, const std::string& name,
+      sun::semantic_analysis::program::TypeId type,
+      llvm::Value* flags = nullptr);
+  /** Transfer a semantic owner or field, retaining its conditional cleanup
+   * flag. */
+  void markSemanticMoved(llvm::Value* storage,
+                         sun::semantic_analysis::program::TypeId type);
+  /** Find semantic ownership by storage path and selected type. */
+  ClassAllocation* findSemanticAllocation(
+      llvm::Value* storage, sun::semantic_analysis::program::TypeId type);
+  /** Restore a semantic destination after initialization or replacement. */
+  void markSemanticInitialized(llvm::Value* storage,
+                               sun::semantic_analysis::program::TypeId type);
+  /** Drop a semantic value if its tracked ownership flag is still set. */
+  void emitSemanticDropInPlace(sun::semantic_analysis::program::TypeId type,
+                               llvm::Value* storage, const std::string& name);
+  /** Emit selected destructors and recursively release owned aggregate storage.
    */
-  llvm::Value* compoundStorageAddress(DeclarationId id);
-
-  // ---------------------------------------------------------------
-  // Taking and giving up ownership
-  // ---------------------------------------------------------------
-
-  /**
-   * Track a new owned allocation in the current scope
-   */
-  void trackOwnedAllocation(llvm::Value* ptrAlloca, const std::string& name,
-                            TypePtr pointeeType = nullptr) {
-    if (!scopes_.empty()) {
-      scopes_.back().ownedAllocations.push_back(
-          {ptrAlloca, name, false, std::move(pointeeType)});
-    }
-  }
-
-  /**
-   * Track a class or payload-enum allocation in the current scope for
-   * automatic drop at scope exit. Enums are tracked only when they actually
-   * need drop code. An alloca already tracked (e.g. a constructor temporary
-   * later adopted by a variable) keeps its single entry — double-tracking
-   * would double-drop.
-   */
-  void trackClassAllocation(llvm::Value* alloca, const std::string& name,
-                            TypePtr type, bool unwindOnly = false);
-
-  /**
-   * A block used as a value hands its result to the enclosing expression, and
-   * ownership goes with it — the block's own scope must not drop it. Marks the
-   * result moved out of the innermost scope and hands back the name it was
-   * tracked under, so the caller can re-track it in the scope that owns it now
-   * without losing the name its drop blocks are labelled with. Nothing means
-   * that scope did not own it and there is nothing to hand on. Call this after
-   * generating the body and before popping its scope.
-   */
-  std::optional<std::string> releaseBlockResult(llvm::Value* result);
-
-  /**
-   * A call that hands back a compound by value hands back something the
-   * caller now owns. `var x = f();` adopts the very same slot and
-   * trackClassAllocation de-duplicates by alloca, and moving the result on
-   * marks it deinited, so this only decides what happens when nobody takes
-   * it: the temporary is dropped at the end of the scope that made it,
-   * rather than leaked. Only a materialized return (an alloca) is a
-   * temporary — a borrow handed back by a peek accessor is a pointer into
-   * storage someone else owns, and typeNeedsDrop already says no to `ref T`.
-   */
-  llvm::Value* trackCallTemporary(llvm::Value* result,
-                                  const TypePtr& resultType) {
-    if (result && sun::types::typeNeedsDrop(resultType) &&
-        llvm::isa<llvm::AllocaInst>(result)) {
-      trackClassAllocation(result, "call.result", resultType);
-    }
-    return result;
-  }
-
-  /**
-   * A by-value compound parameter arrives moved: the caller gave up its
-   * ownership at the call, so this frame is the one that drops it. Passing it
-   * on — into another call, a field, a container slot, a return — marks the
-   * slot deinited, so this only decides what happens when the body keeps it
-   * to the end. A `ref T` parameter is a borrow and answers false here.
-   */
-  void trackOwnedParam(llvm::Value* alloca, const std::string& name,
-                       const TypePtr& type) {
-    if (alloca && sun::types::typeNeedsDrop(type)) {
-      trackClassAllocation(alloca, name, type);
-    }
-  }
-
-  /** Give up ownership and track later reassignment with a drop flag. */
-  void markClassAllocationAsDeinited(llvm::Value* alloca,
-                                     TypePtr type = nullptr);
-
-  /** Restore ownership after storing a new value into a moved location. */
-  void markInitialized(llvm::Value* ptr, const TypePtr& type);
+  void emitSemanticDrop(sun::semantic_analysis::program::TypeId type,
+                        llvm::Value* storage, const std::string& name);
 
   /**
    * True if any scope at or above `depth` holds an owner —
@@ -297,54 +227,13 @@ class ScopeManager {
    */
   void emitCleanupForScope(CodegenScope& scope, bool unwinding = false);
 
-  /**
-   * Drop the concrete value at `ptr` in place, including class fields,
-   * enum payloads, and array elements. Borrowed views need no cleanup.
-   */
-  void emitDropInPlace(const TypePtr& type, llvm::Value* ptr,
-                       const std::string& name = "drop");
-
-  /**
-   * Call classType's deinit() on receiver if it defines one (declares the
-   * external on demand).
-   */
-  void emitDeinitCall(const ClassType* classType, llvm::Value* receiver);
-
-  /**
-   * Emit deinit calls for class fields that have deinit methods. Recursively
-   * deinits nested class fields; enum-typed fields with owning payloads are
-   * dropped through their synthesized drop function.
-   */
-  void emitFieldDeinit(llvm::Value* objectPtr, const ClassType* classType,
-                       const std::string& baseName);
-
-  /**
-   * Emit cleanup code for raw_ptr&lt;T&gt; fields in a class, recursively
-   * freeing pointer fields before the containing object is freed.
-   */
-  void emitFieldCleanup(llvm::Value* objectPtr, const ClassType* classType,
-                        const std::string& baseName,
-                        llvm::FunctionCallee freeFunc);
-
-  /**
-   * Drop every element of a sized array's inline storage
-   */
-  void emitArrayDrop(sun::types::ArrayType& arrayType, llvm::Value* storagePtr,
-                     const std::string& name);
-
  private:
-  /** Find ownership information for a local or one of its fields. */
-  ClassAllocation* findAllocation(llvm::Value* ptr, const TypePtr& type);
-
-  /** Track a moved field in its containing local's scope. */
-  ClassAllocation* trackFieldAllocation(llvm::Value* ptr, const TypePtr& type);
 
   /** Update static ownership and an existing runtime flag together. */
   void setOwnership(ClassAllocation& alloc, bool owned);
 
-  /** Emit destruction after the caller has checked ownership. */
-  void emitUnconditionalDrop(const TypePtr& type, llvm::Value* ptr,
-                             const std::string& name);
+  /** Release an interface allocation through its stored cleanup function. */
+  void emitInterfaceDrop(llvm::Value* storage, const std::string& name);
 
   /**
    * Give `alloc` a drop flag if it has none: an i1 slot that starts false in

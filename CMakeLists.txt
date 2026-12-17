@@ -135,7 +135,6 @@ set(MOON_PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/moon_bundling)
 set(AST_PROTO_FILES
     ${AST_PROTO_DIR}/types.proto
     ${AST_PROTO_DIR}/ast.proto
-    ${AST_PROTO_DIR}/analysis.proto
 )
 
 # Bundle and ABI schemas (Moon also imports the AST schemas).
@@ -345,7 +344,7 @@ target_precompile_headers(sun_lib PRIVATE
     include/codegen/codegen_visitor.h
     include/parsing/parser.h
     include/codegen/support/scalar_ops.h
-    include/codegen/support/struct_access.h
+    include/codegen/storage_access.h
     include/codegen/scopes/scope_manager.h
     include/codegen/classes/class_generator.h
     include/codegen/enums/enum_generator.h

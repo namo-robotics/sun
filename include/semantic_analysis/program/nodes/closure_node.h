@@ -11,6 +11,11 @@ namespace sun::semantic_analysis::program {
 struct ClosureNode final : SemanticNode {
   DeclarationId function;
   std::vector<Capture> captures;
+  /** Local storage whose lexical lifetime bounds the captured environment. */
+  DeclarationId environment;
+  /** Adapt a selected method by retaining its receiver directly as the
+   * environment. */
+  bool boundMethod = false;
 
   /** Construct a resolved node with its metadata and named operands. */
   ClosureNode(TypeId type, ValueCategory category, SourceOrigin origin,

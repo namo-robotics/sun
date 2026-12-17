@@ -6,14 +6,13 @@
 #include <string>
 #include <vector>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/type_annotation.h"
 #include "parsing/lexer.h"
 #include "semantic_analysis/qualified_name.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 using sun::semantic_analysis::Visibility;
 
@@ -26,7 +25,7 @@ struct InterfaceFieldDecl {
   sun::support::Position location;  // Source location of field declaration
   Visibility visibility = Visibility::Private;
   std::string doc;  // Comment written above the field
-  mutable sun::semantic_analysis::DeclarationIdentity declaration{};
+  SourceDeclaration declaration{};
 };
 
 /**
@@ -56,25 +55,6 @@ class InterfaceDefinitionAST : public ExprAST {
   std::vector<InterfaceMethodDecl> methods;
   std::string doc_;  // Comment written above the interface
   std::optional<TypeAnnotation> parent_;
-
- protected:
-  /**
-   * Override to allocate InterfaceAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<InterfaceAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as InterfaceAnalysis
-   */
-  InterfaceAnalysis& ifaceAnalysis() const {
-    ensureAnalysis();
-    return static_cast<InterfaceAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -128,25 +108,6 @@ class InterfaceDefinitionAST : public ExprAST {
 
   /** Returns the declared name used to identify this object. */
   const std::string& getName() const { return name; }
-
-  /**
-   * Qualified name (after semantic analysis qualifies it)
-   */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return ifaceAnalysis().qualifiedName;
-  }
-
-  /** Records the declaration name together with its enclosing scopes. */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName qname) {
-    ifaceAnalysis().qualifiedName = std::move(qname);
-  }
-
-  /** Reports whether a name including the enclosing scopes has been assigned.
-   */
-  bool hasQualifiedName() const {
-    return analysis_ &&
-           !static_cast<InterfaceAnalysis&>(*analysis_).qualifiedName.empty();
-  }
 
   /** Stores the declared lifetime parameters used to check borrowed values. */
   void setLifetimeParameters(std::vector<LifetimeParameter> params) {
@@ -202,19 +163,6 @@ class InterfaceDefinitionAST : public ExprAST {
         method.function->forEachChildSlot(fn);
       }
     }
-  }
-
-  /**
-   * Get methods with default implementations
-   */
-  std::vector<const InterfaceMethodDecl*> getDefaultMethods() const {
-    std::vector<const InterfaceMethodDecl*> defaults;
-    for (const auto& method : methods) {
-      if (method.hasDefaultImpl) {
-        defaults.push_back(&method);
-      }
-    }
-    return defaults;
   }
 
   /**

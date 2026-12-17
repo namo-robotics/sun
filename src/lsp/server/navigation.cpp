@@ -65,8 +65,10 @@ bool handleNavigation(
       int offset =
           sun::lsp::byteOffsetFromLspPosition(document.text, line, character);
       try {
-        hover = sun::lsp::computeHover(*analyzed->ast, document.path,
-                                       document.text, offset);
+        hover = sun::lsp::computeHover(
+            *analyzed->ast,
+            SemanticQueries(analyzed->semantic.get(), analyzed->partial.get()),
+            document.path, document.text, offset);
       } catch (const std::exception&) {
         hover.reset();
       }
@@ -142,8 +144,10 @@ bool handleNavigation(
       int offset =
           sun::lsp::byteOffsetFromLspPosition(document.text, line, character);
       try {
-        definition = sun::lsp::computeDefinition(*analyzed->ast, document.path,
-                                                 document.text, offset);
+        definition = sun::lsp::computeDefinition(
+            *analyzed->ast,
+            SemanticQueries(analyzed->semantic.get(), analyzed->partial.get()),
+            document.path, document.text, offset);
       } catch (const std::exception&) {
         definition.reset();
       }
@@ -213,9 +217,10 @@ bool handleNavigation(
       int offset =
           sun::lsp::byteOffsetFromLspPosition(document.text, line, character);
       try {
-        references = sun::lsp::computeReferences(*analyzed->ast, document.path,
-                                                 document.text, offset,
-                                                 includeDeclaration);
+        references = sun::lsp::computeReferences(
+            *analyzed->ast,
+            SemanticQueries(analyzed->semantic.get(), analyzed->partial.get()),
+            document.path, document.text, offset, includeDeclaration);
       } catch (const std::exception&) {
         references.clear();
       }
@@ -298,8 +303,10 @@ bool handleNavigation(
       offset =
           sun::lsp::byteOffsetFromLspPosition(document.text, line, character);
       try {
-        rename = sun::lsp::computeRename(*analyzed->ast, document.path,
-                                         document.text, offset);
+        rename = sun::lsp::computeRename(
+            *analyzed->ast,
+            SemanticQueries(analyzed->semantic.get(), analyzed->partial.get()),
+            document.path, document.text, offset);
       } catch (const std::exception&) {
         rename.reset();
       }

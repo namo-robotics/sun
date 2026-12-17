@@ -5,13 +5,11 @@
 // Integer formatting is emitted IR (portable); the final write goes through
 // libc (see include/codegen/intrinsics/libc.h).
 
-#include "ast.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -332,22 +330,8 @@ static Function* getOrCreatePrintStringHelper(llvm::Module* module,
   return func;
 }
 
-// -------------------------------------------------------------------
-// Print codegen methods
-// -------------------------------------------------------------------
-
-// Emit call to __sun_print_i32 helper
-Value* IntrinsicsGenerator::codegenPrintI32(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("print_i32 expects exactly 1 argument");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPrintI32(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
 
   if (!val->getType()->isIntegerTy(32)) {
     val = ctx.builder->CreateSExtOrTrunc(val, llvm::Type::getInt32Ty(llvmCtx));
@@ -357,18 +341,8 @@ Value* IntrinsicsGenerator::codegenPrintI32(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {val});
 }
 
-// Emit call to __sun_print_i64 helper (reuses i32 approach)
-Value* IntrinsicsGenerator::codegenPrintI64(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("print_i64 expects exactly 1 argument");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPrintI64(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
 
   if (!val->getType()->isIntegerTy(64)) {
     val = ctx.builder->CreateSExtOrTrunc(val, llvm::Type::getInt64Ty(llvmCtx));
@@ -379,19 +353,8 @@ Value* IntrinsicsGenerator::codegenPrintI64(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {val});
 }
 
-// Emit call to the __sun_print_u64 helper. A narrower unsigned argument is
-// zero-extended, so u32 values above i32's maximum print as themselves.
-Value* IntrinsicsGenerator::codegenPrintU64(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("print_u64 expects exactly 1 argument");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPrintU64(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
 
   if (!val->getType()->isIntegerTy(64)) {
     val = ctx.builder->CreateZExtOrTrunc(val, llvm::Type::getInt64Ty(llvmCtx));
@@ -402,20 +365,8 @@ Value* IntrinsicsGenerator::codegenPrintU64(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {val});
 }
 
-// Emit call to print f64 (simplified: prints integer part only for now)
-Value* IntrinsicsGenerator::codegenPrintF64(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("print_f64 expects exactly 1 argument");
-    return nullptr;
-  }
-
-  // Simplified: convert to i32 and print
-  // TODO: implement proper float printing
+Value* IntrinsicsGenerator::codegenPrintF64(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
 
   val = ctx.builder->CreateFPToSI(val, llvm::Type::getInt32Ty(llvmCtx));
   Function* helper = getOrCreatePrintI32Helper(module, llvmCtx);
@@ -429,20 +380,8 @@ Value* IntrinsicsGenerator::codegenPrintNewline() {
   return ctx.builder->CreateCall(helper, {});
 }
 
-// Emit call to __sun_print_string helper
-// Supports two overloads:
-//   println(str: static_ptr<u8>) - string literals (fat pointer struct)
-Value* IntrinsicsGenerator::codegenPrintString(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("println expects exactly 1 argument");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPrintString(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
 
   // Overload 1: static_ptr<u8> (string literals)
   // Fat pointer struct { ptr, i64 } - extract the raw data pointer (element 0)
@@ -533,36 +472,14 @@ static Function* getOrCreatePrintCharHelper(llvm::Module* module,
   return func;
 }
 
-// _print_char(c: char) -> void
-Value* IntrinsicsGenerator::codegenPrintChar(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("_print_char expects 1 argument: (c: char)");
-    return nullptr;
-  }
+Value* IntrinsicsGenerator::codegenPrintChar(Value* val) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* val = codegen(*expr.getArgs()[0]);
-  if (!val) {
-    return nullptr;
-  }
   Function* helper = getOrCreatePrintCharHelper(module, llvmCtx);
   return ctx.builder->CreateCall(helper, {val});
 }
 
-// Emit code to write raw bytes to stdout
-// _print_bytes(ptr: raw_ptr<i8>, len: i64) -> void
-Value* IntrinsicsGenerator::codegenPrintBytes(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError(
-        "_print_bytes expects 2 arguments: (ptr: raw_ptr<i8>, len: i64)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPrintBytes(Value* ptr, Value* len) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* ptr = codegen(*expr.getArgs()[0]);
-  Value* len = codegen(*expr.getArgs()[1]);
-  if (!ptr || !len) {
-    return nullptr;
-  }
 
   // Ensure len is i64
   if (!len->getType()->isIntegerTy(64)) {

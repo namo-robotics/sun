@@ -12,19 +12,17 @@
 
 /** Implements compiler-provided operations. */
 namespace sun::codegen::intrinsics {
-llvm::Value* IntrinsicsGenerator::codegenSimdF32(const CallExprAST& expr,
-                                                 unsigned lanes,
-                                                 const std::string& operation) {
+
+llvm::Value* IntrinsicsGenerator::codegenSimdF32(
+    const std::vector<llvm::Value*>& operands, unsigned lanes,
+    const std::string& operation) {
   const bool fused = operation == "fma" || operation == "mul_add";
   const bool binary =
       operation == "add" || operation == "sub" || operation == "mul" || fused;
-  if (expr.getArgs().size() != (fused ? 4 : binary ? 3 : 2)) {
-    sun::support::logAndThrowError("Invalid argument count for SIMD intrinsic");
-  }
-  auto* output = codegen(*expr.getArgs()[0]);
-  auto* input = codegen(*expr.getArgs()[1]);
-  auto* right = binary ? codegen(*expr.getArgs()[2]) : nullptr;
-  auto* addend = fused ? codegen(*expr.getArgs()[3]) : nullptr;
+  auto* output = operands[0];
+  auto* input = operands[1];
+  auto* right = binary ? operands[2] : nullptr;
+  auto* addend = fused ? operands[3] : nullptr;
   llvm::IRBuilderBase::FastMathFlagGuard flags(*ctx.builder);
   ctx.builder->clearFastMathFlags();
   auto* vectorType = llvm::FixedVectorType::get(
@@ -64,10 +62,8 @@ llvm::Value* IntrinsicsGenerator::codegenSimdF32(const CallExprAST& expr,
 
 /** Implements runtime dispatch and isolated vector kernels with scalar ABIs. */
 namespace sun::codegen::intrinsics {
-llvm::Value* IntrinsicsGenerator::codegenCpuAvx2Fma(const CallExprAST& expr) {
-  if (!expr.getArgs().empty()) {
-    sun::support::logAndThrowError("_cpu_avx2_fma expects no arguments");
-  }
+
+llvm::Value* IntrinsicsGenerator::codegenCpuAvx2Fma() {
   if (llvm::Triple(module->getTargetTriple()).getArch() !=
       llvm::Triple::x86_64) {
     return ctx.builder->getFalse();
@@ -76,15 +72,8 @@ llvm::Value* IntrinsicsGenerator::codegenCpuAvx2Fma(const CallExprAST& expr) {
   return ctx.builder->CreateCall(fn);
 }
 
-llvm::Value* IntrinsicsGenerator::codegenGemmAvx2Fma(const CallExprAST& expr,
-                                                     bool block) {
-  if (expr.getArgs().size() != (block ? 8 : 6)) {
-    sun::support::logAndThrowError("Invalid packed GEMM argument count");
-  }
-  llvm::SmallVector<llvm::Value*, 8> args;
-  for (const auto& arg : expr.getArgs()) {
-    args.push_back(codegen(*arg));
-  }
+llvm::Value* IntrinsicsGenerator::codegenGemmAvx2Fma(
+    const std::vector<llvm::Value*>& args, bool block) {
   const auto* name =
       block ? "__sun_gemm_block_avx2_fma" : "__sun_gemm_tile_avx2_fma";
   auto* fn = module->getFunction(name);

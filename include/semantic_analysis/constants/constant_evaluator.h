@@ -13,33 +13,27 @@
 // are refused rather than given a value.
 
 #pragma once
-
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "ast.h"
+#include "semantic_analysis/constants/evaluation_limits.h"
 #include "semantic_analysis/constants/global_init.h"
-#include "semantic_analysis/declaration_table.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/prototype_facts.h"
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
 
-/**
- * Most statements and loop turns evaluated for one initializer. A function
- * that never finishes must not hang the compiler; past the limit the global
- * is initialized at startup.
- */
-constexpr size_t kMaxEvaluationSteps = 1'000'000;
-
-/** Most function calls in progress at once while evaluating an initializer. */
-constexpr size_t kMaxCallDepth = 200;
-
 /** Evaluates the initializers of a program's file-scope variables. */
 class ConstantEvaluator {
   // Finds the node that declares a variable an initializer reads.
-  const DeclarationTable& declarations_;
+  const DeclarationRegistry& declarations_;
+  ExpressionFacts& expressionFacts_;
+  const PrototypeFacts& prototypes_;
   // The first obstacle met while evaluating the current initializer.
   std::optional<StartupReason> blocker_;
   /** The parameters and local variables of one function being evaluated. */
@@ -66,20 +60,25 @@ class ConstantEvaluator {
 
  public:
   /**
-   * Decisions are stored on the declaring nodes; `declarations` is used to
+   * Decisions are stored in session facts; `declarations` is used to
    * reach the node of a variable that another initializer reads, and must
    * outlive the evaluator.
    */
-  explicit ConstantEvaluator(const DeclarationTable& declarations)
-      : declarations_(declarations) {}
+  ConstantEvaluator(const DeclarationRegistry& declarations,
+                    ExpressionFacts& expressionFacts,
+                    const PrototypeFacts& prototypes)
+      : declarations_(declarations),
+        expressionFacts_(expressionFacts),
+        prototypes_(prototypes) {}
 
   /**
    * Decides every file-scope variable in the block, in source order, looking
    * inside modules and bundle scopes. A variable that already has a decision
    * is left alone. Then checks the order of the variables left to startup
-   * (see checkStartupOrder).
+   * (see checkStartupOrder), then supplies each decision to observer when set.
    */
-  void evaluateGlobals(const sun::ast::BlockExprAST& block);
+  void evaluateGlobals(const sun::ast::BlockExprAST& block,
+                       const GlobalInitializationObserver& observer = {});
 
   /**
    * Decides one file-scope variable and stores the decision on its node.

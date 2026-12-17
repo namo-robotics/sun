@@ -7,14 +7,12 @@
 #include <memory>
 #include <string>
 
-#include "ast/analysis.h"
 #include "ast/block_expr_ast.h"
 #include "ast/expr_ast.h"
 #include "ast/prototype_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
-using sun::semantic_analysis::DeclarationId;
 
 /** A function definition pairing its signature with an optional body. */
 class FunctionAST : public ExprAST {
@@ -24,25 +22,6 @@ class FunctionAST : public ExprAST {
   bool IsTest = false;
   size_t fieldInitializerCount_ = 0;
   bool synthesizedConstructor_ = false;
-
- protected:
-  /**
-   * Override to allocate FunctionAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<FunctionAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as FunctionAnalysis
-   */
-  FunctionAnalysis& funcAnalysis() const {
-    ensureAnalysis();
-    return static_cast<FunctionAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -84,37 +63,14 @@ class FunctionAST : public ExprAST {
     return result;
   }
 
-  /**
-   * Add this method to allow moving the prototype out
-   */
-  std::unique_ptr<PrototypeAST> releaseProto() { return std::move(Proto); }
-
-  /** A function and its prototype denote the same declaration. */
-  DeclarationId getDeclarationId() const override {
-    return Proto->getDeclarationId();
+  /** A callable and its prototype denote the same source declaration. */
+  SourceDeclaration& sourceDeclaration() override {
+    return Proto->sourceDeclaration();
   }
 
-  /** Assign the prototype's declaration identity. */
-  void setDeclarationId(DeclarationId id) const override {
-    Proto->setDeclarationId(id);
-  }
-
-  /** Access the identities owned by the prototype. */
-  sun::semantic_analysis::DeclarationIdentity& declarationIdentity()
-      const override {
-    return Proto->declarationIdentity();
-  }
-
-  /** Clear body and signature results while retaining identities. */
-  void clearComputedAnalysis() const override {
-    ExprAST::clearComputedAnalysis();
-    Proto->clearComputedAnalysis();
-  }
-
-  /** Discard the function's annotations and its prototype's annotations. */
-  void resetAnalysisSession() const override {
-    ExprAST::resetAnalysisSession();
-    Proto->resetAnalysisSession();
+  /** Read the persistent metadata shared with the callable prototype. */
+  const SourceDeclaration& sourceDeclaration() const override {
+    return Proto->sourceDeclaration();
   }
 
   /** Provides the function signature independently of its body. */
@@ -182,44 +138,6 @@ class FunctionAST : public ExprAST {
   /** Reports whether a function body is present rather than just a declaration.
    */
   bool hasBody() const { return Body != nullptr; }
-
-  /** Reports whether this object has non empty body. */
-  bool hasNonEmptyBody() const { return Body && !Body->getBody().empty(); }
-
-  /**
-   * Specialization storage for generic functions
-   * Called by semantic analyzer when a generic function is instantiated
-   */
-  void addSpecialization(DeclarationId id,
-                         std::shared_ptr<FunctionAST> specializedAST) const {
-    funcAnalysis().specializations[id] = std::move(specializedAST);
-  }
-
-  const std::map<DeclarationId, std::shared_ptr<FunctionAST>>&
-  /** Provides the concrete instances created from this generic declaration. */
-  getSpecializations() const {
-    return funcAnalysis().specializations;
-  }
-
-  /** Reports whether an instance already exists for the supplied type
-   * arguments. */
-  bool hasSpecialization(DeclarationId id) const {
-    return analysis_ &&
-           static_cast<FunctionAnalysis&>(*analysis_)
-                   .specializations.find(id) !=
-               static_cast<FunctionAnalysis&>(*analysis_).specializations.end();
-  }
-
-  /** Looks up the instance previously created for the supplied type arguments.
-   */
-  std::shared_ptr<FunctionAST> getSpecialization(DeclarationId id) const {
-    if (!analysis_) {
-      return nullptr;
-    }
-    auto& specs = static_cast<FunctionAnalysis&>(*analysis_).specializations;
-    auto it = specs.find(id);
-    return it != specs.end() ? it->second : nullptr;
-  }
 
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override {

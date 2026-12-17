@@ -18,6 +18,9 @@ struct CallNode final : SemanticNode {
   std::optional<size_t> interfaceSlot;
   /** Indirect calls evaluate their callable before the arguments. */
   SemanticNodeId callable;
+  /** Indexing borrows its receiver; the generated index buffer lasts only
+   * through the call. */
+  bool usesIndexProtocol = false;
   /** Constructor-helper effects resolved during field initialization analysis.
    */
   std::vector<DeclarationId> initializedFields;

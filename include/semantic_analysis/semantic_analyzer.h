@@ -13,7 +13,6 @@ namespace sun::support {
 struct Position;
 }
 
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,19 +26,23 @@ struct Position;
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
+#include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/enum_analysis/enum_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
 #include "semantic_analysis/generic_analysis/generic_specializer.h"
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analysis/interface_analyzer.h"
+#include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/passes/declaration_collection_pass.h"
+#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
 
-// Forward declarations
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::ast::ClassDefinitionAST;
@@ -47,11 +50,6 @@ using sun::ast::ExprAST;
 using sun::ast::FunctionAST;
 using sun::ast::LambdaAST;
 using sun::ast::PrototypeAST;
-
-}  // namespace sun::semantic_analysis
-
-/** Resolves names and types and checks program semantics. */
-namespace sun::semantic_analysis {
 
 /**
  * Alias for use in this header and semantic analyzer implementations
@@ -61,6 +59,18 @@ using QualifiedName = sun::semantic_analysis::QualifiedName;
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
   SemanticContext ctx_;
+  /** Own construction independently of the checking helpers. */
+  std::unique_ptr<program::SemanticProgramBuilder> builder_ =
+      std::make_unique<program::SemanticProgramBuilder>(ctx_);
+  /** Visit import-level ABI assertions without constructing unrelated
+   * declarations. */
+  void prepareImportedAssertions(const ast::BlockExprAST &block);
+  /** Prepare interface shapes and check imported assertions before
+   * construction. For example, an interface's methods are resolved before
+   * records copy them.
+   * @param block Registered declarations in their prepared source scopes.
+   */
+  void prepareConstructionInputs(const ast::BlockExprAST &block);
   // Native signatures must be shared across imports, source and generated code.
   passes::DeclarationCollectionPass collector_{ctx_, *this};
 
@@ -89,9 +99,12 @@ class SemanticAnalyzer {
 
   /** Register and check loaded bundles before visiting source declarations. */
   void prepareImports(sun::ast::BlockExprAST &block);
+  /** Run source analysis after imported declarations have been completed. */
+  void analyzePreparedProgram(sun::ast::BlockExprAST &block,
+                              const std::string &artifactHash);
   /** Assign identities and names before registering source globals. */
   void prepareDeclarations(sun::ast::BlockExprAST &block,
-                           const std::function<void()> &declarationsReady);
+                           const std::string &artifactHash);
   /** Register source types before resolving fields and callable signatures. */
   void resolveTypesAndSignatures(sun::ast::BlockExprAST &block);
   /** Check specializations requested by signatures, then bodies and their
@@ -103,8 +116,8 @@ class SemanticAnalyzer {
  public:
   /** Create the shared context and checking helpers for a program. */
   explicit SemanticAnalyzer(
-      std::shared_ptr<sun::semantic_analysis::AnalysisResults> results)
-      : ctx_(std::move(results)) {}
+      std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
+      : ctx_(std::move(state)) {}
 
   /** Keep pass and helper references tied to this session. */
   SemanticAnalyzer(const SemanticAnalyzer &) = delete;
@@ -115,13 +128,34 @@ class SemanticAnalyzer {
   /** Scopes, symbol tables and the type registry of this analysis run. */
   SemanticContext &context() { return ctx_; }
 
-  /** Analyze prepared syntax and loaded imports in this session.
-   * For example, the driver binds persistent IDs before signature resolution.
-   * @param block Complete program with loaded Moon imports.
-   * @param declarationsReady Called once source declarations have local IDs.
+  /** Analyze prepared syntax and publish its owned semantic program.
+   * For example, a scalar function produces owned declarations and operations.
+   * Frontend facts remain private to the analysis session.
+   * @param block Prepared syntax analyzed by the existing handlers.
+   * @param artifactHash Identity assigned to this compilation's declarations.
+   * @param partial Optional destination for completed records after an error.
+   * @return Validated semantic output with no references to syntax or analysis.
    */
-  void analyzeProgram(sun::ast::BlockExprAST &block,
-                      const std::function<void()> &declarationsReady = {});
+  std::unique_ptr<const program::SemanticProgram> analyzeProgram(
+      sun::ast::BlockExprAST &block, const std::string &artifactHash,
+      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+
+  /** Analyze a library and finish retained syntax bindings in its definition
+   * scopes. For example, an exported template keeps exact imported module
+   * identities.
+   * @param block Prepared source and imported declaration syntax.
+   * @param artifactHash Identity of the library being compiled.
+   * @return Independent semantic records and owned export metadata.
+   */
+  LibraryAnalysisOutput analyzeLibraryProgram(sun::ast::BlockExprAST &block,
+                                              const std::string &artifactHash);
+
+  /** Analyze a template using existing checks without publishing abstract
+   * operations. */
+  void analyzeTemplateBody(ast::FunctionAST &function);
+
+  /** Construct owned semantic output from facts selected by analysis. */
+  program::SemanticProgramBuilder &builder() { return *builder_; }
 
   /** Assign identities to newly generated syntax before resolving it. */
   void prepareGenerated(const ExprAST &expression, DeclarationId owner = {},

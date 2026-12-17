@@ -39,12 +39,12 @@ std::unique_ptr<MoonScopeAST> bundle(
   auto type = std::make_unique<ClassDefinitionAST>(
       "Value", std::move(parameters), std::vector<ImplementedInterfaceAST>{},
       std::move(fields), std::vector<ClassMethodDecl>{}, true);
-  type->declarationIdentity().imported =
+  type->sourceDeclaration().imported =
       LibraryDeclarationIdentity{key(artifact).encoding()};
-  type->getFields()[0].declaration.imported =
+  type->getMutableFields()[0].declaration.imported =
       LibraryDeclarationIdentity{key(artifact, 3).encoding()};
   if (generic) {
-    type->declarationIdentity().imported->typeParameters.push_back(
+    type->sourceDeclaration().imported->typeParameters.push_back(
         key(artifact, 4).encoding());
   }
   std::vector<std::unique_ptr<ExprAST>> declarations;
@@ -85,8 +85,8 @@ std::unique_ptr<ClassDefinitionAST> classWithDefault(const std::string& name) {
 /** Owns a complete AST and a fresh analysis session without a parser. */
 class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
  protected:
-  std::shared_ptr<AnalysisResults> results =
-      std::make_shared<AnalysisResults>();
+  std::shared_ptr<SemanticAnalysisState> results =
+      std::make_shared<SemanticAnalysisState>();
   SemanticAnalyzer analyzer{results};
   SemanticContext& context = analyzer.context();
   BlockExprAST tree;
@@ -104,7 +104,7 @@ class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
    */
   void expectDependencyError(const std::string& detail = "") {
     try {
-      analyzer.analyzeProgram(tree);
+      analyzer.analyzeProgram(tree, std::string(64, 'f'));
       FAIL() << "Expected an exact dependency error";
     } catch (const sun::support::SunError& error) {
       const std::string message = error.what();
@@ -138,18 +138,18 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
       nodes.push_back(bundle('b'));
     }
     BlockExprAST ordered(std::move(nodes), BlockKind::Module);
-    auto session = std::make_shared<AnalysisResults>();
+    auto session = std::make_shared<SemanticAnalysisState>();
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.context();
-    ASSERT_NO_THROW(isolatedAnalyzer.analyzeProgram(ordered));
+    ASSERT_NO_THROW(isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
     EXPECT_TRUE(session->declarations.findPersistentId(key('b')));
     EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
       const auto& type = *moon.getBody().getBody()[0];
-      EXPECT_TRUE(type.getDeclarationId());
-      ASSERT_TRUE(type.hasResolvedType());
-      auto prepared = session->types->getClass(type.getDeclarationId());
+      EXPECT_TRUE(session->declarations.id(type));
+      ASSERT_TRUE(isolated.expressionFacts().get(type));
+      auto prepared = session->types->getClass(session->declarations.id(type));
       ASSERT_NE(prepared->getField("value"), nullptr);
     }
     auto importerType = session->types->getClass(
@@ -193,7 +193,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, UnusedGenericRequirement) {
       {key('b'), "Value", sun::types::Type::Kind::Interface});
   expectDependencyError();
   EXPECT_EQ(context.lookupGenericClass("Value"), nullptr);
-  EXPECT_FALSE(moon.getBody().getBody()[0]->getDeclarationId());
+  EXPECT_FALSE(results->declarations.id(*(moon.getBody().getBody()[0])));
 }
 
 /** Own-bundle metadata is ignored while its source declarations are analyzed.
@@ -218,9 +218,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
   own->requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
   add(std::move(own));
 
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
-  EXPECT_TRUE(sourceType->hasResolvedType());
-  EXPECT_TRUE(ownType->hasResolvedType());
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  EXPECT_TRUE(context.expressionFacts().get(*sourceType));
+  EXPECT_TRUE(context.expressionFacts().get(*ownType));
   EXPECT_FALSE(results->declarations.findPersistentId(key('b')));
 }
 
@@ -229,19 +229,19 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
 TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
   auto& moon = add(bundle('a', true));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   const auto expected = results->declarations.findPersistentId(key('a'));
   const auto count = results->declarations.size();
   const auto& type =
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
-  EXPECT_EQ(type.getDeclarationId(), expected);
-  EXPECT_EQ(type.getFields()[0].declaration.id,
+  EXPECT_EQ(results->declarations.id(type), expected);
+  EXPECT_EQ(results->declarations.identity(type.getFields()[0].declaration).id,
             results->declarations.findPersistentId(key('a', 3)));
-  ASSERT_EQ(type.declarationIdentity().typeParameters.size(), 1u);
-  EXPECT_EQ(type.declarationIdentity().typeParameters[0],
+  ASSERT_EQ(results->declarations.identity(type).typeParameters.size(), 1u);
+  EXPECT_EQ(results->declarations.identity(type).typeParameters[0],
             results->declarations.findPersistentId(key('a', 4)));
   EXPECT_EQ(results->declarations.size(), count);
-  EXPECT_TRUE(type.hasResolvedType());
+  EXPECT_TRUE(context.expressionFacts().get(type));
   const auto* generic = context.lookupGenericClass(expected);
   ASSERT_NE(generic, nullptr);
   auto specialized = analyzer.generics().instantiateGenericClass(
@@ -260,7 +260,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
       TypeAnnotation("i32"));
   auto function = std::make_unique<FunctionAST>(std::move(proto), nullptr);
   function->setPrecompiled(true);
-  function->declarationIdentity().imported =
+  function->sourceDeclaration().imported =
       LibraryDeclarationIdentity{key('a', 10).encoding()};
   auto* importedFunction = function.get();
   std::vector<InterfaceFieldDecl> fields;
@@ -268,9 +268,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
   auto interface = std::make_unique<InterfaceDefinitionAST>(
       "Sized", std::vector<TypeParameter>{}, std::move(fields),
       std::vector<InterfaceMethodDecl>{}, true);
-  interface->declarationIdentity().imported =
+  interface->sourceDeclaration().imported =
       LibraryDeclarationIdentity{key('a', 11).encoding()};
-  interface->getFields()[0].declaration.imported =
+  interface->getMutableFields()[0].declaration.imported =
       LibraryDeclarationIdentity{key('a', 12).encoding()};
   const auto root = key('a', 1).encoding();
   moon->importedDeclarations.push_back(
@@ -288,8 +288,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
-  EXPECT_EQ(importedFunction->getProto().getResolvedReturnType(),
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  EXPECT_EQ(results->prototypes.get(importedFunction->getProto())
+                .getResolvedReturnType(),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
       results->declarations.findPersistentId(key('a', 11)));
@@ -306,18 +307,14 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, AnalyzerSkipsCompletedImports) {
   std::vector<std::unique_ptr<ExprAST>> sourceNodes;
   sourceNodes.push_back(std::move(source));
   tree.prependExpressions(std::move(sourceNodes));
-  bool inspected = false;
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, [&] {
-    inspected = true;
-    EXPECT_FALSE(sourceType->hasResolvedType());
-    EXPECT_EQ(context.lookupClass("Value"), nullptr);
-    const auto& type = *moon.getBody().getBody()[0];
-    ASSERT_TRUE(type.hasResolvedType());
-    EXPECT_TRUE(
-        results->types->getClass(type.getDeclarationId())->hasField("value"));
-  }));
-  EXPECT_TRUE(inspected);
-  EXPECT_TRUE(sourceType->hasResolvedType());
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  const auto& importedType = *moon.getBody().getBody()[0];
+  ASSERT_TRUE(context.expressionFacts().get(importedType));
+  EXPECT_TRUE(results->types->getClass(results->declarations.id(importedType))
+                  ->hasField("value"));
+  EXPECT_NE(results->declarations.id(*sourceType),
+            results->declarations.id(importedType));
+  EXPECT_TRUE(context.expressionFacts().get(*sourceType));
 }
 
 /** Imported globals are registered from their types without an initializer. */
@@ -329,7 +326,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
                                                       std::move(annotation));
   global->setPrecompiled(true);
   global->setVisibility(Visibility::Public);
-  global->declarationIdentity().imported =
+  global->sourceDeclaration().imported =
       LibraryDeclarationIdentity{key('a', 11).encoding()};
   auto* importedGlobal = global.get();
   std::vector<std::unique_ptr<ExprAST>> members;
@@ -339,7 +336,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
       std::make_unique<BlockExprAST>(std::move(members), BlockKind::Module));
   module->setPrecompiled(true);
   module->setVisibility(Visibility::Public);
-  module->declarationIdentity().imported =
+  module->sourceDeclaration().imported =
       LibraryDeclarationIdentity{key('a', 10).encoding()};
   const auto root = key('a', 1).encoding();
   moon->importedDeclarations.push_back(
@@ -354,7 +351,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   auto* scope = context.lookupModuleScope(
       results->declarations.findPersistentId(key('a', 10)));
   ASSERT_NE(scope, nullptr);
@@ -363,7 +360,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   EXPECT_EQ(variable->type,
             results->types->getClass(
                 results->declarations.findPersistentId(key('a'))));
-  EXPECT_EQ(variable->declarationId, importedGlobal->getDeclarationId());
+  EXPECT_EQ(variable->declarationId,
+            results->declarations.id(*(importedGlobal)));
   EXPECT_FALSE(importedGlobal->getValue());
 }
 
@@ -372,7 +370,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
        FailedResolutionRestoresPreparationState) {
   add(bundle('a', false, key('b')));
   auto* originalScope = context.scope();
-  EXPECT_THROW(analyzer.analyzeProgram(tree), sun::support::SunError);
+  EXPECT_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')), sun::support::SunError);
   EXPECT_EQ(context.scope(), originalScope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
@@ -405,37 +403,34 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
                                      BlockKind::Module)));
 
   passes::FieldInitializerPreparationPass fields;
-  passes::DeclarationIdentityPass identities(results->declarations);
+  passes::DeclarationIdentityPass identities(results->declarations,
+                                             results->prototypes);
   fields.run(tree, /*skipImportedMoons=*/true);
-  int callbacks = 0;
-  identities.run(tree, /*skipImportedMoons=*/true, [&] {
-    ++callbacks;
-    EXPECT_TRUE(sourceClass->getDeclarationId());
-    EXPECT_TRUE(ownClass->getDeclarationId());
-    EXPECT_FALSE(imported.getDeclarationId());
-  });
-  EXPECT_EQ(callbacks, 1);
-  passes::DeclarationNamingPass names;
+  identities.run(tree, /*skipImportedMoons=*/true);
+  EXPECT_TRUE(results->declarations.id(*(sourceClass)));
+  EXPECT_TRUE(results->declarations.id(*(ownClass)));
+  EXPECT_FALSE(results->declarations.id(imported));
+  passes::DeclarationNamingPass names(results->expressions);
   names.run(tree, {}, true, /*skipImportedMoons=*/true);
-  EXPECT_TRUE(sourceClass->hasQualifiedName());
-  EXPECT_TRUE(ownClass->hasQualifiedName());
-  EXPECT_FALSE(retainedClass->hasQualifiedName());
+  EXPECT_TRUE(results->expressions.hasName(*(sourceClass)));
+  EXPECT_TRUE(results->expressions.hasName(*(ownClass)));
+  EXPECT_FALSE(results->expressions.hasName(*(retainedClass)));
   EXPECT_EQ(retainedClass->getConstructor(), nullptr);
-  EXPECT_FALSE(retainedClass->getDeclarationId());
-  EXPECT_FALSE(imported.getDeclarationId());
+  EXPECT_FALSE(results->declarations.id(*(retainedClass)));
+  EXPECT_FALSE(results->declarations.id(imported));
   ASSERT_NE(sourceClass->getConstructor(), nullptr);
   ASSERT_NE(ownClass->getConstructor(), nullptr);
-  EXPECT_TRUE(sourceClass->getDeclarationId());
-  EXPECT_TRUE(ownClass->getDeclarationId());
+  EXPECT_TRUE(results->declarations.id(*(sourceClass)));
+  EXPECT_TRUE(results->declarations.id(*(ownClass)));
 
   // The default traversal also prepares imported declarations.
   fields.run(tree);
   identities.run(tree);
   names.run(tree);
-  EXPECT_TRUE(retainedClass->hasQualifiedName());
+  EXPECT_TRUE(results->expressions.hasName(*(retainedClass)));
   ASSERT_NE(retainedClass->getConstructor(), nullptr);
-  EXPECT_TRUE(retainedClass->getDeclarationId());
-  EXPECT_TRUE(imported.getDeclarationId());
+  EXPECT_TRUE(results->declarations.id(*(retainedClass)));
+  EXPECT_TRUE(results->declarations.id(imported));
   EXPECT_EQ(sourceClass->getConstructor()->function->getFieldInitializerCount(),
             1u);
   EXPECT_EQ(ownClass->getConstructor()->function->getFieldInitializerCount(),
@@ -445,9 +440,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
 /** Lifetime scopes restore outer bindings and receiver permission after errors.
  */
 TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
-  using sun::semantic_analysis::AnalysisResults;
+  using sun::semantic_analysis::SemanticAnalysisState;
   using sun::semantic_analysis::SemanticContext;
-  SemanticContext context(std::make_shared<AnalysisResults>());
+  SemanticContext context(std::make_shared<SemanticAnalysisState>());
   {
     SemanticContext::LifetimeScopeGuard outer(context, true);
     context.declareLifetime("outer");

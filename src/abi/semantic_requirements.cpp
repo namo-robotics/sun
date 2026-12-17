@@ -11,7 +11,7 @@
 #include <set>
 #include <vector>
 
-#include "semantic_analysis/analysis_results.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
 
@@ -175,17 +175,17 @@ std::string encode(const google::protobuf::Message& message, unsigned depth) {
 /** Uses the same builtin identities as a fresh semantic analysis session. */
 const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
   static const auto records = [] {
-    auto results = std::make_shared<sun::semantic_analysis::AnalysisResults>();
+    auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
     sun::semantic_analysis::SemanticContext context(results);
     const auto& table = results->declarations;
     std::vector<moon::DeclarationRecord> records;
-    for (size_t i = 1; i <= table.size(); ++i) {
-      const auto& source = table.get(sun::semantic_analysis::DeclarationId(i));
-      if (!source.persistentId) {
+    for (auto id : table.ids()) {
+      const auto& source = table.get(id);
+      if (!table.persistentId(id)) {
         continue;
       }
       auto& record = records.emplace_back();
-      record.set_persistent_id(source.persistentId->encoding());
+      record.set_persistent_id(table.persistentId(id)->encoding());
       record.set_kind(static_cast<moon::DeclarationKind>(source.kind));
       record.set_name(source.name);
     }

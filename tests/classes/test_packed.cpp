@@ -11,6 +11,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <sstream>
 #include <string>
 
@@ -504,6 +505,8 @@ std::string irFor(const std::string& source) {
 // Without explicit alignment, IRBuilder tags these with the field type's ABI
 // alignment (align 4 for an i32 at offset 1) - a false claim the optimizer may
 // exploit into a miscompile on x86 or a fault on strict-alignment targets.
+/** Packed-field stores retain byte alignment regardless of backend temporary
+ * names. */
 TEST(Classes_Packed, field_accesses_are_emitted_with_align_1) {
   std::string ir = irFor(R"(
     packed_class P {
@@ -523,7 +526,8 @@ TEST(Classes_Packed, field_accesses_are_emitted_with_align_1) {
   )");
 
   ASSERT_FALSE(ir.empty()) << "expected debug IR to be generated";
-  EXPECT_NE(ir.find("store i32 1234, ptr %b.ptr, align 1"), std::string::npos)
+  EXPECT_TRUE(std::regex_search(
+      ir, std::regex("store i32 1234, ptr %[^ ,\\n]+, align 1")))
       << ir;
   EXPECT_EQ(ir.find("align 4"), std::string::npos)
       << "no access to a packed field may claim natural alignment\n"

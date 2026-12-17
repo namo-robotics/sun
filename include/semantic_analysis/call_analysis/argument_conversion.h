@@ -51,12 +51,12 @@ std::optional<ArgConversion> classifyArgument(
     bool cVariadicTail);
 
 /**
- * classifyArgument for every argument of a call, in order. Throws the
- * compile error for a pair with no lowering.
+ * Check every argument of a call in order. Report a compilation error when
+ * an argument has no accepted conversion to its parameter.
  */
-std::vector<ArgConversion> classifyArguments(
-    const std::vector<sun::types::TypePtr>& argTypes,
-    const std::vector<sun::types::TypePtr>& paramTypes, bool cVariadic,
-    const std::string& calleeName, std::optional<sun::support::Position> loc);
+void validateArguments(const std::vector<sun::types::TypePtr>& argTypes,
+                       const std::vector<sun::types::TypePtr>& paramTypes,
+                       bool cVariadic, const std::string& calleeName,
+                       std::optional<sun::support::Position> loc);
 
 }  // namespace sun::semantic_analysis

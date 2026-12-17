@@ -1,7 +1,7 @@
 /** Defines declaration identity shared by class, interface, and enum types. */
 #pragma once
 
-#include "semantic_analysis/declaration_table.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "support/error.h"
 #include "types/type.h"
 
@@ -13,7 +13,7 @@ class TypeRegistry;
 /** Defines shared type descriptions used throughout the compiler. */
 namespace sun::types {
 using sun::semantic_analysis::DeclarationId;
-using sun::semantic_analysis::DeclarationTable;
+using sun::semantic_analysis::DeclarationRegistry;
 using sun::support::logAndThrowError;
 
 /** A nominal type's identity within its analysis session. */
@@ -43,10 +43,10 @@ class NominalType : public Type {
   DeclarationId getDeclarationId() const { return declarationId_; }
 
   /** Return the original template, or this declaration for a source type. */
-  DeclarationId sourceDeclaration(const DeclarationTable& table) const;
+  DeclarationId sourceDeclaration(const DeclarationRegistry& table) const;
 
   /** Check that a boundary is using this nominal type's owning session. */
-  bool belongsTo(const DeclarationTable& table) const {
+  bool belongsTo(const DeclarationRegistry& table) const {
     return declarationSession_ == table.session();
   }
 };

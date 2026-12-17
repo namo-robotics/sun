@@ -5,6 +5,13 @@
 namespace sun::semantic_analysis::program {
 
 /** Explains why a declaration may legitimately have no executable body. */
-enum class DefinitionKind { Data, Executable, Imported, Template };
+enum class DefinitionKind {
+  Data,
+  Executable,
+  Imported,
+  Template,
+  Foreign,
+  Contract
+};
 
 }  // namespace sun::semantic_analysis::program

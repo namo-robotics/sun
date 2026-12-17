@@ -12,25 +12,14 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/type_annotation.h"
-#include "semantic_analysis/qualified_name.h"
+#include "lsp/semantic_queries.h"
 #include "support/position.h"
-#include "types/types.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
 namespace sun::lsp {
 using sun::ast::BlockExprAST;
 using sun::ast::ExprAST;
-using sun::semantic_analysis::QualifiedName;
-
-/** Maps declaration identities to their first syntax node in a live program. */
-using DeclarationIndex =
-    std::unordered_map<sun::semantic_analysis::DeclarationId, const ExprAST*>;
-
-/**
- * Type parameter name -> the type it stands for in one specialization
- */
-using Bindings = std::vector<std::pair<std::string, sun::types::TypePtr>>;
 
 /**
  * Canonical form of a path that exists on disk; other paths are unchanged
@@ -81,31 +70,21 @@ class NodeFinder {
 };
 
 /**
- * The node under the cursor with its ancestors (outermost first) and the type
- * parameter bindings in effect when it sits inside a generic body
+ * The original syntax node under the cursor with its ancestors, outermost
+ * first.
  */
 struct Target {
   std::vector<const ExprAST*> chain;
-  Bindings bindings;
 
   /** Returns the syntax node selected at the requested source offset. */
   const ExprAST& node() const { return *chain.back(); }
 };
 
 /**
- * Node chain at the offset. Generic templates are analyzed only through their
- * specializations, so the chain is redirected into the first specialization
- * of any generic class or function it passes through; the clones keep the
- * template's source spans.
+ * Original syntax chain at the offset, including generic template bodies.
  */
 std::optional<Target> locate(const BlockExprAST& program,
                              const std::string& documentPath, int offset);
-
-/**
- * First specialization of a generic class or function, with its bindings;
- * null when the node is not a generic template or was never used
- */
-const ExprAST* firstSpecialization(const ExprAST& node, Bindings& bindings);
 
 // ---------------------------------------------------------------------------
 // Finding the declaration behind a symbol
@@ -133,30 +112,26 @@ bool isDefinition(sun::ast::ASTNodeType kind);
  */
 std::string declarationName(const ExprAST& node);
 
-/**
- * Qualified name the analyzer gave a declaration, or empty
- */
-QualifiedName declarationQualifiedName(const ExprAST& node);
-
 /** Extracts declaration information from a syntax node. */
 Declaration declarationOf(const ExprAST& node);
 
 /**
- * Module-level declaration with this name; a qualified-name match wins over
- * a plain name match when the reference was resolved by the analyzer
+ * Module-level declaration with this written name, optionally qualified by
+ * modules.
  */
 const ExprAST* findDeclaration(const BlockExprAST& program,
-                               const std::string& name,
-                               const QualifiedName& qualified);
+                               const std::string& name);
 
-/** Unwraps reference types to inspect the underlying value type. */
-const sun::types::Type* stripReference(const sun::types::Type* type);
-
-/**
- * Definition node (class, interface or enum) behind a type
- */
+/** Find source syntax for the nominal declaration behind a semantic type. */
 const ExprAST* findTypeDefinition(const BlockExprAST& program,
-                                  const sun::types::Type& type);
+                                  const SemanticQueries& queries,
+                                  semantic::TypeId type);
+
+/** Resolve a published declaration to its original source location and syntax.
+ */
+std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
+                                               const SemanticQueries& queries,
+                                               semantic::DeclarationId id);
 
 /**
  * A member (method, field or variant) inside a definition
@@ -174,22 +149,22 @@ std::optional<Declaration> findLocalDeclaration(
     const std::string& name);
 
 /**
- * Where the symbol under `node` was declared, or nothing. An optional index
- * must cover the same program and is used for repeated reference lookups.
+ * Where the symbol under `node` was declared, using semantic source mappings
+ * and written syntax when analysis has not reached that source yet.
  */
 std::optional<Declaration> findDeclarationOf(
-    const BlockExprAST& program, const std::vector<const ExprAST*>& chain,
-    const ExprAST& node, const DeclarationIndex* declarations = nullptr);
+    const BlockExprAST& program, const SemanticQueries& queries,
+    const std::vector<const ExprAST*>& chain, const ExprAST& node);
 
 /**
- * The member behind `object.member`: a module's item (the analyzer records
- * which module's in `qualifiedName`), or a field, method or variant
- * of the object's type. A match pattern's object carries no type, so a bare
- * name there is looked up as a type.
+ * The member behind `object.member`: a module item, field, method, or variant
+ * selected through the object's semantic type. A match pattern's object carries
+ * no type, so a bare name there is looked up as a type.
  */
-std::optional<Declaration> findMemberDeclaration(
-    const BlockExprAST& program, const ExprAST& object,
-    const std::string& member, const QualifiedName& qualifiedName);
+std::optional<Declaration> findMemberDeclaration(const BlockExprAST& program,
+                                                 const SemanticQueries& queries,
+                                                 const ExprAST& object,
+                                                 const std::string& member);
 
 /**
  * The nearest enclosing function or lambda declaring `name` as a parameter
@@ -200,12 +175,11 @@ std::optional<Declaration> findParameter(
 /**
  * The declaration a name-bearing node refers to: a local, a parameter, or
  * what findDeclarationOf finds. Used for the cursor and for every candidate
- * reference alike, so both land on the same declaration. The optional index
- * must cover the same program.
+ * reference alike, so both land on the same declaration.
  */
 std::optional<Declaration> resolveSymbol(
-    const BlockExprAST& program, const std::vector<const ExprAST*>& chain,
-    const ExprAST& node, const DeclarationIndex* declarations = nullptr);
+    const BlockExprAST& program, const SemanticQueries& queries,
+    const std::vector<const ExprAST*>& chain, const ExprAST& node);
 
 /**
  * The declaration for a cursor on a definition's own header: the definition,
@@ -218,6 +192,7 @@ std::optional<Declaration> ownDeclaration(const ExprAST& node, int offset,
  * The declaration behind the node under the cursor
  */
 std::optional<Declaration> declarationUnder(const BlockExprAST& program,
+                                            const SemanticQueries& queries,
                                             const Target& target, int offset,
                                             const std::string& source);
 
@@ -226,6 +201,7 @@ std::optional<Declaration> declarationUnder(const BlockExprAST& program,
  * names, else the declaration behind the node under the cursor
  */
 std::optional<Declaration> findDeclarationAt(const BlockExprAST& program,
+                                             const SemanticQueries& queries,
                                              const std::string& documentPath,
                                              const std::string& source,
                                              int byteOffset);

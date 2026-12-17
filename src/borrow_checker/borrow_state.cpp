@@ -155,6 +155,26 @@ void BorrowState::retainBorrows(const std::string& target, size_t scopeDepth) {
   }
 }
 
+void BorrowState::releaseBorrow(const std::string& refName) {
+  auto target = refToTarget_.find(refName);
+  if (target == refToTarget_.end()) {
+    return;
+  }
+  auto found = loans_.find(target->second);
+  if (found != loans_.end()) {
+    auto& entries = found->second;
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const Loan& loan) {
+                                   return loan.refName == refName;
+                                 }),
+                  entries.end());
+    if (entries.empty()) {
+      loans_.erase(found);
+    }
+  }
+  refToTarget_.erase(target);
+}
+
 void BorrowState::exitScope(size_t scopeDepth) {
   // Invalidate all borrows at or deeper than scopeDepth
   for (auto& [var, varLoans] : loans_) {
@@ -194,48 +214,8 @@ std::vector<Loan> BorrowState::getActiveLoans(const std::string& var) const {
   return result;
 }
 
-std::vector<Loan> BorrowState::getAllActiveLoans() const {
-  std::vector<Loan> result;
-  for (const auto& [var, varLoans] : loans_) {
-    for (const auto& loan : varLoans) {
-      if (loan.isActive) {
-        result.push_back(loan);
-      }
-    }
-  }
-  return result;
-}
-
 bool BorrowState::isActiveRef(const std::string& name) const {
   return refToTarget_.find(name) != refToTarget_.end();
-}
-
-const std::string* BorrowState::getRefTarget(const std::string& refName) const {
-  auto it = refToTarget_.find(refName);
-  return it != refToTarget_.end() ? &it->second : nullptr;
-}
-
-void BorrowState::setLifetime(const std::string& name, const Lifetime& lt) {
-  lifetimes_[name] = lt;
-}
-
-std::optional<Lifetime> BorrowState::getLifetime(
-    const std::string& name) const {
-  auto it = lifetimes_.find(name);
-  if (it != lifetimes_.end()) {
-    return it->second;
-  }
-  return std::nullopt;
-}
-
-void BorrowState::clearLifetime(const std::string& name) {
-  lifetimes_.erase(name);
-}
-
-void BorrowState::clear() {
-  loans_.clear();
-  refToTarget_.clear();
-  lifetimes_.clear();
 }
 
 }  // namespace sun::borrow_checker

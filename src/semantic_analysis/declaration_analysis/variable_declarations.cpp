@@ -1,10 +1,10 @@
 /** Checks bindings and resolves global initializer dependencies. */
 #include <algorithm>
 
-#include "codegen/abi/c_abi_types.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
 
@@ -22,7 +22,6 @@ namespace sun::semantic_analysis {
 using sun::semantic_analysis::containsCall;
 using sun::semantic_analysis::isBorrowableLvalue;
 using sun::semantic_analysis::type_analysis::isAssignableTo;
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::unwrapRef;
 
 void DeclarationAnalyzer::analyzeVariableCreation(
@@ -30,7 +29,7 @@ void DeclarationAnalyzer::analyzeVariableCreation(
   if (isTrackedGlobal(varCreate)) {
     // An earlier use may already have analyzed this global, which gave it
     // its type
-    if (!varCreate.getResolvedType()) {
+    if (!ctx_.expressionFacts().get(varCreate)) {
       analyzeGlobal(varCreate, ctx_.currentScope());
     }
     return;
@@ -40,10 +39,10 @@ void DeclarationAnalyzer::analyzeVariableCreation(
 
 bool DeclarationAnalyzer::isTrackedGlobal(
     const sun::ast::VariableCreationAST& varCreate) {
-  return ctx_.isAtModuleLevel() && varCreate.hasQualifiedName() &&
-         varCreate.getDeclarationId() &&
-         ctx_.declarationTable().findGlobal(varCreate.getQualifiedName()) ==
-             varCreate.getDeclarationId();
+  return ctx_.isAtModuleLevel() && ctx_.expressionFacts().hasName(varCreate) &&
+         ctx_.declarationRegistry().id(varCreate) &&
+         ctx_.declarationRegistry().findGlobal(ctx_.expressionFacts().name(
+             varCreate)) == ctx_.declarationRegistry().id(varCreate);
 }
 
 void DeclarationAnalyzer::verifyGlobalVarIsNotRepeated(
@@ -114,17 +113,17 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
 
 void DeclarationAnalyzer::registerModuleVariable(
     sun::ast::VariableCreationAST& varCreate) {
-  if (auto type = varCreate.getResolvedType()) {
+  if (auto type = ctx_.expressionFacts().get(varCreate)) {
     ctx_.currentScope().declareModuleVariable(
-        varCreate.getQualifiedName(), type, varCreate.getVisibility(),
+        ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
         varCreate.isConst(), varCreate.isCExtern(),
-        varCreate.getDeclarationId());
+        ctx_.declarationRegistry().id(varCreate));
   }
 }
 
 void DeclarationAnalyzer::ensureGlobalAnalyzed(const std::string& name) {
   if (UnanalyzedGlobal global = ctx_.currentScope().findUnanalyzedGlobal(
-          name, ctx_.declarationTable())) {
+          name, ctx_.declarationRegistry(), ctx_.expressionFacts())) {
     analyzeGlobal(*global.node, *global.scope);
   }
 }
@@ -135,11 +134,11 @@ void DeclarationAnalyzer::ensureModuleGlobalAnalyzed(
   if (!moduleScope) {
     return;
   }
-  const auto& declarations = ctx_.declarationTable();
+  const auto& declarations = ctx_.declarationRegistry();
   const auto* global = findVariableNode(
       declarations,
       declarations.findGlobal(QualifiedName(moduleScope->scopePath, name)));
-  if (global && !global->getResolvedType()) {
+  if (global && !ctx_.expressionFacts().get(*(global))) {
     analyzeGlobal(const_cast<sun::ast::VariableCreationAST&>(*global),
                   *moduleScope);
   }
@@ -148,37 +147,10 @@ void DeclarationAnalyzer::ensureModuleGlobalAnalyzed(
 void DeclarationAnalyzer::analyzeVariableDeclaration(
     sun::ast::VariableCreationAST& varCreate) {
   if (varCreate.isCExtern()) {
-    if (!ctx_.isAtModuleLevel()) {
-      logAndThrowError("Extern variables are only allowed at module scope",
-                       varCreate.getLocation());
-    }
-    if (!varCreate.hasTypeAnnotation()) {
-      logAndThrowError("Extern variable '" + varCreate.getName() +
-                           "' requires an explicit type",
-                       varCreate.getLocation());
-    }
-    if (varCreate.hasValue()) {
-      logAndThrowError("Extern variable '" + varCreate.getName() +
-                           "' cannot have an initializer",
-                       varCreate.getLocation());
-    }
-    TypePtr type = varCreate.getResolvedType();
-    if (!type) {
-      type = sema_.typeResolver().typeAnnotationToType(
-          *varCreate.getTypeAnnotation());
-      varCreate.setResolvedType(type);
-    }
-    if (!sun::codegen::abi::isValue(type)) {
-      logAndThrowError("Extern variable '" + varCreate.getName() +
-                           "' has type '" + type->toDisplayString() +
-                           "', which has no C equivalent",
-                       varCreate.getLocation());
-    }
+    analyzeExternVariable(varCreate);
     return;
   }
 
-  auto varName = varCreate.getName();
-  // Determine type first (before analyzing value, for array literals)
   TypePtr declaredType;
   if (varCreate.hasTypeAnnotation()) {
     checkAnnotationLifetimes(*varCreate.getTypeAnnotation(),
@@ -187,16 +159,57 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
         *varCreate.getTypeAnnotation());
   }
 
-  // Analyze the value expression, passing declared type as expected type
-  sema_.analyzeExpr(const_cast<ExprAST&>(*varCreate.getValue()), declaredType);
-  TypePtr rhsType = varCreate.getValue()->getResolvedType();
+  const auto initializerType =
+      analyzeVariableInitializer(varCreate, declaredType);
+  const auto type =
+      resolveVariableBinding(varCreate, declaredType, initializerType);
+  validateVariableStorageType(varCreate, type);
 
-  // A block that always leaves the function — `var x = unsafe { return 0; };`
-  // — never produces a value, so there is nothing to bind and the binding
-  // itself would be dead code. GNU C draws the same line for its statement
-  // expressions.
+  ctx_.currentScope().declareVariable(varCreate.getName(), type,
+                                      /*isParam=*/false, varCreate.isConst(),
+                                      ctx_.declarationRegistry().id(varCreate));
+  ctx_.expressionFacts().set(varCreate, type);
+  sema_.builder().constructVariable(varCreate, type);
+}
+
+void DeclarationAnalyzer::analyzeExternVariable(
+    sun::ast::VariableCreationAST& varCreate) {
+  if (!ctx_.isAtModuleLevel()) {
+    logAndThrowError("Extern variables are only allowed at module scope",
+                     varCreate.getLocation());
+  }
+  if (!varCreate.hasTypeAnnotation()) {
+    logAndThrowError("Extern variable '" + varCreate.getName() +
+                         "' requires an explicit type",
+                     varCreate.getLocation());
+  }
+  if (varCreate.hasValue()) {
+    logAndThrowError("Extern variable '" + varCreate.getName() +
+                         "' cannot have an initializer",
+                     varCreate.getLocation());
+  }
+  TypePtr type = ctx_.expressionFacts().get(varCreate);
+  if (!type) {
+    type = sema_.typeResolver().typeAnnotationToType(
+        *varCreate.getTypeAnnotation());
+    ctx_.expressionFacts().set(varCreate, type);
+  }
+  if (!sun::semantic_analysis::c_abi::isValue(type)) {
+    logAndThrowError("Extern variable '" + varCreate.getName() +
+                         "' has type '" + type->toDisplayString() +
+                         "', which has no C equivalent",
+                     varCreate.getLocation());
+  }
+}
+
+TypePtr DeclarationAnalyzer::analyzeVariableInitializer(
+    sun::ast::VariableCreationAST& varCreate, const TypePtr& declaredType) {
+  sema_.analyzeExpr(const_cast<ExprAST&>(*varCreate.getValue()), declaredType);
+  TypePtr rhsType = ctx_.expressionFacts().get(*(varCreate.getValue()));
+
   if (varCreate.getValue()->getType() == ASTNodeType::UNSAFE_BLOCK &&
-      sun::semantic_analysis::alwaysExits(*varCreate.getValue())) {
+      sun::semantic_analysis::alwaysExits(ctx_.expressionFacts(),
+                                          *varCreate.getValue())) {
     logAndThrowError(
         "Cannot bind '" + varCreate.getName() +
             "' to this unsafe block: it always leaves the function through a "
@@ -205,12 +218,12 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
         varCreate.getLocation());
   }
 
-  // Determine the final variable type
-  // `var r: ref T = <lvalue>` borrows the lvalue's storage - the same
-  // implicit borrow a `ref T` parameter takes at a call site. An RHS that
-  // is already a reference (a call returning `ref T`) goes through
-  // isAssignableTo instead.
-  bool bindsBorrow = false;
+  return rhsType;
+}
+
+bool DeclarationAnalyzer::checkVariableBorrow(
+    const sun::ast::VariableCreationAST& varCreate, const TypePtr& declaredType,
+    const TypePtr& rhsType) {
   if (declaredType && declaredType->isReference() && rhsType &&
       !rhsType->isReference()) {
     auto referenced =
@@ -224,57 +237,53 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
                              "variable, field, or array element",
                          varCreate.getLocation());
       }
-      bindsBorrow = true;
-      sema_.expressions().validateBorrowTarget(*varCreate.getValue(),
-                                               varCreate.getLocation());
-      if (sun::types::isMutableRef(declaredType)) {
-        sema_.expressions().requireMutablePlace(*varCreate.getValue(),
-                                                "take a mutable reference to",
-                                                varCreate.getLocation());
-      }
+      validateReferenceTarget(*varCreate.getValue(),
+                              sun::types::isMutableRef(declaredType),
+                              varCreate.getLocation());
+      return true;
     }
   }
-  // Taking the value moves it: a field cannot leave an immutable object
+  return false;
+}
+
+TypePtr DeclarationAnalyzer::resolveVariableBinding(
+    sun::ast::VariableCreationAST& varCreate, const TypePtr& declaredType,
+    const TypePtr& rhsType) {
+  const bool bindsBorrow =
+      checkVariableBorrow(varCreate, declaredType, rhsType);
   if (!bindsBorrow) {
     sema_.expressions().checkMoveSource(*varCreate.getValue(),
                                         varCreate.getLocation());
   }
 
-  TypePtr type;
-  if (declaredType) {
-    // Check type compatibility: RHS must be assignable to declared type
-    // Interface views borrow an existing concrete value.
-    if (!bindsBorrow && rhsType && !isAssignableTo(rhsType, declaredType)) {
-      // Allow integer literal coercion as a fallback
-      if (!tryCoerceIntegerLiteral(const_cast<ExprAST*>(varCreate.getValue()),
-                                   declaredType, false)) {
-        logAndThrowError("Cannot assign value of type '" +
-                             rhsType->toDisplayString() + "' to variable '" +
-                             varCreate.getName() + "' of type '" +
-                             declaredType->toDisplayString() + "'",
-                         varCreate.getLocation());
-      }
-    }
-    type = declaredType;
-  } else {
-    type = rhsType;
+  if (!declaredType) {
+    return rhsType;
   }
-
-  // Nothing can be stored in a variable of type void, and an inferred
-  // `var` has nothing to infer from a call that returns nothing.
-  if (type && sun::types::unwrapRef(type)->isVoid()) {
-    logAndThrowError(declaredType
-                         ? "Variable '" + varName + "' cannot have type 'void'"
-                         : "Cannot infer a type for variable '" + varName +
-                               "': the value assigned to it produces no result",
+  if (!bindsBorrow &&
+      !sema_.expressions().coerceAssignmentValue(
+          const_cast<ExprAST&>(*varCreate.getValue()), declaredType)) {
+    logAndThrowError("Cannot assign value of type '" +
+                         rhsType->toDisplayString() + "' to variable '" +
+                         varCreate.getName() + "' of type '" +
+                         declaredType->toDisplayString() + "'",
                      varCreate.getLocation());
+  }
+  return declaredType;
+}
+
+void DeclarationAnalyzer::validateVariableStorageType(
+    const sun::ast::VariableCreationAST& varCreate, const TypePtr& type) {
+  if (type && sun::types::unwrapRef(type)->isVoid()) {
+    logAndThrowError(
+        varCreate.hasTypeAnnotation()
+            ? "Variable '" + varCreate.getName() + "' cannot have type 'void'"
+            : "Cannot infer a type for variable '" + varCreate.getName() +
+                  "': the value assigned to it produces no result",
+        varCreate.getLocation());
   }
 
   validateTypeParameter(type, varCreate);
 
-  // A global outlives every stack frame, so it cannot have a type that may
-  // point into one: a '<'_>' lambda, or anything that transitively holds
-  // one (a class, enum, container instantiation or array of them).
   if (ctx_.isAtModuleLevel() && sun::types::typeIsFrameCarrying(type)) {
     logAndThrowError(
         "a module-level variable cannot have the frame-carrying type '" +
@@ -283,13 +292,16 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
             "stack frame, and the global would outlive that frame",
         varCreate.getLocation());
   }
+}
 
-  // Note: Move semantics tracking is handled by the borrow checker
-  ctx_.currentScope().declareVariable(varCreate.getName(), type,
-                                      /*isParam=*/false, varCreate.isConst(),
-                                      varCreate.getDeclarationId());
-  // Set the resolved type on the variable creation node itself
-  varCreate.setResolvedType(type);
+void DeclarationAnalyzer::validateReferenceTarget(
+    const ExprAST& target, bool isMutable,
+    const sun::support::Position& location) {
+  sema_.expressions().validateBorrowTarget(target, location);
+  if (isMutable) {
+    sema_.expressions().requireMutablePlace(
+        target, "take a mutable reference to", location);
+  }
 }
 
 void DeclarationAnalyzer::analyzeReferenceCreation(
@@ -297,17 +309,12 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
   // Analyze the target expression
   sema_.analyzeExpr(const_cast<ExprAST&>(*refCreate.getTarget()));
 
-  sema_.expressions().validateBorrowTarget(*refCreate.getTarget(),
-                                           refCreate.getLocation());
-  // A mutable borrow needs a place that may be changed
-  if (refCreate.isMutable()) {
-    sema_.expressions().requireMutablePlace(*refCreate.getTarget(),
-                                            "take a mutable reference to",
-                                            refCreate.getLocation());
-  }
+  validateReferenceTarget(*refCreate.getTarget(), refCreate.isMutable(),
+                          refCreate.getLocation());
   // Determine the type of the referenced expression. Rebinding through
   // another reference borrows the same referent, not the reference.
-  TypePtr targetType = unwrapRef(requireResolvedType(*refCreate.getTarget()));
+  TypePtr targetType = unwrapRef(
+      requireResolvedType(ctx_.expressionFacts(), *refCreate.getTarget()));
   // Create reference type: ref(T) or const ref(T)
   TypePtr refType = requireInferredType(
       sun::semantic_analysis::type_analysis::TypeInferer::reference(
@@ -315,9 +322,11 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
       refCreate.getLocation(), "Cannot determine reference target type");
   // Declare the reference variable
   ctx_.currentScope().declareVariable(refCreate.getName(), refType, false,
-                                      false, refCreate.getDeclarationId());
+                                      false,
+                                      ctx_.declarationRegistry().id(refCreate));
   // Set the resolved type
-  refCreate.setResolvedType(refType);
+  ctx_.expressionFacts().set(refCreate, refType);
+  sema_.builder().constructReference(refCreate, refType);
 }
 
 }  // namespace sun::semantic_analysis

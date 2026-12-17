@@ -34,18 +34,20 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
   // Apply computed info to prototype
   sema_.declarations().applyFunctionInfoToProto(proto, lambdaInfo);
 
-  // Analyze the lambda body
-  sema_.bodies().analyzeLambda(lambda);
-
   // Set the lambda type on the lambda node
   auto lambdaType =
       Types::Lambda(lambdaInfo.returnType, lambdaInfo.paramTypes,
                     proto.hasReturnType() && proto.getReturnType()->canError);
-  if (proto.hasRefCaptures() || !proto.getRefCaptureNames().empty() ||
+  if (ctx_.state().prototypes.get(proto).hasRefCaptures() ||
+      !proto.getRefCaptureNames().empty() ||
       !proto.getOwnedCaptureNames().empty()) {
     static_cast<LambdaType&>(*lambdaType).setHasRefCaptures(true);
   }
-  lambda.setResolvedType(lambdaType);
+  const auto construction =
+      sema_.builder().beginLambdaConstruction(lambda, lambdaInfo, lambdaType);
+  sema_.bodies().analyzeLambda(lambda);
+  sema_.builder().finishLambdaConstruction(lambda, construction);
+  ctx_.expressionFacts().set(lambda, lambdaType);
 }
 
 }  // namespace sun::semantic_analysis

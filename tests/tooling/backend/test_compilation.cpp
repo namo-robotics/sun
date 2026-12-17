@@ -9,18 +9,12 @@
 #include <stdexcept>
 #include <string>
 
-#include "ast/ast_children.h"
+#include "borrow_checker/borrow_checker.h"
 #include "codegen/functions/function_registry.h"
 #include "driver/driver.h"
-#include "semantic_analysis/analysis_results.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 
-using sun::ast::ASTNodeType;
-using sun::ast::BlockExprAST;
-using sun::ast::ExprAST;
-using sun::ast::forEachChild;
-using sun::ast::MemberAccessAST;
 using sun::driver::Driver;
-using sun::semantic_analysis::SemanticAnalyzer;
 using sun::support::SunError;
 
 /**
@@ -129,14 +123,28 @@ TEST(Tooling_Backend_Compilation, error_message_contains_type_info) {
 
 TEST(Tooling_Backend_Compilation, function_ids_survive_symbol_renaming) {
   sun::codegen::CodegenContext context("function_ids", nullptr);
-  auto results = std::make_shared<sun::semantic_analysis::AnalysisResults>();
-  auto types = results->types;
-  sun::codegen::CodegenState state(context, results);
+  auto driver = Driver::createForAOT();
+  auto analyzed =
+      driver->analyzeString("function f() void {} function g() void {}");
+  ASSERT_FALSE(analyzed.error);
+  ASSERT_TRUE(analyzed.semantic);
+  sun::borrow_checker::BorrowChecker().check(*analyzed.semantic);
+  auto checked = std::move(analyzed.semantic);
+  sun::codegen::CodegenState state(context);
+  state.activeProgram = checked.get();
   sun::codegen::functions::FunctionRegistry functions(state);
-  auto first = results->declarations.add(
-      sun::semantic_analysis::DeclarationKind::Function, "f");
-  auto second = results->declarations.add(
-      sun::semantic_analysis::DeclarationKind::Function, "f");
+  sun::semantic_analysis::program::DeclarationId first, second;
+  for (auto id : checked->declarations().ids()) {
+    const auto& declaration = checked->declarations().get(id);
+    if (declaration.name == "f") {
+      first = id;
+    }
+    if (declaration.name == "g") {
+      second = id;
+    }
+  }
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
   auto* signature = llvm::FunctionType::get(
       llvm::Type::getVoidTy(context.getContext()), false);
   auto* original =
@@ -155,26 +163,27 @@ TEST(Tooling_Backend_Compilation, function_ids_survive_symbol_renaming) {
   EXPECT_ANY_THROW(functions.lookupFunctionById(first));
   functions.registerFunction(first, replacement);
   EXPECT_EQ(functions.lookupFunctionById(first), replacement);
-  EXPECT_ANY_THROW(
-      functions.lookupFunctionById(sun::semantic_analysis::DeclarationId{}));
+  EXPECT_ANY_THROW(functions.lookupFunctionById(
+      sun::semantic_analysis::program::DeclarationId{}));
 }
 
-TEST(Tooling_Backend_Compilation, generic_method_target_ignores_call_symbol) {
+/** Checks selected semantic identities through execution. */
+TEST(Tooling_Backend_Compilation,
+     generic_method_calls_publish_selected_targets) {
   auto driver = Driver::createForJIT();
   size_t checked = 0;
-  driver->setMetadataCallback([&](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "identity") {
-          EXPECT_TRUE(member.getTargetDeclarationId());
-          member.setQualifiedName({{}, "unrelated_symbol"});
-          ++checked;
-        }
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
+        target = call->callee;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (target && program.declarations().get(target).name == "identity") {
+        ++checked;
+      }
+    }
   });
   auto value = driver->executeString(R"(
     class Box {
@@ -189,22 +198,23 @@ TEST(Tooling_Backend_Compilation, generic_method_target_ignores_call_symbol) {
   EXPECT_EQ(checked, 2u);
 }
 
-TEST(Tooling_Backend_Compilation, variadic_method_target_ignores_call_symbol) {
+/** Checks selected semantic identities through execution. */
+TEST(Tooling_Backend_Compilation,
+     variadic_method_calls_publish_selected_targets) {
   auto driver = Driver::createForJIT();
   size_t checked = 0;
-  driver->setMetadataCallback([&](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "create") {
-          EXPECT_TRUE(member.getTargetDeclarationId());
-          member.setQualifiedName({{}, "unrelated_symbol"});
-          ++checked;
-        }
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
+        target = call->callee;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (target && program.declarations().get(target).name == "create") {
+        ++checked;
+      }
+    }
   });
   auto value = driver->executeString(R"(
     function main() i32 {
@@ -224,49 +234,27 @@ TEST(Tooling_Backend_Compilation, variadic_method_target_ignores_call_symbol) {
   EXPECT_EQ(checked, 1u);
 }
 
-TEST(Tooling_Backend_Compilation, generic_method_missing_target_is_an_error) {
-  auto driver = Driver::createForJIT();
-  driver->setMetadataCallback([](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "identity") {
-          member.setTargetDeclarationId({});
-        }
-      }
-      forEachChild(node, visit);
-    };
-    visit(ast);
-  });
-  EXPECT_THROW(driver->executeString(R"(
-    class Box {
-      public method identity<T>(value: T) T { return value; }
-    }
-    function main() i32 {
-      var box = Box();
-      return box.identity<i32>(42);
-    }
-  )"),
-               SunError);
-}
-
-TEST(Tooling_Backend_Compilation, selected_methods_ignore_reference_spelling) {
+/** Checks selected semantic identities through execution. */
+TEST(Tooling_Backend_Compilation,
+     direct_bound_and_interface_methods_publish_targets) {
   auto driver = Driver::createForJIT();
   size_t checked = 0;
-  driver->setMetadataCallback([&](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "value") {
-          EXPECT_TRUE(member.getTargetDeclarationId());
-          const_cast<std::string&>(member.getMemberName()) =
-              "renamed_reference";
-          ++checked;
-        }
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
+        target = call->callee;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (const auto* closure = dynamic_cast<const ClosureNode*>(&node);
+          closure && closure->boundMethod) {
+        target = closure->function;
+      }
+      if (target && program.declarations().get(target).name == "value") {
+        ++checked;
+      }
+    }
   });
   auto result = driver->executeString(R"(
     interface Value { public method value(x: i32) i32; }
@@ -277,29 +265,31 @@ TEST(Tooling_Backend_Compilation, selected_methods_ignore_reference_spelling) {
     function dynamicValue(x: ref Value) i32 { return x.value(14); }
     function main() i32 {
       var box = Box();
+      var direct = box.value(13) + dynamicValue(box);
       var bound: <'_>(i32) => i32 = box.value;
-      return box.value(13) + bound(15) + dynamicValue(box);
+      return direct + bound(15);
     }
   )");
   EXPECT_EQ(result, 42);
   EXPECT_EQ(checked, 3u);
 }
 
+/** Checks selected semantic identities through execution. */
 TEST(Tooling_Backend_Compilation, default_wrappers_have_distinct_targets) {
   auto driver = Driver::createForJIT();
-  std::set<sun::semantic_analysis::DeclarationId> targets;
-  driver->setMetadataCallback([&](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "value") {
-          EXPECT_TRUE(member.getTargetDeclarationId());
-          targets.insert(member.getTargetDeclarationId());
-        }
+  std::set<size_t> targets;
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
+        target = call->callee;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (target && program.declarations().get(target).name == "value") {
+        targets.insert(target.index());
+      }
+    }
   });
   auto result = driver->executeString(R"(
     interface Value { public method value() i32 { return 21; } }
@@ -315,24 +305,23 @@ TEST(Tooling_Backend_Compilation, default_wrappers_have_distinct_targets) {
   EXPECT_EQ(targets.size(), 2u);
 }
 
-TEST(Tooling_Backend_Compilation, storage_targets_ignore_reference_spelling) {
+/** Checks selected semantic identities through execution. */
+TEST(Tooling_Backend_Compilation, storage_operations_publish_selected_targets) {
   auto driver = Driver::createForJIT();
   size_t checked = 0;
-  driver->setMetadataCallback([&](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
-        const auto& reference =
-            static_cast<const sun::ast::VariableReferenceAST&>(node);
-        if (reference.getName() == "value" ||
-            reference.getName() == "counter") {
-          EXPECT_TRUE(reference.getTargetDeclarationId());
-          const_cast<std::string&>(reference.getName()) = "changed_reference";
-          ++checked;
-        }
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* storage = dynamic_cast<const StorageNode*>(&node)) {
+        target = storage->declaration;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (target && (program.declarations().get(target).name == "value" ||
+                     program.declarations().get(target).name == "counter")) {
+        ++checked;
+      }
+    }
   });
   EXPECT_EQ(driver->executeString(R"(
     var counter: i32 = 10;
@@ -347,34 +336,23 @@ TEST(Tooling_Backend_Compilation, storage_targets_ignore_reference_spelling) {
   EXPECT_GE(checked, 3u);
 }
 
-TEST(Tooling_Backend_Compilation, field_targets_ignore_reference_spelling) {
+/** Checks selected semantic identities through execution. */
+TEST(Tooling_Backend_Compilation, field_operations_publish_selected_targets) {
   auto driver = Driver::createForJIT();
-  driver->setMetadataCallback([](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& access = static_cast<const MemberAccessAST&>(node);
-        if (access.getMemberName() == "left" ||
-            access.getMemberName() == "right") {
-          EXPECT_TRUE(access.getTargetDeclarationId());
-          const_cast<std::string&>(access.getMemberName()) = "changed_field";
-        }
+  size_t checked = 0;
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* field = dynamic_cast<const FieldNode*>(&node)) {
+        target = field->field;
       }
-      if (node.getType() == ASTNodeType::MEMBER_ASSIGNMENT) {
-        const auto& assignment =
-            static_cast<const sun::ast::MemberAssignmentAST&>(node);
-        EXPECT_TRUE(assignment.getTargetDeclarationId());
-        const_cast<std::string&>(assignment.getMemberName()) = "changed_field";
+      if (target && (program.declarations().get(target).name == "left" ||
+                     program.declarations().get(target).name == "right")) {
+        ++checked;
       }
-      if (node.getType() == ASTNodeType::STRUCT_LITERAL) {
-        auto& literal = const_cast<sun::ast::StructLiteralAST&>(
-            static_cast<const sun::ast::StructLiteralAST&>(node));
-        for (auto& field : literal.getMutableFields()) {
-          field.name = "changed_field";
-        }
-      }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+    }
   });
   EXPECT_EQ(driver->executeString(R"(
     class Pair { public var left: i32; public var right: i32; }
@@ -385,61 +363,25 @@ TEST(Tooling_Backend_Compilation, field_targets_ignore_reference_spelling) {
     }
   )"),
             42);
+  EXPECT_GT(checked, 0u);
 }
 
-TEST(Tooling_Backend_Compilation, storage_requires_selected_targets) {
-  auto driver = Driver::createForJIT();
-  driver->setMetadataCallback([](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
-        node.setTargetDeclarationId({});
-      }
-      forEachChild(node, visit);
-    };
-    visit(ast);
-  });
-  EXPECT_THROW(driver->executeString(R"(
-    var stored: i32 = 42;
-    function main() i32 { return stored; }
-  )"),
-               SunError);
-}
-
-TEST(Tooling_Backend_Compilation, field_access_requires_selected_target) {
-  auto driver = Driver::createForJIT();
-  driver->setMetadataCallback([](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        node.setTargetDeclarationId({});
-      }
-      forEachChild(node, visit);
-    };
-    visit(ast);
-  });
-  EXPECT_THROW(driver->executeString(R"(
-    class Box { public var value: i32; }
-    function main() i32 {
-      var box: Box = { value: 42 };
-      return box.value;
-    }
-  )"),
-               SunError);
-}
-
+/** Checks selected semantic identities through execution. */
 TEST(Tooling_Backend_Compilation, callable_field_uses_selected_storage) {
   auto driver = Driver::createForJIT();
-  driver->setMetadataCallback([](const BlockExprAST& ast, SemanticAnalyzer&) {
-    std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
-      if (node.getType() == ASTNodeType::MEMBER_ACCESS) {
-        const auto& member = static_cast<const MemberAccessAST&>(node);
-        if (member.getMemberName() == "callback") {
-          EXPECT_TRUE(member.getTargetDeclarationId());
-          const_cast<std::string&>(member.getMemberName()) = "changed_field";
-        }
+  size_t checked = 0;
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    using namespace sun::semantic_analysis::program;
+    for (auto id : program.tree().ids()) {
+      const auto& node = program.tree().node(id);
+      DeclarationId target;
+      if (const auto* field = dynamic_cast<const FieldNode*>(&node)) {
+        target = field->field;
       }
-      forEachChild(node, visit);
-    };
-    visit(ast);
+      if (target && program.declarations().get(target).name == "callback") {
+        ++checked;
+      }
+    }
   });
   EXPECT_EQ(driver->executeString(R"(
     function twice(value: i32) i32 { return value * 2; }
@@ -451,4 +393,5 @@ TEST(Tooling_Backend_Compilation, callable_field_uses_selected_storage) {
     function main() i32 { var handler = Handler(twice); return handler.run(21); }
   )"),
             42);
+  EXPECT_GT(checked, 0u);
 }

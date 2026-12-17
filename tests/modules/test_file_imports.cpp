@@ -1458,3 +1458,141 @@ TEST_F(MoonExactTypes,
   EXPECT_EQ(run({MoonImport(consumer), MoonImport(templates)}, source), 42);
   EXPECT_EQ(run({MoonImport(templates), MoonImport(consumer)}, source), 42);
 }
+
+/** Imported executable declarations feed the same checked call pipeline as
+ * source functions. */
+TEST(Modules_FileImports, imported_callable_uses_semantic_pipeline) {
+  auto paths = writeImportSources({R"(
+    /** Provide a compiled callable with no consumer-side body. */
+    public module provider {
+      /** Return a value supplied by the imported machine code. */
+      public function answer() i32 { return 42; }
+    }
+  )"});
+  initTestEnvironment();
+  auto moon =
+      std::filesystem::path(paths.front()).parent_path() / "provider.moon";
+  ASSERT_NO_THROW(MoonBuilder::build(paths.front(), moon));
+  auto driver = Driver::createForJIT("semantic_import");
+  driver->setMoonImports({MoonImport(moon.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    /** Call imported code through its published callable value. */
+    function main() i32 { var selected = provider.answer; return selected(); }
+  )"),
+            42);
+}
+
+/** Imported global storage initializes before consumer startup expressions. */
+TEST(Modules_FileImports, imported_global_preserves_startup_order) {
+  auto paths = writeImportSources({R"(
+    /** Provide initialized storage owned by the compiled library. */
+    public module provider {
+      /** Compute the library's startup value. */
+      function seed() i32 { return 40; }
+      public var value: i32 = seed();
+    }
+  )"});
+  initTestEnvironment();
+  auto moon =
+      std::filesystem::path(paths.front()).parent_path() / "provider.moon";
+  ASSERT_NO_THROW(MoonBuilder::build(paths.front(), moon));
+  auto driver = Driver::createForJIT("semantic_import_global");
+  driver->setMoonImports({MoonImport(moon.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    var result = provider.value + 2;
+    /** Read storage initialized after the imported library's startup. */
+    function main() i32 { return result; }
+  )"),
+            42);
+}
+
+/** Imported by-value records retain the established Sun aggregate ABI. */
+TEST(Modules_FileImports, imported_aggregate_uses_semantic_pipeline) {
+  auto paths = writeImportSources({R"(
+    /** Provide a compiled aggregate factory and consumer. */
+    public module provider {
+      /** Store two values passed together across the compiled boundary. */
+      public class Pair { public var first: i32; public var second: i32; }
+      /** Produce a record using the library's value representation. */
+      public function make() Pair { var pair: Pair = { first: 20, second: 22 }; return pair; }
+      /** Consume the transferred record. */
+      public function sum(pair: Pair) i32 { return pair.first + pair.second; }
+    }
+  )"});
+  initTestEnvironment();
+  auto moon =
+      std::filesystem::path(paths.front()).parent_path() / "provider.moon";
+  ASSERT_NO_THROW(MoonBuilder::build(paths.front(), moon));
+  auto driver = Driver::createForJIT("semantic_import_aggregate");
+  driver->setMoonImports({MoonImport(moon.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    /** Transfer an imported aggregate result into another imported call. */
+    function main() i32 {
+      using provider;
+      var pair: provider.Pair = make();
+      return sum(pair);
+    }
+  )"),
+            42);
+}
+
+/** Compound exception payloads preserve runtime identity across compiled
+ * boundaries. */
+TEST(Modules_FileImports, imported_compound_exception_uses_semantic_pipeline) {
+  auto paths = writeImportSources({R"(
+    /** Supplies a compiled exception with inline array storage. */
+    public module provider {
+      /** Carries two diagnostic values. */
+      public exception Problem { public var values: array<i32, 2>; }
+      /** Raises the library-owned payload. */
+      public function fail() void throws {
+        var problem: Problem = {values: [20, 22]};
+        throw problem;
+      }
+    }
+  )"});
+  initTestEnvironment();
+  auto moon =
+      std::filesystem::path(paths.front()).parent_path() / "provider.moon";
+  ASSERT_NO_THROW(MoonBuilder::build(paths.front(), moon));
+  auto driver = Driver::createForJIT("semantic_import_exception");
+  driver->setMoonImports({MoonImport(moon.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    /** Recognizes the full imported exception identity. */
+    function main() i32 {
+      try { provider.fail(); }
+      catch (problem: provider.Problem) { return problem.values[0] + problem.values[1]; }
+      return 0;
+    }
+  )"),
+            42);
+}
+
+/** An unused imported signature does not emit its dependency's generic bodies. */
+TEST_F(MoonExactTypes, unused_imported_specialization_stays_unconstructed) {
+  auto templates = bundle("lazy_templates", R"(
+    public module lazy_templates {
+      public class Box<T> {
+        public var value: T;
+        public method answer() i32 { return 42; }
+      }
+    }
+  )");
+  auto consumer = bundle("lazy_consumer", R"(
+    public module lazy_consumer {
+      public function answer(value: ref lazy_templates.Box<i32>) i32 {
+        return value.answer();
+      }
+    }
+  )", {MoonImport(templates)});
+  auto driver = Driver::createForJIT("unused_imported_specialization");
+  driver->setMoonImports({MoonImport(consumer), MoonImport(templates)});
+  auto output = driver->analyzeString("function main() i32 { return 0; }");
+  ASSERT_FALSE(output.error) << output.error->what();
+  ASSERT_NE(output.semantic, nullptr);
+  for (auto id : output.semantic->declarations().ids()) {
+    const auto& record = output.semantic->declarations().get(id);
+    EXPECT_NE(record.name, "Box");
+    EXPECT_NE(record.name, "answer");
+  }
+}

@@ -9,7 +9,6 @@
 #include "codegen/intrinsics/thread_utils.h"
 #include "support/error.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -17,30 +16,11 @@ using namespace llvm;
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
 
-// -------------------------------------------------------------------
-// Atomic integer and fence intrinsics
-// -------------------------------------------------------------------
-
-/**
- * Emits compare-and-exchange for one supported atomic integer width.
- */
-Value* IntrinsicsGenerator::codegenAtomicCmpxchgIntrinsic(
-    const CallExprAST& expr, unsigned bitWidth, bool signedValues,
-    const char* name) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 3) {
-    logAndThrowError(std::string(name) +
-                     " expects 3 arguments: (ptr, expected, desired)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* expected = codegen(*args[1]);
-  llvm::Value* desired = codegen(*args[2]);
-  if (!ptr || !expected || !desired) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenAtomicCmpxchgIntrinsic(Value* ptr,
+                                                          Value* expected,
+                                                          Value* desired,
+                                                          unsigned bitWidth,
+                                                          bool signedValues) {
   auto* intTy = llvm::Type::getIntNTy(ctx.getContext(), bitWidth);
   expected =
       signedValues
@@ -57,25 +37,10 @@ Value* IntrinsicsGenerator::codegenAtomicCmpxchgIntrinsic(
   return ctx.builder->CreateExtractValue(result, 0, "cmpxchg.old");
 }
 
-/**
- * Emits a release store for one supported atomic integer width.
- */
-Value* IntrinsicsGenerator::codegenAtomicStoreIntrinsic(const CallExprAST& expr,
+Value* IntrinsicsGenerator::codegenAtomicStoreIntrinsic(Value* ptr,
+                                                        Value* value,
                                                         unsigned bitWidth,
-                                                        bool signedValues,
-                                                        const char* name) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError(std::string(name) + " expects 2 arguments: (ptr, value)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* value = codegen(*args[1]);
-  if (!ptr || !value) {
-    return nullptr;
-  }
-
+                                                        bool signedValues) {
   auto* intTy = llvm::Type::getIntNTy(ctx.getContext(), bitWidth);
   value =
       signedValues
@@ -87,47 +52,19 @@ Value* IntrinsicsGenerator::codegenAtomicStoreIntrinsic(const CallExprAST& expr,
   return llvm::ConstantInt::get(intTy, 0);
 }
 
-/**
- * Emits an acquire load for one supported atomic integer width.
- */
-Value* IntrinsicsGenerator::codegenAtomicLoadIntrinsic(const CallExprAST& expr,
-                                                       unsigned bitWidth,
-                                                       const char* name) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError(std::string(name) + " expects 1 argument: (ptr)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  if (!ptr) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenAtomicLoadIntrinsic(Value* ptr,
+                                                       unsigned bitWidth) {
   auto* intTy = llvm::Type::getIntNTy(ctx.getContext(), bitWidth);
   llvm::LoadInst* load = ctx.builder->CreateLoad(intTy, ptr, "atomic.load.val");
   load->setAtomic(llvm::AtomicOrdering::Acquire);
   return load;
 }
 
-/**
- * Emits fetch-add or fetch-sub for one supported atomic integer width.
- */
-Value* IntrinsicsGenerator::codegenAtomicFetchOpIntrinsic(
-    const CallExprAST& expr, unsigned bitWidth, bool signedValues,
-    bool subtract, const char* name) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError(std::string(name) + " expects 2 arguments: (ptr, delta)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* delta = codegen(*args[1]);
-  if (!ptr || !delta) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenAtomicFetchOpIntrinsic(Value* ptr,
+                                                          Value* delta,
+                                                          unsigned bitWidth,
+                                                          bool signedValues,
+                                                          bool subtract) {
   auto* intTy = llvm::Type::getIntNTy(ctx.getContext(), bitWidth);
   delta =
       signedValues
@@ -139,41 +76,14 @@ Value* IntrinsicsGenerator::codegenAtomicFetchOpIntrinsic(
       delta, llvm::MaybeAlign(), llvm::AtomicOrdering::AcquireRelease);
 }
 
-/**
- * Emits an explicit acquire or release fence.
- */
-Value* IntrinsicsGenerator::codegenAtomicFenceIntrinsic(const CallExprAST& expr,
-                                                        bool acquire) {
-  if (!expr.getArgs().empty()) {
-    logAndThrowError(std::string(acquire ? "_atomic_fence_acquire"
-                                         : "_atomic_fence_release") +
-                     " expects no arguments");
-    return nullptr;
-  }
+Value* IntrinsicsGenerator::codegenAtomicFenceIntrinsic(bool acquire) {
   ctx.builder->CreateFence(acquire ? llvm::AtomicOrdering::Acquire
                                    : llvm::AtomicOrdering::Release);
   return llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
 }
 
-// -------------------------------------------------------------------
-// Futex intrinsics: _futex_wait, _futex_wake
-// -------------------------------------------------------------------
-
-Value* IntrinsicsGenerator::codegenFutexWaitIntrinsic(const CallExprAST& expr) {
-  // _futex_wait(ptr, expected) -> void
-  // Blocks if *ptr == expected, until woken by _futex_wake
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError("_futex_wait expects 2 arguments: (ptr, expected)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* expected = codegen(*args[1]);
-  if (!ptr || !expected) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFutexWaitIntrinsic(Value* ptr,
+                                                      Value* expected) {
   auto* i32Ty = llvm::Type::getInt32Ty(ctx.getContext());
 
   // Ensure expected is i32
@@ -186,20 +96,7 @@ Value* IntrinsicsGenerator::codegenFutexWaitIntrinsic(const CallExprAST& expr) {
   return llvm::ConstantInt::get(i32Ty, 0);
 }
 
-Value* IntrinsicsGenerator::codegenFutexWakeIntrinsic(const CallExprAST& expr) {
-  // _futex_wake(ptr) -> void
-  // Wakes one thread waiting on the futex at ptr
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError("_futex_wake expects 1 argument: (ptr)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  if (!ptr) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFutexWakeIntrinsic(Value* ptr) {
   // Use ThreadUtils to emit the futex syscall
   ThreadUtils threadUtils(ctx, module);
   threadUtils.emitSyscallFutexWake(ptr);

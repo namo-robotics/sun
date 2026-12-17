@@ -1,12 +1,35 @@
-# Semantic analysis — target architecture
+# Semantic analysis
 
-The driver passes one `BlockExprAST` to semantic analysis. It contains the
-source program and one `MoonScopeAST` per imported bundle. Each imported scope
-holds declaration records, dependency requirements and a block of typed stubs.
+`SemanticAnalyzer` resolves declarations and types, checks expressions and
+function bodies, and evaluates constants. It receives a `BlockExprAST` containing
+the source program and imported library declarations, then uses
+`SemanticProgramBuilder` to construct an immutable
+[`SemanticProgram`](program/README.md). The same analysis serves executable
+compilation, Moon exports, and editor queries.
 
-The diagrams show this current input and the target output. Today, analysis
-annotates the AST and fills `AnalysisResults`. The target is to publish a
-read-only [`SemanticProgram`](program/README.md) through `SemanticProgramBuilder`.
+Temporary analysis facts and declaration identities live in
+`SemanticAnalysisState`. The published program owns the resolved declarations,
+types, and operations needed by borrow checking and LLVM code generation.
+Editor queries use this program, or a snapshot of completed records when analysis
+is interrupted, alongside the original syntax for source structure.
+
+## Semantic analysis at a glance
+
+```mermaid
+flowchart LR
+    Syntax["BlockExprAST"] --> Analyze["SemanticAnalyzer<br/>analyzeProgram()"]
+    Analyze --> Program["SemanticProgram"]
+    Analyze -.-> Error["SunError"]
+
+    classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef operation fill:#ffedd5,stroke:#ea580c,stroke-width:2px,color:#431407
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class Syntax input
+    class Analyze operation
+    class Program output
+    class Error failure
+```
 
 ## Whole-program order
 
@@ -32,7 +55,11 @@ flowchart TD
         Resolve --> Bodies["analyzeBodies()"]
         Bodies --> GlobalsReady["evaluateGlobalInitializers()"]
         ImportsReady & Resolve & Bodies -.-> Generated["prepareGenerated()"]
-        GlobalsReady --> Builder["SemanticProgramBuilder"]
+        Resolve & Bodies --> Builder["SemanticProgramBuilder"]
+        Declare --> Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
+        Registry -->|shared declaration IDs| Resolve
+        Builder <-->|reserve IDs and read persistent keys| Registry
+        GlobalsReady --> Publish
         Builder --> Publish["SemanticProgramBuilder::publish()"]
     end
 
@@ -40,7 +67,7 @@ flowchart TD
     subgraph Program["SemanticProgram"]
         direction TB
         Tree["SemanticTree"]
-        Declarations["DeclarationTable"]
+        Declarations["DeclarationTable (immutable records)"]
         Types["TypeTable"]
         Sources["SourceSpan"]
         Globals["Initialization"]
@@ -57,26 +84,160 @@ flowchart TD
     class Source,Records,Requirements,Stubs input
     style Syntax fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#172554
     style Imports fill:#f8fafc,stroke:#60a5fa,color:#172554
-    class Analyze,ImportsReady,Declare,Resolve,Bodies,GlobalsReady,Generated,Builder,Publish operation
+    class Analyze,ImportsReady,Declare,Resolve,Bodies,GlobalsReady,Generated,Builder,Registry,Publish operation
     class Tree,Declarations,Types,Sources,Globals output
     style Program fill:#f0fdf4,stroke:#16a34a,stroke-width:2px,color:#14532d
     class Diagnostics failure
 ```
 
-## Semantic analysis at a glance
+## Declaration registry
 
 ```mermaid
-flowchart LR
-    Syntax["BlockExprAST"] --> Analyze["SemanticAnalyzer<br/>analyzeProgram()"]
-    Analyze --> Program["SemanticProgram"]
-    Analyze -.-> Error["SunError"]
+flowchart TD
+    State["SemanticAnalysisState"] -->|owns| Registry["DeclarationRegistry"]
+    Registry --> Entries["entries_<br/>Optional source record + persistent ID"]
+    Registry --> Handles["ids_ · positions_<br/>DeclarationId ↔ storage position"]
+    Handles --> Entries
+    Registry --> Syntax["syntaxBindings_<br/>SyntaxIdentity → DeclarationIdentity"]
+    Registry --> Names["modules_ · globals_ · globalBaseNames_<br/>Module and source-global lookup"]
+    Registry --> Persistent["byPersistentId_<br/>PersistentDeclarationId → DeclarationId"]
+    Registry --> Generated["generatedDeclarations_<br/>Origin + owner + role + slot → DeclarationId"]
+    Registry --> Recipes["derivations_ · dependents_<br/>Identity recipes and waiting declarations"]
+    Recipes -->|derive and propagate keys| Persistent
+    Registry --> Session["session_<br/>Shared session identity token"]
 
-    classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef operation fill:#ffedd5,stroke:#ea580c,stroke-width:2px,color:#431407
-    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class Syntax input
-    class Analyze operation
-    class Program output
-    class Error failure
+    classDef owner fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef registry fill:#ffedd5,stroke:#ea580c,color:#431407
+    classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class State owner
+    class Registry registry
+    class Entries,Handles,Syntax,Names,Persistent,Generated,Recipes,Session data
 ```
+
+### DeclarationRegistry
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `entries_` | `std::deque<Entry>` | Source records and persistent identities; either can be absent while a handle is reserved. |
+| `ids_` | `std::vector<DeclarationId>` | Handles in allocation order. |
+| `positions_` | `std::unordered_map<DeclarationId, size_t>` | Private storage position for each handle. |
+| `syntaxBindings_` | `std::unordered_map<ast::SyntaxIdentity, DeclarationIdentity>` | Declaration and binder identities associated with source syntax. |
+| `session_` | `std::shared_ptr<const int>` | Identity token for this analysis session. |
+| `modules_` | `std::map<std::pair<DeclarationId, std::string>, DeclarationId>` | Module handle indexed by owner and name; reopened fragments reuse it. |
+| `globals_` | `std::unordered_map<QualifiedName, DeclarationId>` | Source-global variable handles by qualified name; first registration wins. |
+| `globalBaseNames_` | `std::unordered_set<std::string>` | Unqualified source-global names for quick rejection of absent names. |
+| `byPersistentId_` | `std::map<PersistentDeclarationId, DeclarationId>` | Canonical local handle for each persistent artifact identity. |
+| `generatedDeclarations_` | `std::map<GeneratedIdentity, DeclarationId>` | Generated handles keyed by an `(origin, owner, role, slot)` tuple. |
+| `derivations_` | `std::map<DeclarationId, Derivation>` | Inputs for deriving each declaration’s persistent identity. |
+| `dependents_` | `std::map<DeclarationId, std::set<DeclarationId>>` | Declarations whose identity recipes depend on a given handle. |
+
+### Entry
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `declaration` | `std::optional<DeclarationRecord>` | Source metadata, once registered. |
+| `persistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity, once assigned. |
+
+### DeclarationRecord
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `kind` | `DeclarationKind` | Declaration role, such as function, class, field, or variable. |
+| `name` | `std::string` | Source name. |
+| `owner` | `DeclarationId` | Containing declaration, when present. |
+| `module` | `DeclarationId` | Logical module, when present. |
+| `specialization` | `std::shared_ptr<const SpecializationKey>` | Generic instance inputs, when present. |
+| `origin` | `DeclarationId` | Source declaration from which this declaration was generated. |
+| `generatedRole` | `std::string` | Role distinguishing generated declarations. |
+| `generatedSlot` | `uint64_t` | Position within the generated role. |
+| `astNode` | `const sun::ast::ExprAST*` | Borrowed declaring syntax, or null when no single node declares it. |
+| `bundleHash` | `std::string` | Artifact ownership metadata. |
+
+### DeclarationIdentity
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `imported` | `std::optional<LibraryDeclarationIdentity>` | Persistent identities retained from imported syntax. |
+| `id` | `DeclarationId` | Local declaration handle. |
+| `session` | `std::weak_ptr<const int>` | Session identity without extending its lifetime. |
+| `parameters` | `std::vector<DeclarationId>` | Ordered parameter handles. |
+| `variadicParameters` | `std::vector<DeclarationId>` | Handles of expanded variadic parameters. |
+| `typeParameters` | `std::vector<DeclarationId>` | Ordered type-parameter handles. |
+| `lifetimeParameters` | `std::vector<DeclarationId>` | Ordered lifetime-parameter handles. |
+
+### LibraryDeclarationIdentity
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `persistentId` | `std::string` | Encoded persistent declaration identity. |
+| `parameters` | `std::vector<std::string>` | Encoded parameter identities. |
+| `typeParameters` | `std::vector<std::string>` | Encoded type-parameter identities. |
+| `lifetimeParameters` | `std::vector<std::string>` | Encoded lifetime-parameter identities. |
+
+### Derivation
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `specialization` | `bool` | Whether the recipe describes a specialization. |
+| `origin` | `DeclarationId` | Template or source-member handle. |
+| `enclosing` | `DeclarationId` | Enclosing instance or generated member’s owner. |
+| `arguments` | `std::vector<IdentityType>` | Ordered structural type arguments. |
+| `variadic` | `std::optional<std::vector<IdentityType>>` | Optional parameter-pack recipes; absence differs from an empty pack. |
+| `role` | `std::string` | Generated declaration discriminator. |
+| `slot` | `uint64_t` | Position within the generated role. |
+
+### IdentityType
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `kind` | `Kind` | Recipe form: unresolved, exact, nominal, reference, pointer, static pointer, array, or function. |
+| `exact` | `std::optional<PersistentTypeId>` | Already known persistent type identity. |
+| `declaration` | `DeclarationId` | Nominal declaration referenced by the recipe. |
+| `children` | `std::vector<IdentityType>` | Element type, or callable result followed by parameter types. |
+| `dimensions` | `std::vector<uint64_t>` | Array dimensions. |
+| `isMutable` | `bool` | Reference mutability. |
+| `canThrow` | `bool` | Whether a callable can throw. |
+| `isLambda` | `bool` | Whether a callable is a lambda. |
+| `hasRefEnvironment` | `bool` | Whether a lambda carries a reference environment. |
+| `requiresUnsafe` | `bool` | Whether invoking the callable requires an unsafe context. |
+| `isCVariadic` | `bool` | Whether a callable uses C variadic arguments. |
+
+## Type registry
+
+```mermaid
+flowchart TD
+    State["SemanticAnalysisState"] -->|shared ownership| Registry["TypeRegistry"]
+    State -->|owns| Declarations["DeclarationRegistry"]
+    Registry -->|declarations_: borrowed reference| Declarations
+    Registry --> Nominal["nominalTypes_<br/>DeclarationId → shared NominalType"]
+    Nominal --> Class["ClassType"]
+    Nominal --> Interface["InterfaceType"]
+    Nominal --> Enum["EnumType"]
+    Registry --> Instances["specializations_<br/>SpecializationKey → DeclarationId"]
+    Key["SpecializationKey<br/>source · enclosing · arguments · variadic"] -->|lookup key| Instances
+    Instances -->|instance identity| Declarations
+
+    classDef owner fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef registry fill:#ffedd5,stroke:#ea580c,color:#431407
+    classDef data fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class State owner
+    class Registry,Declarations registry
+    class Nominal,Class,Interface,Enum,Instances,Key data
+```
+
+### TypeRegistry
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `declarations_` | `DeclarationRegistry&` | Borrowed declarations used to validate nominal kinds and allocate specialization identities. |
+| `nominalTypes_` | `std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>` | Class, interface, and enum objects; repeated lookup returns the same object. |
+| `specializations_` | `std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>` | Instance handles reserved before their members or bodies are resolved. |
+
+### SpecializationKey
+
+| Field | Type | Data held |
+| --- | --- | --- |
+| `source` | `DeclarationId` | Generic declaration being specialized. |
+| `enclosing` | `DeclarationId` | Enclosing instance, when present. |
+| `arguments` | `std::vector<sun::types::TypePtr>` | Ordered type arguments, compared by semantic equality including nominal identities. |
+| `variadic` | `std::optional<std::vector<sun::types::TypePtr>>` | Optional variadic pack; absence differs from an empty pack. |

@@ -6,7 +6,7 @@
 
 /** Resolves declarations and checks the meaning of Sun programs. */
 namespace sun::semantic_analysis {
-class DeclarationTable;
+class DeclarationRegistry;
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace passes {
@@ -15,7 +15,7 @@ namespace passes {
 class ImportLibraryDeclarationsPass {
  public:
   /** Borrow the analysis session's declarations. */
-  explicit ImportLibraryDeclarationsPass(DeclarationTable& declarations)
+  explicit ImportLibraryDeclarationsPass(DeclarationRegistry& declarations)
       : declarations_(declarations) {}
 
   /** Register every imported declaration record before dependency validation.
@@ -24,7 +24,7 @@ class ImportLibraryDeclarationsPass {
   void run(const std::vector<sun::ast::MoonScopeAST*>& imports) const;
 
  private:
-  DeclarationTable& declarations_;
+  DeclarationRegistry& declarations_;
 };
 
 }  // namespace passes

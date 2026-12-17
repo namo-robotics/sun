@@ -1,5 +1,9 @@
 target_sources(sun_tests PRIVATE
     test_semantic_program.cpp
+    test_source_construction.cpp
+    test_scalar_pipeline.cpp
+    test_enum_pipeline.cpp
+    test_class_pipeline.cpp
     semantic_program_headers.cpp
     test_persistent_id.cpp
     test_declaration_identity.cpp
@@ -53,6 +57,7 @@ foreach(header IN ITEMS
         nodes/capture
         nodes/capture_mode
         nodes/closure_node
+        nodes/compare_node
         nodes/constant_node
         nodes/construct_node
         nodes/conversion_kind
@@ -60,6 +65,7 @@ foreach(header IN ITEMS
         nodes/field_node
         nodes/handler
         nodes/index_node
+        nodes/integer_binary_node
         nodes/iterate_node
         nodes/iteration_protocol
         nodes/load_node
@@ -78,7 +84,11 @@ foreach(header IN ITEMS
         nodes/unsafe_node
         nodes/value_category
         semantic_node semantic_tree
-        semantic_program semantic_program_builder)
+        semantic_program
+        builder/semantic_program_builder
+        builder/call_inputs
+        builder/source_construction_state
+        builder/expression_inputs)
     string(REPLACE "/" "_" header_name "${header}")
     set(header_check "${CMAKE_CURRENT_BINARY_DIR}/program_${header_name}_header.cpp")
     file(GENERATE OUTPUT "${header_check}" CONTENT

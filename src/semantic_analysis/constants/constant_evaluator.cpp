@@ -31,8 +31,9 @@ namespace sun::semantic_analysis::constants {
 namespace {
 
 /** The type of an analyzed expression, looking through a reference. */
-TypePtr getValueType(const ExprAST& expr) {
-  return sun::types::unwrapRef(expr.getResolvedType());
+TypePtr getValueType(const ExpressionFacts& expressionFacts_,
+                     const ExprAST& expr) {
+  return sun::types::unwrapRef(expressionFacts_.get(expr));
 }
 
 /** Builds an integer-held value of the given type. */
@@ -89,16 +90,16 @@ bool isSingle(const APFloat& value) {
  * Reports whether an expression reads a variable by name, as `x` or as
  * `module.x`, so that its value is already stored somewhere.
  */
-bool readsStoredValue(const ExprAST& expr) {
+bool readsStoredValue(const ExpressionFacts& expressionFacts_,
+                      const ExprAST& expr) {
   if (expr.getType() == ASTNodeType::VARIABLE_REFERENCE) {
     return true;
   }
   if (expr.getType() != ASTNodeType::MEMBER_ACCESS) {
     return false;
   }
-  TypePtr objectType = static_cast<const sun::ast::MemberAccessAST&>(expr)
-                           .getObject()
-                           ->getResolvedType();
+  TypePtr objectType = expressionFacts_.get(
+      *(static_cast<const sun::ast::MemberAccessAST&>(expr).getObject()));
   return objectType && objectType->isModule();
 }
 
@@ -132,18 +133,25 @@ std::string describeUnsupported(const ExprAST& expr) {
 // Deciding globals
 // -------------------------------------------------------------------
 
-void ConstantEvaluator::evaluateGlobals(const sun::ast::BlockExprAST& block) {
+void ConstantEvaluator::evaluateGlobals(
+    const sun::ast::BlockExprAST& block,
+    const GlobalInitializationObserver& observer) {
   GlobalOrder order;
   forEachGlobalDeclaration(block,
                            [&](const sun::ast::VariableCreationAST& global) {
                              order.push_back(&global);
                            });
   for (const auto* global : order) {
-    if (!global->getGlobalInit()) {
+    if (!expressionFacts_.globalInitializer(*(global))) {
       evaluateGlobalInitializer(*global);
     }
   }
   checkStartupOrder(order);
+  if (observer) {
+    for (const auto* global : order) {
+      observer(*global, *expressionFacts_.globalInitializer(*(global)));
+    }
+  }
 }
 
 void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
@@ -153,8 +161,10 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
   }
 
   // A library's globals and C globals are ready before any of these run.
-  auto initializedAtStartup = [](const sun::ast::VariableCreationAST& global) {
-    const GlobalInitRecord* decision = global.getGlobalInit();
+  auto initializedAtStartup = [this](
+                                  const sun::ast::VariableCreationAST& global) {
+    const GlobalInitRecord* decision =
+        expressionFacts_.globalInitializer(global);
     return decision && decision->kind == GlobalInitKind::Startup &&
            !global.isPrecompiled() && !global.isCExtern();
   };
@@ -170,7 +180,7 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
         expr.getType() == ASTNodeType::MEMBER_ACCESS ||
         expr.getType() == ASTNodeType::QUALIFIED_NAME) {
       const auto* read =
-          findVariableNode(declarations_, expr.getTargetDeclarationId());
+          findVariableNode(declarations_, expressionFacts_.target(expr));
       auto found = read ? position.find(read) : position.end();
       if (found != position.end() && found->second > readerIndex &&
           initializedAtStartup(*read)) {
@@ -213,13 +223,14 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
         "it is defined in a precompiled library that gives it no "
         "compile-time value",
         global.getLocation());
-  } else if (!global.getValue() || !global.getResolvedType()) {
+  } else if (!global.getValue() || !expressionFacts_.get(global)) {
     recordBlocker("it has no analyzed initializer", global.getLocation());
   } else {
     value = evaluateExpression(*global.getValue());
     if (value) {
       value = convertToDeclaredType(
-          std::move(*value), sun::types::unwrapRef(global.getResolvedType()),
+          std::move(*value),
+          sun::types::unwrapRef(expressionFacts_.get(global)),
           global.getValue()->getLocation());
     }
   }
@@ -237,8 +248,8 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
   }
   blocker_ = std::move(interrupted);
   deciding_.pop_back();
-  global.setGlobalInit(std::move(record));
-  return *global.getGlobalInit();
+  expressionFacts_.setGlobalInitializer(global, std::move(record));
+  return *expressionFacts_.globalInitializer(global);
 }
 
 void ConstantEvaluator::recordBlocker(std::string message,
@@ -323,7 +334,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateExpression(
 
 std::optional<ConstantValue> ConstantEvaluator::evaluateLiteral(
     const ExprAST& expr) {
-  TypePtr type = getValueType(expr);
+  TypePtr type = getValueType(expressionFacts_, expr);
   switch (expr.getType()) {
     case ASTNodeType::BOOL_LITERAL:
       return makeBool(
@@ -381,13 +392,13 @@ const ConstantValue* ConstantEvaluator::findGlobalValue(
   // The decision lives on the node that declares the variable being read.
   const GlobalInitRecord* record = nullptr;
   if (const auto* global = findVariableNode(declarations_, target)) {
-    record = global->getGlobalInit();
+    record = expressionFacts_.globalInitializer(*(global));
     // Globals may be read before the line that declares them, so the one
     // read here may not have had its turn yet. Analysis has already refused
     // a variable that depends on itself.
     const bool beingDecided = std::find(deciding_.begin(), deciding_.end(),
                                         global) != deciding_.end();
-    if (!record && !beingDecided && global->getResolvedType()) {
+    if (!record && !beingDecided && expressionFacts_.get(*(global))) {
       record = &evaluateGlobalInitializer(*global);
     }
   }
@@ -414,29 +425,29 @@ const ConstantValue* ConstantEvaluator::findGlobalValue(
 const ConstantValue* ConstantEvaluator::findStoredValue(const ExprAST& expr) {
   if (expr.getType() == ASTNodeType::MEMBER_ACCESS) {
     const auto& access = static_cast<const sun::ast::MemberAccessAST&>(expr);
-    return findGlobalValue(access.getTargetDeclarationId(),
+    return findGlobalValue(expressionFacts_.target(access),
                            access.getMemberName(), expr.getLocation());
   }
   const auto& reference =
       static_cast<const sun::ast::VariableReferenceAST&>(expr);
   // Inside a function being evaluated, its own variables come first
   if (!frames_.empty()) {
-    auto local = frames_.back().find(reference.getTargetDeclarationId());
+    auto local = frames_.back().find(expressionFacts_.target(reference));
     if (local != frames_.back().end()) {
       return &local->second;
     }
   }
-  return findGlobalValue(reference.getTargetDeclarationId(),
+  return findGlobalValue(expressionFacts_.target(reference),
                          reference.getName(), expr.getLocation());
 }
 
 std::optional<ConstantValue> ConstantEvaluator::evaluateMemberAccess(
     const sun::ast::MemberAccessAST& access) {
-  if (readsStoredValue(access)) {
+  if (readsStoredValue(expressionFacts_, access)) {
     const ConstantValue* stored = findStoredValue(access);
     return stored ? std::optional<ConstantValue>(*stored) : std::nullopt;
   }
-  TypePtr objectType = access.getObject()->getResolvedType();
+  TypePtr objectType = expressionFacts_.get(*(access.getObject()));
 
   // A variant of a payload-free enum is the integer the enum is stored as.
   if (objectType && objectType->isEnum()) {
@@ -461,7 +472,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateUnary(
   if (!operand) {
     return std::nullopt;
   }
-  TypePtr type = getValueType(unary);
+  TypePtr type = getValueType(expressionFacts_, unary);
   if (!type) {
     type = operand->type;
   }
@@ -540,7 +551,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateBinary(
   }
 
   return combineOperands(op, std::move(*left), std::move(*right),
-                         getValueType(*binary.getLHS()), getValueType(binary),
+                         getValueType(expressionFacts_, *binary.getLHS()),
+                         getValueType(expressionFacts_, binary),
                          binary.getLocation());
 }
 
@@ -739,7 +751,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateTernary(
     return std::nullopt;
   }
   // Both sides share the expression's type; widen the chosen one to it.
-  TypePtr type = getValueType(ternary);
+  TypePtr type = getValueType(expressionFacts_, ternary);
   return type ? convertToDeclaredType(std::move(*chosen), type,
                                       ternary.getLocation())
               : chosen;
@@ -747,7 +759,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateTernary(
 
 std::optional<ConstantValue> ConstantEvaluator::evaluateArrayLiteral(
     const sun::ast::ArrayLiteralAST& literal) {
-  TypePtr type = getValueType(literal);
+  TypePtr type = getValueType(expressionFacts_, literal);
   if (!type || !type->isArray()) {
     recordBlocker("its initializer is an array the compiler has no type for",
                   literal.getLocation());
@@ -782,7 +794,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateConvert(
     recordBlocker("its initializer " + what, call.getLocation());
     return std::nullopt;
   };
-  if (call.getArgs().size() != 1 || call.getResolvedTypeArgs().size() != 1) {
+  if (call.getArgs().size() != 1 ||
+      expressionFacts_.typeArguments(call).size() != 1) {
     return refuse("calls '_convert' in a form the compiler cannot evaluate");
   }
 
@@ -790,7 +803,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateConvert(
   if (!source) {
     return std::nullopt;
   }
-  TypePtr target = sun::types::unwrapRef(call.getResolvedTypeArgs()[0]);
+  TypePtr target =
+      sun::types::unwrapRef(expressionFacts_.typeArguments(call)[0]);
   if (!target) {
     return refuse("converts to an unknown type");
   }
@@ -844,7 +858,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateIndex(
     const Position& position) {
   // An array read by name is indexed where it is stored; copying a whole
   // table to take one element would make a loop over it quadratic.
-  const bool stored = readsStoredValue(array);
+  const bool stored = readsStoredValue(expressionFacts_, array);
   std::optional<ConstantValue> computed;
   if (stored) {
     if (!findStoredValue(array)) {
@@ -923,11 +937,12 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     recordBlocker("its initializer " + what, call.getLocation());
     return nullptr;
   };
-  if (auto type = getValueType(call); type && type->isClass()) {
+  if (auto type = getValueType(expressionFacts_, call);
+      type && type->isClass()) {
     return refuse("constructs a '" + type->toDisplayString() + "' value");
   }
 
-  DeclarationId target = call.getTargetDeclarationId();
+  DeclarationId target = expressionFacts_.target(call);
   const ExprAST* node = target ? declarations_.get(target).astNode : nullptr;
   if (!node || node->getType() != ASTNodeType::FUNCTION ||
       declarations_.get(target).kind != DeclarationKind::Function) {
@@ -944,25 +959,28 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     return refuse("calls " + name +
                   ", which is defined in a precompiled library");
   }
-  if (proto.isGeneric() || proto.isTemplate() || proto.hasVariadicParam()) {
+  if (proto.isGeneric() || prototypes_.isTemplate(proto) ||
+      proto.hasVariadicParam()) {
     return refuse("calls " + name + ", which is generic");
   }
   if (proto.canThrow()) {
     return refuse("calls " + name + ", which can throw");
   }
   // Analysis gives a function its type once its body has been checked
-  if (!function.getResolvedType()) {
+  if (!expressionFacts_.get(function)) {
     return refuse("calls " + name +
                   ", which has not been analyzed at this point; declare " +
                   name + " above the first use of the value");
   }
-  for (const auto& paramType : proto.getResolvedParamTypes()) {
+  for (const auto& paramType : prototypes_.get(proto).getResolvedParamTypes()) {
     if (!paramType || paramType->isReference()) {
       return refuse("calls " + name + ", which takes a reference");
     }
   }
-  if (call.getArgs().size() != proto.getResolvedParamTypes().size() ||
-      proto.declarationIdentity().parameters.size() != call.getArgs().size()) {
+  if (call.getArgs().size() !=
+          prototypes_.get(proto).getResolvedParamTypes().size() ||
+      declarations_.identity(proto).parameters.size() !=
+          call.getArgs().size()) {
     return refuse("calls " + name + " in a form the compiler cannot evaluate");
   }
   return &function;
@@ -987,8 +1005,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
   // Arguments are evaluated in the caller, then become the callee's
   // parameters, converted as a call converts them.
   Frame frame;
-  const auto& paramTypes = proto.getResolvedParamTypes();
-  const auto& paramIds = proto.declarationIdentity().parameters;
+  const auto& paramTypes = prototypes_.get(proto).getResolvedParamTypes();
+  const auto& paramIds = declarations_.identity(proto).parameters;
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
     auto argument = evaluateExpression(*call.getArgs()[i]);
     if (argument) {
@@ -1017,9 +1035,10 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
                   call.getLocation());
     return std::nullopt;
   }
-  return convertToDeclaredType(std::move(*result),
-                               sun::types::unwrapRef(getValueType(call)),
-                               call.getLocation());
+  return convertToDeclaredType(
+      std::move(*result),
+      sun::types::unwrapRef(getValueType(expressionFacts_, call)),
+      call.getLocation());
 }
 
 std::optional<bool> ConstantEvaluator::evaluateCondition(
@@ -1111,8 +1130,8 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
     case ASTNodeType::VARIABLE_CREATION: {
       const auto& local =
           static_cast<const sun::ast::VariableCreationAST&>(statement);
-      if (!local.getValue() || !local.getResolvedType() ||
-          local.getResolvedType()->isReference()) {
+      if (!local.getValue() || !expressionFacts_.get(local) ||
+          expressionFacts_.get(local)->isReference()) {
         recordBlocker(
             "its initializer calls a function with a variable the "
             "compiler cannot evaluate",
@@ -1121,14 +1140,14 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
       }
       auto value = evaluateExpression(*local.getValue());
       if (value) {
-        value =
-            convertToDeclaredType(std::move(*value), local.getResolvedType(),
-                                  local.getValue()->getLocation());
+        value = convertToDeclaredType(std::move(*value),
+                                      expressionFacts_.get(local),
+                                      local.getValue()->getLocation());
       }
       if (!value) {
         return Flow::Failed;
       }
-      frames_.back()[local.getDeclarationId()] = std::move(*value);
+      frames_.back()[declarations_.id(local)] = std::move(*value);
       return Flow::Next;
     }
 
@@ -1139,7 +1158,7 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
       if (!value) {
         return Flow::Failed;
       }
-      return assignLocal(assignment.getTargetDeclarationId(),
+      return assignLocal(expressionFacts_.target(assignment),
                          assignment.getName(), std::move(*value),
                          statement.getLocation())
                  ? Flow::Next
@@ -1175,7 +1194,7 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
       if (!combined) {
         return Flow::Failed;
       }
-      return assignLocal(target.getTargetDeclarationId(), target.getName(),
+      return assignLocal(expressionFacts_.target(target), target.getName(),
                          std::move(*combined), statement.getLocation())
                  ? Flow::Next
                  : Flow::Failed;

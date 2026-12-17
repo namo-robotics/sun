@@ -27,8 +27,11 @@ struct OpenDocument {
 /** The parsed and analyzed state retained for an editor document. */
 struct AnalyzedDocument {
   std::string contentHash;
-  std::unique_ptr<sun::driver::Driver> driver;
   std::unique_ptr<sun::ast::BlockExprAST> ast;
+  /** Complete or interrupted semantic records owned by this document version.
+   */
+  std::unique_ptr<const semantic_analysis::program::SemanticProgram> semantic;
+  std::unique_ptr<const semantic_analysis::program::SemanticSnapshot> partial;
 };
 
 extern std::map<std::string, std::string> openSourceOverrides;

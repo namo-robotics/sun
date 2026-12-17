@@ -1,243 +1,169 @@
 # Semantic Analysis
 
-The role of semantic analysis is essentially to assign types to every symbol and expression,
-and to validate semantic consistency. For example if we have a statement such as
-
-```sun
-var x = foo(bar());
-```
-
-analysis checks that the return type of `bar` is compatible with the 
-parameter type of `foo` and sets the type of `x` to be `foo`'s return-type.
-
-The analyzer coordinates whole-program operations and resolves individual
-declarations on demand. It shares program-wide data with codegen through
-`AnalysisResults` and stores per-expression decisions on the AST.
-
-## Source organization
-
-Headers in `include/semantic_analysis/` and implementations in
-`src/semantic_analysis/` use matching topic folders:
-
-| Folder | Responsibility |
-| --- | --- |
-| `body_analysis/` | Statement traversal, control flow, and function scopes |
-| `declaration_analysis/` | Declarations, signatures, captures, and global initializer dependencies |
-| `call_analysis/` | Call resolution, signatures, and argument conversion |
-| `class_analysis/` | Class definitions, field initialization, and packed layout |
-| `enum_analysis/` | Enum definitions, construction, and matching |
-| `expression_analysis/` | Expression resolution, value properties, and type guards |
-| `generic_analysis/` | Specialization and contextual type-argument deduction |
-| `interface_analysis/` | Interface contracts, default methods, and class conformance |
-| `type_analysis/` | Type resolution, inference, and compatibility |
-
-Shared context, declaration identities, scopes and whole-program operations
-live at the root. Traversals live in `passes/` and constant evaluation lives in
-`constants/`.
-
-`SemanticAnalyzer` owns the session. Its `analyzeProgram()` entry point calls
-`prepareImports()`, `prepareDeclarations()`, `resolveTypesAndSignatures()`,
-`analyzeBodies()` and `evaluateGlobalInitializers()` in order. The driver can
-bind persistent IDs after source declarations receive local IDs.
-
-Individual checks can request more work. For example, resolving a generic call
-can invoke `prepareGenerated()` to register a specialization. One declaration
-collector tracks native signatures across imports, source and generated code.
-The generic specializer checks queued bodies after imports, after signature
-resolution and after source body checking. If analysis fails, the analyzer
-discards pending bodies.
-
-The single-node entry point, `analyzeExpr()`, establishes source context and
-dispatches to `DeclarationAnalyzer`, `BodyAnalyzer` or `ExpressionAnalyzer`.
-
-`DeclarationAnalyzer` checks declarations and signatures, discovers captures,
-and tracks pending global initializers. It delegates class, interface, and enum
-declarations to their specialized analyzers. `ClassAnalyzer` checks class
-members, partial classes, and packed layout restrictions. `InterfaceAnalyzer`
-prepares contracts on demand, checks defaults, and validates class conformance.
-
-`ExpressionAnalyzer` resolves value expressions, result types, conversions,
-and access to values. It cooperates with `CallAnalyzer`, `TypeResolver`, and
-`GenericSpecializer`. `BodyAnalyzer` checks statements and control flow and
-manages function-body scopes. Analyzers call the services that own each check;
-the session facade does not forward individual checking helpers.
-
-Ambient lifetime bindings belong to `SemanticContext`. A `LifetimeScopeGuard`
-restores names and receiver-lifetime permission when a nested declaration,
-body, or isolated global initializer exits, including on an error. Preparation
-caches and recursion tracking remain with the analyzer performing that work.
-
-## High-Level Architecture
-
-Imported bundles are prepared before source declarations. The bundle currently
-being built is treated as source.
-
-```mermaid
-flowchart TB
-    INPUT["Complete AST"]
-
-    subgraph IMPORTS["Prepare imports"]
-        IMPORT_DECLS["Register imported declarations<br/>validate dependencies and resolve types"]
-        IMPORT_BODIES["Check queued specialization bodies"]
-        IMPORT_DECLS --> IMPORT_BODIES
-    end
-
-    subgraph SOURCE["Analyze source"]
-        PREPARE["Prepare declarations<br/>identities, names and type registration"]
-        SIGNATURES["Resolve fields and callable signatures"]
-        DECL_BODIES["Check queued specialization bodies"]
-        BODIES["Check source bodies"]
-        SOURCE_BODIES["Check queued specialization bodies"]
-        GLOBALS["Determine global initial values"]
-        PREPARE --> SIGNATURES --> DECL_BODIES --> BODIES
-        BODIES --> SOURCE_BODIES --> GLOBALS
-    end
-
-    OUTPUT["Analyzed AST and AnalysisResults"]
-    INPUT --> IMPORT_DECLS
-    IMPORT_BODIES --> PREPARE
-    GLOBALS --> OUTPUT
-```
-
-Registration makes declarations available before their uses are checked.
-[`ImportLibraryDeclarationsPass`](/compiler-api/classsun_1_1semantic__analysis_1_1passes_1_1ImportLibraryDeclarationsPass)
-registers every imported library's declaration records in `DeclarationTable`
-before exact dependencies are validated. Records are restored with owners and
-modules before their dependents, so import order does not determine which
-declarations can be found.
-
-Body checking resolves references, selects calls, infers expression types, checks
-type compatibility, and records captures and conversions. Global initializers
-are then classified as values that can be stored in the program image or work
-that must run at startup.
-
-## Data shared with codegen
-
-Analysis produces two connected outputs: program-wide records in
-`AnalysisResults`, and annotations plus specialized bodies on the AST.
+Semantic analysis resolves declarations, checks types and language rules, and
+constructs an owned `SemanticProgram` as it traverses source syntax. For example,
+`var x: i32 = 40` registers `x`, checks the literal against `i32`, and produces a
+semantic storage declaration and initialization operation using the same
+`DeclarationId` that name lookup assigned.
 
 ```mermaid
 flowchart LR
-    subgraph RESULTS["AnalysisResults"]
-        DECLS["DeclarationTable<br/>records of declared entities"]
-        TYPES["TypeRegistry<br/>class, interface and enum descriptions"]
-        TYPES -.->|local declaration IDs| DECLS
+    Syntax["Source AST"] --> Traverse
+    subgraph Analysis["SemanticAnalyzer"]
+        Traverse["Traverse syntax with cooperating analyzers"]
+        Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
+        Builder["SemanticProgramBuilder<br/>owned by SemanticAnalysisState.construction"]
+        Traverse <-->|register and look up declarations| Registry
+        Traverse -->|construct semantic records and operations| Builder
+        Builder <-->|reserve IDs and read persistent keys| Registry
     end
-
-    subgraph TREE["Analyzed AST"]
-        NODES["Source and specialized bodies"]
-        ANNOTATIONS["Annotations<br/>types, selected declarations,<br/>signatures and conversions"]
-        NODES -->|carry| ANNOTATIONS
-    end
-
-    ANNOTATIONS -.->|selected local IDs| DECLS
-    ANNOTATIONS -.->|nominal type references| TYPES
-    DECLS -.->|syntax links| NODES
-    DECLS --> CODEGEN["Codegen"]
-    TYPES --> CODEGEN
-    NODES --> CODEGEN
-    ANNOTATIONS --> CODEGEN
+    Builder -->|validate and publish| Program["Immutable SemanticProgram"]
+    Program --> Borrow["Read-only borrow checking"]
+    Program --> Codegen["LLVM code generation"]
+    Program --> Editor["Editor queries"]
 ```
 
-**A type describes the values an expression can have.** The compiler represents
-it with a semantic `Type`: an integer type describes its width and signedness;
-a class type describes its fields, their types, and its method signatures.
-`TypeRegistry` holds the descriptions of declared classes, interfaces and enums,
-including concrete generic instances such as `Box<i32>`. Primitive types,
-references, arrays and function signatures also have semantic type descriptions,
-but are not entries in this registry.
+The driver requires successful borrow checking before code generation. Both stages
+consume the same immutable program. Codegen does not read AST annotations,
+frontend types, or `SemanticAnalysisState`.
 
-**A declaration introduces an entity into the program**, such as a class,
-function, variable or field. `DeclarationTable` gives each one a local declaration ID and
-records its name, kind, enclosing declaration and module. Where available, the
-record also links to its syntax. Two variables can have the same type while
-remaining distinct declarations.
+## Source organization
 
-**An AST annotation records what analysis learned about a particular piece of
-syntax.** A variable reference records which declaration it refers to and its
-resolved type. A call records the selected function and any argument conversions.
-Codegen reads these decisions when emitting that expression; function and class
-bodies remain in the AST, including generated specializations.
+`SemanticAnalyzer` coordinates the existing analyzers. The following folders
+contain the checks and the methods that construct their semantic output:
 
-### Example: `point.x`
+| Folder | Responsibility |
+| --- | --- |
+| `body_analysis/` | Statements, control flow and function scopes |
+| `declaration_analysis/` | Declarations, signatures, captures and initializer dependencies |
+| `call_analysis/` | Call resolution and argument conversion |
+| `class_analysis/` | Class members, field initialization and packed layout |
+| `enum_analysis/` | Enum definitions, construction and matching |
+| `expression_analysis/` | Expression types, value properties and conversions |
+| `generic_analysis/` | Specialization and contextual type-argument deduction |
+| `interface_analysis/` | Contracts, default methods and class conformance |
+| `type_analysis/` | Type resolution, inference and compatibility |
+| `construction/` | Syntax adapters that resolve types, declarations and operands for builder operations |
+| `program/` | Owned semantic records and immutable queries |
+| `program/builder/` | Node and callable assembly, validation, ownership effects and publication |
 
-Suppose `point` has type `Point`, with a field `x: i32`. The diagrams show selected
-fields using illustrative local declaration IDs: `#10` for `Point`, `#11` for `x`, and
-`#1` for their module.
+`analysis.cpp` contains whole-program orchestration. Preparation traversals live
+in `passes/`, and constant evaluation lives in `constants/`. The adapters in
+`construction/` keep source lookup and semantic checks in the analyzer. The
+builder accepts resolved IDs, types, origins and metadata and assembles the
+operations during that same traversal.
 
-**AST node.** Syntax and analysis results live together. The analysis block
-records which field was selected and the type of the resulting expression.
+For lambdas, the adapter resolves capture sources and passes them to
+`SemanticProgramBuilder::beginLambda`. Its returned `LambdaConstruction` holds
+the captures and environment initialization while the analyzer checks the body.
+`finishLambda` then completes the declaration and produces the closure value.
+The analyzer retains the active function stack and associates the resulting
+node with the source expression.
 
-```mermaid
-flowchart TB
-    subgraph NODE["MemberAccessAST: point.x"]
-        direction TB
-        SYNTAX["Syntax<br/>object: point<br/>memberName: x"]
-        subgraph ANALYSIS["Analysis block"]
-            FACTS["targetDeclaration: #11<br/>resolvedType: i32"]
-        end
-        SYNTAX -->|annotated by analysis| FACTS
-    end
-```
+## Analysis order
 
-**Type registry value.** Looking up the class by its local declaration ID gives its semantic shape.
-The field's type describes its values; its local declaration ID identifies the field.
+`analyzeProgram()` creates its builder before preparing imports. The
+existing pipeline registers declarations, resolves types and signatures, analyzes
+bodies and evaluates global initializers. Handlers emit semantic operations as
+they finish resolving each expression or declaration.
 
-```mermaid
-flowchart TB
-    subgraph REGISTRY["TypeRegistry"]
-        KEY["Local DeclarationId #10"]
-        subgraph TYPE["ClassType"]
-            CLASS["name: Point<br/>declarationId: #10"]
-            FIELD["Field<br/>name: x<br/>type: i32<br/>declarationId: #11"]
-            CLASS -->|fields| FIELD
-        end
-        KEY -->|lookup| CLASS
-    end
-```
+The analyzer and its helpers share one `SemanticAnalysisState`. Its `construction`
+group owns the builder, unfinished declarations, syntax-to-operation mappings and
+traversal stacks. Publication or a diagnostic clears this group; frontend facts
+remain available until library export and other session consumers finish.
 
-**Declaration record.** The same local field ID leads to a record describing what was
-declared and where it belongs. Its owner is the `Point` class.
+`analyzeExpr()` establishes source context and dispatches to
+`DeclarationAnalyzer`, `BodyAnalyzer` or `ExpressionAnalyzer`. Those analyzers
+cooperate with the class, interface, enum, call and generic analyzers. Generated
+specializations use these same checks and construction methods.
 
-```mermaid
-flowchart TB
-    subgraph TABLE["DeclarationTable"]
-        KEY["Local DeclarationId #11"]
-        subgraph RECORD["DeclarationRecord"]
-            IDENTITY["name: x<br/>kind: Field<br/>owner: #10<br/>module: #1"]
-        end
-        KEY -->|lookup| IDENTITY
-    end
-```
+Imported declaration records are registered before their syntax is analyzed.
+Import preparation retains frontend lookup information without constructing every
+imported semantic contract. The first use of an imported type, callable or global
+completes its semantic records and required dependencies. Active recursive requests
+reuse reserved identities; later uses reuse the completed records. For example,
+using `Item implements Named` completes `Named` and its method signatures while an
+unrelated imported interface remains absent from the semantic program.
 
-A local `DeclarationId` connects these structures within one compilation.
-`PersistentDeclarationId` provides identity across bundle boundaries. Names
-support source lookup; identities distinguish declarations even when names match.
-Original persistent IDs are assigned after declarations are collected. Instance
-and generated-member persistent IDs are stored as soon as their input persistent
-IDs are known; waiting declarations are notified when an input becomes available. Looking up a
-declaration's persistent ID only reads the stored value. The new semantic
-program also stores `PersistentTypeId` values on completed type records.
-Persistent IDs are artifact identities, not edit-stable names: changing an
-artifact's contents can change its hash and therefore its persistent declaration IDs.
+Generic signatures finish resolving before their contracts are completed. Deferred
+generic bodies from imports run only when their declarations are needed. Library
+ABI assertions also count as uses, so their type dependencies are constructed and
+their requirements are still checked. Class conformance records are completed when
+interface implementation checks finish; publication does not discover additional
+nominal definitions in a final sweep. These operations live in
+`construction/imports.cpp`.
 
-Scopes and the specialization queue are analysis working state. Scopes determine
-which names are visible; the queue tracks bodies still needing checks. Codegen
-uses the recorded results rather than repeating that work.
+Source declarations receive artifact keys after registration; generated identities
+are derived from their origins and concrete arguments. Pending generic bodies are
+analyzed before publication. Source locations and lifetime scopes are restored on
+both normal completion and errors.
 
-## Generics: signatures before bodies
+## Declaration and type identities
 
-Specialization prepares concrete types and signatures immediately, then queues
-the bodies that need checking. For example, `Box<T>.get() T` becomes
-`Box<i32>.get() i32`, so a caller knows the result type before the method's
-implementation is checked.
+`SemanticAnalysisState` owns one `DeclarationRegistry`. Each entry contains an optional
+source record and an optional persistent key. Source records describe the name,
+kind, enclosing declaration, module and declaring syntax. A builder reservation
+can exist before source information is available.
 
-Each queue-draining stage checks all pending bodies, including new
-specializations requested by those bodies. Repeated requests reuse the same
-specialization. Bodies resolve names in their template's definition scope,
-preserving its imports and visibility rules.
+The registry owns allocation, import lookup, source bindings and identity
+derivation. `DeclarationId` is an opaque handle used unchanged by analysis,
+semantic construction, borrow checking and codegen. It is not a storage position,
+source name, or serialized artifact key. Two variables named `x` receive distinct
+handles when they are different declarations.
 
-Recognized compiled specializations reuse their existing implementations.
-Abstract shapes containing unresolved type parameters support template checking
-but are not emitted as concrete implementations. Named functions without return
-annotations use `void`; their return types are not inferred from their bodies.
+Persistent keys identify declarations across compilations of the same artifact.
+For `Box<i32>`, the registry records the handle of `Box` and the structural type
+identity of `i32`. If an input key is missing, it retains those inputs and completes
+the derived key when the input becomes available. The declaration handle does not
+change. Repeated imports of the same artifact key reuse its registered handle.
+
+`TypeRegistry` owns frontend nominal type descriptions. During construction, the
+builder creates program-owned `TypeRecord` values addressed by `TypeId`. These
+records contain ID-based relationships and language properties; LLVM layouts and
+target caches belong to codegen.
+
+## Temporary facts and published records
+
+Parsed syntax retains spelling, source positions and persistent import metadata.
+It does not retain inferred types, selected declarations or borrow-checker output.
+Temporary facts belong to the analysis session:
+
+- `ExpressionFacts` stores inferred types, selected call targets, conversions,
+  match decisions and global initializer results.
+- `PrototypeFacts` stores resolved signatures, captures and specialization bindings.
+- `InstantiatedSyntax` retains concrete generic bodies while analysis needs them.
+
+For `point.x`, source syntax records the object and member spelling. Analysis
+selects the field declaration and asks the builder to construct a `FieldNode`
+using that declaration's handle. A `LoadNode` reads the selected storage when a value is required. Codegen
+uses those semantic operations and the published field type; it does not resolve
+`x` again.
+
+The builder reserves records before resolving recursive declarations, completes
+records once, validates their relationships and computes ownership effects before
+publication. Caller-owned descriptions are copied so later caller mutations cannot
+change published data. Persistent keys are copied from the registry onto semantic
+declaration records when construction ends.
+
+`SemanticProgram` owns its operations, types, declarations, constants, source
+ranges and initialization order. Its declaration table only stores immutable
+semantic records; it does not allocate identities or retain frontend source
+pointers. The program remains valid after the analyzer, registry and source AST
+are destroyed.
+
+## Borrow checking, tooling and Moon exports
+
+`BorrowChecker::check(const SemanticProgram&)` validates moves, initialization,
+loans and lifetimes without modifying the program. Ownership-transfer and cleanup
+metadata are already present, and codegen consumes that metadata directly.
+
+If analysis stops at a diagnostic, `SemanticSnapshot` retains completed records
+for editor queries. Unfinished records remain unavailable, and a snapshot cannot
+enter code generation. Hover, navigation, references and rename use the owned
+complete program or partial snapshot alongside source syntax for text ranges.
+
+Moon export combines source/template serialization with published semantic type
+and constant metadata. Concrete field types and signatures are exported from the
+semantic program; resolving a named array extent does not mutate its source
+annotation. Artifact metadata contains persistent keys rather than session-local
+handles.

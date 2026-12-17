@@ -9,6 +9,8 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for a interface declaration. */
 class InterfaceDeclarationRecord final : public ScopedDeclarationRecord {
  public:
+  /** Field requirements are separate from the ordered dynamic method slots. */
+  std::vector<DeclarationId> fields;
   /** Create a record whose language role is fixed to Interface. */
   InterfaceDeclarationRecord() = default;
 

@@ -18,9 +18,33 @@ namespace sun::semantic_analysis {
 
 using sun::types::unwrapRef;
 
-// Helper: extract type guard pattern from condition
-// If condition is `_is<T>(var)`, returns (varName, narrowedType)
-// Works for concrete types, interfaces, and type traits
+void ExpressionAnalyzer::checkCaptureWrite(const VariableInfo& variable,
+                                           const std::string& name,
+                                           const Position& location) {
+  if (variable.captureKind == CaptureKind::ByValue) {
+    logAndThrowError("Cannot mutate by-value captured variable '" + name +
+                         "': capture it by reference with '[ref " + name +
+                         "]() => ...'",
+                     location);
+  }
+}
+
+void ExpressionAnalyzer::checkVariableWrite(const VariableInfo& variable,
+                                            const std::string& name,
+                                            const Position& location) {
+  checkExternVariableAccessAllowed(variable, name, location);
+  if (variable.isConst) {
+    logAndThrowError("Cannot assign to constant '" + name +
+                         "'; declare it with 'var' if it must change",
+                     location);
+  }
+  if (sun::types::isConstRef(variable.type)) {
+    logAndThrowError("Cannot assign through const reference '" + name + "'",
+                     location);
+  }
+  checkCaptureWrite(variable, name, location);
+}
+
 std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
   switch (place.getType()) {
     case ASTNodeType::PAREN_EXPR:
@@ -29,7 +53,7 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
 
     case ASTNodeType::MEMBER_ACCESS: {
       const auto& access = static_cast<const MemberAccessAST&>(place);
-      TypePtr objectType = access.getObject()->getResolvedType();
+      TypePtr objectType = ctx_.expressionFacts().get(*(access.getObject()));
       // mod.name names the module's own variable, so its own constness
       // decides — a module has no mutability of its own to inherit
       if (objectType && objectType->isModule()) {
@@ -59,7 +83,8 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
 
     case ASTNodeType::INDEX: {
       const auto& index = static_cast<const sun::ast::IndexAST&>(place);
-      if (sun::types::isMutableRef(index.getTarget()->getResolvedType())) {
+      if (sun::types::isMutableRef(
+              ctx_.expressionFacts().get(*(index.getTarget())))) {
         return "";
       }
       return immutableBaseOf(*index.getTarget());
@@ -96,7 +121,7 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
 
     default:
       // A call result or other temporary: only a const borrow is frozen
-      if (sun::types::isConstRef(place.getResolvedType())) {
+      if (sun::types::isConstRef(ctx_.expressionFacts().get(place))) {
         return "a const reference";
       }
       return "";
@@ -119,10 +144,10 @@ void ExpressionAnalyzer::checkMoveSource(const ExprAST& value,
     source = static_cast<const sun::ast::ParenExprAST*>(source)->getInner();
   }
   // Only an owned compound value moves; scalars copy and borrows stay put
-  if (!sun::types::typeMovesOnRead(source->getResolvedType())) {
+  if (!sun::types::typeMovesOnRead(ctx_.expressionFacts().get(*(source)))) {
     return;
   }
-  rejectPartialMove(*source, loc);
+  rejectPartialMove(ctx_.expressionFacts(), *source, loc);
 
   if (source->getType() == ASTNodeType::MEMBER_ACCESS) {
     const auto& access = static_cast<const MemberAccessAST&>(*source);
@@ -154,7 +179,7 @@ void ExpressionAnalyzer::checkArgumentPlaces(
     if (!args[i] || !paramTypes[i]) {
       continue;
     }
-    TypePtr argType = args[i]->getResolvedType();
+    TypePtr argType = ctx_.expressionFacts().get(*(args[i]));
     // Any reference parameter borrows its argument, const or not
     if (paramTypes[i]->isReference()) {
       rejectBorrowOfByValueCapture(*args[i], loc);

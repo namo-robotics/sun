@@ -81,6 +81,16 @@ class InterfaceAnalyzer {
       const sun::types::TypePtr &objectType, const std::string &memberName);
 
  private:
+  /** Create the receiver shape used to check interface default method bodies.
+   * For example, this exposes interface fields and method contracts to this.
+   * @param interfaceDef Source definition supplying the generated identity.
+   * @param interfaceType Resolved field and method contracts to expose.
+   * @return Synthetic class type used only while analyzing the default bodies.
+   */
+  std::shared_ptr<sun::types::ClassType> createInterfaceReceiver(
+      const sun::ast::InterfaceDefinitionAST &interfaceDef,
+      const std::shared_ptr<sun::types::InterfaceType> &interfaceType);
+
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
   GenericSpecializer &generics_;

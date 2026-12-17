@@ -18,7 +18,6 @@
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
-using sun::ast::ASTNodeType;
 using sun::driver::Driver;
 using sun::semantic_analysis::constants::ConstantValue;
 using sun::semantic_analysis::constants::GlobalInitKind;
@@ -35,27 +34,42 @@ struct Operand {
   std::string value;
 };
 
-/** Finds a file-scope variable by name, looking inside modules. */
-const sun::ast::VariableCreationAST* findGlobal(
-    const sun::ast::BlockExprAST& block, const std::string& name) {
-  for (const auto& node : block.getBody()) {
-    if (node->getType() == ASTNodeType::MODULE) {
-      const auto& body =
-          static_cast<const sun::ast::ModuleAST&>(*node).getBody();
-      if (const auto* found = findGlobal(body, name)) {
-        return found;
-      }
-    }
-    if (node->getType() != ASTNodeType::VARIABLE_CREATION) {
-      continue;
-    }
-    const auto& global =
-        static_cast<const sun::ast::VariableCreationAST&>(*node);
-    if (global.getName() == name) {
-      return &global;
-    }
+/** Copy exact published values into the existing bit-comparison test helpers.
+ * Arrays and strings need no legacy type object because these helpers only
+ * render them. Numeric values retain precision and signedness explicitly.
+ */
+ConstantValue comparisonValue(
+    const sun::semantic_analysis::program::SemanticProgram& program,
+    const sun::semantic_analysis::program::ConstantEvalResult& value) {
+  using namespace sun::semantic_analysis::program;
+  const auto* type = &program.types().get(value.type);
+  if (type->kind == TypeKind::Nominal) {
+    type =
+        &program.types().get(program.declarations()
+                                 .get<EnumDeclarationRecord>(type->declaration)
+                                 .underlyingType);
   }
-  return nullptr;
+  if (value.kind == ConstantEvalResultKind::Integer) {
+    const auto width = type->kind == TypeKind::Bool   ? 1
+                       : type->kind == TypeKind::Char ? 32
+                                                      : type->bitWidth;
+    return {sun::types::Types::fromString(type->name),
+            llvm::APInt(width, value.bits)};
+  }
+  if (value.kind == ConstantEvalResultKind::Float) {
+    return {sun::types::Types::fromString(type->name),
+            llvm::APFloat(type->bitWidth == 32 ? llvm::APFloat::IEEEsingle()
+                                               : llvm::APFloat::IEEEdouble(),
+                          llvm::APInt(type->bitWidth, value.bits))};
+  }
+  if (value.kind == ConstantEvalResultKind::String) {
+    return {nullptr, value.text};
+  }
+  ConstantValue::Elements elements;
+  for (const auto& element : value.elements) {
+    elements.push_back(comparisonValue(program, element));
+  }
+  return {nullptr, std::move(elements)};
 }
 
 /** Thrown to end a compilation once analysis has produced its decisions. */
@@ -72,17 +86,26 @@ GlobalInitRecord decideGlobal(const std::string& source,
   GlobalInitRecord decision;
   bool found = false;
   auto driver = Driver::createForJIT("constant_evaluator_test");
-  driver->setMetadataCallback(
-      [&](const sun::ast::BlockExprAST& program,
-          sun::semantic_analysis::SemanticAnalyzer& analyzer) {
-        const auto* global = findGlobal(program, name);
-        const auto* record = global ? global->getGlobalInit() : nullptr;
-        if (record) {
-          decision = *record;
-          found = true;
-        }
-        throw AnalysisFinished{};
-      });
+  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+    for (const auto& initializer : program.initializationOrder()) {
+      if (program.declarations().get(initializer.declaration).name != name) {
+        continue;
+      }
+      decision.isConst = initializer.isConst;
+      if (initializer.constantEvalResult) {
+        decision.kind = GlobalInitKind::Image;
+        decision.value =
+            comparisonValue(program, *initializer.constantEvalResult);
+      } else {
+        decision.kind = GlobalInitKind::Startup;
+        decision.reason = sun::semantic_analysis::constants::StartupReason{
+            initializer.startupReason, {}};
+      }
+      found = true;
+      break;
+    }
+    throw AnalysisFinished{};
+  });
   try {
     driver->executeString(source + "\nfunction main() i32 { return 0; }\n");
   } catch (const AnalysisFinished&) {

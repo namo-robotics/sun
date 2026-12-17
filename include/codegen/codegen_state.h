@@ -29,8 +29,7 @@
 #include "codegen/codegen.h"
 #include "codegen/debug_info_builder.h"
 #include "codegen/llvm_type_resolver.h"
-#include "semantic_analysis/analysis_results.h"
-#include "types/types.h"
+#include "semantic_analysis/program/semantic_program.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -42,12 +41,6 @@ namespace sun::codegen {
  * through the guards on CodegenState rather than by hand.
  */
 struct FunctionFrame {
-  // Current 'this' pointer; set while compiling a method body
-  llvm::Value* thisPtr = nullptr;
-
-  // Class owning the method being compiled, for method name resolution
-  std::shared_ptr<sun::types::ClassType> currentClass = nullptr;
-
   // True when the function declares throws and may propagate exceptions.
   bool canError = false;
 
@@ -68,13 +61,29 @@ class CodegenState {
   // The module being built; always ctx.mainModule.get()
   llvm::Module* module;
 
-  // What analysis concluded about the program; codegen only reads it
-  std::shared_ptr<sun::semantic_analysis::AnalysisResults> analysis;
+  /** Active semantic input while walking semantic nodes; never an AST adapter.
+   */
+  const semantic_analysis::program::SemanticProgram* activeProgram = nullptr;
 
-  // Class and interface types; always analysis->types
-  std::shared_ptr<sun::semantic_analysis::TypeRegistry> typeRegistry;
+  /** Read the active immutable program, rejecting emission without a program.
+   */
+  const semantic_analysis::program::SemanticProgram& semanticProgram() const {
+    if (!activeProgram) {
+      sun::support::logAndThrowError(
+          "Semantic codegen requires an active program");
+    }
+    return *activeProgram;
+  }
 
-  // sun::types::Type -> llvm::Type conversion, with its own cache
+  /** Recover source coordinates from the active semantic program. */
+  sun::support::Position position(
+      const semantic_analysis::program::SourceOrigin& origin) const {
+    const auto& span = semanticProgram().source(origin.syntax);
+    return {static_cast<int>(span.line), static_cast<int>(span.column),
+            static_cast<int>(span.begin), span.file};
+  }
+
+  /** Program type lowering and LLVM caches owned by this backend. */
   LLVMTypeResolver typeResolver;
 
   // Source locations support traces; -g additionally includes variables and
@@ -85,12 +94,9 @@ class CodegenState {
   FunctionFrame frame;
 
   /** Connects LLVM generation state to the results of semantic analysis. */
-  CodegenState(CodegenContext& ctx,
-               std::shared_ptr<sun::semantic_analysis::AnalysisResults> results)
+  explicit CodegenState(CodegenContext& ctx)
       : ctx(ctx),
         module(ctx.mainModule.get()),
-        analysis(std::move(results)),
-        typeRegistry(analysis->types),
         typeResolver(ctx.getContext(), &ctx.mainModule->getDataLayout()),
         debugInfo(ctx.mainModule.get(), ctx.debugInfoEnabled(),
                   ctx.optimizationEnabled(), ctx.exceptionTraceDepth > 0) {}
@@ -101,55 +107,11 @@ class CodegenState {
    * duplicated. */
   CodegenState& operator=(const CodegenState&) = delete;
 
-  /** Derive the linker spelling for an analyzed declaration and emission role.
-   */
-  std::string declarationSymbol(sun::semantic_analysis::DeclarationId id,
-                                const std::string& role = "function") const {
-    const auto& table = analysis->declarations;
-    const auto& record = table.get(id);
-    if (role == "function" && record.name == "main" && !record.owner) {
-      return "main";
-    }
-    return sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-               id, table)
-        .symbol(role);
-  }
-
   /** Provides the LLVM instruction builder used by the active generator. */
   llvm::IRBuilder<>& builder() { return *ctx.builder; }
 
   /** Provides the LLVM context that owns generated types and constants. */
   llvm::LLVMContext& llvmContext() { return ctx.getContext(); }
-
-  /**
-   * Restores the receiver — `this` and the owning class — on the way out.
-   * Used where a class definition emits the bodies of its own methods.
-   */
-  struct ReceiverGuard {
-    CodegenState& state;
-    llvm::Value* savedThisPtr;
-    std::shared_ptr<sun::types::ClassType> savedClass;
-
-    /** Saves the active method receiver for restoration when the guard leaves
-     * scope. */
-    explicit ReceiverGuard(CodegenState& s)
-        : state(s),
-          savedThisPtr(s.frame.thisPtr),
-          savedClass(s.frame.currentClass) {}
-
-    /** Restores the previous method receiver when the guard leaves scope. */
-    ~ReceiverGuard() {
-      state.frame.thisPtr = savedThisPtr;
-      state.frame.currentClass = savedClass;
-    }
-
-    /** Saves the active method receiver for restoration when the guard leaves
-     * scope. */
-    ReceiverGuard(const ReceiverGuard&) = delete;
-    /** Disallows assignment so ownership and object identity cannot be
-     * duplicated. */
-    ReceiverGuard& operator=(const ReceiverGuard&) = delete;
-  };
 
   /**
    * Restores what the enclosing function's returns were allowed to do, so a

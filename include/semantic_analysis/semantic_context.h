@@ -25,7 +25,7 @@ struct Position;
 #include <vector>
 
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/analysis_results.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/declaration_state.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_registry.h"
@@ -33,11 +33,6 @@ struct Position;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::support::SourceFileId;
-
-}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {
 
 /**
  * The shared state and scope machinery of a semantic analysis run. Implements
@@ -155,26 +150,31 @@ class SemanticContext : public AccessContext {
 
   /** Start with an empty global scope holding the builtin functions. */
   explicit SemanticContext(
-      std::shared_ptr<sun::semantic_analysis::AnalysisResults> results);
+      std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state);
 
   /** Declaration identities, registered shapes, and pending extensions. */
   DeclarationState &declarations() { return declarations_; }
 
   // ---- Shared state ------------------------------------------------------
 
-  /** Class and interface types, shared with codegen. */
+  /** Frontend nominal types owned by the analysis session. */
   const std::shared_ptr<sun::semantic_analysis::TypeRegistry> &types() const {
-    return results_->types;
+    return state_->types;
   }
 
-  /**
-   * What analysis concludes about the whole program. Complete once the
-   * analysis pipeline has run; later stages only read it.
-   */
-  AnalysisResults &results() { return *results_; }
+  /** Mutable frontend facts and construction data shared by analysis helpers. */
+  SemanticAnalysisState &state() { return *state_; }
 
-  /** Read-only view of the program-wide analysis results. */
-  const AnalysisResults &results() const { return *results_; }
+  /** Read-only view of the program-wide analysis state. */
+  const SemanticAnalysisState &state() const { return *state_; }
+
+  /** Access inferred expression types owned by this analysis session. */
+  ExpressionFacts &expressionFacts() { return state_->expressions; }
+
+  /** Read inferred types without modifying syntax or analysis state. */
+  const ExpressionFacts &expressionFacts() const {
+    return state_->expressions;
+  }
 
   /** The scope currently being analyzed. */
   SemanticScope *scope() const { return currentScope_; }
@@ -560,9 +560,16 @@ class SemanticContext : public AccessContext {
   sun::semantic_analysis::DeclarationId currentModuleId() const override;
 
   /** Declaration ownership for visibility checks in this session. */
-  const sun::semantic_analysis::DeclarationTable &declarationTable()
+  /** Access declaration bindings while resolving source and generated syntax.
+   */
+  sun::semantic_analysis::DeclarationRegistry &declarationRegistry() {
+    return state().declarations;
+  }
+
+  /** Read the declaration table used for lookup and access checking. */
+  const sun::semantic_analysis::DeclarationRegistry &declarationRegistry()
       const override {
-    return results_->declarations;
+    return state_->declarations;
   }
 
   /** Report that `item` is not reachable from here, pointing at source. */
@@ -573,7 +580,7 @@ class SemanticContext : public AccessContext {
   void requireAccessible(const sun::semantic_analysis::ItemRef &item,
                          const sun::support::Position &loc) const {
     sun::semantic_analysis::requireAccessible(currentModuleId(), item, loc,
-                                              declarationTable());
+                                              declarationRegistry());
   }
 
   /** The same, pointing at the innermost recorded location. */
@@ -586,7 +593,7 @@ class SemanticContext : public AccessContext {
   /** True when `item` is reachable from the current module. */
   bool isAccessible(const sun::semantic_analysis::ItemRef &item) const {
     return sun::semantic_analysis::isAccessible(currentModuleId(), item,
-                                                declarationTable());
+                                                declarationRegistry());
   }
 
   /**
@@ -629,8 +636,8 @@ class SemanticContext : public AccessContext {
   /** Register built-in functions (print, println, file I/O, etc.). */
   void registerBuiltinFunctions();
 
-  // See results(). Shared with codegen, which reads what analysis concludes.
-  std::shared_ptr<AnalysisResults> results_;
+  /** Keep frontend facts and construction data alive for cooperating analyzers. */
+  std::shared_ptr<SemanticAnalysisState> state_;
 
   // Scope tree — rootScope_ is the global scope, currentScope_ walks the tree
   std::shared_ptr<GlobalScope> rootScope_ = std::make_shared<GlobalScope>();

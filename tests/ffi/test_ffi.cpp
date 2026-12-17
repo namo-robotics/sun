@@ -1058,14 +1058,6 @@ TEST(Ffi_StructValue, predeclared_function_still_registers_marshalling) {
   // declare() used to return early for a Function that already existed (e.g.
   // created by .moon bitcode linking) without registering its lowering, so
   // needsMarshalling() silently answered no.
-  auto parser = sun::parsing::Parser::createStringParser(R"(
-    extern "C" function pre_pair(p: i32) i32;
-  )");
-  auto ast = parser.parseProgram();
-  ASSERT_NE(ast, nullptr);
-  auto* fn = static_cast<FunctionAST*>(ast->getBody()[0].get());
-  const sun::ast::PrototypeAST& proto = fn->getProto();
-
   sun::codegen::CodegenContext cgctx("predecl_test", nullptr);
   llvm::LLVMContext& lctx = cgctx.getContext();
   llvm::Module* module = cgctx.mainModule.get();
@@ -1084,7 +1076,8 @@ TEST(Ffi_StructValue, predeclared_function_still_registers_marshalling) {
   llvm::Function::Create(loweredTy, llvm::Function::ExternalLinkage, "pre_pair",
                          module);
 
-  llvm::Function* declared = emitter.declare(proto, i32Ty, params);
+  llvm::Function* declared = emitter.declare(
+      "pre_pair", "predeclared aggregate argument", i32Ty, params, {}, false);
   ASSERT_NE(declared, nullptr);
   EXPECT_TRUE(emitter.needsMarshalling(declared));
 }
@@ -1101,6 +1094,7 @@ TEST(Ffi, extern_global_requires_unsafe) {
                std::exception);
 }
 
+/** Published foreign storage preserves its link name and C ABI metadata. */
 TEST(Ffi, extern_global_emits_exact_symbol_after_use) {
   auto driver = Driver::createForAOT("extern_global_ir");
   driver->compileString(R"(
@@ -1832,7 +1826,9 @@ TEST(Ffi, native_pointer_and_descriptor_conflict) {
 /** Compares explicit Sun alignment with native C sizes, offsets and calls. */
 TEST(Ffi_Alignment, native_layout_and_calls) {
   ASSERT_TRUE(loadFfiTestLib());
-  EXPECT_EQ(executeString(R"(
+  sun::driver::initTestEnvironment();
+  auto driver = sun::driver::Driver::createForJIT();
+  EXPECT_EQ(driver->executeString(R"(
     /** Mirrors the native padded reading. */
     class Reading { var status: u8; var value: i32; }
     /** Mirrors a C record explicitly aligned to a cache line. */

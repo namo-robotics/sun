@@ -1,3 +1,4 @@
+#include "codegen/storage_access.h"
 // src/codegen/arrays.cpp - Array type codegen
 //
 // A sized array<T, N> owns its elements inline: its LLVM type is [N x T] and,
@@ -16,18 +17,74 @@
 
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 
-using sun::types::ClassType;
-using sun::types::TypePtr;
-
-using sun::ast::IndexAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
+
+llvm::Value* CodegenVisitor::codegen(
+    const semantic_analysis::program::ConstructNode& node) {
+  const auto& program = state_.semanticProgram();
+  if (node.variant) {
+    return enums.codegenVariantConstruction(node);
+  }
+  if (semantic_analysis::program::isClassValue(program, node.type)) {
+    return classes.codegen(node);
+  }
+  auto* type = typeResolver.resolve(program, node.type);
+  auto* storage = createEntryBlockAlloca(
+      ctx.builder->GetInsertBlock()->getParent(), "array.literal", type);
+  std::vector<std::pair<llvm::Value*, semantic_analysis::program::TypeId>>
+      pendingOwners;
+  for (size_t i = 0; i < node.arguments.size(); ++i) {
+    auto* value = codegen(node.arguments[i]);
+    auto* element = ctx.builder->CreateGEP(
+        type, storage, {ctx.builder->getInt64(0), ctx.builder->getInt64(i)});
+    const auto elementType = program.tree().node(node.arguments[i]).type;
+    if (semantic_analysis::program::isAggregateValue(program, elementType)) {
+      if (!state_.semanticProgram().transfersOwnership(
+              node.arguments[i])) {
+        logAndThrowError(
+            "Nested array construction requires a semantic transfer");
+      }
+      pendingOwners.emplace_back(value, elementType);
+      auto* layout = typeResolver.resolve(program, elementType);
+      const auto& data = module->getDataLayout();
+      copyStorage(*ctx.builder, element, value, data.getTypeAllocSize(layout));
+    } else {
+      storeStorage(*ctx.builder, value, element);
+    }
+  }
+  for (const auto& [address, element] : pendingOwners) {
+    scopes.markSemanticMoved(address, element);
+  }
+  scopes.trackSemanticAllocation(storage, "array.value", node.type);
+  return storage;
+}
+
+llvm::Value* CodegenVisitor::codegen(
+    const semantic_analysis::program::IndexNode& node) {
+  const auto& program = state_.semanticProgram();
+  auto* base = codegen(node.base);
+  auto* index = codegen(node.index);
+  const auto& array = program.types().get(program.tree().node(node.base).type);
+  if (array.dimensions.empty()) {
+    std::vector<Value*> indices{index};
+    for (auto coordinate : node.additionalIndices) {
+      indices.push_back(codegen(coordinate));
+    }
+    return emitArrayViewIndex(
+        base, typeResolver.resolve(program, array.element), indices);
+  }
+  return ctx.builder->CreateGEP(
+      typeResolver.resolve(program, program.tree().node(node.base).type), base,
+      {ctx.builder->getInt64(0), index});
+}
 
 // -------------------------------------------------------------------
 // Views: the fat struct a sized array decays to at a `ref array<T>` site
@@ -81,245 +138,16 @@ Value* CodegenVisitor::loadArrayView(Value* value) {
   }
   StructType* fatType =
       sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext());
-  return ctx.builder->CreateLoad(fatType, value, "view.load");
+  return loadStorage(*ctx.builder, fatType, value, "view.load");
 }
 
-// -------------------------------------------------------------------
-// Moving and copying inline storage
-// -------------------------------------------------------------------
-
-void CodegenVisitor::emitArrayTransfer(Value* dest, Value* src,
-                                       const sun::types::ArrayType& type,
-                                       bool move) {
-  llvm::Type* storageType = typeResolver.getArrayStorageType(type);
-  const DataLayout& DL = module->getDataLayout();
-  uint64_t size = DL.getTypeAllocSize(storageType);
-  Align align = DL.getABITypeAlign(storageType);
-  if (!src->getType()->isPointerTy()) {
-    // An aggregate value (a by-value parameter's initial value): spill it
-    // so the copy has an address to read from
-    Function* func = ctx.builder->GetInsertBlock()->getParent();
-    AllocaInst* temp = createEntryBlockAlloca(func, "arr.spill", storageType);
-    ctx.builder->CreateStore(src, temp);
-    src = temp;
-    move = false;
-  }
-  if (dest == src) {
-    return;
-  }
-  ctx.builder->CreateMemCpy(dest, align, src, align, size);
-  if (!move) {
-    return;
-  }
-  // The destination owns the elements now. The source's own drop must
-  // release nothing; ownership tracking excludes the moved storage.
-  scopes.markClassAllocationAsDeinited(
-      src, std::make_shared<sun::types::ArrayType>(type));
-  if (sun::types::typeNeedsDrop(&type)) {
-    ctx.builder->CreateMemSet(
-        src, ConstantInt::get(llvm::Type::getInt8Ty(ctx.getContext()), 0), size,
-        align);
-  }
-}
-
-// Store one element into a slot of inline storage: a compound element moves
-// in, a nested array is copied out of its temporary, a scalar is widened or
-// narrowed to the slot's width.
-void CodegenVisitor::storeArrayElement(Value* slotPtr, Value* elemVal,
-                                       const TypePtr& elemSunType,
-                                       llvm::Type* slotType) {
-  if (auto* nested = sun::codegen::support::tryGetType<sun::types::ArrayType>(
-          elemSunType)) {
-    emitArrayTransfer(slotPtr, elemVal, *nested, /*move=*/true);
-    return;
-  }
-  TypePtr valueType = sun::types::unwrapRef(elemSunType);
-  if (valueType && (valueType->isClass() || valueType->isInterface() ||
-                    isPayloadEnum(valueType))) {
-    Value* moved = applyMoveSemantics(elemVal, valueType);
-    if (moved->getType()->isPointerTy() && slotType->isStructTy()) {
-      moved = ctx.builder->CreateLoad(slotType, moved, "elem.load");
-    }
-    ctx.builder->CreateStore(moved, slotPtr);
-    return;
-  }
-  llvm::Type* valType = elemVal->getType();
-  if (valType != slotType) {
-    if (valType->isIntegerTy() && slotType->isIntegerTy()) {
-      unsigned valBits = valType->getIntegerBitWidth();
-      unsigned slotBits = slotType->getIntegerBitWidth();
-      if (valBits < slotBits) {
-        elemVal = extendInt(elemVal, slotType, elemSunType);
-      } else if (valBits > slotBits) {
-        elemVal = ctx.builder->CreateTrunc(elemVal, slotType, "trunc");
-      }
-    } else if (valType->isFloatTy() && slotType->isDoubleTy()) {
-      elemVal = ctx.builder->CreateFPExt(elemVal, slotType, "fpext");
-    } else if (valType->isDoubleTy() && slotType->isFloatTy()) {
-      elemVal = ctx.builder->CreateFPTrunc(elemVal, slotType, "fptrunc");
-    }
-  }
-  ctx.builder->CreateStore(elemVal, slotPtr);
-}
-
-// -------------------------------------------------------------------
-// Array literal codegen: [1, 2, 3] or [[1, 2], [3, 4]]
-// Fills fresh inline storage and yields its address
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegen(const sun::ast::ArrayLiteralAST& expr) {
-  const auto& elements = expr.getElements();
-
-  if (elements.empty()) {
-    logAndThrowError("Array literal cannot be empty");
-    return nullptr;
-  }
-
-  TypePtr arraySunType = expr.getResolvedType();
-  auto* sunArrayType =
-      &sun::codegen::support::requireType<sun::types::ArrayType>(
-          expr, "array literal");
-  const auto& dims = sunArrayType->getDimensions();
-
-  if (dims.empty()) {
-    logAndThrowError("Cannot create literal for unsized array");
-    return nullptr;
-  }
-
-  Function* func = ctx.builder->GetInsertBlock()->getParent();
-  llvm::Type* storageType = typeResolver.getArrayStorageType(*sunArrayType);
-  AllocaInst* storage = createEntryBlockAlloca(func, "arr.lit", storageType);
-
-  // The slot type at each outer index: the element for a 1-D array, the
-  // inner [M x T] for a multi-dimensional one
-  llvm::Type* slotType = typeResolver.resolve(sunArrayType->getElementType());
-  for (auto it = dims.rbegin(); it != std::prev(dims.rend()); ++it) {
-    slotType = llvm::ArrayType::get(slotType, *it);
-  }
-
-  for (size_t i = 0; i < elements.size(); ++i) {
-    Value* elemVal = codegen(*elements[i]);
-    if (!elemVal) {
-      return nullptr;
-    }
-    Value* slotPtr = ctx.builder->CreateGEP(
-        storageType, storage,
-        {ctx.builder->getInt64(0), ctx.builder->getInt64(i)}, "arr.elem.ptr");
-    storeArrayElement(slotPtr, elemVal, elements[i]->getResolvedType(),
-                      slotType);
-  }
-
-  // A literal of owning elements is a temporary that drops them unless a
-  // variable, field or call adopts it
-  if (sun::types::typeNeedsDrop(arraySunType)) {
-    scopes.trackClassAllocation(storage, "array.literal", arraySunType);
-  }
-  return storage;
-}
-
-// -------------------------------------------------------------------
-// Array index codegen: arr[i] or arr[i, j, k]
-// Also handles class indexing via __index__ and __slice__ methods
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegen(const IndexAST& expr) {
-  TypePtr targetType =
-      sun::types::unwrapRef(expr.getTarget()->getResolvedType());
-
-  // Class targets dispatch to the __index__/__slice__ method protocol
-  if (auto* classType =
-          sun::codegen::support::tryGetType<ClassType>(targetType)) {
-    Value* targetVal = codegen(*expr.getTarget());
-    if (!targetVal) {
-      return nullptr;
-    }
-    if (expr.hasSlices()) {
-      return codegenClassSlice(expr, targetVal, classType);
-    }
-    return codegenClassIndex(expr, targetVal, classType);
-  }
-
-  auto& sunArrayType =
-      sun::codegen::support::requireType<sun::types::ArrayType>(
-          targetType, "index target", expr.getLocation());
-
-  Value* elemPtr = codegenIndexElementPtr(expr);
-  if (!elemPtr) {
-    return nullptr;
-  }
-
-  // A compound element is reached by its address, like a class field: it is
-  // borrowed or moved from there, never loaded as a second copy
-  const TypePtr& elemSunType = sunArrayType.getElementType();
-  if (elemSunType->isClass() || elemSunType->isInterface() ||
-      elemSunType->isArray() || isPayloadEnum(elemSunType)) {
-    return elemPtr;
-  }
-
-  llvm::Type* elemType = typeResolver.resolve(elemSunType);
-  return ctx.builder->CreateLoad(elemType, elemPtr, "arr.elem");
-}
-
-// -------------------------------------------------------------------
-// Element address: static strides for a sized array, the view's dims table
-// for an unsized one
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegenIndexElementPtr(const IndexAST& expr) {
-  Value* base = codegen(*expr.getTarget());
-  if (!base) {
-    return nullptr;
-  }
-
-  TypePtr arrayType =
-      sun::types::unwrapRef(expr.getTarget()->getResolvedType());
-  auto* sunArrayType =
-      &sun::codegen::support::requireType<sun::types::ArrayType>(
-          arrayType, "index target", expr.getLocation());
-  const auto& indices = expr.getIndices();
-  llvm::Type* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
-
-  std::vector<Value*> indexValues;
-  for (const auto& sliceExpr : indices) {
-    if (sliceExpr->isRange()) {
-      logAndThrowError(
-          "Array slicing (a:b) not yet implemented - use single indices");
-      return nullptr;
-    }
-    if (!sliceExpr->hasStart()) {
-      logAndThrowError("Index expression is empty");
-      return nullptr;
-    }
-    Value* idx = codegen(*sliceExpr->getStart());
-    if (!idx) {
-      return nullptr;
-    }
-    if (idx->getType()->isIntegerTy() &&
-        idx->getType()->getIntegerBitWidth() < 64) {
-      idx = ctx.builder->CreateSExt(idx, i64Ty, "idx.ext");
-    }
-    indexValues.push_back(idx);
-  }
-
-  if (!sunArrayType->isUnsized()) {
-    llvm::Type* storageType = typeResolver.getArrayStorageType(*sunArrayType);
-    if (!base->getType()->isPointerTy()) {
-      Function* func = ctx.builder->GetInsertBlock()->getParent();
-      AllocaInst* temp = createEntryBlockAlloca(func, "arr.spill", storageType);
-      ctx.builder->CreateStore(base, temp);
-      base = temp;
-    }
-    std::vector<Value*> gepIndices = {ctx.builder->getInt64(0)};
-    gepIndices.insert(gepIndices.end(), indexValues.begin(), indexValues.end());
-    return ctx.builder->CreateGEP(storageType, base, gepIndices,
-                                  "arr.elem.ptr");
-  }
-
+Value* CodegenVisitor::emitArrayViewIndex(
+    Value* base, llvm::Type* elemType, const std::vector<Value*>& indexValues) {
+  auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
   // A view: linear offset from the runtime dims table
   Value* view = loadArrayView(base);
   Value* dataPtr = ctx.builder->CreateExtractValue(view, 0, "arr.data.ptr");
   Value* dimsPtr = ctx.builder->CreateExtractValue(view, 2, "arr.dims.ptr");
-  llvm::Type* elemType = typeResolver.resolve(sunArrayType->getElementType());
 
   Value* offset = ctx.builder->getInt64(0);
   for (size_t i = 0; i < indexValues.size(); ++i) {
@@ -327,7 +155,7 @@ Value* CodegenVisitor::codegenIndexElementPtr(const IndexAST& expr) {
     for (size_t j = i + 1; j < indexValues.size(); ++j) {
       Value* dimJPtr = ctx.builder->CreateGEP(
           i64Ty, dimsPtr, ctx.builder->getInt64(j), "dim.j.ptr");
-      Value* dimJ = ctx.builder->CreateLoad(i64Ty, dimJPtr, "dim.j");
+      Value* dimJ = loadStorage(*ctx.builder, i64Ty, dimJPtr, "dim.j");
       stride = ctx.builder->CreateMul(stride, dimJ, "stride.mul");
     }
     Value* term = ctx.builder->CreateMul(indexValues[i], stride, "idx.stride");
@@ -336,351 +164,35 @@ Value* CodegenVisitor::codegenIndexElementPtr(const IndexAST& expr) {
   return ctx.builder->CreateGEP(elemType, dataPtr, offset, "arr.elem.ptr");
 }
 
-// -------------------------------------------------------------------
-// Indexed assignment: arr[i, j] = value or obj[i, j] = value
-// For arrays: drops the old element and moves or stores the new one
-// For classes: calls __setindex__
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegen(const sun::ast::IndexedAssignmentAST& expr) {
-  const sun::ast::ExprAST* indexTarget = expr.getTarget();
-  if (indexTarget->getType() != sun::ast::ASTNodeType::INDEX) {
-    logAndThrowError("Indexed assignment target must be an index expression");
-    return nullptr;
-  }
-
-  const auto& indexExpr = static_cast<const IndexAST&>(*indexTarget);
-  TypePtr targetType =
-      sun::types::unwrapRef(indexExpr.getTarget()->getResolvedType());
-
-  if (auto* classType =
-          sun::codegen::support::tryGetType<ClassType>(targetType)) {
-    return codegenClassSetIndex(
-        indexExpr, expr.getValue(),
-        classType->getMethod(expr.getTargetDeclarationId()));
-  }
-
-  auto& sunArrayType =
-      sun::codegen::support::requireType<sun::types::ArrayType>(
-          targetType, "index target", indexExpr.getLocation());
-
-  Value* elemPtr = codegenIndexElementPtr(indexExpr);
-  if (!elemPtr) {
-    return nullptr;
-  }
-
-  Value* value = codegen(*expr.getValue());
-  if (!value) {
-    return nullptr;
-  }
-
-  // The slot held a value: release it before the new one moves in
-  const TypePtr& elemSunType = sunArrayType.getElementType();
-  if (sun::types::typeNeedsDrop(elemSunType)) {
-    scopes.emitDropInPlace(elemSunType, elemPtr, "elem");
-  }
-  storeArrayElement(elemPtr, value, expr.getValue()->getResolvedType(),
-                    typeResolver.resolve(elemSunType));
-  return value;
-}
-
-// -------------------------------------------------------------------
-// arr.ndims() and arr.dim(i): the rank and one dimension size, as i64.
-// Constants for a sized array; reads of the view struct for an unsized one.
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegenArrayQuery(
-    const sun::ast::CallExprAST& call,
-    const sun::ast::MemberAccessAST& member) {
-  const std::string& name = member.getMemberName();
-  TypePtr objectType =
-      sun::types::unwrapRef(member.getObject()->getResolvedType());
-  auto* arrayType = &sun::codegen::support::requireType<sun::types::ArrayType>(
-      objectType, name + "() receiver", member.getLocation());
-  llvm::Type* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
-  const auto& dims = arrayType->getDimensions();
-
-  if (name == "ndims") {
-    if (!arrayType->isUnsized()) {
+llvm::Value* CodegenVisitor::codegen(
+    const semantic_analysis::program::ArrayQueryNode& node) {
+  const auto& program = state_.semanticProgram();
+  const auto& array = program.types().get(program.tree().node(node.array).type);
+  const std::vector<size_t> dims(array.dimensions.begin(),
+                                 array.dimensions.end());
+  auto* integer = llvm::Type::getInt64Ty(ctx.getContext());
+  if (!node.dimension) {
+    if (!dims.empty()) {
       return ctx.builder->getInt64(dims.size());
     }
-    Value* view = loadArrayView(codegen(*member.getObject()));
-    Value* ndims = ctx.builder->CreateExtractValue(view, 1, "view.ndims");
-    return ctx.builder->CreateZExt(ndims, i64Ty, "ndims.i64");
+    auto* view = loadArrayView(codegen(node.array));
+    return ctx.builder->CreateZExt(ctx.builder->CreateExtractValue(view, 1),
+                                   integer);
   }
-
-  Value* index = codegen(*call.getArgs()[0]);
-  if (!index) {
-    return nullptr;
-  }
-  if (index->getType()->isIntegerTy() &&
-      index->getType()->getIntegerBitWidth() < 64) {
-    index = ctx.builder->CreateSExt(index, i64Ty, "dim.idx");
-  }
-
-  Value* dimsPtr;
-  if (!arrayType->isUnsized()) {
-    if (auto* constIndex = dyn_cast<ConstantInt>(index)) {
-      uint64_t i = constIndex->getZExtValue();
-      if (i < dims.size()) {
-        return ctx.builder->getInt64(dims[i]);
-      }
+  auto* index = codegen(node.dimension);
+  Value* table = nullptr;
+  if (!dims.empty()) {
+    if (const auto* constant = dyn_cast<ConstantInt>(index);
+        constant && constant->getZExtValue() < dims.size()) {
+      return ctx.builder->getInt64(dims[constant->getZExtValue()]);
     }
-    dimsPtr = arrayDimsTable(dims);
+    table = arrayDimsTable(dims);
   } else {
-    Value* view = loadArrayView(codegen(*member.getObject()));
-    dimsPtr = ctx.builder->CreateExtractValue(view, 2, "view.dims");
+    table =
+        ctx.builder->CreateExtractValue(loadArrayView(codegen(node.array)), 2);
   }
-  Value* dimPtr = ctx.builder->CreateGEP(i64Ty, dimsPtr, index, "dim.ptr");
-  return ctx.builder->CreateLoad(i64Ty, dimPtr, "dim");
-}
-
-// -------------------------------------------------------------------
-// Class indexing via __index__ method: obj[i, j, k] -> obj.__index__([i,j,k])
-// Synthesizes a call to the __index__ method with indices as a view
-// -------------------------------------------------------------------
-
-// Box an IndexAST's index expressions into a `ref array<i64>` view over a
-// fresh [N x i64] on this frame's stack. Shared by the __index__ and
-// __setindex__ call paths so compound assignment can evaluate indices once.
-Value* CodegenVisitor::boxIndicesToArrayRef(const IndexAST& expr) {
-  const auto& indices = expr.getIndices();
-  llvm::Type* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
-
-  size_t numIndices = indices.size();
-  llvm::ArrayType* arrDataType = llvm::ArrayType::get(i64Ty, numIndices);
-  Function* func = ctx.builder->GetInsertBlock()->getParent();
-  AllocaInst* arrData = createEntryBlockAlloca(func, "idx.arr", arrDataType);
-
-  for (size_t i = 0; i < numIndices; ++i) {
-    const auto& sliceExpr = *indices[i];
-    if (sliceExpr.isRange()) {
-      logAndThrowError("Cannot use range slices in indexed access");
-      return nullptr;
-    }
-    if (!sliceExpr.hasStart()) {
-      logAndThrowError("Index expression is empty");
-      return nullptr;
-    }
-
-    Value* idxVal = codegen(*sliceExpr.getStart());
-    if (!idxVal) {
-      return nullptr;
-    }
-    if (idxVal->getType()->isIntegerTy() &&
-        idxVal->getType()->getIntegerBitWidth() < 64) {
-      idxVal = ctx.builder->CreateSExt(idxVal, i64Ty, "idx.ext");
-    }
-    Value* elemPtr = ctx.builder->CreateGEP(
-        arrDataType, arrData,
-        {ctx.builder->getInt64(0), ctx.builder->getInt64(i)}, "idx.elem.ptr");
-    ctx.builder->CreateStore(idxVal, elemPtr);
-  }
-
-  return emitArrayView(arrData, {numIndices});
-}
-
-// Declare a class's __index__/__slice__/__setindex__ method on demand when
-// it has not been emitted yet: (closure, view [, value]) -> return type
-// Call obj.__index__(indices) with a pre-boxed index view
-Value* CodegenVisitor::emitClassIndexCall(
-    Value* objectPtr, Value* idxView,
-    sun::semantic_analysis::DeclarationId declaration) {
-  Function* methodFunc = functions.lookupFunctionById(declaration);
-
-  std::vector<Value*> argValues;
-  argValues.push_back(materializeMethodClosure(methodFunc, objectPtr));
-  argValues.push_back(idxView);
-
-  Value* result =
-      ctx.builder->CreateCall(methodFunc, argValues, "index.result");
-  return materializeStructReturn(result);
-}
-
-Value* CodegenVisitor::codegenClassIndex(const IndexAST& expr, Value* objectPtr,
-                                         ClassType* classType) {
-  Value* idxView = boxIndicesToArrayRef(expr);
-  if (!idxView) {
-    return nullptr;
-  }
-  return emitClassIndexCall(objectPtr, idxView, expr.getTargetDeclarationId());
-}
-
-// -------------------------------------------------------------------
-// Class slicing via __slice__ method: obj[a:b, :, c:] -> obj.__slice__(ranges)
-// Synthesizes a call to the __slice__ method with a view of SliceRanges
-// -------------------------------------------------------------------
-
-Value* CodegenVisitor::codegenClassSlice(const IndexAST& expr, Value* objectPtr,
-                                         ClassType* classType) {
-  const auto& indices = expr.getIndices();
-  llvm::Type* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
-  llvm::Type* i1Ty = llvm::Type::getInt1Ty(ctx.getContext());
-
-  // SliceRange struct type matches Sun's definition: { i64 start, i64 end, i1
-  // hasStart, i1 hasEnd } Use named struct type for compatibility with
-  // SliceRange class methods
-  llvm::StructType* sliceRangeType =
-      llvm::StructType::getTypeByName(ctx.getContext(), "SliceRange_struct");
-  if (!sliceRangeType) {
-    sliceRangeType = llvm::StructType::create(
-        ctx.getContext(), {i64Ty, i64Ty, i1Ty, i1Ty}, "SliceRange_struct");
-  }
-
-  size_t numSlices = indices.size();
-  llvm::ArrayType* rangesArrType =
-      llvm::ArrayType::get(sliceRangeType, numSlices);
-  Function* func = ctx.builder->GetInsertBlock()->getParent();
-  AllocaInst* rangesData =
-      createEntryBlockAlloca(func, "slice.ranges", rangesArrType);
-
-  // Fill in each SliceRange
-  for (size_t i = 0; i < numSlices; ++i) {
-    const auto& sliceExpr = *indices[i];
-
-    Value* startVal;
-    Value* endVal;
-    Value* hasStartVal;
-    Value* hasEndVal;
-
-    if (sliceExpr.isRange()) {
-      // This is a range slice: a:b, a:, :b, or :
-      hasStartVal = ctx.builder->getInt1(sliceExpr.hasStart());
-      hasEndVal = ctx.builder->getInt1(sliceExpr.hasEnd());
-
-      if (sliceExpr.hasStart()) {
-        startVal = codegen(*sliceExpr.getStart());
-        if (!startVal) {
-          return nullptr;
-        }
-        if (startVal->getType()->isIntegerTy() &&
-            startVal->getType()->getIntegerBitWidth() < 64) {
-          startVal = ctx.builder->CreateSExt(startVal, i64Ty, "start.ext");
-        }
-      } else {
-        startVal = ctx.builder->getInt64(0);
-      }
-
-      if (sliceExpr.hasEnd()) {
-        endVal = codegen(*sliceExpr.getEnd());
-        if (!endVal) {
-          return nullptr;
-        }
-        if (endVal->getType()->isIntegerTy() &&
-            endVal->getType()->getIntegerBitWidth() < 64) {
-          endVal = ctx.builder->CreateSExt(endVal, i64Ty, "end.ext");
-        }
-      } else {
-        endVal = ctx.builder->getInt64(0);
-      }
-    } else {
-      // A single index in a slice context is the range a:a+1
-      hasStartVal = ctx.builder->getInt1(true);
-      hasEndVal = ctx.builder->getInt1(true);
-
-      if (!sliceExpr.hasStart()) {
-        logAndThrowError("Index expression is empty in slice context");
-        return nullptr;
-      }
-
-      startVal = codegen(*sliceExpr.getStart());
-      if (!startVal) {
-        return nullptr;
-      }
-      if (startVal->getType()->isIntegerTy() &&
-          startVal->getType()->getIntegerBitWidth() < 64) {
-        startVal = ctx.builder->CreateSExt(startVal, i64Ty, "start.ext");
-      }
-      endVal = ctx.builder->CreateAdd(startVal, ctx.builder->getInt64(1),
-                                      "end.single");
-    }
-
-    Value* rangePtr = ctx.builder->CreateGEP(
-        rangesArrType, rangesData,
-        {ctx.builder->getInt64(0), ctx.builder->getInt64(i)}, "range.ptr");
-    ctx.builder->CreateStore(
-        startVal, ctx.builder->CreateStructGEP(sliceRangeType, rangePtr, 0,
-                                               "range.start.ptr"));
-    ctx.builder->CreateStore(
-        endVal, ctx.builder->CreateStructGEP(sliceRangeType, rangePtr, 1,
-                                             "range.end.ptr"));
-    ctx.builder->CreateStore(
-        hasStartVal, ctx.builder->CreateStructGEP(sliceRangeType, rangePtr, 2,
-                                                  "range.hasStart.ptr"));
-    ctx.builder->CreateStore(
-        hasEndVal, ctx.builder->CreateStructGEP(sliceRangeType, rangePtr, 3,
-                                                "range.hasEnd.ptr"));
-  }
-
-  Value* rangesView = emitArrayView(rangesData, {numSlices});
-
-  Function* methodFunc =
-      functions.lookupFunctionById(expr.getTargetDeclarationId());
-
-  std::vector<Value*> argValues;
-  argValues.push_back(materializeMethodClosure(methodFunc, objectPtr));
-  argValues.push_back(rangesView);
-
-  Value* result =
-      ctx.builder->CreateCall(methodFunc, argValues, "slice.result");
-  return materializeStructReturn(result);
-}
-
-// -------------------------------------------------------------------
-// Class indexed assignment via __setindex__ method: obj[i, j] = val
-// Synthesizes a call to __setindex__(indices, value)
-// -------------------------------------------------------------------
-
-// Call obj.__setindex__(indices, value) with a pre-boxed index view
-Value* CodegenVisitor::emitClassSetIndexCall(
-    Value* objectPtr, Value* idxView, Value* value,
-    const sun::types::ClassMethod* method) {
-  if (!method) {
-    logAndThrowError("Indexed assignment has no selected setter");
-  }
-  Function* methodFunc = functions.lookupFunctionById(method->declarationId);
-
-  // Coerce the value to the __setindex__ value-parameter type (e.g. an i64
-  // loop counter assigned into a Vec<i32>)
-  if (method->paramTypes.size() >= 2) {
-    llvm::Type* paramTy = typeResolver.resolve(method->paramTypes[1]);
-    if (value->getType() != paramTy && value->getType()->isIntegerTy() &&
-        paramTy->isIntegerTy()) {
-      unsigned valueBits = value->getType()->getIntegerBitWidth();
-      unsigned paramBits = paramTy->getIntegerBitWidth();
-      value = valueBits > paramBits
-                  ? ctx.builder->CreateTrunc(value, paramTy, "setidx.trunc")
-                  : extendInt(value, paramTy, method->paramTypes[1]);
-    }
-  }
-
-  std::vector<Value*> argValues;
-  argValues.push_back(materializeMethodClosure(methodFunc, objectPtr));
-  argValues.push_back(idxView);
-  argValues.push_back(value);
-  ctx.builder->CreateCall(methodFunc, argValues);
-  return value;
-}
-
-Value* CodegenVisitor::codegenClassSetIndex(
-    const IndexAST& indexExpr, const sun::ast::ExprAST* valueExpr,
-    const sun::types::ClassMethod* method) {
-  Value* objectPtr = codegen(*indexExpr.getTarget());
-  if (!objectPtr) {
-    return nullptr;
-  }
-
-  Value* idxView = boxIndicesToArrayRef(indexExpr);
-  if (!idxView) {
-    return nullptr;
-  }
-
-  Value* valueVal = codegen(*valueExpr);
-  if (!valueVal) {
-    return nullptr;
-  }
-
-  return emitClassSetIndexCall(objectPtr, idxView, valueVal, method);
+  return loadStorage(*ctx.builder, integer,
+                     ctx.builder->CreateGEP(integer, table, index));
 }
 
 }  // namespace sun::codegen

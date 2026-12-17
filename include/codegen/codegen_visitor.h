@@ -1,6 +1,6 @@
 #pragma once
 
-// codegen_visitor.h — The AST walk that emits LLVM IR
+// codegen_visitor.h — The tree walk that emits LLVM IR
 //
 // Components this class holds rather than is, each with its own header:
 //
@@ -40,8 +40,7 @@
 #include <set>
 #include <type_traits>
 
-#include "ast.h"                   // Pure AST header with ASTNodeType
-#include "codegen/abi/extern_c.h"  // The extern "C" boundary
+#include "codegen/abi/extern_c.h"             // The extern "C" boundary
 #include "codegen/classes/class_generator.h"  // Classes, interfaces
 #include "codegen/codegen.h"                  // CodegenContext
 #include "codegen/codegen_state.h"  // Shared state for one codegen run
@@ -52,20 +51,11 @@
 #include "codegen/intrinsics/intrinsics_generator.h"  // Intrinsics, built-ins
 #include "codegen/loops/loop_generator.h"             // Loops and their jumps
 #include "codegen/scopes/scope_manager.h"  // Scope stack and drop emission
-#include "codegen/support/type_checks.h"   // requireType / tryGetType helpers
 #include "codegen/variables/variable_generator.h"  // Variables, lvalues and globals
-#include "semantic_analysis/analysis_results.h"
-#include "support/error.h"  // Error handling
-#include "types/types.h"    // Type system
+#include "support/error.h"                         // Error handling
 
 /** Translates analyzed Sun programs into LLVM code. */
 namespace sun::codegen {
-using sun::ast::CallExprAST;
-using sun::ast::ExprAST;
-using sun::ast::IndexAST;
-using sun::ast::MemberAccessAST;
-using sun::types::ClassType;
-using sun::types::TypePtr;
 
 /**
  * Convert a condition value to i1 (non-zero test for numeric conditions)
@@ -73,7 +63,7 @@ using sun::types::TypePtr;
 llvm::Value* coerceCondToBool(CodegenContext& ctx, llvm::Value* condV);
 
 /**
- * Traverses the AST and generates LLVM IR using the provided CodegenContext.
+ * Walks immutable semantic nodes using one LLVM context.
  */
 class CodegenVisitor {
   // ---------------------------------------------------------------
@@ -88,11 +78,8 @@ class CodegenVisitor {
   // alias state_ — the state lives there, not here.
   CodegenContext& ctx;
   llvm::Module* module;
-  std::shared_ptr<sun::semantic_analysis::TypeRegistry>& typeRegistry;
   LLVMTypeResolver& typeResolver;
   sun::codegen::DebugInfoBuilder& debugInfo;
-  llvm::Value*& thisPtr;
-  std::shared_ptr<ClassType>& currentClass;
   bool& currentFunctionCanError;
   bool& currentFunctionReturnsRef;
 
@@ -129,23 +116,35 @@ class CodegenVisitor {
   // signature lowering, and argument marshalling. See extern_c.h.
   sun::codegen::abi::ExternCEmitter externC;
 
+  /** Hash semantic operation identities for scoped evaluated values. */
+  struct SemanticValueHash {
+    /** Hash the local index; equality also checks the owning program. */
+    size_t operator()(
+        sun::semantic_analysis::program::SemanticNodeId id) const {
+      return std::hash<size_t>{}(id.index());
+    }
+  };
+
+  /** Full IDs isolate saved match values and assignment addresses across
+   * programs. Bindings last only while emitting the enclosing operation.
+   */
+  std::unordered_map<sun::semantic_analysis::program::SemanticNodeId,
+                     llvm::Value*, SemanticValueHash>
+      semanticValues_;
+
   // Calling conventions, where each function came from, and name lookup.
   // Declared after externC because it resolves renamed externs through it.
   functions::FunctionRegistry functions{state_};
 
  public:
-  /** Creates the expression visitor and its cooperating code generators. */
-  explicit CodegenVisitor(
-      CodegenContext& ctx,
-      std::shared_ptr<sun::semantic_analysis::AnalysisResults> results)
-      : state_(ctx, std::move(results)),
+  /** Creates the visitor and cooperating generators over one LLVM context.
+   */
+  explicit CodegenVisitor(CodegenContext& ctx)
+      : state_(ctx),
         ctx(state_.ctx),
         module(state_.module),
-        typeRegistry(state_.typeRegistry),
         typeResolver(state_.typeResolver),
         debugInfo(state_.debugInfo),
-        thisPtr(state_.frame.thisPtr),
-        currentClass(state_.frame.currentClass),
         currentFunctionCanError(state_.frame.canError),
         currentFunctionReturnsRef(state_.frame.returnsRef),
         externC(ctx, ctx.mainModule.get()) {}
@@ -154,22 +153,49 @@ class CodegenVisitor {
   // What the driver calls
   // ---------------------------------------------------------------
 
-  /** Emits a block, optionally skipping a prefix already emitted by its caller.
+  /** Emit an immutable semantic program through the existing generator
+   * components. For example, declare all function signatures before walking
+   * their bodies.
+   * @param program Immutable semantic operations and their ownership effects.
+   * @param initOrder Startup priority after imported libraries.
+   * @param bundleHash Identity used to guard a bundle's initialization.
    */
-  llvm::Value* codegen(const sun::ast::BlockExprAST& block, size_t start = 0);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const ExprAST& expr);
+  void codegen(const semantic_analysis::program::SemanticProgram& program,
+               uint32_t initOrder = 0, const std::string& bundleHash = {});
 
-  /**
-   * A node kind whose codegen lives on a component must be dispatched to that
-   * component. Without this, the missing overload would bind to
-   * codegen(const ExprAST&) instead — which re-enters the dispatch switch and
-   * recurses until the stack runs out. Make it a compile error instead.
+  /** Walk one resolved operation in the active semantic program.
+   * For example, a call recursively emits its ordered argument operands.
+   * @param id Operation belonging to the current semantic program.
+   * @return Emitted value, or null for a block with no result value.
    */
-  template <typename T>
-    requires(!std::is_same_v<T, ExprAST> && std::is_base_of_v<ExprAST, T>)
-  llvm::Value* codegen(const T&) = delete;
+  llvm::Value* codegen(semantic_analysis::program::SemanticNodeId id);
+
+  /** Emit an operation while reusing an already evaluated operand.
+   * For example, a compound update reads its destination without repeating the
+   * index.
+   * @param operation Semantic value to emit.
+   * @param binding Operation whose LLVM value is already available.
+   * @param value Previously evaluated value or storage address.
+   * @return The emitted value, restoring any enclosing binding on exit.
+   */
+  llvm::Value* codegenWithBinding(
+      semantic_analysis::program::SemanticNodeId operation,
+      semantic_analysis::program::SemanticNodeId binding, llvm::Value* value);
+
+  /** Emit exact scalar bits selected by the existing constant evaluator.
+   * For example, an image initializer uses the same bits as a literal node.
+   * @param value Published constant with its resolved type and representation.
+   * @return LLVM constant belonging to this code-generation context.
+   */
+  llvm::Constant* codegenConstant(
+      const semantic_analysis::program::ConstantEvalResult& value);
+
+  /** Emit a checked structured conditional using the existing LLVM builder.
+   * For example, value arms join through a phi; returning arms do not join.
+   * @param branch Resolved branch in the active semantic program.
+   * @return Joined value for a value branch, otherwise null.
+   */
+  llvm::Value* codegen(const semantic_analysis::program::BranchNode& branch);
 
   /**
    * Emit static initialization for globals that need it. Call after all
@@ -224,12 +250,6 @@ class CodegenVisitor {
   /** Provides the generator for class layouts and member operations. */
   classes::ClassGenerator& classGenerator() { return classes; }
 
-  /** Gives codegen components access to enum generation. */
-  enums::EnumGenerator& enumGenerator() { return enums; }
-
-  /** Provides the generator for function bodies and calls. */
-  functions::FunctionGenerator& functionGenerator() { return functions_; }
-
   /** Provides the generator for variable storage and access. */
   variables::VariableGenerator& variableGenerator() { return variables; }
 
@@ -245,32 +265,6 @@ class CodegenVisitor {
   /** Provides the emitter for calls that use the C calling convention. */
   sun::codegen::abi::ExternCEmitter& externCEmitter() { return externC; }
 
-  // ---------------------------------------------------------------
-  // Helpers the components share
-  //
-  // Public for that reason only — nothing outside src/codegen/ calls them.
-  // ---------------------------------------------------------------
-
-  /**
-   * The node dispatch that codegen(const ExprAST&) wraps. Call codegen().
-   */
-  llvm::Value* codegenExpression(const ExprAST& expr);
-
-  /**
-   * Payload enums: struct-valued like classes, handled by pointer
-   */
-  static bool isPayloadEnum(const TypePtr& t) {
-    return t && t->isEnum() &&
-           static_cast<const sun::types::EnumType*>(t.get())->hasPayload();
-  }
-
-  /**
-   * Applies move semantics for class arguments passed by value.
-   * Loads the struct value and zeros the source memory to prevent double-free.
-   * If the argument is not a pointer to a class, returns it unchanged.
-   */
-  llvm::Value* applyMoveSemantics(llvm::Value* argVal, TypePtr argSunType);
-
   /**
    * Materializes a struct or array return value to the caller's stack.
    * Functions return classes and sized arrays as LLVM aggregate values; using
@@ -278,46 +272,6 @@ class CodegenVisitor {
    * Keeps non-owning internal structures, such as array views, as values.
    */
   llvm::Value* materializeStructReturn(llvm::Value* callResult);
-
-  /**
-   * The lvalue surface, forwarded to VariableGenerator so every component
-   * reaches it the same way. tryCodegenAddress returns nullptr for shapes
-   * with no addressable slot (class __index__ targets, slices, closure
-   * captures, temporaries); codegenAddress throws instead.
-   */
-  llvm::Value* tryCodegenAddress(const ExprAST& expr) {
-    return variables.tryCodegenAddress(expr);
-  }
-
-  /** Emits the storage address of an addressable expression. */
-  llvm::Value* codegenAddress(const ExprAST& expr) {
-    return variables.codegenAddress(expr);
-  }
-
-  /** Emits the address used to borrow an expression without moving its value.
-   */
-  llvm::Value* codegenBorrowAddress(const ExprAST& expr) {
-    return variables.codegenBorrowAddress(expr);
-  }
-
-  /**
-   * Assign an already-evaluated value to a variable slot (local alloca or
-   * global). Compound values (classes, payload enums) drop the overwritten
-   * value first and MOVE the source in; self-assignment emits nothing.
-   */
-  void assignToVariableSlot(llvm::Value* slot, llvm::Value* value,
-                            const TypePtr& varType, const std::string& name) {
-    variables.assignToVariableSlot(slot, value, varType, name);
-  }
-
-  /**
-   * Codegen a member-access object down to (objectPtr, ClassType*), applying
-   * the generic-`this` fixup and unwrapping raw_ptr/static_ptr/ref to class.
-   * ClassType* is null when the object is not class-shaped.
-   */
-  std::pair<llvm::Value*, ClassType*> codegenObjectPtr(const ExprAST& object) {
-    return variables.codegenObjectPtr(object);
-  }
 
   /**
    * Method closure ABI: methods take a ptr to { ptr func, ptr env } as their
@@ -337,67 +291,10 @@ class CodegenVisitor {
                                              llvm::Value* receiverPtr);
 
   /**
-   * Lower a call's arguments as semantic analysis decided (one ArgConversion
-   * per argument), appending to argValues. The one argument loop for every
-   * kind of call. `paramTypes` supplies the target type where a conversion
-   * needs one, `calleeTy` the LLVM parameter types for closure values.
-   * `firstArg` skips leading arguments the caller lowered itself.
-   * Returns false if an argument failed to codegen.
-   */
-  bool emitCallArguments(
-      const std::vector<std::unique_ptr<ExprAST>>& args,
-      const std::vector<sun::semantic_analysis::ArgConversion>& conversions,
-      const std::vector<TypePtr>& paramTypes, llvm::FunctionType* calleeTy,
-      std::vector<llvm::Value*>& argValues, const std::string& calleeName,
-      size_t firstArg = 0);
-
-  /**
-   * Bring two scalar operands to a common type (int/float widening); throws
-   * on incompatible types
-   */
-  void unifyBinaryOperands(llvm::Value*& L, llvm::Value*& R,
-                           const TypePtr& lhsSunType, const TypePtr& rhsSunType,
-                           const sun::support::Position& loc);
-
-  /**
-   * Emit an arithmetic/bitwise/shift op on unified operands; shared by
-   * binary expressions and compound assignment
-   */
-  llvm::Value* emitBinaryOp(sun::parsing::TokenKind op, llvm::Value* L,
-                            llvm::Value* R, bool unsignedOp,
-                            const sun::support::Position& loc);
-
-  /**
    * Emits integer division or remainder, aborting with a diagnostic on failure.
    */
   llvm::Value* createIntDivRem(llvm::Value* L, llvm::Value* R, bool isModulo,
                                bool isUnsigned);
-
-  /**
-   * Element address for the slice-aware index form
-   */
-  llvm::Value* codegenIndexElementPtr(const IndexAST& expr);
-
-  /**
-   * Class __index__/__setindex__ protocol pieces, decomposed so compound
-   * assignment can box the indices and resolve the receiver exactly once.
-   * The boxed indices are a `ref array<i64>` view value.
-   */
-  llvm::Value* boxIndicesToArrayRef(const IndexAST& expr);
-  /** Emits a call to the class method implementing indexed access. */
-  llvm::Value* emitClassIndexCall(
-      llvm::Value* objectPtr, llvm::Value* idxView,
-      sun::semantic_analysis::DeclarationId declaration);
-  /** Emits a call to the class method implementing indexed assignment. */
-  llvm::Value* emitClassSetIndexCall(llvm::Value* objectPtr,
-                                     llvm::Value* idxView, llvm::Value* value,
-                                     const sun::types::ClassMethod* method);
-
-  /**
-   * `arr.ndims()` and `arr.dim(i)` on a sized array or a view
-   */
-  llvm::Value* codegenArrayQuery(const CallExprAST& call,
-                                 const MemberAccessAST& member);
 
   /**
    * Views: the { ptr data, i32 ndims, ptr dims } value a sized array decays
@@ -412,18 +309,6 @@ class CodegenVisitor {
    * value itself, or a pointer to where it is stored
    */
   llvm::Value* loadArrayView(llvm::Value* value);
-
-  /**
-   * Copy a sized array's inline storage from src to dest; a move also
-   * invalidates the source so its own drop releases nothing
-   */
-  void emitArrayTransfer(llvm::Value* dest, llvm::Value* src,
-                         const sun::types::ArrayType& type, bool move);
-  /**
-   * Store one element into a slot of inline storage (compounds move in)
-   */
-  void storeArrayElement(llvm::Value* slotPtr, llvm::Value* elemVal,
-                         const TypePtr& elemSunType, llvm::Type* slotType);
 
   /**
    * An alloca in the function's entry block, so loops don't grow the stack
@@ -445,232 +330,31 @@ class CodegenVisitor {
     return functions.isPrecompiled(name);
   }
 
-  /**
-   * Attach a dbg_declare for a source parameter (no-op without -g).
-   * DWARF argNo is 1-based; argNoBase is 2 for methods, whose slot 1 is the
-   * artificial 'this'.
-   */
-  void debugDeclareParam(llvm::AllocaInst* alloca, const std::string& name,
-                         const sun::ast::PrototypeAST& proto,
-                         unsigned userArgIdx, unsigned argNoBase = 1) {
-    TypePtr type = proto.hasResolvedParamTypes() &&
-                           userArgIdx < proto.getResolvedParamTypes().size()
-                       ? proto.getResolvedParamTypes()[userArgIdx]
-                       : nullptr;
-    debugInfo.declareParameter(*ctx.builder, alloca, name, type,
-                               proto.getLocation(), argNoBase + userArgIdx);
-  }
-
  private:
-  // ---------------------------------------------------------------
-  // Literals and operators (codegen_visitor.cpp)
-  // ---------------------------------------------------------------
+  /** Emit ordered, resolved match tests, evaluating the discriminant once. */
+  llvm::Value* codegen(const sun::semantic_analysis::program::MatchNode& match);
 
   /** Emits LLVM instructions for this syntax node and returns its generated
    * value. */
-  llvm::Value* codegen(const sun::ast::NumberExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::CharLiteralAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::StringLiteralAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::UnaryExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::BinaryExprAST& expr);
-
-  /**
-   * Short-circuit logical operators (and, or)
+  /** Emit initialized inline storage for a checked scalar array.
+   * For example, a nested literal allocates storage and transfers each row.
+   * @param node Checked array construction with ordered element operands.
+   * @return Address of the initialized array storage.
    */
-  llvm::Value* codegenLogicalOp(const sun::ast::BinaryExprAST& expr);
-
-  /**
-   * Widen an integer value to destTy; the source expression's Sun type
-   * decides zero- vs sign-extension (unsigned -> zext).
+  llvm::Value* codegen(const semantic_analysis::program::ConstructNode& node);
+  /** Project a checked array element using its selected index operation.
+   * For example, a row projection supplies storage for the next dimension.
+   * @param node Checked base storage and selected integer index.
+   * @return Address of the selected element or nested array.
    */
-  llvm::Value* extendInt(llvm::Value* value, llvm::Type* destTy,
-                         const TypePtr& sourceType);
-
-  // ---------------------------------------------------------------
-  // Conditionals, match and enum destructuring
-  // ---------------------------------------------------------------
-
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::IfExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::TernaryExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::MatchExprAST& expr);
-
-  // ---------------------------------------------------------------
-  // Calls (call_expressions.cpp)
-  // ---------------------------------------------------------------
-
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const CallExprAST& expr);
-
-  /**
-   * Call helpers for different calling conventions
+  llvm::Value* codegen(const semantic_analysis::program::IndexNode& node);
+  /** Emit a resolved rank or dimension query through the existing array
+   * helpers. */
+  llvm::Value* codegen(const semantic_analysis::program::ArrayQueryNode& node);
+  /** Calculate the element address from a view and ordered runtime coordinates.
    */
-  llvm::Value* codegenFunctionCall(const CallExprAST& expr,
-                                   const std::string& calleeName,
-                                   const sun::types::FunctionType& funcType);
-  /** Emits a lambda invocation with its captured environment. */
-  llvm::Value* codegenLambdaCall(const CallExprAST& expr,
-                                 const std::string& calleeName,
-                                 const sun::types::LambdaType& lambdaType);
-
-  /**
-   * Top-level method call handler: dispatches to the sub-handlers below
-   */
-  llvm::Value* codegenMethodCall(const CallExprAST& expr,
-                                 const MemberAccessAST& memberAccess);
-
-  /**
-   * Handles builtin type methods: Thread.join(), static_ptr.length()/.raw().
-   * Returns nullptr if not a builtin type method (caller should continue).
-   */
-  llvm::Value* codegenBuiltinTypeMethod(const CallExprAST& expr,
-                                        llvm::Value* objectPtr,
-                                        TypePtr objectType,
-                                        const std::string& methodName);
-
-  /**
-   * Handles interface method dispatch via vtable
-   */
-  llvm::Value* codegenInterfaceMethodCall(const CallExprAST& expr,
-                                          llvm::Value* objectPtr,
-                                          sun::types::InterfaceType* ifaceType,
-                                          const std::string& methodName);
-
-  /**
-   * Handles class method dispatch (regular and generic)
-   */
-  llvm::Value* codegenClassMethodCall(const CallExprAST& expr,
-                                      llvm::Value* objectPtr,
-                                      const std::string& methodName,
-                                      const MemberAccessAST* memberAccess);
-
-  /**
-   * Handles module-qualified function calls: mymod.foo()
-   */
-  llvm::Value* codegenModuleFunctionCall(const CallExprAST& expr,
-                                         const std::string& funcName,
-                                         const MemberAccessAST& memberAccess);
-
-  /**
-   * Widens integer or float arguments to match parameter type if needed.
-   * Handles i32->i64, f32->f64, etc. Returns the original value if no widening
-   * needed.
-   */
-  llvm::Value* widenNumericIfNeeded(llvm::Value* argVal,
-                                    const TypePtr& paramType,
-                                    const TypePtr& sourceType);
-
-  /**
-   * Narrows a static_ptr&lt;T&gt; fat { ptr, i64 } argument to the bare data
-   * pointer a raw_ptr&lt;T&gt; parameter expects. No-op for any other type
-   * pairing.
-   */
-  llvm::Value* coerceStaticPtrToRawPtr(llvm::Value* argVal,
-                                       const TypePtr& argSunType,
-                                       const TypePtr& paramType);
-
-  /**
-   * Generate the arguments for a call across the C boundary, carrying out
-   * only Sun's own conversions. C-specific marshalling is ExternCEmitter's job.
-   */
-  bool emitExternArguments(const CallExprAST& expr,
-                           const std::vector<TypePtr>& paramTypes,
-                           std::vector<sun::codegen::abi::PreparedArg>& out);
-
-  /**
-   * Emit a call to a C function whose signature needed ABI rewriting: its
-   * LLVM parameters no longer line up one-to-one with the Sun arguments, so
-   * the normal argument path cannot be used. Shared by plain and
-   * module-qualified call sites. The resolved Sun signature supplies the
-   * parameter types and exception contract.
-   */
-  llvm::Value* emitMarshalledExternCall(
-      const CallExprAST& expr, const sun::types::FunctionType& signature,
-      llvm::Function* func);
-
-  /**
-   * Read through a reference where a plain value is wanted. A reference is
-   * an address until something consumes it; this is what does the consuming.
-   */
-  llvm::Value* loadIfRef(llvm::Value* value, const TypePtr& type);
-
-  /**
-   * Coerces a lambda argument to the callee's closure struct param type:
-   * loads lambda literals (alloca ptr) and rebuilds closure values carrying
-   * a differently-named but structurally identical struct type.
-   */
-  llvm::Value* loadClosureForLambdaParam(llvm::Value* argVal, TypePtr paramType,
-                                         llvm::Type* expectedTy);
-
-  /**
-   * Field 0 (data) or 1 (length) of a static_ptr fat pointer, whether it
-   * arrived as the struct value or as its address
-   */
-  llvm::Value* extractStaticPtrField(llvm::Value* fatPtr, unsigned index,
-                                     const TypePtr& staticPtrType,
-                                     const char* name);
-
-  /**
-   * Prepares an argument value for a reference parameter.
-   * Handles variable references, member access, arrays, and raw_ptr auto-deref.
-   */
-  llvm::Value* prepareRefArgument(const ExprAST* argExpr, TypePtr argSunType,
-                                  bool allowTemporaryCopy = true);
-
-  // ---------------------------------------------------------------
-  // Arrays and indexing (arrays.cpp)
-  // ---------------------------------------------------------------
-
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::ArrayLiteralAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::ArrayIndexAST& expr);  // Legacy
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const IndexAST& expr);  // New slice-aware indexing
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::IndexedAssignmentAST& expr);
-  /** Computes the address of an indexed array element. */
-  llvm::Value* codegenArrayElementPtr(const sun::ast::ArrayIndexAST& expr);
-
-  /**
-   * Class indexing via __index__ and __slice__ methods
-   */
-  llvm::Value* codegenClassIndex(const IndexAST& expr, llvm::Value* objectPtr,
-                                 ClassType* classType);
-  /** Emits the class operation implementing a slice expression. */
-  llvm::Value* codegenClassSlice(const IndexAST& expr, llvm::Value* objectPtr,
-                                 ClassType* classType);
-  /** Emits indexed assignment through the selected class method. */
-  llvm::Value* codegenClassSetIndex(const IndexAST& indexExpr,
-                                    const ExprAST* valueExpr,
-                                    const sun::types::ClassMethod* method);
-
-  /**
-   * Attach a dbg_declare for a user variable (no-op without -g)
-   */
-  void debugDeclareLocal(llvm::AllocaInst* alloca, const std::string& name,
-                         const TypePtr& type,
-                         const sun::support::Position& loc) {
-    debugInfo.declareLocal(*ctx.builder, alloca, name, type, loc);
-  }
+  llvm::Value* emitArrayViewIndex(llvm::Value* base, llvm::Type* element,
+                                  const std::vector<llvm::Value*>& indices);
 };
 
 }  // namespace sun::codegen

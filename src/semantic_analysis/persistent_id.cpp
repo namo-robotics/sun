@@ -76,7 +76,7 @@ const std::string& require(const PersistentDeclarationId& key) {
 }  // namespace
 
 void PersistentDeclarationId::assignOriginals(const ExprAST& root,
-                                              DeclarationTable& table,
+                                              DeclarationRegistry& table,
                                               const std::string& artifactHash) {
   std::set<DeclarationId> seen;
   std::vector<DeclarationId> derivedSyntax;
@@ -90,11 +90,11 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
       derivedSyntax.push_back(id);
       return;
     }
-    auto key = original(artifactHash, ++ordinal);
-    if (record.persistentId) {
+    ++ordinal;
+    if (table.persistentId(id)) {
       return;
     }
-    table.bindPersistentId(id, key, artifactHash);
+    table.bindSourceIdentity(id, artifactHash, ordinal);
   };
   auto identity = [&](const DeclarationIdentity& value) {
     assign(value.id);
@@ -113,30 +113,30 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
       if (!moon->isOwnBundle()) {
         return;
       }
-    } else if (node.getDeclarationId()) {
-      identity(node.declarationIdentity());
+    } else if (table.id(node)) {
+      identity(table.identity(node));
     }
     if (auto* cls = dynamic_cast<const sun::ast::ClassDefinitionAST*>(&node)) {
       for (const auto& field : cls->getFields()) {
-        identity(field.declaration);
+        identity(table.identity(field.declaration));
       }
     }
     if (auto* iface =
             dynamic_cast<const sun::ast::InterfaceDefinitionAST*>(&node)) {
       for (const auto& field : iface->getFields()) {
-        identity(field.declaration);
+        identity(table.identity(field.declaration));
       }
     }
     if (auto* enumeration =
             dynamic_cast<const sun::ast::EnumDefinitionAST*>(&node)) {
       for (const auto& variant : enumeration->getVariants()) {
-        identity(variant.declaration);
+        identity(table.identity(variant.declaration));
       }
     }
     if (auto* match = dynamic_cast<const sun::ast::MatchExprAST*>(&node)) {
       for (const auto& arm : match->getArms()) {
         for (const auto& binding : arm.bindings) {
-          identity(binding.declaration);
+          identity(table.identity(binding.declaration));
         }
       }
     }
@@ -163,299 +163,148 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
   }
 }
 
-/** Helpers for early assignment in the existing declaration table. */
-namespace {
-/** Collect nominal identity inputs without expanding nominal fields or bodies.
+/** Convert frontend types to owned recipes without retaining frontend objects.
  */
-bool typeIdentityInputs(const TypePtr& type, const DeclarationTable& table,
-                        std::vector<DeclarationId>& inputs) {
+namespace {
+/** Describe identity inputs without retaining frontend types.
+ * For example, a reference to Person records Person's declaration handle.
+ * @param type Frontend type, or null for an unresolved argument.
+ * @param table Session owning nominal declarations.
+ * @return Owned recipe, unresolved for absent, abstract or foreign types.
+ */
+IdentityType identityType(const Type* type, const DeclarationRegistry& table) {
+  IdentityType result;
+  using Kind = IdentityType::Kind;
   if (!type) {
-    return false;
+    return result;
   }
   if (type->isPrimitive() || type->isSlice() || type->isNullPointer()) {
-    return true;
-  }
-  if (type->isClass() || type->isEnum() || type->isInterface()) {
+    result.kind = Kind::Exact;
+    result.exact =
+        PersistentTypeId::primitive(type->isSlice()         ? "slice"
+                                    : type->isNullPointer() ? "null"
+                                                            : type->toString());
+  } else if (type->isClass() || type->isEnum() || type->isInterface()) {
     const auto& nominal = static_cast<const NominalType&>(*type);
     if (!nominal.belongsTo(table)) {
-      return false;
+      return result;
     }
-    inputs.push_back(nominal.getDeclarationId());
-    return true;
-  }
-  if (type->isReference()) {
-    return typeIdentityInputs(
-        static_cast<const ReferenceType&>(*type).getReferencedType(), table,
-        inputs);
-  }
-  if (type->isRawPointer()) {
-    return typeIdentityInputs(
-        static_cast<const RawPointerType&>(*type).getPointeeType(), table,
-        inputs);
-  }
-  if (type->isStaticPointer()) {
-    return typeIdentityInputs(
-        static_cast<const StaticPointerType&>(*type).getPointeeType(), table,
-        inputs);
-  }
-  if (type->isArray()) {
-    return typeIdentityInputs(
-        static_cast<const ArrayType&>(*type).getElementType(), table, inputs);
-  }
-  const auto callable = [&](const auto& value) {
-    bool ready = typeIdentityInputs(value.getReturnType(), table, inputs);
-    for (const auto& parameter : value.getParamTypes()) {
-      ready = typeIdentityInputs(parameter, table, inputs) && ready;
-    }
-    return ready;
-  };
-  if (type->isFunction()) {
-    return callable(static_cast<const FunctionType&>(*type));
-  }
-  if (type->isLambda()) {
-    return callable(static_cast<const LambdaType&>(*type));
-  }
-  return false;
-}
-
-/** Find declaration inputs for specializations and generated members. */
-bool declarationIdentityInputs(const DeclarationRecord& record,
-                               const DeclarationTable& table,
-                               std::vector<DeclarationId>& inputs) {
-  if (record.specialization) {
-    const auto& instance = *record.specialization;
-    inputs.push_back(instance.source);
-    if (instance.enclosing) {
-      inputs.push_back(instance.enclosing);
-    }
-    bool ready = true;
-    for (const auto& type : instance.arguments) {
-      ready = typeIdentityInputs(type, table, inputs) && ready;
-    }
-    if (instance.variadic) {
-      for (const auto& type : *instance.variadic) {
-        ready = typeIdentityInputs(type, table, inputs) && ready;
+    result.kind = Kind::Nominal;
+    result.declaration = nominal.getDeclarationId();
+  } else if (type->isReference()) {
+    const auto& value = static_cast<const ReferenceType&>(*type);
+    result.kind = Kind::Reference;
+    result.isMutable = value.isMutable();
+    result.children.push_back(
+        identityType(value.getReferencedType().get(), table));
+  } else if (type->isRawPointer()) {
+    result.kind = Kind::Pointer;
+    result.children.push_back(identityType(
+        static_cast<const RawPointerType&>(*type).getPointeeType().get(),
+        table));
+  } else if (type->isStaticPointer()) {
+    result.kind = Kind::StaticPointer;
+    result.children.push_back(identityType(
+        static_cast<const StaticPointerType&>(*type).getPointeeType().get(),
+        table));
+  } else if (type->isArray()) {
+    const auto& value = static_cast<const ArrayType&>(*type);
+    result.kind = Kind::Array;
+    result.dimensions.assign(value.getDimensions().begin(),
+                             value.getDimensions().end());
+    result.children.push_back(
+        identityType(value.getElementType().get(), table));
+  } else {
+    /** Capture callable flags and ordered result and parameter identities. */
+    const auto callable = [&](const auto& value) {
+      result.kind = Kind::Function;
+      result.canThrow = value.canThrow();
+      result.requiresUnsafe = value.requiresUnsafe();
+      result.children.push_back(
+          identityType(value.getReturnType().get(), table));
+      for (const auto& param : value.getParamTypes()) {
+        result.children.push_back(identityType(param.get(), table));
       }
+    };
+    if (type->isFunction()) {
+      callable(static_cast<const FunctionType&>(*type));
     }
-    return ready;
-  }
-  if (record.origin && record.owner) {
-    inputs = {record.origin, record.owner};
-    return true;
-  }
-  return false;
-}
-
-/** Derive an ID once every declaration and concrete argument has an identity.
- */
-std::optional<PersistentDeclarationId> derivePersistentId(
-    DeclarationId id, const DeclarationTable& table) {
-  const auto& record = table.get(id);
-  std::vector<DeclarationId> inputs;
-  if (!declarationIdentityInputs(record, table, inputs)) {
-    return {};
-  }
-  for (auto input : inputs) {
-    if (!table.get(input).persistentId) {
-      return {};
+    if (type->isLambda()) {
+      const auto& value = static_cast<const LambdaType&>(*type);
+      callable(value);
+      result.isLambda = true;
+      result.hasRefEnvironment = value.hasRefCaptures();
     }
   }
-  if (record.specialization) {
-    const auto& instance = *record.specialization;
-    auto origin =
-        PersistentDeclarationId::fromDeclaration(instance.source, table);
-    if (instance.enclosing) {
-      origin = PersistentDeclarationId::inInstance(
-          origin,
-          PersistentDeclarationId::fromDeclaration(instance.enclosing, table));
-    }
-    std::vector<PersistentTypeId> arguments;
-    for (const auto& type : instance.arguments) {
-      if (!type) {
-        logAndThrowError(
-            "Persistent specialization has an unresolved argument");
-      }
-      arguments.push_back(PersistentTypeId::fromType(*type, table));
-    }
-    std::optional<std::vector<PersistentTypeId>> variadic;
-    if (instance.variadic) {
-      variadic.emplace();
-      for (const auto& type : *instance.variadic) {
-        if (!type) {
-          logAndThrowError(
-              "Persistent specialization has an unresolved pack element");
-        }
-        variadic->push_back(PersistentTypeId::fromType(*type, table));
-      }
-    }
-    return PersistentDeclarationId::specialization(origin, arguments, variadic);
-  }
-  if (record.origin && record.owner) {
-    auto origin =
-        PersistentDeclarationId::fromDeclaration(record.origin, table);
-    auto owner = PersistentDeclarationId::fromDeclaration(record.owner, table);
-    auto member = PersistentDeclarationId::inInstance(origin, owner);
-    if (!record.generatedRole.empty()) {
-      return PersistentDeclarationId::generated(member, record.generatedRole,
-                                                record.generatedSlot);
-    }
-    if (record.kind != table.get(record.origin).kind) {
-      logAndThrowError(
-          "Generated persistent declaration requires an explicit role");
-    }
-    return member;
-  }
-  return {};
+  return result;
 }
 }  // namespace
 
-DeclarationId DeclarationTable::initializePersistentId(DeclarationId id) {
-  auto persistentId = derivePersistentId(id, *this);
-  if (persistentId) {
-    if (auto existing = findPersistentId(*persistentId)) {
-      const auto& candidate = get(id);
-      auto& imported = records_[existing.index() - 1];
-      if (imported.kind != candidate.kind || imported.name != candidate.name ||
-          imported.owner != candidate.owner ||
-          imported.module != candidate.module) {
-        logAndThrowError(
-            "Generated declaration conflicts with its imported persistent ID");
-      }
-      // Imported records already own the identity. Attach the regenerated
-      // declaration's derivation before exposing any new local ID.
-      imported.specialization = candidate.specialization;
-      imported.origin = candidate.origin;
-      imported.generatedRole = candidate.generatedRole;
-      imported.generatedSlot = candidate.generatedSlot;
-      records_.pop_back();
-      persistentIdDependents_.pop_back();
-      return existing;
+DeclarationId DeclarationRegistry::initializePersistentId(DeclarationId id) {
+  const auto& candidate = get(id);
+  DeclarationId canonical = id;
+  if (candidate.specialization) {
+    const auto& instance = *candidate.specialization;
+    std::vector<IdentityType> arguments;
+    std::optional<std::vector<IdentityType>> variadic;
+    for (const auto& type : instance.arguments) {
+      arguments.push_back(identityType(type.get(), *this));
     }
-  }
-  std::vector<DeclarationId> inputs;
-  declarationIdentityInputs(get(id), *this, inputs);
-  for (auto input : inputs) {
-    get(input);
-    persistentIdDependents_[input.index() - 1].push_back(id);
-  }
-  if (persistentId) {
-    bindPersistentId(id, *persistentId);
-  }
-  return id;
-}
-
-void DeclarationTable::validatePersistentIdBinding(
-    DeclarationId id, const PersistentDeclarationId& persistentId) const {
-  const auto& record = get(id);
-  if (!record.specialization && !record.origin) {
-    return;
-  }
-  auto expected = derivePersistentId(id, *this);
-  if (!expected || *expected != persistentId) {
-    logAndThrowError(
-        "Derived persistent ID must be assigned from its resolved inputs");
-  }
-}
-
-void DeclarationTable::propagatePersistentId(DeclarationId id) {
-  std::vector<DeclarationId> pending{id};
-  while (!pending.empty()) {
-    auto ready = pending.back();
-    pending.pop_back();
-    for (auto dependent : persistentIdDependents_[ready.index() - 1]) {
-      auto& record = records_[dependent.index() - 1];
-      if (record.persistentId) {
-        continue;
-      }
-      if (auto persistentId = derivePersistentId(dependent, *this)) {
-        auto existing = findPersistentId(*persistentId);
-        if (existing && existing != dependent) {
-          logAndThrowError(
-              "Persistent ID already belongs to another declaration");
-        }
-        persistentDeclarations_.emplace(*persistentId, dependent);
-        record.persistentId = std::move(persistentId);
-        pending.push_back(dependent);
+    if (instance.variadic) {
+      variadic.emplace();
+      for (const auto& type : *instance.variadic) {
+        variadic->push_back(identityType(type.get(), *this));
       }
     }
+    canonical = specialize(id, instance.source, instance.enclosing,
+                           std::move(arguments), std::move(variadic));
+  } else if (candidate.origin && candidate.owner) {
+    if (candidate.generatedRole.empty() &&
+        candidate.kind != get(candidate.origin).kind) {
+      logAndThrowError(
+          "Generated persistent declaration requires an explicit role");
+    }
+    canonical = generated(id, candidate.origin, candidate.owner,
+                          candidate.generatedRole, candidate.generatedSlot);
   }
+  if (canonical != id) {
+    auto& source = entries_[position(canonical)].declaration;
+    if (!source) {
+      source = candidate;
+    }
+    auto& imported = *source;
+    if (imported.kind != candidate.kind || imported.name != candidate.name ||
+        imported.owner != candidate.owner ||
+        imported.module != candidate.module) {
+      logAndThrowError(
+          "Generated declaration conflicts with its imported persistent ID");
+    }
+    imported.specialization = candidate.specialization;
+    imported.origin = candidate.origin;
+    imported.generatedRole = candidate.generatedRole;
+    imported.generatedSlot = candidate.generatedSlot;
+    positions_.erase(id);
+    ids_.pop_back();
+    entries_.pop_back();
+  }
+  return canonical;
 }
 
 PersistentDeclarationId PersistentDeclarationId::fromDeclaration(
-    DeclarationId id, const DeclarationTable& table) {
-  const auto& record = table.get(id);
-  if (!record.persistentId) {
-    logAndThrowError("Declaration has no persistent ID: " + record.name);
-  }
-  return *record.persistentId;
+    DeclarationId id, const DeclarationRegistry& table) {
+  table.get(id);
+  return table.requirePersistentId(id);
 }
 
 PersistentTypeId PersistentTypeId::fromType(const Type& type,
-                                            const DeclarationTable& table) {
-  if (type.isPrimitive()) {
-    return primitive(type.toString());
+                                            const DeclarationRegistry& table) {
+  auto key = table.resolve(identityType(&type, table));
+  if (!key) {
+    logAndThrowError(
+        "Persistent identity requires a concrete type from this analysis "
+        "session");
   }
-  auto encode = [&](const TypePtr& value) {
-    if (!value) {
-      logAndThrowError("Cannot export an unresolved type identity");
-    }
-    return fromType(*value, table);
-  };
-  auto parameters = [&](const auto& callable) {
-    std::vector<PersistentTypeId> result;
-    for (const auto& param : callable.getParamTypes()) {
-      result.push_back(encode(param));
-    }
-    return result;
-  };
-  switch (type.getKind()) {
-    case Type::Kind::Slice:
-      return primitive("slice");
-    case Type::Kind::NullPointer:
-      return primitive("null");
-    case Type::Kind::Class:
-    case Type::Kind::Interface:
-    case Type::Kind::Enum: {
-      const auto& value = static_cast<const NominalType&>(type);
-      if (!value.belongsTo(table)) {
-        logAndThrowError(
-            "Persistent type identity belongs to another analysis session");
-      }
-      return nominal(PersistentDeclarationId::fromDeclaration(
-          value.getDeclarationId(), table));
-    }
-    case Type::Kind::Reference: {
-      const auto& value = static_cast<const ReferenceType&>(type);
-      return reference(encode(value.getReferencedType()), value.isMutable());
-    }
-    case Type::Kind::RawPointer:
-      return pointer(
-          encode(static_cast<const RawPointerType&>(type).getPointeeType()),
-          false);
-    case Type::Kind::StaticPointer:
-      return pointer(
-          encode(static_cast<const StaticPointerType&>(type).getPointeeType()),
-          true);
-    case Type::Kind::Array: {
-      const auto& value = static_cast<const ArrayType&>(type);
-      return array(
-          encode(value.getElementType()),
-          {value.getDimensions().begin(), value.getDimensions().end()});
-    }
-    case Type::Kind::Function: {
-      const auto& value = static_cast<const FunctionType&>(type);
-      return function(encode(value.getReturnType()), parameters(value),
-                      value.canThrow(), false, false, value.requiresUnsafe());
-    }
-    case Type::Kind::Lambda: {
-      const auto& value = static_cast<const LambdaType&>(type);
-      return function(encode(value.getReturnType()), parameters(value),
-                      value.canThrow(), true, value.hasRefCaptures(),
-                      value.requiresUnsafe());
-    }
-    default:
-      logAndThrowError("Persistent identity requires a concrete value type");
-  }
+  return *key;
 }
 
 PersistentDeclarationId PersistentDeclarationId::fromString(
@@ -552,9 +401,16 @@ PersistentTypeId PersistentTypeId::array(
 PersistentTypeId PersistentTypeId::function(
     const PersistentTypeId& result,
     const std::vector<PersistentTypeId>& parameters, bool canThrow,
-    bool isLambda, bool hasRefEnvironment, bool requiresUnsafe) {
+    bool isLambda, bool hasRefEnvironment, bool requiresUnsafe,
+    bool isCVariadic) {
   if (hasRefEnvironment && !isLambda) {
     logAndThrowError("Only lambda types can carry a reference environment");
+  }
+  if (isCVariadic) {
+    return PersistentTypeId(
+        tuple('F', {result.encoding(), types(parameters), integer(canThrow),
+                    integer(isLambda), integer(hasRefEnvironment),
+                    integer(requiresUnsafe), integer(true)}));
   }
   return PersistentTypeId(
       tuple('F', {result.encoding(), types(parameters), integer(canThrow),

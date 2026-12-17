@@ -10,7 +10,7 @@ namespace sun::moon_bundling {
  * identities. */
 sun::proto::ast::TypeAnnotation exportType(
     const sun::types::TypePtr& type,
-    const sun::semantic_analysis::DeclarationTable& declarations);
+    const sun::semantic_analysis::DeclarationRegistry& declarations);
 /** Bind serialized declarations in their definition context without
  * specializing templates. */
 void bindMetadataTypes(google::protobuf::Message& message,

@@ -2,9 +2,11 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 
+#include "ast/ast_fwd.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "support/position.h"
 
@@ -30,7 +32,7 @@ struct StartupReason {
 
 /**
  * What analysis decided about one file-scope variable. Stored on the
- * variable's declaration node (VariableCreationAST::getGlobalInit) and never
+ * analysis session's expression facts and never
  * changed once made.
  */
 struct GlobalInitRecord {
@@ -43,5 +45,9 @@ struct GlobalInitRecord {
   // Present exactly when kind is Startup.
   std::optional<StartupReason> reason;
 };
+
+/** Receives an evaluated global's decision in source initialization order. */
+using GlobalInitializationObserver = std::function<void(
+    const sun::ast::VariableCreationAST&, const GlobalInitRecord&)>;
 
 }  // namespace sun::semantic_analysis::constants

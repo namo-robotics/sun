@@ -9,7 +9,7 @@
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -19,9 +19,7 @@ struct PatternBinding {
   std::string name;         // empty when isWildcard
   bool isWildcard = false;  // '_' in this position
   sun::support::Position location;
-  // Set by semantic analysis:
-  sun::types::TypePtr resolvedType;  // payload element type
-  mutable sun::semantic_analysis::DeclarationIdentity declaration{};
+  SourceDeclaration declaration{};
 };
 
 /**
@@ -33,11 +31,7 @@ struct MatchArm {
   bool hasPayloadParens = false;     // pattern had a '(...)' binding list
   std::vector<PatternBinding> bindings;
   std::unique_ptr<ExprAST> body;
-  // Set by semantic analysis when the pattern names an enum variant.
-  // Valid tags may be negative; the pattern type identifies enum arms.
-  int64_t resolvedVariantTag = -1;
   std::optional<TypeAnnotation> bindingType;
-  std::vector<int64_t> matchedVariantTags;
 
   /** Creates a match branch owning its pattern and body. */
   MatchArm(std::unique_ptr<ExprAST> pattern, bool isWildcard,

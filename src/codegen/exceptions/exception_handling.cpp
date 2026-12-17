@@ -16,27 +16,6 @@ using namespace llvm;
 /** Generates unsafe scopes and call cleanup. */
 namespace sun::codegen::exceptions {
 
-// Codegen for unsafe block: unsafe { ... }
-// The body is a scope like any other block body, so names declared inside stay
-// inside and owners are dropped on the way out. The safety checks themselves
-// are done in semantic analysis.
-//
-// The block's value is always handed out to the enclosing scope, under the
-// name it was tracked with (which is what its drop blocks are labelled with).
-// A consumer such as `var s = unsafe { make(); };` adopts the slot from
-// there; a discarded value is dropped when the enclosing scope ends, exactly
-// like any other unconsumed call temporary.
-Value* ExceptionGenerator::codegen(const sun::ast::UnsafeBlockAST& expr) {
-  scopes().push(expr.getBody().getLocation());
-  Value* result = codegen(expr.getBody());
-  std::optional<std::string> name = scopes().releaseBlockResult(result);
-  scopes().pop();
-  if (name) {
-    scopes().trackClassAllocation(result, *name, expr.getResolvedType());
-  }
-  return result;
-}
-
 // =============================================================================
 // LLVM Exception Handling Helpers
 // =============================================================================

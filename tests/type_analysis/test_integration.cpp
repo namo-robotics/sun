@@ -3,10 +3,11 @@
 
 #include <sstream>
 
-#include "ast/ast_children.h"
 #include "driver/execution_utils.h"
+#include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_results.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program/semantic_program.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -61,15 +62,18 @@ TEST(TypeAnalysis_Integration, LambdaCaptureResult) {
 
 /** Helpers for checking semantic results across a syntax round trip. */
 namespace {
-/** Collect ordinary calls in source traversal order. */
-void collectCalls(const sun::ast::ExprAST& node,
-                  std::vector<const sun::ast::CallExprAST*>& calls) {
-  if (node.getType() == sun::ast::ASTNodeType::CALL) {
-    calls.push_back(&static_cast<const sun::ast::CallExprAST&>(node));
+/** Collect resolved calls from independently owned semantic output. */
+std::vector<const sun::semantic_analysis::program::CallNode*> collectCalls(
+    const sun::semantic_analysis::program::SemanticProgram& program) {
+  std::vector<const sun::semantic_analysis::program::CallNode*> calls;
+  for (auto id : program.tree().ids()) {
+    if (const auto* call =
+            dynamic_cast<const sun::semantic_analysis::program::CallNode*>(
+                &program.tree().node(id))) {
+      calls.push_back(call);
+    }
   }
-  sun::ast::forEachChild(node, [&](const sun::ast::ExprAST& child) {
-    collectCalls(child, calls);
-  });
+  return calls;
 }
 }  // namespace
 
@@ -94,41 +98,53 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
       return choose(true);
     }
   )");
-  auto registryResults = std::make_shared<AnalysisResults>();
-  auto registry = registryResults->types;
-  SemanticAnalyzer analyzer(registryResults);
-  analyzer.analyzeProgram(*original);
-  std::vector<const sun::ast::CallExprAST*> before;
-  collectCalls(*original, before);
+  sun::parsing::LoweringPass().run(*original);
+  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  const auto beforeProgram =
+      analyzer.analyzeProgram(*original, std::string(64, 'a'));
+  const auto before = collectCalls(*beforeProgram);
   ASSERT_EQ(before.size(), 2u);
-  ASSERT_EQ(before[0]->getArgConversions().size(), 1u);
-  EXPECT_EQ(before[0]->getArgConversions()[0], ArgConversion::WidenNumeric);
-  EXPECT_TRUE(before[1]->getResolvedType()->isInt64());
+  ASSERT_EQ(before[0]->arguments.size(), 1u);
+  const auto* conversion = dynamic_cast<const program::ConvertNode*>(
+      &beforeProgram->tree().node(before[0]->arguments.front()));
+  ASSERT_NE(conversion, nullptr);
+  EXPECT_EQ(conversion->integerConversion,
+            program::IntegerConversion::SignExtend);
+  EXPECT_EQ(beforeProgram->types().get(before[1]->type).bitWidth, 64u);
   const auto& selected =
-      static_cast<const sun::ast::FunctionAST&>(*original->getBody()[1]);
-  EXPECT_EQ(before[1]->getCallee()->getTargetDeclarationId(),
-            selected.getDeclarationId());
+      beforeProgram->declarations().get<program::FunctionDeclarationRecord>(
+          before[1]->callee);
+  EXPECT_EQ(selected.name, "choose");
+  const auto& signature = beforeProgram->types().get(selected.type);
+  ASSERT_EQ(signature.parameters.size(), 1u);
+  EXPECT_EQ(beforeProgram->types().get(signature.parameters.front()).kind,
+            program::TypeKind::Bool);
 
-  // Serialization stores syntax; computed call facts are rebuilt by analysis.
+  // Serialization stores syntax; reanalysis reconstructs selected semantic
+  // calls.
   sun::serialization::ASTSerializer serializer;
   sun::serialization::ASTDeserializer deserializer;
   auto restored =
       deserializer.deserializeProgram(serializer.serializeProgram(*original));
-  auto otherRegistryResults = std::make_shared<AnalysisResults>();
-  auto otherRegistry = otherRegistryResults->types;
-  SemanticAnalyzer other(otherRegistryResults);
-  other.analyzeProgram(*restored);
-  std::vector<const sun::ast::CallExprAST*> after;
-  collectCalls(*restored, after);
+  SemanticAnalyzer other(std::make_shared<SemanticAnalysisState>());
+  const auto afterProgram =
+      other.analyzeProgram(*restored, std::string(64, 'a'));
+  const auto after = collectCalls(*afterProgram);
   ASSERT_EQ(after.size(), before.size());
-  const auto& restoredSelected =
-      static_cast<const sun::ast::FunctionAST&>(*restored->getBody()[1]);
-  EXPECT_EQ(after[1]->getCallee()->getTargetDeclarationId(),
-            restoredSelected.getDeclarationId());
   for (size_t i = 0; i < after.size(); ++i) {
-    EXPECT_EQ(after[i]->getArgConversions(), before[i]->getArgConversions());
-    EXPECT_TRUE(
-        after[i]->getResolvedType()->equals(*before[i]->getResolvedType()));
+    EXPECT_EQ(afterProgram->persistentId(after[i]->callee),
+              beforeProgram->persistentId(before[i]->callee));
+    EXPECT_EQ(afterProgram->persistentId(after[i]->type),
+              beforeProgram->persistentId(before[i]->type));
+    ASSERT_EQ(after[i]->arguments.size(), before[i]->arguments.size());
+    for (size_t j = 0; j < after[i]->arguments.size(); ++j) {
+      const auto& actual = afterProgram->tree().node(after[i]->arguments[j]);
+      const auto& expected =
+          beforeProgram->tree().node(before[i]->arguments[j]);
+      EXPECT_EQ(actual.kind(), expected.kind());
+      EXPECT_EQ(afterProgram->persistentId(actual.type),
+                beforeProgram->persistentId(expected.type));
+    }
   }
 }
 

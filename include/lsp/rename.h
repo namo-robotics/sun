@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ast/block_expr_ast.h"
+#include "lsp/semantic_queries.h"
 #include "lsp/symbol_location.h"
 
 /** Provides compiler-backed editor features through the language server
@@ -30,6 +31,7 @@ struct Rename {
  * Nothing when the cursor is not on a symbol.
  */
 std::optional<Rename> computeRename(const sun::ast::BlockExprAST& program,
+                                    const SemanticQueries& queries,
                                     const std::string& filePath,
                                     const std::string& source, int byteOffset);
 

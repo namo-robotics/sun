@@ -3,7 +3,6 @@
 
 #include <gtest/gtest.h>
 
-#include "borrow_checker/borrow_checker.h"
 #include "driver/execution_utils.h"
 
 using sun::driver::executeString;

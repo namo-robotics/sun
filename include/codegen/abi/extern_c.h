@@ -18,16 +18,6 @@
 
 #pragma once
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class PrototypeAST;
-}
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class VariableCreationAST;
-}
-
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/Function.h>
@@ -41,15 +31,6 @@ class VariableCreationAST;
 
 #include "codegen/abi/c_abi.h"
 #include "codegen/codegen.h"
-#include "types/types.h"
-
-/** Adapts Sun values and calls to the target C calling convention. */
-namespace sun::codegen::abi {
-using sun::types::TypePtr;
-}
-
-/** Adapts Sun values and calls to the target C calling convention. */
-namespace sun::codegen::abi {}
 
 /** Adapts Sun values and calls to the target C calling convention. */
 namespace sun::codegen::abi {
@@ -62,8 +43,6 @@ namespace sun::codegen::abi {
  */
 struct PreparedArg {
   llvm::Value* value = nullptr;
-  TypePtr sunType;    // type of the argument expression
-  TypePtr paramType;  // declared parameter type; null in a `...` tail
 };
 
 /** Binds C-call emission to the current code-generation context and module. */
@@ -74,16 +53,21 @@ class ExternCEmitter {
   ExternCEmitter(sun::codegen::CodegenContext& ctx, llvm::Module* module)
       : ctx_(ctx), module_(module) {}
 
-  /**
-   * Declare a C function, applying the C ABI to its signature. Idempotent:
-   * the block pre-pass declares externs up front so they can be called
-   * before their declaration appears, and function codegen reaches the same
-   * declaration again. Distinct bindings get separate typed LLVM declarations
-   * until finalizeDeclarations redirects their uses to the native symbol.
+  /** Declare a resolved C binding through the existing target ABI lowering.
+   * For example, two Sun names may share one native symbol.
+   * @param symbol Native link name selected by analysis.
+   * @param description Source identity retained in ABI diagnostics.
+   * @param returnType LLVM representation of the selected result.
+   * @param paramTypes LLVM representations of the ordered parameters.
+   * @param signs Signedness used by target integer-extension rules.
+   * @param variadic Whether the declaration has a C variadic tail.
+   * @return Typed declaration, merged into its native symbol at finalization.
    */
-  llvm::Function* declare(const sun::ast::PrototypeAST& proto,
+  llvm::Function* declare(const std::string& symbol,
+                          const std::string& description,
                           llvm::Type* returnType,
-                          llvm::ArrayRef<llvm::Type*> paramTypes);
+                          llvm::ArrayRef<llvm::Type*> paramTypes,
+                          const SignednessInfo& signs, bool variadic);
 
   /** Merge typed binding addresses into native symbols after all code emission.
    * Call instructions retain their own signatures and ABI attributes.
@@ -94,8 +78,8 @@ class ExternCEmitter {
    * Declare storage owned by a native C global. Compatible repeated
    * declarations return the same LLVM global.
    */
-  llvm::GlobalVariable* declareGlobal(
-      const sun::ast::VariableCreationAST& variable, llvm::Type* valueType);
+  llvm::GlobalVariable* declareGlobal(const std::string& symbol,
+                                      llvm::Type* valueType);
 
   /**
    * Whether calls to `func` must go through emitCall: true when its
@@ -117,15 +101,6 @@ class ExternCEmitter {
    */
   llvm::Value* emitCall(llvm::Function* func, llvm::ArrayRef<PreparedArg> args,
                         CallEmitter emitCallInsn);
-
-  /**
-   * C's default argument promotions for a value in a `...` tail: float
-   * widens to double, anything narrower than int widens to int, and a
-   * static_ptr fat pointer narrows to its data pointer. Callees read these
-   * back with va_arg at the promoted width, so skipping them hands printf
-   * and friends the wrong bytes.
-   */
-  llvm::Value* promoteVararg(llvm::Value* value, const TypePtr& sunType) const;
 
  private:
   /**
@@ -164,9 +139,6 @@ class ExternCEmitter {
 
   sun::codegen::CodegenContext& ctx_;
   llvm::Module* module_;
-
-  /** Cache each binding's typed declaration until code generation finishes. */
-  std::map<const sun::ast::PrototypeAST*, llvm::Function*> declarations_;
 
   /** Temporary typed declarations and the native symbols they reference. */
   std::vector<std::pair<llvm::Function*, llvm::Function*>> aliases_;

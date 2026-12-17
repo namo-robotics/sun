@@ -1,3 +1,4 @@
+#include "codegen/storage_access.h"
 // scope_manager.cpp — The scope stack and the drop code it emits
 //
 // Opening and closing scopes, finding variables in them, recording what each
@@ -5,17 +6,13 @@
 // synthesized drop function for a payload enum, and free() for heap
 // allocations. See scope_manager.h.
 
-#include "codegen/scopes/scope_manager.h"
-
+#include <llvm/IR/Dominators.h>
 #include <llvm/IR/Operator.h>
 
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/class_analysis/packed_layout.h"
-
-using sun::semantic_analysis::DeclarationId;
-using sun::types::ClassType;
-using sun::types::TypePtr;
+#include "codegen/scopes/scope_manager.h"
+#include "semantic_analysis/program/value_properties.h"
 
 using namespace llvm;
 
@@ -46,82 +43,6 @@ void ScopeManager::pop() {
     state_.debugInfo.popLexicalBlock();
   }
   scopes_.pop_back();
-}
-
-// -------------------------------------------------------------------
-// Finding variables
-// -------------------------------------------------------------------
-
-AllocaInst* ScopeManager::findVariable(DeclarationId id) {
-  // Search from innermost scope to outermost
-  for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
-    auto found = it->variables.find(id);
-    if (found != it->variables.end()) {
-      return found->second;
-    }
-    // Stop at function boundary - outer function scopes are inaccessible
-    // (captured variables should be accessed via closure stack)
-    if (it->isFunctionBoundary) {
-      break;
-    }
-  }
-  return nullptr;
-}
-
-bool ScopeManager::isIndirectBinding(DeclarationId id) const {
-  for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
-    if (it->variables.count(id)) {
-      return it->indirectBindings.count(id);
-    }
-    if (it->isFunctionBoundary) {
-      break;
-    }
-  }
-  return false;
-}
-
-Value* ScopeManager::compoundStorageAddress(DeclarationId id) {
-  AllocaInst* alloca = findVariable(id);
-  if (!alloca) {
-    return nullptr;
-  }
-  if (isIndirectBinding(id)) {
-    return ctx.builder->CreateLoad(PointerType::getUnqual(ctx.getContext()),
-                                   alloca, alloca->getName() + ".borrow");
-  }
-  return alloca;
-}
-
-// -------------------------------------------------------------------
-// Taking and giving up ownership
-// -------------------------------------------------------------------
-
-void ScopeManager::trackClassAllocation(Value* alloca, const std::string& name,
-                                        TypePtr type, bool unwindOnly) {
-  if (scopes_.empty()) {
-    return;
-  }
-  if (type && (type->isEnum() || type->isArray()) &&
-      !sun::types::typeNeedsDrop(type)) {
-    return;
-  }
-  for (auto& scope : scopes_) {
-    for (auto& alloc : scope.classAllocations) {
-      if (alloc.alloca == alloca) {
-        alloc.varName = name;  // adopt the variable's name for diagnostics
-        return;
-      }
-    }
-  }
-  ClassAllocation entry{alloca, name, false, std::move(type)};
-  entry.unwindOnly = unwindOnly;
-  // Remember this point: if a branch later moves the value on some paths only,
-  // its drop flag is set here, where the value became owned.
-  if (BasicBlock* here = ctx.builder->GetInsertBlock()) {
-    entry.ownedAt = here->empty() ? static_cast<Value*>(here)
-                                  : static_cast<Value*>(&here->back());
-  }
-  scopes_.back().classAllocations.push_back(std::move(entry));
 }
 
 /** Keeps the implementation helpers in this file private to this translation
@@ -155,86 +76,29 @@ StoragePlace storagePlace(Value* ptr) {
   return {ptr, {}};
 }
 
-}  // namespace
-
-ClassAllocation* ScopeManager::findAllocation(Value* ptr, const TypePtr& type) {
-  auto place = storagePlace(ptr);
-  for (auto& scope : scopes_) {
-    for (auto& alloc : scope.classAllocations) {
-      if (!type && alloc.alloca != ptr) {
-        continue;
-      }
-      if (type && (!alloc.type || !alloc.type->equals(*type))) {
-        continue;
-      }
-      auto candidate = storagePlace(alloc.alloca);
-      if (place.base == candidate.base && place.fields == candidate.fields) {
-        return &alloc;
-      }
-    }
+/** Determine whether an explicit semantic transfer already released this path's
+ * owner. */
+bool knownReleased(const ClassAllocation& allocation, BasicBlock* block) {
+  if (!allocation.semanticType || !allocation.moved) {
+    return false;
   }
-  return nullptr;
+  auto* release =
+      dyn_cast_or_null<Instruction>(static_cast<Value*>(allocation.releasedAt));
+  if (!release || release->getFunction() != block->getParent()) {
+    return false;
+  }
+  return release->getParent() == block ||
+         DominatorTree(*block->getParent())
+             .dominates(release->getParent(), block);
 }
-
-void ScopeManager::markInitialized(Value* ptr, const TypePtr& type) {
-  if (!type || !sun::types::typeNeedsDrop(type)) {
-    return;
-  }
-  if (auto* alloc = findAllocation(ptr, type)) {
-    setOwnership(*alloc, true);
-  }
-  auto place = storagePlace(ptr);
-  for (auto& scope : scopes_) {
-    for (auto& field : scope.classAllocations) {
-      if (!field.isField) {
-        continue;
-      }
-      auto child = storagePlace(field.alloca);
-      if (place.base == child.base &&
-          child.fields.size() > place.fields.size() &&
-          std::equal(place.fields.begin(), place.fields.end(),
-                     child.fields.begin())) {
-        setOwnership(field, true);
-      }
-    }
-  }
-}
-
-ClassAllocation* ScopeManager::trackFieldAllocation(Value* ptr,
-                                                    const TypePtr& type) {
-  Value* base = storagePlace(ptr).base;
-  for (auto& scope : scopes_) {
-    for (const auto& owner : scope.classAllocations) {
-      if (owner.isField || owner.alloca != base) {
-        continue;
-      }
-      ClassAllocation field{ptr, owner.varName + ".field", false, type};
-      field.isField = true;
-      field.ownedAt = owner.ownedAt;
-      scope.classAllocations.push_back(std::move(field));
-      return &scope.classAllocations.back();
-    }
-  }
-  return nullptr;
 }
 
 void ScopeManager::setOwnership(ClassAllocation& alloc, bool owned) {
   alloc.moved = !owned;
   if (alloc.dropFlag) {
-    ctx.builder->CreateStore(ConstantInt::getBool(ctx.getContext(), owned),
-                             alloc.dropFlag);
-  }
-}
-
-void ScopeManager::markClassAllocationAsDeinited(Value* alloca, TypePtr type) {
-  auto* alloc = findAllocation(alloca, type);
-  if (!alloc && type) {
-    alloc = trackFieldAllocation(alloca, type);
-  }
-  if (alloc) {
-    // A later assignment may restore ownership on only some paths.
-    ensureDropFlag(*alloc);
-    setOwnership(*alloc, false);
+    auto* change = ctx.builder->CreateStore(
+        ConstantInt::getBool(ctx.getContext(), owned), alloc.dropFlag);
+    alloc.releasedAt = owned ? nullptr : change;
   }
 }
 
@@ -287,7 +151,7 @@ void ScopeManager::emitFlaggedDrop(const ClassAllocation& alloc) {
   ctx.builder->CreateCondBr(owned, dropBlock, afterBlock);
 
   ctx.builder->SetInsertPoint(dropBlock);
-  emitUnconditionalDrop(alloc.type, alloc.alloca, alloc.varName);
+  emitSemanticDrop(alloc.semanticType, alloc.alloca, alloc.varName);
   // Given up here, so a later cleanup on this path finds nothing to do
   ctx.builder->CreateStore(ConstantInt::getFalse(ctx.getContext()),
                            alloc.dropFlag);
@@ -296,32 +160,12 @@ void ScopeManager::emitFlaggedDrop(const ClassAllocation& alloc) {
   ctx.builder->SetInsertPoint(afterBlock);
 }
 
-std::optional<std::string> ScopeManager::releaseBlockResult(Value* result) {
-  if (!result || scopes_.empty()) {
-    return std::nullopt;
-  }
-  for (auto& alloc : scopes_.back().classAllocations) {
-    if (alloc.alloca != result || alloc.moved) {
-      continue;
-    }
-    // The block always reaches its own last statement, so ownership leaves it
-    // on every path and the decision stays static in the scope that gets it.
-    setOwnership(alloc, false);
-    return alloc.varName;
-  }
-  return std::nullopt;
-}
-
 bool ScopeManager::hasLiveOwners(size_t depth) const {
   for (size_t i = depth; i < scopes_.size(); ++i) {
     // A drop flag means ownership is a run-time answer, so assume it is owned
     for (const auto& a : scopes_[i].classAllocations) {
-      if (!a.moved || a.dropFlag) {
-        return true;
-      }
-    }
-    for (const auto& a : scopes_[i].ownedAllocations) {
-      if (!a.moved) {
+      if ((!a.moved || a.dropFlag) && !a.externalOwner && !a.isField &&
+          !knownReleased(a, ctx.builder->GetInsertBlock())) {
         return true;
       }
     }
@@ -329,203 +173,321 @@ bool ScopeManager::hasLiveOwners(size_t depth) const {
   return false;
 }
 
-// -------------------------------------------------------------------
-// Emitting drops
-// -------------------------------------------------------------------
+void ScopeManager::emitInterfaceDrop(Value* ptr, const std::string& name) {
+  auto* ownerType =
+      sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext());
+  auto* owner = ctx.builder->CreateLoad(ownerType, ptr, name + ".owner");
+  auto* allocation =
+      ctx.builder->CreateExtractValue(owner, LLVMValueLayouts::Owner);
+  auto* cleanup =
+      ctx.builder->CreateExtractValue(owner, LLVMValueLayouts::Deinit);
+  auto* function = ctx.builder->GetInsertBlock()->getParent();
+  auto* release =
+      llvm::BasicBlock::Create(ctx.getContext(), "interface.drop", function);
+  auto* done =
+      llvm::BasicBlock::Create(ctx.getContext(), "interface.dropped", function);
+  ctx.builder->CreateCondBr(ctx.builder->CreateIsNotNull(cleanup), release,
+                            done);
+  ctx.builder->SetInsertPoint(release);
+  auto* signature = llvm::FunctionType::get(
+      llvm::Type::getVoidTy(ctx.getContext()),
+      {llvm::PointerType::getUnqual(ctx.getContext())}, false);
+  ctx.builder->CreateCall(signature, cleanup, {allocation});
+  ctx.builder->CreateStore(llvm::Constant::getNullValue(ownerType), ptr);
+  ctx.builder->CreateBr(done);
+  ctx.builder->SetInsertPoint(done);
+}
 
-void ScopeManager::emitFieldCleanup(Value* objectPtr,
-                                    const ClassType* classType,
-                                    const std::string& baseName,
-                                    FunctionCallee freeFunc) {
-  if (!classType) {
-    return;
-  }
-
-  StructType* structType = state_.typeResolver.getClassStorageType(*classType);
-
-  auto* nullPtr =
-      ConstantPointerNull::get(PointerType::getUnqual(ctx.getContext()));
-  Function* currentFunc = ctx.builder->GetInsertBlock()->getParent();
-
-  for (const auto& field : classType->getFields()) {
-    if (field.type->isRawPointer()) {
-      // raw_ptr<T> fields are also freed - used for dynamic data allocations
-      // in classes that manage their own memory
-      Value* fieldPtr =
-          ctx.builder->CreateStructGEP(structType, objectPtr, field.index,
-                                       baseName + "." + field.name + ".ptr");
-
-      llvm::Type* ptrTy = PointerType::getUnqual(ctx.getContext());
-      Align ptrAlign = sun::semantic_analysis::fieldAlign(
-          classType, ptrTy, state_.module->getDataLayout());
-      Value* fieldValue = ctx.builder->CreateAlignedLoad(
-          ptrTy, fieldPtr, ptrAlign, baseName + "." + field.name + ".value");
-
-      // Null-check raw_ptr fields too
-      BasicBlock* freeRawBB = BasicBlock::Create(
-          ctx.getContext(), baseName + "." + field.name + ".free_raw",
-          currentFunc);
-      BasicBlock* skipRawBB = BasicBlock::Create(
-          ctx.getContext(), baseName + "." + field.name + ".skip_raw",
-          currentFunc);
-
-      Value* isRawNull = ctx.builder->CreateICmpEQ(
-          fieldValue, nullPtr, baseName + "." + field.name + ".raw_is_null");
-      ctx.builder->CreateCondBr(isRawNull, skipRawBB, freeRawBB);
-
-      ctx.builder->SetInsertPoint(freeRawBB);
-      ctx.builder->CreateCall(freeFunc, {fieldValue});
-      ctx.builder->CreateAlignedStore(nullPtr, fieldPtr, ptrAlign);
-      ctx.builder->CreateBr(skipRawBB);
-
-      ctx.builder->SetInsertPoint(skipRawBB);
-    } else if (auto* nestedClass =
-                   sun::codegen::support::tryGetType<ClassType>(field.type)) {
-      // Embedded class field - recursively call deinit on it if it has one
-      // Generate GEP to access the embedded struct field
-      Value* fieldPtr = ctx.builder->CreateStructGEP(
-          structType, objectPtr, field.index, baseName + "." + field.name);
-
-      // Recursively emit field cleanup and deinit for the nested class
-      emitFieldCleanup(fieldPtr, nestedClass, baseName + "." + field.name,
-                       freeFunc);
+ClassAllocation* ScopeManager::findSemanticAllocation(
+    Value* storage, sun::semantic_analysis::program::TypeId type) {
+  const auto place = storagePlace(storage);
+  for (auto& scope : scopes_) {
+    for (auto& allocation : scope.classAllocations) {
+      if (allocation.semanticType != type) {
+        continue;
+      }
+      const auto candidate = storagePlace(allocation.alloca);
+      if (place.base == candidate.base && place.fields == candidate.fields) {
+        return &allocation;
+      }
     }
   }
+  return nullptr;
 }
 
-void ScopeManager::emitDeinitCall(const ClassType* classType, Value* receiver) {
-  if (!classType->deinitializer) {
+void ScopeManager::markSemanticMoved(
+    Value* storage, sun::semantic_analysis::program::TypeId type) {
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+                                                  type)) {
     return;
   }
-  Function* deinitFunc =
-      gen_.functionRegistry().lookupFunctionById(classType->deinitializer);
-  gen_.exceptionGenerator().emitDestructorCall(
-      deinitFunc,
-      gen_.materializeMethodClosure(deinitFunc, receiver, "deinit.closure"));
-}
-
-void ScopeManager::emitFieldDeinit(Value* objectPtr, const ClassType* classType,
-                                   const std::string& baseName) {
-  if (!classType) {
-    return;
-  }
-
-  StructType* structType = state_.typeResolver.getClassStorageType(*classType);
-
-  for (const auto& field : classType->getFields()) {
-    if (!sun::types::typeNeedsDrop(field.type)) {
-      continue;
+  auto* allocation = findSemanticAllocation(storage, type);
+  if (!allocation) {
+    const auto place = storagePlace(storage);
+    for (auto& scope : scopes_) {
+      for (const auto& owner : scope.classAllocations) {
+        if (!owner.semanticType || owner.isField) {
+          continue;
+        }
+        const auto parent = storagePlace(owner.alloca);
+        if (parent.base == place.base &&
+            parent.fields.size() < place.fields.size() &&
+            std::equal(parent.fields.begin(), parent.fields.end(),
+                       place.fields.begin())) {
+          ClassAllocation field{storage, owner.varName + ".field", false, {}};
+          field.semanticType = type;
+          field.isField = true;
+          field.ownedAt = owner.ownedAt;
+          scope.classAllocations.push_back(std::move(field));
+          allocation = &scope.classAllocations.back();
+          break;
+        }
+      }
+      if (allocation) {
+        break;
+      }
     }
-    const auto name = baseName + "." + field.name;
-    Value* fieldPtr =
-        ctx.builder->CreateStructGEP(structType, objectPtr, field.index, name);
-    emitDropInPlace(field.type, fieldPtr, name);
+  }
+  if (allocation) {
+    ensureDropFlag(*allocation);
+    setOwnership(*allocation, false);
   }
 }
 
-/**
- * Drops every initialized element of a sized array's inline storage.
- * Safe code cannot move individual elements out of an array.
- */
-void ScopeManager::emitArrayDrop(sun::types::ArrayType& arrayType,
-                                 Value* storagePtr, const std::string& name) {
-  if (arrayType.isUnsized() || !sun::types::typeNeedsDrop(&arrayType)) {
+void ScopeManager::trackSemanticAllocation(
+    Value* storage, const std::string& name,
+    sun::semantic_analysis::program::TypeId type, bool unwindOnly) {
+  if (scopes_.empty() || !sun::semantic_analysis::program::needsDrop(
+                             state_.semanticProgram(), type)) {
     return;
   }
-  const TypePtr& elemType = arrayType.getElementType();
-  llvm::Type* elemLLVMType = state_.typeResolver.resolve(elemType);
-  size_t count = arrayType.getTotalElements();
-
-  // The storage is [N x [M x T]]; its first element's address is also the
-  // address of a flat run of N*M elements
-  Value* first = ctx.builder->CreateBitCast(
-      storagePtr, PointerType::getUnqual(ctx.getContext()), name + ".elems");
-
-  Function* parent = ctx.builder->GetInsertBlock()->getParent();
-  BasicBlock* headBlock =
-      BasicBlock::Create(ctx.getContext(), name + ".drop.head", parent);
-  BasicBlock* bodyBlock =
-      BasicBlock::Create(ctx.getContext(), name + ".drop.body", parent);
-  BasicBlock* doneBlock =
-      BasicBlock::Create(ctx.getContext(), name + ".drop.done", parent);
-  llvm::Type* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
-
-  BasicBlock* entryBlock = ctx.builder->GetInsertBlock();
-  ctx.builder->CreateBr(headBlock);
-
-  ctx.builder->SetInsertPoint(headBlock);
-  PHINode* index = ctx.builder->CreatePHI(i64Ty, 2, name + ".drop.i");
-  index->addIncoming(ConstantInt::get(i64Ty, 0), entryBlock);
-  Value* more = ctx.builder->CreateICmpULT(
-      index, ConstantInt::get(i64Ty, count), name + ".drop.more");
-  ctx.builder->CreateCondBr(more, bodyBlock, doneBlock);
-
-  ctx.builder->SetInsertPoint(bodyBlock);
-  Value* elemPtr =
-      ctx.builder->CreateGEP(elemLLVMType, first, index, name + ".elem");
-  emitDropInPlace(elemType, elemPtr, name + "[i]");
-  Value* next =
-      ctx.builder->CreateAdd(index, ConstantInt::get(i64Ty, 1), name + ".next");
-  index->addIncoming(next, ctx.builder->GetInsertBlock());
-  ctx.builder->CreateBr(headBlock);
-
-  ctx.builder->SetInsertPoint(doneBlock);
+  if (auto* existing = findSemanticAllocation(storage, type)) {
+    existing->varName = name;
+    return;
+  }
+  ClassAllocation entry{storage, name, false, {}};
+  entry.semanticType = type;
+  if (auto* block = ctx.builder->GetInsertBlock()) {
+    entry.ownedAt = block->empty() ? static_cast<Value*>(block)
+                                   : static_cast<Value*>(&block->back());
+  }
+  entry.unwindOnly = unwindOnly;
+  auto& scope = unwindOnly ? scopes_[functionBoundaryDepth()] : scopes_.back();
+  scope.classAllocations.push_back(std::move(entry));
+  ensureDropFlag(scope.classAllocations.back());
 }
 
-void ScopeManager::emitDropInPlace(const TypePtr& type, Value* ptr,
-                                   const std::string& name) {
-  if (!type || !ptr) {
-    return;
-  }
-  if (auto* alloc = findAllocation(ptr, type)) {
-    if (alloc->dropFlag) {
-      auto current = *alloc;
-      current.alloca = ptr;
-      emitFlaggedDrop(current);
+Value* ScopeManager::trackSemanticCapture(
+    Value* storage, const std::string& name,
+    sun::semantic_analysis::program::TypeId type, Value* flags) {
+  using namespace sun::semantic_analysis::program;
+  const auto& program = state_.semanticProgram();
+  std::vector<Value*> sharedFlags;
+  /** Register one owned storage path and recursively register its class fields.
+   */
+  auto registerStorage = [&](auto&& recurse, Value* address, TypeId selected,
+                             const std::string& path, bool field) -> void {
+    if (!needsDrop(program, selected)) {
       return;
     }
-    if (alloc->moved) {
+    if (flags) {
+      auto* pointer = PointerType::getUnqual(ctx.getContext());
+      auto* flag = loadStorage(
+          *ctx.builder, pointer,
+          ctx.builder->CreateGEP(pointer, flags,
+                                 ctx.builder->getInt64(sharedFlags.size())));
+      ClassAllocation allocation{address, path, false, {}};
+      allocation.semanticType = selected;
+      allocation.dropFlag = flag;
+      allocation.externalOwner = true;
+      allocation.isField = field;
+      scopes_.back().classAllocations.push_back(std::move(allocation));
+      sharedFlags.push_back(flag);
+    } else {
+      trackSemanticAllocation(address, path, selected);
+      auto* allocation = findSemanticAllocation(address, selected);
+      allocation->isField = field;
+      sharedFlags.push_back(allocation->dropFlag);
+    }
+    if (isClassValue(program, selected)) {
+      auto* layout = state_.typeResolver.resolve(program, selected);
+      for (auto member :
+           nominalMembers(program, program.types().get(selected))) {
+        const auto& record = program.declarations().get(member);
+        if (record.getKind() != DeclarationKind::Field ||
+            !needsDrop(program, record.getType())) {
+          continue;
+        }
+        auto* child = ctx.builder->CreateStructGEP(
+            layout, address,
+            state_.typeResolver.semanticFieldIndex(program, member));
+        recurse(recurse, child, record.getType(), path + "." + record.name,
+                true);
+      }
+    }
+  };
+  registerStorage(registerStorage, storage, type, name, false);
+  if (flags) {
+    return flags;
+  }
+  auto* pointer = PointerType::getUnqual(ctx.getContext());
+  auto* layout = llvm::ArrayType::get(pointer, sharedFlags.size());
+  auto* table = gen_.createEntryBlockAlloca(
+      ctx.builder->GetInsertBlock()->getParent(), name + ".ownership", layout);
+  for (size_t i = 0; i < sharedFlags.size(); ++i) {
+    storeStorage(*ctx.builder, sharedFlags[i],
+                 ctx.builder->CreateInBoundsGEP(
+                     layout, table,
+                     {ctx.builder->getInt64(0), ctx.builder->getInt64(i)}));
+  }
+  return table;
+}
+
+void ScopeManager::markSemanticInitialized(
+    Value* storage, sun::semantic_analysis::program::TypeId type) {
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+                                                  type)) {
+    return;
+  }
+  if (auto* existing = findSemanticAllocation(storage, type)) {
+    setOwnership(*existing, true);
+  }
+  const auto place = storagePlace(storage);
+  for (auto& scope : scopes_) {
+    for (auto& field : scope.classAllocations) {
+      if (!field.semanticType || !field.isField) {
+        continue;
+      }
+      const auto child = storagePlace(field.alloca);
+      if (child.base == place.base &&
+          child.fields.size() > place.fields.size() &&
+          std::equal(place.fields.begin(), place.fields.end(),
+                     child.fields.begin())) {
+        setOwnership(field, true);
+      }
+    }
+  }
+}
+
+void ScopeManager::emitSemanticDropInPlace(
+    sun::semantic_analysis::program::TypeId type, Value* storage,
+    const std::string& name) {
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+                                                  type)) {
+    return;
+  }
+  if (auto* allocation = findSemanticAllocation(storage, type)) {
+    if (allocation->dropFlag) {
+      auto selected = *allocation;
+      selected.alloca = storage;
+      emitFlaggedDrop(selected);
+      return;
+    }
+    if (allocation->moved) {
       return;
     }
   }
-  emitUnconditionalDrop(type, ptr, name);
+  emitSemanticDrop(type, storage, name);
 }
 
-void ScopeManager::emitUnconditionalDrop(const TypePtr& type, Value* ptr,
-                                         const std::string& name) {
-  if (type->isInterface()) {
-    auto* ownerType =
-        sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext());
-    auto* owner = ctx.builder->CreateLoad(ownerType, ptr, name + ".owner");
-    using sun::types::InterfaceType;
-    auto* allocation =
-        ctx.builder->CreateExtractValue(owner, InterfaceType::Owner);
-    auto* cleanup =
-        ctx.builder->CreateExtractValue(owner, InterfaceType::Deinit);
-    auto* function = ctx.builder->GetInsertBlock()->getParent();
-    auto* release =
-        llvm::BasicBlock::Create(ctx.getContext(), "interface.drop", function);
-    auto* done = llvm::BasicBlock::Create(ctx.getContext(), "interface.dropped",
-                                          function);
-    ctx.builder->CreateCondBr(ctx.builder->CreateIsNotNull(cleanup), release,
-                              done);
-    ctx.builder->SetInsertPoint(release);
-    auto* signature = llvm::FunctionType::get(
-        llvm::Type::getVoidTy(ctx.getContext()),
-        {llvm::PointerType::getUnqual(ctx.getContext())}, false);
-    ctx.builder->CreateCall(signature, cleanup, {allocation});
-    ctx.builder->CreateStore(llvm::Constant::getNullValue(ownerType), ptr);
-    ctx.builder->CreateBr(done);
+void ScopeManager::emitSemanticDrop(
+    sun::semantic_analysis::program::TypeId type, Value* storage,
+    const std::string& name) {
+  using namespace sun::semantic_analysis::program;
+  const auto& program = state_.semanticProgram();
+  if (!needsDrop(program, type)) {
+    return;
+  }
+  const auto& record = program.types().get(type);
+  if (isInterfaceValue(program, type)) {
+    emitInterfaceDrop(storage, name);
+    return;
+  }
+  if (isClassValue(program, type)) {
+    const auto& declaration =
+        program.declarations().get<ClassDeclarationRecord>(record.declaration);
+    if (declaration.destructor) {
+      auto* destructor =
+          gen_.functionRegistry().lookupFunctionById(declaration.destructor);
+      ctx.builder->CreateCall(
+          destructor, {gen_.materializeMethodClosure(destructor, storage,
+                                                     "destructor.closure")});
+    }
+    auto* layout = state_.typeResolver.resolve(program, type);
+    for (auto member : nominalMembers(program, record)) {
+      const auto& field = program.declarations().get(member);
+      if (field.getKind() != DeclarationKind::Field ||
+          !needsDrop(program, field.getType())) {
+        continue;
+      }
+      auto* address = ctx.builder->CreateStructGEP(
+          layout, storage,
+          state_.typeResolver.semanticFieldIndex(program, member));
+      emitSemanticDropInPlace(field.getType(), address,
+                              name + "." + field.name);
+    }
+  } else if (record.kind == TypeKind::Array) {
+    uint64_t count = 1;
+    for (auto dimension : record.dimensions) {
+      count *= dimension;
+    }
+    auto* parent = ctx.builder->GetInsertBlock()->getParent();
+    auto* entry = ctx.builder->GetInsertBlock();
+    auto* head =
+        BasicBlock::Create(ctx.getContext(), name + ".drop.head", parent);
+    auto* body =
+        BasicBlock::Create(ctx.getContext(), name + ".drop.body", parent);
+    auto* done =
+        BasicBlock::Create(ctx.getContext(), name + ".drop.done", parent);
+    ctx.builder->CreateBr(head);
+    ctx.builder->SetInsertPoint(head);
+    auto* index = ctx.builder->CreatePHI(ctx.builder->getInt64Ty(), 2);
+    index->addIncoming(ctx.builder->getInt64(0), entry);
+    ctx.builder->CreateCondBr(
+        ctx.builder->CreateICmpULT(index, ctx.builder->getInt64(count)), body,
+        done);
+    ctx.builder->SetInsertPoint(body);
+    auto* address = ctx.builder->CreateGEP(
+        state_.typeResolver.resolve(program, record.element), storage, index);
+    emitSemanticDrop(record.element, address, name + "[i]");
+    index->addIncoming(ctx.builder->CreateAdd(index, ctx.builder->getInt64(1)),
+                       ctx.builder->GetInsertBlock());
+    ctx.builder->CreateBr(head);
     ctx.builder->SetInsertPoint(done);
-  } else if (auto* classType =
-                 sun::codegen::support::tryGetType<ClassType>(type)) {
-    emitDeinitCall(classType, ptr);
-    emitFieldDeinit(ptr, classType, name);
-  } else if (type->isEnum()) {
-    gen_.enumGenerator().emitDrop(static_cast<sun::types::EnumType&>(*type),
-                                  ptr);
-  } else if (type->isArray()) {
-    emitArrayDrop(static_cast<sun::types::ArrayType&>(*type), ptr, name);
+  } else if (hasEnumPayload(program, type)) {
+    auto* layout = state_.typeResolver.resolve(program, type);
+    auto* tag = loadStorage(*ctx.builder, ctx.builder->getInt32Ty(),
+                            ctx.builder->CreateStructGEP(layout, storage, 0));
+    auto* parent = ctx.builder->GetInsertBlock()->getParent();
+    auto* done =
+        BasicBlock::Create(ctx.getContext(), name + ".drop.done", parent);
+    auto* invalid =
+        BasicBlock::Create(ctx.getContext(), name + ".drop.invalid", parent);
+    auto* selected = ctx.builder->CreateSwitch(
+        tag, invalid, nominalMembers(program, record).size());
+    for (auto member : nominalMembers(program, record)) {
+      const auto& variant =
+          program.declarations().get<VariantDeclarationRecord>(member);
+      auto* body =
+          BasicBlock::Create(ctx.getContext(), name + ".drop.variant", parent);
+      selected->addCase(ctx.builder->getInt32(*variant.variantTag), body);
+      ctx.builder->SetInsertPoint(body);
+      auto* view = state_.typeResolver.getEnumVariantStruct(program, member);
+      for (size_t index = 0; index < variant.payloadTypes.size(); ++index) {
+        if (!needsDrop(program, variant.payloadTypes[index])) {
+          continue;
+        }
+        auto* address = ctx.builder->CreateStructGEP(
+            view, storage,
+            state_.typeResolver.enumPayloadFieldIndex(program, member, index));
+        emitSemanticDrop(variant.payloadTypes[index], address,
+                         name + ".payload");
+      }
+      ctx.builder->CreateBr(done);
+    }
+    ctx.builder->SetInsertPoint(invalid);
+    ctx.builder->CreateUnreachable();
+    ctx.builder->SetInsertPoint(done);
   }
 }
 
@@ -547,75 +509,21 @@ void ScopeManager::emitCleanupForScope(CodegenScope& scope, bool unwinding) {
   if (!currentClassScope.empty()) {
     for (auto it = currentClassScope.rbegin(); it != currentClassScope.rend();
          ++it) {
-      if (!it->alloca || !it->type || (it->unwindOnly && !unwinding)) {
+      if (!it->alloca || !it->semanticType || (it->unwindOnly && !unwinding)) {
         continue;
       }
-      if (it->isField) {
+      if (it->isField || it->externalOwner ||
+          knownReleased(*it, ctx.builder->GetInsertBlock())) {
         continue;
       }
       if (it->dropFlag) {
         emitFlaggedDrop(*it);
       } else if (!it->moved) {
-        emitDropInPlace(it->type, it->alloca, it->varName);
+        emitSemanticDropInPlace(it->semanticType, it->alloca, it->varName);
       }
     }
   }
 
-  // Then, cleanup owned pointer allocations (ptr<T>)
-  auto& currentScope = scope.ownedAllocations;
-  if (currentScope.empty()) {
-    return;
-  }
-
-  // Get or declare free function: void free(ptr)
-  llvm::FunctionType* freeType = llvm::FunctionType::get(
-      llvm::Type::getVoidTy(ctx.getContext()),
-      {PointerType::getUnqual(ctx.getContext())}, false);
-  FunctionCallee freeFunc =
-      state_.module->getOrInsertFunction("free", freeType);
-
-  auto* ptrTy = PointerType::getUnqual(ctx.getContext());
-
-  auto* nullPtr = ConstantPointerNull::get(ptrTy);
-  Function* currentFunc = ctx.builder->GetInsertBlock()->getParent();
-
-  // Free all non-moved allocations in reverse order (LIFO)
-  for (auto it = currentScope.rbegin(); it != currentScope.rend(); ++it) {
-    if (!it->moved && it->ptrAlloca) {
-      // Load the pointer from the alloca
-      Value* ptrToFree =
-          ctx.builder->CreateLoad(PointerType::getUnqual(ctx.getContext()),
-                                  it->ptrAlloca, it->varName + ".ptr_to_free");
-
-      // Null-check: skip freeing if the pointer is null
-      BasicBlock* freeBB = BasicBlock::Create(
-          ctx.getContext(), it->varName + ".cleanup", currentFunc);
-      BasicBlock* skipBB = BasicBlock::Create(
-          ctx.getContext(), it->varName + ".skip_cleanup", currentFunc);
-
-      Value* isNull = ctx.builder->CreateICmpEQ(ptrToFree, nullPtr,
-                                                it->varName + ".is_null");
-      ctx.builder->CreateCondBr(isNull, skipBB, freeBB);
-
-      ctx.builder->SetInsertPoint(freeBB);
-
-      if (auto* classType =
-              sun::codegen::support::tryGetType<ClassType>(it->pointeeType)) {
-        emitDeinitCall(classType, ptrToFree);
-        // Recursively deinit class fields and free nested ptr<T> fields
-        emitFieldDeinit(ptrToFree, classType, it->varName);
-        emitFieldCleanup(ptrToFree, classType, it->varName, freeFunc);
-      }
-      // Then free the object itself
-      ctx.builder->CreateCall(freeFunc, {ptrToFree});
-
-      // Null out the pointer to prevent double-free
-      ctx.builder->CreateStore(nullPtr, it->ptrAlloca);
-
-      ctx.builder->CreateBr(skipBB);
-      ctx.builder->SetInsertPoint(skipBB);
-    }
-  }
 }
 
 }  // namespace sun::codegen::scopes

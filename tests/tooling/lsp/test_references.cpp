@@ -86,8 +86,11 @@ std::vector<SymbolLocation> referencesAt(const std::string& source,
                                              : "");
     return {};
   }
-  return sun::lsp::computeReferences(*analysis.program.ast, kPath, source,
-                                     static_cast<int>(pos), includeDeclaration);
+  return sun::lsp::computeReferences(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(pos), includeDeclaration);
 }
 
 /** Extracts the source spelling covered by an editor result range. */
@@ -482,8 +485,10 @@ TEST(Tooling_Lsp_References, MergedFiles) {
   EXPECT_FALSE(program.error.has_value());
 
   auto references = sun::lsp::computeReferences(
-      *program.ast, mainPath, mainText,
-      static_cast<int>(offsetOf(mainText, "helper()")), true);
+      *program.ast,
+      sun::lsp::SemanticQueries(program.semantic.get(), program.partial.get()),
+      mainPath, mainText, static_cast<int>(offsetOf(mainText, "helper()")),
+      true);
   ASSERT_EQ(references.size(), 4u);
   // Sorted by file: the helper's declaration and two calls, then main's call
   EXPECT_EQ(references[0].filePath, canonicalHelper);
@@ -534,8 +539,10 @@ function main() i64 throws {
       << analysis.program.error->what();
   const auto references = [&](const std::string& needle) {
     return sun::lsp::computeReferences(
-        *analysis.program.ast, kPath, source,
-        static_cast<int>(offsetOf(source, needle)), true);
+        *analysis.program.ast,
+        sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                  analysis.program.partial.get()),
+        kPath, source, static_cast<int>(offsetOf(source, needle)), true);
   };
   // Uses in the document, plus the declaration in the library's source
   auto expectStdlib = [&](const std::string& needle,

@@ -1,11 +1,13 @@
 // field_initialization.h — What is initialized where inside a constructor
 
 #pragma once
-
+#include <functional>
 #include <vector>
 
 #include "ast/ast_fwd.h"
 #include "ast/class_definition_ast.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -14,6 +16,10 @@ namespace sun::semantic_analysis {
 /** Supplies default constructors and lowers field defaults before body
  * analysis. */
 void prepareFieldInitializers(sun::ast::ClassDefinitionAST& classDef);
+
+/** Receives a field write's selected first-write or replacement behavior. */
+using FieldWriteObserver =
+    std::function<void(const sun::ast::MemberAssignmentAST&, bool)>;
 
 /**
  * Checks a constructor against Sun's two-phase rule, and decides what each
@@ -39,10 +45,16 @@ void prepareFieldInitializers(sun::ast::ClassDefinitionAST& classDef);
  * Along the way each write is tagged: a write that starts a field's life
  * drops nothing, and every other write drops what it replaces. Nothing is
  * decided at run time.
+ * @param constructor Constructor whose field states are checked.
+ * @param classType Resolved field types and identities.
+ * @param methods Method bodies reachable through calls on this receiver.
+ * @param observer Optional direct producer of semantic field-write decisions.
  */
 void checkFieldInitialization(
+    const ExpressionFacts& expressionFacts, const PrototypeFacts& prototypes,
     const sun::ast::FunctionAST& constructor,
     const sun::types::ClassType& classType,
-    const std::vector<sun::ast::ClassMethodDecl>& methods);
+    const std::vector<sun::ast::ClassMethodDecl>& methods,
+    FieldWriteObserver observer = {});
 
 }  // namespace sun::semantic_analysis

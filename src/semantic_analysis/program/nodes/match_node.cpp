@@ -17,7 +17,7 @@ std::vector<SemanticNodeId> MatchNode::children() const {
   };
   add(value);
   for (const auto& arm : arms) {
-    add(arm.pattern);
+    add(arm.test ? arm.test : arm.pattern);
     add(arm.body);
   }
   return result;

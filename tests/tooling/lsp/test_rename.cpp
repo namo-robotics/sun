@@ -86,8 +86,11 @@ std::optional<Rename> renameAt(const std::string& source,
                                              : "");
     return std::nullopt;
   }
-  return sun::lsp::computeRename(*analysis.program.ast, kPath, source,
-                                 static_cast<int>(pos));
+  return sun::lsp::computeRename(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(pos));
 }
 
 /** Extracts the source spelling covered by an editor result range. */
@@ -431,9 +434,11 @@ TEST(Tooling_Lsp_Rename, RoundTrip) {
       << analysis.program.error->what();
 
   // Renaming back at the same place restores the text
-  std::optional<Rename> back =
-      sun::lsp::computeRename(*analysis.program.ast, kPath, renamed,
-                              static_cast<int>(offsetOf(renamed, "surface")));
+  std::optional<Rename> back = sun::lsp::computeRename(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, renamed, static_cast<int>(offsetOf(renamed, "surface")));
   ASSERT_TRUE(back);
   EXPECT_EQ(back->name, "surface");
   EXPECT_EQ(applyEdits(renamed, back->sites, "area"), kProgram);
@@ -446,8 +451,11 @@ TEST(Tooling_Lsp_Rename, PrepareRename) {
   int start = static_cast<int>(offsetOf(source, "total + 1"));
   // Start, middle and end of the identifier
   for (int offset : {start, start + 2, start + 5}) {
-    std::optional<Rename> rename =
-        sun::lsp::computeRename(*analysis.program.ast, kPath, source, offset);
+    std::optional<Rename> rename = sun::lsp::computeRename(
+        *analysis.program.ast,
+        sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                  analysis.program.partial.get()),
+        kPath, source, offset);
     ASSERT_TRUE(rename) << "at " << offset;
     EXPECT_EQ(rename->name, "total");
     std::optional<SymbolLocation> site =
@@ -530,8 +538,10 @@ TEST(Tooling_Lsp_Rename, MergedFiles) {
   EXPECT_FALSE(program.error.has_value());
 
   int offset = static_cast<int>(offsetOf(mainText, "helper()"));
-  std::optional<Rename> rename =
-      sun::lsp::computeRename(*program.ast, mainPath, mainText, offset);
+  std::optional<Rename> rename = sun::lsp::computeRename(
+      *program.ast,
+      sun::lsp::SemanticQueries(program.semantic.get(), program.partial.get()),
+      mainPath, mainText, offset);
   ASSERT_TRUE(rename);
   EXPECT_TRUE(rename->refusal.empty()) << rename->refusal;
   EXPECT_EQ(rename->name, "helper");

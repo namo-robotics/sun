@@ -9,6 +9,18 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for a function declaration. */
 class FunctionDeclarationRecord final : public CallableDeclarationRecord {
  public:
+  /** Const methods expose result references according to the caller's receiver
+   * view. */
+  bool isConstMethod = false;
+  /** Whether this method initializes its receiver before the caller owns it. */
+  bool isConstructor = false;
+  /** Generic defaults are regenerated from their interface by library
+   * consumers. */
+  bool isInheritedDefault = false;
+  /** Throwing effect of a template before it has a concrete callable signature.
+   */
+  bool templateCanThrow = false;
+
   /** Create a record whose language role is fixed to Function. */
   FunctionDeclarationRecord() = default;
 

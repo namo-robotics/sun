@@ -8,16 +8,14 @@
 #include <string>
 #include <vector>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/type_annotation.h"
 #include "parsing/lexer.h"
 #include "semantic_analysis/qualified_name.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
-using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::Visibility;
 
 /** Declares a class field with its type and optional default expression. */
@@ -28,7 +26,7 @@ struct ClassFieldDecl {
   Visibility visibility = Visibility::Private;
   std::string doc;  // Comment written above the field
   std::unique_ptr<ExprAST> initializer;
-  mutable sun::semantic_analysis::DeclarationIdentity declaration{};
+  SourceDeclaration declaration{};
 };
 
 /**
@@ -91,25 +89,6 @@ class ClassDefinitionAST : public ExprAST {
   bool isException_ = false;
   std::optional<TypeAnnotation> exceptionParent_;
   std::string doc_;  // Comment written above the class
-
- protected:
-  /**
-   * Override to allocate ClassAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<ClassAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as ClassAnalysis
-   */
-  ClassAnalysis& classAnalysis() const {
-    ensureAnalysis();
-    return static_cast<ClassAnalysis&>(*analysis_);
-  }
 
  public:
   /** Marks a bounded exception declaration without enabling class inheritance.
@@ -201,25 +180,6 @@ class ClassDefinitionAST : public ExprAST {
   /** Returns the declared name used to identify this object. */
   const std::string& getName() const { return name; }
 
-  /**
-   * Qualified name (after semantic analysis qualifies it)
-   */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return classAnalysis().qualifiedName;
-  }
-
-  /** Records the declaration name together with its enclosing scopes. */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName qname) {
-    classAnalysis().qualifiedName = std::move(qname);
-  }
-
-  /** Reports whether a name including the enclosing scopes has been assigned.
-   */
-  bool hasQualifiedName() const {
-    return analysis_ &&
-           !static_cast<ClassAnalysis&>(*analysis_).qualifiedName.empty();
-  }
-
   /** Stores the declared lifetime parameters used to check borrowed values. */
   void setLifetimeParameters(std::vector<LifetimeParameter> params) {
     lifetimeParameters = std::move(params);
@@ -292,42 +252,6 @@ class ClassDefinitionAST : public ExprAST {
   /** Report whether the bundle supplies this concrete class. */
   bool hasCompiledSpecialization(const std::string& key) const {
     return compiledSpecializations_.count(key) != 0;
-  }
-
-  /**
-   * Specialization storage for generic classes
-   * Called by semantic analyzer when a generic class is instantiated
-   */
-  void addSpecialization(
-      DeclarationId id,
-      std::shared_ptr<ClassDefinitionAST> specializedAST) const {
-    classAnalysis().specializations[id] = std::move(specializedAST);
-  }
-
-  const std::map<DeclarationId, std::shared_ptr<ClassDefinitionAST>>&
-  /** Provides the concrete instances created from this generic declaration. */
-  getSpecializations() const {
-    return classAnalysis().specializations;
-  }
-
-  /** Reports whether an instance already exists for the supplied type
-   * arguments. */
-  bool hasSpecialization(DeclarationId id) const {
-    return analysis_ &&
-           static_cast<ClassAnalysis&>(*analysis_).specializations.find(id) !=
-               static_cast<ClassAnalysis&>(*analysis_).specializations.end();
-  }
-
-  /** Looks up the instance previously created for the supplied type arguments.
-   */
-  std::shared_ptr<ClassDefinitionAST> getSpecialization(
-      DeclarationId id) const {
-    if (!analysis_) {
-      return nullptr;
-    }
-    auto& specs = static_cast<ClassAnalysis&>(*analysis_).specializations;
-    auto it = specs.find(id);
-    return it != specs.end() ? it->second : nullptr;
   }
 
   /**

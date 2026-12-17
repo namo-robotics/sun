@@ -321,7 +321,8 @@ static std::string computeOwnSourceHash(const BlockExprAST& blockAst) {
   return sun::support::blake3Hex(source);
 }
 
-void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
+void Driver::prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser) {
+  semanticProgram_.reset();
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
   {
@@ -338,7 +339,6 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
         "String interpolation requires the standard library. Add "
         "'moon \"stdlib.moon\"' to your manifest or use --moon stdlib.moon");
   }
-
   // Inject AST stubs from moon imports before semantic analysis
   {
     TimingStage moonImportsTiming(TimingStages::MoonImports);
@@ -359,19 +359,21 @@ void Driver::analyzeProgram(BlockExprAST& blockAst, Parser& parser) {
   if (!ownBundleHash_.empty()) {
     wrapOwnBundle(blockAst, "$" + ownBundleHash_ + "$");
   }
+}
 
-  // Run semantic analysis on the unified AST
-  {
-    TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
-    // Executables have an artifact identity too; imported trees retain theirs.
-    std::string artifactHash = ownBundleHash_;
-    if (artifactHash.empty()) {
-      artifactHash = computeOwnSourceHash(blockAst);
-    }
-    analyzer->analyzeProgram(blockAst, [&] {
-      sun::semantic_analysis::PersistentDeclarationId::assignOriginals(
-          blockAst, analysisResults->declarations, artifactHash);
-    });
+void Driver::analyzePreparedProgram(
+    BlockExprAST& blockAst,
+    std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
+        partial) {
+  TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
+  libraryMetadata_.clear();
+  if (ownBundleHash_.empty()) {
+    semanticProgram_ = analyzer->analyzeProgram(
+        blockAst, computeOwnSourceHash(blockAst), partial);
+  } else {
+    auto output = analyzer->analyzeLibraryProgram(blockAst, ownBundleHash_);
+    semanticProgram_ = std::move(output.program);
+    libraryMetadata_ = std::move(output.syntaxMetadata);
   }
 }
 

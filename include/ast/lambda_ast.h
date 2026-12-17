@@ -9,7 +9,7 @@
 #include "ast/expr_ast.h"
 #include "ast/prototype_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -95,33 +95,14 @@ class LambdaAST : public ExprAST {
     return result;
   }
 
-  /** A function and its prototype denote the same declaration. */
-  sun::semantic_analysis::DeclarationId getDeclarationId() const override {
-    return Proto->getDeclarationId();
+  /** A callable and its prototype denote the same source declaration. */
+  SourceDeclaration& sourceDeclaration() override {
+    return Proto->sourceDeclaration();
   }
 
-  /** Assign the prototype's declaration identity. */
-  void setDeclarationId(
-      sun::semantic_analysis::DeclarationId id) const override {
-    Proto->setDeclarationId(id);
-  }
-
-  /** Access the identities owned by the prototype. */
-  sun::semantic_analysis::DeclarationIdentity& declarationIdentity()
-      const override {
-    return Proto->declarationIdentity();
-  }
-
-  /** Clear body and signature results while retaining identities. */
-  void clearComputedAnalysis() const override {
-    ExprAST::clearComputedAnalysis();
-    Proto->clearComputedAnalysis();
-  }
-
-  /** Discard the function's annotations and its prototype's annotations. */
-  void resetAnalysisSession() const override {
-    ExprAST::resetAnalysisSession();
-    Proto->resetAnalysisSession();
+  /** Read the persistent metadata shared with the callable prototype. */
+  const SourceDeclaration& sourceDeclaration() const override {
+    return Proto->sourceDeclaration();
   }
 
   /** Provides the function signature independently of its body. */

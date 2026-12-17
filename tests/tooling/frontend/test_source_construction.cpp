@@ -1,0 +1,53 @@
+/** @file Tests builder ownership of temporary source construction state. */
+#include <gtest/gtest.h>
+
+#include "ast/bool_literal_ast.h"
+#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/semantic_context.h"
+
+/** Keeps source construction tests independent of the analyzer orchestrator. */
+namespace {
+using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::SemanticContext;
+using sun::semantic_analysis::program::SemanticProgramBuilder;
+
+/** Builders sharing checked facts retain separate source mappings. */
+TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
+  auto state = std::make_shared<SemanticAnalysisState>();
+  SemanticContext context(state);
+  SemanticProgramBuilder first(context);
+  SemanticProgramBuilder second(context);
+  first.setConstructionEnabled(true);
+  second.setConstructionEnabled(true);
+  sun::ast::BoolLiteralAST literal(true);
+  first.constructValue(literal);
+
+  const auto empty = second.finishProgramConstruction();
+  EXPECT_TRUE(empty->sourceValues().empty());
+  EXPECT_EQ(empty->tree().size(), 0u);
+  const auto populated = first.finishProgramConstruction();
+  EXPECT_EQ(populated->sourceValues().size(), 1u);
+  EXPECT_EQ(populated->tree().size(), 1u);
+}
+
+/** Template-style suspension ignores temporary syntax and retains prior work.
+ */
+TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
+  auto state = std::make_shared<SemanticAnalysisState>();
+  SemanticContext context(state);
+  SemanticProgramBuilder builder(context);
+  builder.setConstructionEnabled(true);
+  sun::ast::BoolLiteralAST concrete(true);
+  builder.constructValue(concrete);
+
+  const auto previous = builder.setConstructionEnabled(false);
+  sun::ast::BoolLiteralAST abstract(false);
+  builder.constructValue(abstract);
+  builder.setConstructionEnabled(previous);
+  builder.constructValue(concrete);
+
+  const auto program = builder.finishProgramConstruction();
+  EXPECT_EQ(program->sourceValues().size(), 1u);
+  EXPECT_EQ(program->tree().size(), 1u);
+}
+}  // namespace

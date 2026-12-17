@@ -6,13 +6,11 @@
 #include <vector>
 
 #include "ast.h"
-#include "codegen/intrinsics/declarations.h"
 #include "codegen/intrinsics/intrinsics.h"
+#include "intrinsics/declarations.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
 #include "parsing/doc_comments.h"
-
-using sun::types::TypePtr;
 
 using sun::ast::ASTNodeType;
 using sun::ast::ClassDefinitionAST;
@@ -32,109 +30,6 @@ namespace {
 // ---------------------------------------------------------------------------
 // Rendering types and signatures
 // ---------------------------------------------------------------------------
-
-/** Formats a semantic type for editor hover text. */
-std::string renderType(const sun::types::Type& type, const Bindings& bindings);
-
-/**
- * Render a function pointer or lambda. `prefix` carries either the
- * `function ` keyword or a lambda lifetime marker such as `<'_>`.
- */
-std::string renderCallable(const std::string& prefix,
-                           const std::vector<TypePtr>& params,
-                           const TypePtr& returnType, bool canThrow,
-                           bool fatArrow, const Bindings& bindings) {
-  std::string out = prefix + "(";
-  for (size_t i = 0; i < params.size(); ++i) {
-    if (i > 0) {
-      out += ", ";
-    }
-    out += params[i] ? renderType(*params[i], bindings) : "?";
-  }
-  out += fatArrow ? ") => " : ") ";
-  out += returnType ? renderType(*returnType, bindings) : "void";
-  if (canThrow) {
-    out += " throws";
-  }
-  return out;
-}
-
-/**
- * `Vec<T>`: the display name's base with each type argument re-rendered so
- * bound type parameters show by name
- */
-std::string renderWithArguments(const sun::types::Type& type,
-                                const std::vector<TypePtr>& arguments,
-                                const Bindings& bindings) {
-  std::string display = type.toDisplayString();
-  if (arguments.empty() || bindings.empty()) {
-    return display;
-  }
-  std::string out = display.substr(0, display.find('<'));
-  for (size_t i = 0; i < arguments.size(); ++i) {
-    out += i == 0 ? "<" : ", ";
-    out += arguments[i] ? renderType(*arguments[i], bindings) : "?";
-  }
-  return out + ">";
-}
-
-/**
- * Sun-syntax spelling of a type. A type bound to a type parameter prints as
- * the parameter; function types print as written in Sun (`(i32) i32`);
- * everything else uses the type's display name.
- */
-std::string renderType(const sun::types::Type& type, const Bindings& bindings) {
-  for (const auto& [name, bound] : bindings) {
-    if (bound && bound->equals(type)) {
-      return name;
-    }
-  }
-  switch (type.getKind()) {
-    case sun::types::Type::Kind::Function: {
-      const auto& fn = static_cast<const sun::types::FunctionType&>(type);
-      return renderCallable("function ", fn.getParamTypes(), fn.getReturnType(),
-                            fn.canThrow(), false, bindings);
-    }
-    case sun::types::Type::Kind::Lambda: {
-      const auto& lambda = static_cast<const sun::types::LambdaType&>(type);
-      // A lambda that carries a captured environment is written with the
-      // lifetime it is bound to, by name when the signature gave it one
-      std::string prefix;
-      if (lambda.hasRefCaptures()) {
-        const std::string& name = lambda.getLifetimeName();
-        prefix = "<'" + (name.empty() ? "_" : name) + ">";
-      }
-      return renderCallable(prefix, lambda.getParamTypes(),
-                            lambda.getReturnType(), lambda.canThrow(), true,
-                            bindings);
-    }
-    case sun::types::Type::Kind::Reference: {
-      const auto& ref = static_cast<const sun::types::ReferenceType&>(type);
-      if (!ref.getReferencedType()) {
-        return type.toDisplayString();
-      }
-      return std::string(ref.isMutable() ? "ref " : "const ref ") +
-             renderType(*ref.getReferencedType(), bindings);
-    }
-    case sun::types::Type::Kind::Class:
-      return renderWithArguments(
-          type,
-          static_cast<const sun::types::ClassType&>(type).getTypeArguments(),
-          bindings);
-    case sun::types::Type::Kind::Interface:
-      return renderWithArguments(
-          type,
-          static_cast<const sun::types::InterfaceType&>(type)
-              .getTypeArguments(),
-          bindings);
-    case sun::types::Type::Kind::Enum:
-      return renderWithArguments(
-          type, static_cast<const sun::types::EnumType&>(type).getGenericArgs(),
-          bindings);
-    default:
-      return type.toDisplayString();
-  }
-}
 
 /**
  * The annotation as the user wrote it, when the source span is available
@@ -168,7 +63,12 @@ std::string renderTypeParameters(
 std::string renderPrototype(const sun::ast::PrototypeAST& proto,
                             const std::string& keyword, const std::string& name,
                             bool isPublic, const std::string& source,
-                            const Bindings& bindings) {
+                            const SemanticBindings& bindings,
+                            const SemanticQueries& queries,
+                            const semantic::TypeRecord* signature) {
+  if (proto.isGeneric()) {
+    signature = nullptr;
+  }
   // Constructors and destructors are spelled bare: no 'public', no
   // 'method', or return type. Throwing constructors still show 'throws'.
   bool isLifecycle = name == "init" || name == "deinit";
@@ -194,18 +94,19 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
   out += "(";
 
   const auto& args = proto.getArgs();
-  const std::vector<TypePtr>* resolved = nullptr;
-  if (proto.hasResolvedParamTypes() &&
-      proto.getResolvedParamTypes().size() == args.size()) {
-    resolved = &proto.getResolvedParamTypes();
+  const auto* resolved = signature ? &signature->parameters : nullptr;
+  const size_t parameterOffset =
+      resolved && resolved->size() == args.size() + 1 ? 1 : 0;
+  if (resolved && resolved->size() != args.size() + parameterOffset) {
+    resolved = nullptr;
   }
   for (size_t i = 0; i < args.size(); ++i) {
     if (i > 0) {
       out += ", ";
     }
     out += args[i].first + ": ";
-    if (resolved && (*resolved)[i]) {
-      out += renderType(*(*resolved)[i], bindings);
+    if (resolved && (*resolved)[i + parameterOffset]) {
+      out += queries.renderType((*resolved)[i + parameterOffset], bindings);
     } else {
       out += annotationText(args[i].second, source);
     }
@@ -222,8 +123,8 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
   out += ")";
 
   const bool hasResult =
-      proto.hasResolvedReturnType()
-          ? !proto.getResolvedReturnType()->isVoid()
+      signature && queries.type(signature->result)
+          ? queries.type(signature->result)->kind != semantic::TypeKind::Void
           : proto.hasReturnType() && proto.getReturnType()->baseName != "void";
   if (isLifecycle && !hasResult) {
     if (proto.canThrow()) {
@@ -231,8 +132,8 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
     }
     return out;
   }
-  if (proto.hasResolvedReturnType()) {
-    out += " " + renderType(*proto.getResolvedReturnType(), bindings);
+  if (signature && queries.type(signature->result)) {
+    out += " " + queries.renderType(signature->result, bindings);
   } else if (proto.hasReturnType()) {
     out += " " + annotationText(*proto.getReturnType(), source);
   }
@@ -249,9 +150,11 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
  */
 std::optional<Hover> hoverClass(const ClassDefinitionAST& cls, int offset,
                                 const std::string& source,
-                                const Bindings& bindings) {
-  const auto* classType =
-      dynamic_cast<const sun::types::ClassType*>(cls.getResolvedType().get());
+                                const SemanticBindings& bindings,
+                                const SemanticQueries& queries) {
+  const auto* classRecord =
+      dynamic_cast<const semantic::ClassDeclarationRecord*>(queries.declaration(
+          queries.declarationAt(cls.getLocation(), cls.getName())));
   for (const auto& field : cls.getFields()) {
     Position span = field.location;
     if (field.type.span.endOffset) {
@@ -261,10 +164,13 @@ std::optional<Hover> hoverClass(const ClassDefinitionAST& cls, int offset,
       continue;
     }
     std::string typeText;
-    if (classType) {
-      if (const auto* info = classType->getField(field.name);
-          info && info->type) {
-        typeText = renderType(*info->type, bindings);
+    if (classRecord && !cls.isGeneric()) {
+      for (auto id : classRecord->fields) {
+        const auto* info = queries.declaration(id);
+        if (info && info->name == field.name && queries.type(info->getType())) {
+          typeText = queries.renderType(info->getType(), bindings);
+          break;
+        }
       }
     }
     if (typeText.empty()) {
@@ -348,20 +254,116 @@ std::optional<Hover> hoverEnum(const EnumDefinitionAST& enumDef, int offset,
   return Hover{out, enumDef.getDoc(), enumDef.getLocation()};
 }
 
+/** Bind written generic parameter names to the first analyzed source instance.
+ */
+SemanticBindings queryBindings(const Target& target,
+                               const SemanticQueries& queries) {
+  SemanticBindings result;
+  for (const auto* node : target.chain) {
+    const std::vector<sun::ast::TypeParameter>* parameters = nullptr;
+    if (const auto* cls = dynamic_cast<const ClassDefinitionAST*>(node)) {
+      parameters = &cls->getTypeParameters();
+    } else if (const auto* function =
+                   dynamic_cast<const sun::ast::FunctionAST*>(node)) {
+      parameters = &function->getProto().getTypeParameters();
+    }
+    if (!parameters || parameters->empty() || node == &target.node()) {
+      continue;
+    }
+    const auto* instance = queries.declaration(
+        queries.declarationAt(node->getLocation(), declarationName(*node)));
+    if (!instance || !instance->specialization) {
+      continue;
+    }
+    const auto& arguments = instance->specialization->arguments;
+    for (size_t i = 0; i < parameters->size() && i < arguments.size(); ++i) {
+      result.emplace_back((*parameters)[i].name, arguments[i]);
+    }
+  }
+  return result;
+}
+
+/** Read written type annotations when an abstract template has no concrete
+ * instance. */
+std::string writtenReferenceType(const Target& target, const std::string& name,
+                                 const std::string& source) {
+  if (auto local = findLocalDeclaration(target.chain, target.node(), name)) {
+    if (const auto* variable =
+            dynamic_cast<const sun::ast::VariableCreationAST*>(local->node)) {
+      if (variable->hasTypeAnnotation()) {
+        return annotationText(*variable->getTypeAnnotation(), source);
+      }
+    }
+  }
+  for (auto it = target.chain.rbegin(); it != target.chain.rend(); ++it) {
+    const sun::ast::PrototypeAST* prototype = nullptr;
+    if (const auto* function =
+            dynamic_cast<const sun::ast::FunctionAST*>(*it)) {
+      prototype = &function->getProto();
+    } else if (const auto* lambda =
+                   dynamic_cast<const sun::ast::LambdaAST*>(*it)) {
+      prototype = &lambda->getProto();
+    }
+    if (!prototype) {
+      continue;
+    }
+    for (const auto& parameter : prototype->getArgs()) {
+      if (parameter.first == name) {
+        return annotationText(parameter.second, source);
+      }
+    }
+  }
+  return "";
+}
+
+/** Render the named lifetime attached to a value's declared callable type. */
+std::string renderSourceType(const SemanticQueries& queries,
+                             semantic::TypeId type, const Position& position,
+                             const SemanticBindings& bindings) {
+  std::string result = queries.renderType(type, bindings);
+  const auto* value = queries.valueAt(position);
+  const auto* selected =
+      value ? dynamic_cast<const semantic::TypedDeclarationRecord*>(
+                  queries.declaration(value->target))
+            : nullptr;
+  if (!selected || !result.starts_with("<'_>")) {
+    return result;
+  }
+  const auto& lifetime = selected->lifetimes.lifetime;
+  if (lifetime.kind == semantic::LifetimeKind::Receiver) {
+    result.replace(0, 4, "<'this>");
+  } else if (lifetime.kind == semantic::LifetimeKind::Parameter) {
+    if (const auto* parameter = queries.declaration(lifetime.parameter)) {
+      result.replace(0, 4, "<'" + parameter->name + ">");
+    }
+  }
+  return result;
+}
+
 /** Builds hover details for the selected syntax node. */
 std::optional<Hover> hoverNode(const Target& target, int offset,
-                               const std::string& source) {
+                               const std::string& source,
+                               const SemanticQueries& queries,
+                               const SemanticBindings& bindings) {
   const ExprAST& node = target.node();
-  const Bindings& bindings = target.bindings;
   const Position& range = node.getLocation();
-  TypePtr type = node.getResolvedType();
+  auto type = queries.typeAt(range, declarationName(node));
 
   // `prefix` followed by the node's own type, when it has one
   auto typed = [&](const std::string& prefix) -> std::optional<Hover> {
     if (!type) {
+      if (const auto* reference =
+              dynamic_cast<const sun::ast::VariableReferenceAST*>(&node)) {
+        auto written =
+            writtenReferenceType(target, reference->getName(), source);
+        if (!written.empty()) {
+          return Hover{prefix + written, "", range};
+        }
+      }
       return std::nullopt;
     }
-    return Hover{prefix + renderType(*type, bindings), "", range};
+    return Hover{prefix + renderSourceType(queries, type, range, bindings), "",
+                 range};
   };
 
   switch (node.getType()) {
@@ -382,7 +384,7 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       std::string prefix = std::string(decl.isConst() ? "const " : "var ") +
                            decl.getName() + ": ";
       if (type) {
-        return Hover{prefix + renderType(*type, bindings), decl.getDoc(),
+        return Hover{prefix + queries.renderType(type, bindings), decl.getDoc(),
                      range};
       }
       if (decl.hasTypeAnnotation()) {
@@ -398,29 +400,28 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       if (!type) {
         return std::nullopt;
       }
-      const sun::types::Type* referent = type.get();
-      if (type->getKind() == sun::types::Type::Kind::Reference) {
-        referent = static_cast<const sun::types::ReferenceType&>(*type)
-                       .getReferencedType()
-                       .get();
+      auto referent = type;
+      if (const auto* record = queries.type(type);
+          record && record->kind == semantic::TypeKind::Reference) {
+        referent = record->element;
       }
-      if (!referent) {
+      if (!queries.type(referent)) {
         return std::nullopt;
       }
       std::string prefix = ref.isMutable() ? "ref " : "const ref ";
-      return Hover{
-          prefix + ref.getName() + ": " + renderType(*referent, bindings), "",
-          range};
+      return Hover{prefix + ref.getName() + ": " +
+                       queries.renderType(referent, bindings),
+                   "", range};
     }
 
     case ASTNodeType::FOR_IN_LOOP: {
       const auto& loop = static_cast<const sun::ast::ForInExprAST&>(node);
       std::string prefix = std::string(loop.isConst() ? "const " : "var ") +
                            loop.getLoopVar() + ": ";
-      if (loop.hasResolvedLoopVarType()) {
-        return Hover{
-            prefix + renderType(*loop.getResolvedLoopVarType(), bindings), "",
-            range};
+      auto loopType = queries.typeAt(range, loop.getLoopVar());
+      if (loopType) {
+        return Hover{prefix + queries.renderType(loopType, bindings), "",
+                     range};
       }
       return Hover{prefix + annotationText(loop.getLoopVarType(), source), "",
                    range};
@@ -435,19 +436,22 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
                            ASTNodeType::CLASS_DEFINITION ||
                        target.chain[target.chain.size() - 2]->getType() ==
                            ASTNodeType::INTERFACE_DEFINITION);
-      return Hover{renderPrototype(fn.getProto(),
-                                   isMethod      ? "method"
-                                   : fn.isTest() ? "test_function"
-                                                 : "function",
-                                   fn.getProto().getName(), fn.isPublic(),
-                                   source, bindings),
-                   fn.getProto().getDoc(), range};
+      return Hover{
+          renderPrototype(
+              fn.getProto(),
+              isMethod      ? "method"
+              : fn.isTest() ? "test_function"
+                            : "function",
+              fn.getProto().getName(), fn.isPublic(), source, bindings, queries,
+              queries.type(queries.typeAt(range, fn.getProto().getName()))),
+          fn.getProto().getDoc(), range};
     }
     case ASTNodeType::LAMBDA: {
       const auto& lambda = static_cast<const sun::ast::LambdaAST&>(node);
-      return Hover{renderPrototype(lambda.getProto(), "lambda", "", false,
-                                   source, bindings),
-                   "", range};
+      return Hover{
+          renderPrototype(lambda.getProto(), "lambda", "", false, source,
+                          bindings, queries, queries.type(type)),
+          "", range};
     }
 
     case ASTNodeType::CALL: {
@@ -459,7 +463,8 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       if (callee.empty()) {
         callee = call.getCallee()->toString();
       }
-      return Hover{callee + "(...): " + renderType(*type, bindings), "", range};
+      return Hover{callee + "(...): " + queries.renderType(type, bindings), "",
+                   range};
     }
     case ASTNodeType::GENERIC_CALL: {
       if (!type) {
@@ -467,22 +472,26 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       }
       const auto& call = static_cast<const sun::ast::GenericCallAST&>(node);
       std::string callee = call.getFunctionName();
-      if (call.hasResolvedTypeArgs()) {
-        const auto& typeArgs = call.getResolvedTypeArgs();
-        for (size_t i = 0; i < typeArgs.size(); ++i) {
+      const auto* selected = queries.valueAt(range);
+      const auto* declaration =
+          selected ? queries.declaration(selected->target) : nullptr;
+      if (declaration && declaration->specialization) {
+        const auto& arguments = declaration->specialization->arguments;
+        for (size_t i = 0; i < arguments.size(); ++i) {
           callee += i == 0 ? "<" : ", ";
-          callee += typeArgs[i] ? renderType(*typeArgs[i], bindings) : "?";
+          callee += queries.renderType(arguments[i], bindings);
         }
-        if (!typeArgs.empty()) {
+        if (!arguments.empty()) {
           callee += ">";
         }
       }
-      return Hover{callee + "(...): " + renderType(*type, bindings), "", range};
+      return Hover{callee + "(...): " + queries.renderType(type, bindings), "",
+                   range};
     }
 
     case ASTNodeType::CLASS_DEFINITION:
       return hoverClass(static_cast<const ClassDefinitionAST&>(node), offset,
-                        source, bindings);
+                        source, bindings, queries);
     case ASTNodeType::INTERFACE_DEFINITION:
       return hoverInterface(static_cast<const InterfaceDefinitionAST&>(node),
                             offset, source);
@@ -497,13 +506,15 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
         if (!spanContains(field.location, offset)) {
           continue;
         }
-        TypePtr fieldType =
-            field.value ? field.value->getResolvedType() : nullptr;
+        auto fieldType = field.value
+                             ? queries.typeAt(field.value->getLocation())
+                             : semantic::TypeId{};
         if (!fieldType) {
           return std::nullopt;
         }
-        return Hover{field.name + ": " + renderType(*fieldType, bindings), "",
-                     field.location};
+        return Hover{
+            field.name + ": " + queries.renderType(fieldType, bindings), "",
+            field.location};
       }
       return typed("");
     }
@@ -512,14 +523,15 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       const auto& match = static_cast<const sun::ast::MatchExprAST&>(node);
       for (const auto& arm : match.getArms()) {
         for (const auto& binding : arm.bindings) {
-          if (binding.isWildcard || !binding.resolvedType) {
+          auto bindingType = queries.typeAt(binding.location, binding.name);
+          if (binding.isWildcard || !bindingType) {
             continue;
           }
           if (!spanContains(binding.location, offset)) {
             continue;
           }
           return Hover{
-              binding.name + ": " + renderType(*binding.resolvedType, bindings),
+              binding.name + ": " + queries.renderType(bindingType, bindings),
               "", binding.location};
         }
       }
@@ -528,14 +540,14 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
 
     case ASTNodeType::DECLARE_TYPE: {
       const auto& decl = static_cast<const sun::ast::DeclareTypeAST&>(node);
-      if (!decl.hasResolvedDeclaredType()) {
+      if (!type) {
         return std::nullopt;
       }
       std::string out = "declare ";
       if (decl.hasAlias()) {
         out += decl.getAliasName() + " = ";
       }
-      out += renderType(*decl.getResolvedDeclaredType(), bindings);
+      out += queries.renderType(type, bindings);
       return Hover{out, "", range};
     }
 
@@ -565,12 +577,13 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
  */
 std::optional<Hover> hoverAnnotation(const ExprAST& decl,
                                      const sun::ast::TypeAnnotation& annotation,
-                                     const std::string& source) {
+                                     const std::string& source,
+                                     const SemanticQueries& queries) {
   std::optional<Hover> hover;
   switch (decl.getType()) {
     case ASTNodeType::CLASS_DEFINITION:
       hover = hoverClass(static_cast<const ClassDefinitionAST&>(decl), -1,
-                         source, {});
+                         source, {}, queries);
       break;
     case ASTNodeType::INTERFACE_DEFINITION:
       hover = hoverInterface(static_cast<const InterfaceDefinitionAST&>(decl),
@@ -582,14 +595,16 @@ std::optional<Hover> hoverAnnotation(const ExprAST& decl,
       break;
     case ASTNodeType::DECLARE_TYPE: {
       const auto& alias = static_cast<const sun::ast::DeclareTypeAST&>(decl);
-      if (!alias.hasResolvedDeclaredType()) {
+      auto aliasType =
+          queries.typeAt(alias.getLocation(), alias.getAliasName());
+      if (!aliasType) {
         return std::nullopt;
       }
       std::string out = "declare ";
       if (alias.hasAlias()) {
         out += alias.getAliasName() + " = ";
       }
-      out += renderType(*alias.getResolvedDeclaredType(), {});
+      out += queries.renderType(aliasType);
       hover = Hover{out, "", decl.getLocation()};
       break;
     }
@@ -632,7 +647,7 @@ std::optional<Hover> hoverIntrinsic(const Target& target, int byteOffset,
     }
     std::string code;
     std::string documentation;
-    for (const auto* proto : intrinsicDeclarations()) {
+    for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
       if (proto->getName() != name) {
         continue;
       }
@@ -640,7 +655,8 @@ std::optional<Hover> hoverIntrinsic(const Target& target, int byteOffset,
         code += "\n";
       }
       code += renderPrototype(*proto, "function", name, false,
-                              intrinsicSource(), {});
+                              sun::intrinsics::intrinsicSource(), {},
+                              SemanticQueries(nullptr, nullptr), nullptr);
       if (documentation.empty()) {
         documentation = proto->getDoc();
       }
@@ -669,10 +685,16 @@ const ExprAST* findInnermostNodeAt(const sun::ast::BlockExprAST& program,
 
 /** Returns documentation and type details for the symbol under the cursor. */
 std::optional<Hover> computeHover(const sun::ast::BlockExprAST& program,
+                                  const SemanticQueries& queries,
                                   const std::string& filePath,
                                   const std::string& source, int byteOffset) {
   std::string documentPath = normalizePath(filePath);
-  std::optional<Target> target = locate(program, documentPath, byteOffset);
+  NodeFinder finder(documentPath, byteOffset);
+  finder.visit(program);
+  std::optional<Target> target;
+  if (!finder.chain().empty()) {
+    target = Target{finder.chain()};
+  }
   if (!target) {
     return std::nullopt;
   }
@@ -700,14 +722,15 @@ std::optional<Hover> computeHover(const sun::ast::BlockExprAST& program,
   if (const sun::ast::TypeAnnotation* annotation =
           annotationIn(target->node(), byteOffset)) {
     if (const ExprAST* decl = findAnnotatedType(program, *annotation)) {
-      hover = hoverAnnotation(*decl, *annotation, source);
+      hover = hoverAnnotation(*decl, *annotation, source, queries);
       if (hover) {
         declaration = declarationOf(*decl);
       }
     }
   }
   if (!hover) {
-    hover = hoverNode(*target, byteOffset, source);
+    hover = hoverNode(*target, byteOffset, source, queries,
+                      queryBindings(*target, queries));
   }
   if (!hover) {
     return hover;
@@ -730,7 +753,8 @@ std::optional<Hover> computeHover(const sun::ast::BlockExprAST& program,
         }
       }
     } else {
-      declaration = findDeclarationOf(program, target->chain, target->node());
+      declaration =
+          findDeclarationOf(program, queries, target->chain, target->node());
     }
   }
 

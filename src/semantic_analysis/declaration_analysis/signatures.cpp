@@ -3,13 +3,14 @@
 #include <cassert>
 #include <set>
 
-#include "codegen/abi/c_abi_types.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/c_abi_types.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "semantic_analysis/visibility.h"
 #include "support/config.h"
@@ -93,9 +94,9 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
   if (!proto.getTypeParameters().empty()) {
     std::vector<TypePtr> parameters;
     for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
-      parameters.push_back(proto.getTypeParameters()[i].toSunType(
-          ctx_.results().declarations,
-          proto.declarationIdentity().typeParameters.at(i)));
+      parameters.push_back(sun::semantic_analysis::makeTypeParameter(
+          proto.getTypeParameters()[i], ctx_.state().declarations,
+          ctx_.declarationRegistry().identity(proto).typeParameters.at(i)));
     }
     ctx_.enterTypeParamScope(proto.getTypeParameterNames(), parameters);
   }
@@ -105,7 +106,7 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
     validateNotReserved(proto.getName(), "Function name", func.getLocation());
   }
 
-  std::vector<sun::ast::Capture> captures;
+  std::vector<sun::semantic_analysis::Capture> captures;
 
   // Validate and resolve parameter types. Only C externs may take objects by
   // value; see validateAndResolveParamTypes.
@@ -124,16 +125,16 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
     }
   }
 
-  assert(proto.hasQualifiedName() &&
+  assert(ctx_.expressionFacts().hasName(proto) &&
          "Function declaration must be named first");
-  const auto& qualifiedName = proto.getQualifiedName();
+  const auto& qualifiedName = ctx_.expressionFacts().name(proto);
 
   FunctionInfo info;
   info.returnType = returnType;
   info.paramTypes = std::move(paramTypes);
   info.captures = std::move(captures);
   info.qualifiedName = qualifiedName;
-  info.declarationId = proto.getDeclarationId();
+  info.declarationId = ctx_.declarationRegistry().id(proto);
   info.canThrow = proto.canThrow();
   info.isCVariadic = proto.isCVariadic();
   info.isCExtern = func.isCExtern();
@@ -145,10 +146,10 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
 
 void DeclarationAnalyzer::applyFunctionInfoToProto(PrototypeAST& proto,
                                                    const FunctionInfo& info) {
-  proto.setQualifiedName(info.qualifiedName);
-  proto.setCaptures(info.captures);
-  proto.setResolvedParamTypes(info.paramTypes);
-  proto.setResolvedReturnType(info.returnType);
+  ctx_.expressionFacts().setName(proto, info.qualifiedName);
+  ctx_.state().prototypes.get(proto).setCaptures(info.captures);
+  ctx_.state().prototypes.get(proto).setResolvedParamTypes(info.paramTypes);
+  ctx_.state().prototypes.get(proto).setResolvedReturnType(info.returnType);
 }
 
 void DeclarationAnalyzer::checkAnnotationLifetimes(
@@ -225,7 +226,7 @@ FunctionInfo DeclarationAnalyzer::getLambdaInfo(sun::ast::LambdaAST& lambda) {
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
 
   // Build captures using current scope information
-  std::vector<sun::ast::Capture> captures = buildCaptures(lambda);
+  std::vector<sun::semantic_analysis::Capture> captures = buildCaptures(lambda);
 
   // Validate and resolve parameter types
   std::vector<TypePtr> paramTypes = validateAndResolveParamTypes(proto);

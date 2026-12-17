@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ast/block_expr_ast.h"
+#include "lsp/semantic_queries.h"
 #include "lsp/symbol_location.h"
 
 /** Provides compiler-backed editor features through the language server
@@ -23,7 +24,7 @@ namespace sun::lsp {
  * read. Returns nothing for literals, operators, statements and whitespace.
  */
 std::optional<SymbolLocation> computeDefinition(
-    const sun::ast::BlockExprAST& program, const std::string& filePath,
-    const std::string& source, int byteOffset);
+    const sun::ast::BlockExprAST& program, const SemanticQueries& queries,
+    const std::string& filePath, const std::string& source, int byteOffset);
 
 }  // namespace sun::lsp

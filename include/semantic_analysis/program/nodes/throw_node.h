@@ -9,6 +9,8 @@ namespace sun::semantic_analysis::program {
 /** Raises an already resolved exception value. */
 struct ThrowNode final : SemanticNode {
   SemanticNodeId value;
+  /** Active catch binding whose concrete record is rethrown, when selected. */
+  DeclarationId rethrowBinding;
 
   /** Construct a resolved node with its metadata and named operands. */
   ThrowNode(TypeId type, ValueCategory category, SourceOrigin origin,

@@ -15,33 +15,38 @@ using sun::support::logAndThrowError;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::semantic_analysis::type_analysis::unifyTernaryTypes;
 using sun::types::unwrapRef;
 
 void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
                                             TypePtr expectedType) {
   sema_.analyzeExpr(*ternary.getCond());
-  checkConditionType(*ternary.getCond());
+  checkConditionType(ctx_.expressionFacts(), *ternary.getCond());
   sema_.analyzeExpr(*ternary.getThen(), expectedType);
   sema_.analyzeExpr(*ternary.getElse(), expectedType);
 
   TypePtr thenType =
-      sun::types::unwrapRef(ternary.getThen()->getResolvedType());
+      sun::types::unwrapRef(ctx_.expressionFacts().get(*(ternary.getThen())));
   TypePtr elseType =
-      sun::types::unwrapRef(ternary.getElse()->getResolvedType());
+      sun::types::unwrapRef(ctx_.expressionFacts().get(*(ternary.getElse())));
 
   // Integer literals adopt the other branch's type: c ? x : 0
   if (thenType && elseType && !thenType->equals(*elseType)) {
-    if (tryCoerceIntegerLiteral(ternary.getThen(), elseType, false)) {
+    if (sema_.expressions().coerceIntegerLiteral(ternary.getThen(), elseType,
+                                                 false)) {
       thenType = elseType;
-    } else if (tryCoerceIntegerLiteral(ternary.getElse(), thenType, false)) {
+    } else if (sema_.expressions().coerceIntegerLiteral(ternary.getElse(),
+                                                        thenType, false)) {
       elseType = thenType;
     }
   }
 
-  ternary.setResolvedType(
-      unifyTernaryTypes(thenType, elseType, ternary.getLocation()));
+  auto resultType =
+      unifyTernaryTypes(thenType, elseType, ternary.getLocation());
+  ctx_.expressionFacts().set(ternary, resultType);
+  sema_.builder().constructBranch(ternary, *ternary.getCond(),
+                                  *ternary.getThen(), ternary.getElse(),
+                                  resultType);
 }
 
 }  // namespace sun::semantic_analysis

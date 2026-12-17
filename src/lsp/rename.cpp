@@ -31,27 +31,28 @@ bool isIdentifierChar(char c) {
 
 /** Collects the declaration and use sites needed to rename a symbol. */
 std::optional<Rename> computeRename(const sun::ast::BlockExprAST& program,
+                                    const SemanticQueries& queries,
                                     const std::string& filePath,
                                     const std::string& source, int byteOffset) {
   std::string documentPath = normalizePath(filePath);
   std::optional<Declaration> declaration =
-      findDeclarationAt(program, documentPath, source, byteOffset);
+      findDeclarationAt(program, queries, documentPath, source, byteOffset);
   // A cursor just after a name still means that name
   if (!declaration && byteOffset > 0 &&
       static_cast<size_t>(byteOffset) <= source.size() &&
       isIdentifierChar(source[byteOffset - 1]) &&
       (static_cast<size_t>(byteOffset) == source.size() ||
        !isIdentifierChar(source[byteOffset]))) {
-    declaration =
-        findDeclarationAt(program, documentPath, source, byteOffset - 1);
+    declaration = findDeclarationAt(program, queries, documentPath, source,
+                                    byteOffset - 1);
   }
   if (!declaration) {
     return std::nullopt;
   }
 
   MemberGroup group = memberGroupOf(program, *declaration, documentPath);
-  Occurrences occurrences =
-      findOccurrences(program, documentPath, source, group.members, true);
+  Occurrences occurrences = findOccurrences(program, queries, documentPath,
+                                            source, group.members, true);
 
   Rename rename;
   rename.sites = std::move(occurrences.locations);

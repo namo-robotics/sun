@@ -147,9 +147,9 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
   if (config_.include_location) {
     *node->mutable_location() = serializePosition(expr.getLocation());
   }
-  if (config_.declarations && expr.getDeclarationId()) {
+  if (config_.declarations && config_.declarations->id(expr)) {
     *node->mutable_declaration_identity() =
-        serializeIdentity(expr.declarationIdentity());
+        serializeIdentity(config_.declarations->identity(expr));
   }
   node->set_source_file_id(expr.getSourceFileId());
   if (expr.getModuleDeclaration()) {
@@ -157,8 +157,6 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
         expr.getModuleDeclaration()->encoding());
   }
   node->set_precompiled(expr.isPrecompiled());
-  node->set_skip_codegen(expr.shouldSkipCodegen());
-  node->set_symbol_prefix(expr.getSymbolPrefix());
 }
 
 pbc::Program ASTSerializer::serializeProgram(const BlockExprAST& root) const {
@@ -203,7 +201,7 @@ pbc::Prototype ASTSerializer::serializePrototype(
   pbc::Prototype result;
   if (config_.declarations) {
     *result.mutable_declaration_identity() =
-        serializeIdentity(proto.declarationIdentity());
+        serializeIdentity(config_.declarations->identity(proto));
   }
   result.set_name(proto.getName());
 
@@ -731,9 +729,10 @@ void ASTSerializer::serializeMatch(const sun::ast::MatchExprAST& expr,
     }
     for (const auto& binding : arm.bindings) {
       auto* bindingProto = armProto->add_bindings();
-      if (config_.declarations && binding.declaration.id) {
-        *bindingProto->mutable_declaration_identity() =
-            serializeIdentity(binding.declaration);
+      if (config_.declarations &&
+          config_.declarations->id(binding.declaration)) {
+        *bindingProto->mutable_declaration_identity() = serializeIdentity(
+            config_.declarations->identity(binding.declaration));
       }
       bindingProto->set_name(binding.name);
       bindingProto->set_is_wildcard(binding.isWildcard);
@@ -1030,8 +1029,8 @@ void ASTSerializer::serializeEnumDef(const sun::ast::EnumDefinitionAST& expr,
   for (const auto& variant : expr.getVariants()) {
     auto* variantProto = enumDef->add_variants();
     if (config_.declarations) {
-      *variantProto->mutable_declaration_identity() =
-          serializeIdentity(variant.declaration);
+      *variantProto->mutable_declaration_identity() = serializeIdentity(
+          config_.declarations->identity(variant.declaration));
     }
     variantProto->set_name(variant.name);
     variantProto->set_value(variant.value);

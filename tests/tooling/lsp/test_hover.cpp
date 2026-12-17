@@ -14,9 +14,9 @@
 #include <string>
 
 #include "ast.h"
-#include "codegen/intrinsics/declarations.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "intrinsics/declarations.h"
 #include "lsp/hover.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
@@ -85,8 +85,11 @@ std::optional<sun::lsp::Hover> fullHoverAt(const std::string& source,
                                              : "");
     return std::nullopt;
   }
-  return sun::lsp::computeHover(*analysis.program.ast, kPath, source,
-                                static_cast<int>(pos));
+  return sun::lsp::computeHover(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(pos));
 }
 
 /** Returns the hover text produced for a selected fixture symbol. */
@@ -187,8 +190,11 @@ TEST(Tooling_Lsp_Hover, FunctionSignatureOnName) {
   size_t pos = offsetOf(source, "function add", 0) + 9;  // on "add"
   Analysis analysis = analyze(source);
   ASSERT_TRUE(analysis.program.ast);
-  auto hover = sun::lsp::computeHover(*analysis.program.ast, kPath, source,
-                                      static_cast<int>(pos));
+  auto hover = sun::lsp::computeHover(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(pos));
   ASSERT_TRUE(hover);
   EXPECT_EQ(hover->code, "function add(a: i32, b: i32) i32");
   // The range covers the whole function
@@ -505,8 +511,10 @@ function main() i32 {
       << analysis.program.error->what();
   const auto hover = [&](const std::string& needle) {
     return sun::lsp::computeHover(
-        *analysis.program.ast, kPath, source,
-        static_cast<int>(offsetOf(source, needle, 0)));
+        *analysis.program.ast,
+        sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                  analysis.program.partial.get()),
+        kPath, source, static_cast<int>(offsetOf(source, needle, 0)));
   };
   auto annotation = hover("HeapAllocator) i32");
   ASSERT_TRUE(annotation);
@@ -566,8 +574,10 @@ function broken() i32 {
   ASSERT_TRUE(analysis.program.ast);
   ASSERT_TRUE(analysis.program.error.has_value());
   auto hover = sun::lsp::computeHover(
-      *analysis.program.ast, kPath, source,
-      static_cast<int>(offsetOf(source, "return value", 0) + 7));
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(offsetOf(source, "return value", 0) + 7));
   ASSERT_TRUE(hover);
   EXPECT_EQ(hover->code, "value: i32");
 }
@@ -602,9 +612,10 @@ TEST(Tooling_Lsp_Hover, MergedFilesUseInMemoryOverride) {
   ASSERT_TRUE(program.ast);
   EXPECT_FALSE(program.error.has_value());
 
-  auto hover =
-      sun::lsp::computeHover(*program.ast, path, buffer,
-                             static_cast<int>(offsetOf(buffer, "count", 0)));
+  auto hover = sun::lsp::computeHover(
+      *program.ast,
+      sun::lsp::SemanticQueries(program.semantic.get(), program.partial.get()),
+      path, buffer, static_cast<int>(offsetOf(buffer, "count", 0)));
   ASSERT_TRUE(hover);
   EXPECT_EQ(hover->code, "var count: i64");
   std::filesystem::remove(path);
@@ -635,8 +646,10 @@ function main() i64 throws {
       << analysis.program.error->what();
   const auto hover = [&](const std::string& needle) {
     return sun::lsp::computeHover(
-        *analysis.program.ast, kPath, source,
-        static_cast<int>(offsetOf(source, needle, 0)));
+        *analysis.program.ast,
+        sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                  analysis.program.partial.get()),
+        kPath, source, static_cast<int>(offsetOf(source, needle, 0)));
   };
   auto vec = hover("v.push");
   ASSERT_TRUE(vec);
@@ -727,7 +740,10 @@ TEST(Tooling_Lsp_Hover, MergedModuleKeepsOriginDocumentation) {
        {std::pair{"shared {}", "First."}, std::pair{"a.b", ""},
         std::pair{"b.c", ""}, std::pair{"c {}", "Leaf."}}) {
     auto hover = sun::lsp::computeHover(
-        *program.ast, path, source, static_cast<int>(source.find(entry.first)));
+        *program.ast,
+        sun::lsp::SemanticQueries(program.semantic.get(),
+                                  program.partial.get()),
+        path, source, static_cast<int>(source.find(entry.first)));
     ASSERT_TRUE(hover) << entry.first;
     EXPECT_EQ(hover->documentation, entry.second);
     EXPECT_EQ(hover->range.offset, source.find(entry.first));
@@ -802,7 +818,7 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeMetadata) {
   using namespace sun::codegen::intrinsics;
   bool foundInit = false;
   bool foundSpawn = false;
-  for (const auto* proto : intrinsicDeclarations()) {
+  for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
     EXPECT_FALSE(proto->getDoc().empty()) << proto->getName();
     EXPECT_EQ(proto->getLocation().filePath, "<compiler>/intrinsics.sun");
     if (proto->getName() == "_init") {
@@ -825,9 +841,9 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeMetadata) {
 /** Fixed builtins retain their types and do not become unresolved declarations.
  */
 TEST(Tooling_Lsp_Hover, IntrinsicPreludeRegistration) {
-  using sun::semantic_analysis::AnalysisResults;
+  using sun::semantic_analysis::SemanticAnalysisState;
   using sun::semantic_analysis::SemanticContext;
-  SemanticContext context(std::make_shared<AnalysisResults>());
+  SemanticContext context(std::make_shared<SemanticAnalysisState>());
   auto overloads = context.getAllFunctions("_println_str");
   ASSERT_EQ(overloads.size(), 2u);
   for (const auto& overload : overloads) {

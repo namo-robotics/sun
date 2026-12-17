@@ -48,7 +48,8 @@ class DeclarationRecord : public DeclarationIdentity {
   std::string bundleHash;
   /** Linker symbol spelling, when this declaration has an external symbol. */
   std::string externalSymbol;
-  /** Whether this is data, executable code, an import or a generic template. */
+  /** Whether this is data, executable code, a foreign declaration, an import or
+   * a template. */
   DefinitionKind definition = DefinitionKind::Data;
   /** Source locations and instance contexts contributing to this declaration.
    */

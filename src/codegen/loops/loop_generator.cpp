@@ -14,14 +14,6 @@ sun::codegen::scopes::ScopeManager& LoopGenerator::scopes() {
   return gen_.scopeManager();
 }
 
-llvm::Value* LoopGenerator::codegen(const sun::ast::ExprAST& expr) {
-  return gen_.codegen(expr);
-}
-
-llvm::Value* LoopGenerator::codegen(const sun::ast::BlockExprAST& block) {
-  return gen_.codegen(block);
-}
-
 sun::codegen::functions::FunctionRegistry& LoopGenerator::functions() {
   return gen_.functionRegistry();
 }
@@ -30,13 +22,6 @@ llvm::AllocaInst* LoopGenerator::createEntryBlockAlloca(llvm::Function* func,
                                                         llvm::StringRef varName,
                                                         llvm::Type* type) {
   return gen_.createEntryBlockAlloca(func, varName, type);
-}
-
-void LoopGenerator::debugDeclareLocal(llvm::AllocaInst* alloca,
-                                      const std::string& name,
-                                      const sun::types::TypePtr& type,
-                                      const sun::support::Position& loc) {
-  state_.debugInfo.declareLocal(*ctx.builder, alloca, name, type, loc);
 }
 
 llvm::Value* LoopGenerator::materializeMethodClosure(llvm::Value* fnPtr,

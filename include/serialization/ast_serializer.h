@@ -25,7 +25,7 @@ inline pbc::Visibility toProto(sun::semantic_analysis::Visibility v) {
  * Configuration for AST serialization
  */
 struct SerializerConfig {
-  const sun::semantic_analysis::DeclarationTable* declarations = nullptr;
+  const sun::semantic_analysis::DeclarationRegistry* declarations = nullptr;
   bool include_location = true;  // Include source locations
 };
 
@@ -130,7 +130,7 @@ class ASTSerializer {
   void serializeFieldInto(const FieldDecl& field, FieldProto* proto) const {
     if (config_.declarations) {
       *proto->mutable_declaration_identity() =
-          serializeIdentity(field.declaration);
+          serializeIdentity(config_.declarations->identity(field.declaration));
     }
     proto->set_name(field.name);
     *proto->mutable_type() = serializeTypeAnnotation(field.type);

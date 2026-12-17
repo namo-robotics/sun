@@ -20,7 +20,7 @@ void BodyAnalyzer::analyzeThrow(sun::ast::ThrowAST& statement) {
   }
   if (statement.value) {
     sema_.analyzeExpr(*statement.value);
-    auto type = statement.value->getResolvedType();
+    auto type = ctx_.expressionFacts().get(*(statement.value));
     if (!type || !type->isClass() ||
         !static_cast<sun::types::ClassType*>(type.get())->isException()) {
       logAndThrowError("Only a value declared with exception can be thrown",
@@ -30,7 +30,8 @@ void BodyAnalyzer::analyzeThrow(sun::ast::ThrowAST& statement) {
     logAndThrowError("A bare throw requires an active catch handler",
                      statement.getLocation());
   }
-  statement.setResolvedType(Types::Void());
+  sema_.builder().constructThrow(statement);
+  ctx_.expressionFacts().set(statement, Types::Void());
 }
 
 void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
@@ -70,9 +71,11 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
         }
       }
       preceding.push_back(type);
-      binding.setResolvedType(type);
-      ctx_.currentScope().declareVariable(binding.getName(), type, false, false,
-                                          binding.getDeclarationId());
+      ctx_.expressionFacts().set(binding, type);
+      sema_.builder().beginCatchConstruction(binding, type);
+      ctx_.currentScope().declareVariable(
+          binding.getName(), type, false, false,
+          ctx_.declarationRegistry().id(binding));
       ctx_.currentScope().lookupVariable(binding.getName())->isCatchBinding =
           true;
     } else {
@@ -81,6 +84,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
     sema_.analyzeExpr(*handler.body);
     ctx_.exitScope();
   }
-  statement.setResolvedType(Types::Void());
+  sema_.builder().constructTry(statement);
+  ctx_.expressionFacts().set(statement, Types::Void());
 }
 }  // namespace sun::semantic_analysis

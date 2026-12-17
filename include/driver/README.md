@@ -6,6 +6,24 @@ executable build whose source imports an existing `.moon` library, such as
 code generator, and LLVM context. The command-line compiler uses its resulting
 LLVM module and native archive paths to produce the executable.
 
+## Semantic production
+
+Compiler and editor requests use the same `SemanticAnalyzer` and its normal
+handlers to produce owned semantic records. Executable and Moon compilation pass
+the published program through `BorrowChecker::check(const SemanticProgram&)`
+before `CodegenVisitor::codegen(const SemanticProgram&)`. The driver retains
+ownership throughout. Borrow checking validates the program without modifying it
+or producing codegen input. Ownership transfers and explicit destructor cleanup
+are resolved during semantic construction and belong to the immutable program.
+LLVM optimization,
+linking, object emission, and JIT execution use the existing driver pipeline.
+
+The AST backend, AST borrow checker, and compilation router have been removed.
+Frontend handlers retain temporary facts in their owning analysis session.
+Editor queries read semantic records and original syntax. Editor results retain a
+complete semantic program on success and completed semantic records after an analysis
+error; incomplete output cannot enter code generation.
+
 ## Architecture
 
 The outer boxes identify classes or components responsible for the operations
@@ -123,10 +141,10 @@ an unavailable module reports an error instead of starting a directory scan.
 
 ## Semantic types and backend storage
 
-Semantic type descriptions in `include/types/` contain language-level fields,
-signatures, nominal identities, packing, and alignment requirements. They do not
-construct or retain LLVM types. The syntax tree still carries semantic analysis
-annotations; replacing those with a separate SemanticTree is not yet implemented.
+Published semantic descriptions in `include/semantic_analysis/program/` contain
+language types, signatures, nominal identities, packing, and alignment
+requirements. They neither construct nor retain LLVM types. The backend accepts
+program type IDs and does not read frontend type objects or syntax annotations.
 
 Each `CodegenState` owns an `LLVMTypeResolver`, bound to one LLVM context and a
 snapshot of its target data layout. It caches class storage, array storage, and
@@ -142,4 +160,5 @@ Use the active resolver for field access, aggregate copies, intrinsic storage,
 and callable signatures. Do not put backend caches back on semantic types or
 construct a new resolver for every field access. Separate contexts can lower the
 same completed semantic descriptions independently; this does not make the
-current annotated syntax tree or the entire compiler pipeline immutable.
+entire compiler pipeline immutable: syntax preparation and frontend session
+stores remain mutable within their owning analysis run.

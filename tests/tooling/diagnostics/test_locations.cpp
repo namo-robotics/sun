@@ -27,10 +27,10 @@ std::unique_ptr<sun::ast::BlockExprAST> missingInterface() {
 
 /** Runs semantic checks and preserves structured diagnostics for assertions. */
 std::optional<sun::support::SunError> failureFor(sun::ast::BlockExprAST& tree) {
-  auto results = std::make_shared<sun::semantic_analysis::AnalysisResults>();
+  auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   try {
-    analyzer.analyzeProgram(tree);
+    analyzer.analyzeProgram(tree, std::string(64, 'f'));
   } catch (const sun::support::SunError& error) {
     return error;
   }

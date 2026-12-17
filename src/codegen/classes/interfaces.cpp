@@ -1,146 +1,92 @@
 /** Builds borrowed interface views and static dispatch tables. */
 
-#include "ast.h"
 #include "codegen/classes/class_generator.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
-
-using sun::semantic_analysis::PersistentDeclarationId;
-using sun::types::ClassType;
-using sun::types::InterfaceType;
+#include "semantic_analysis/program/value_properties.h"
 
 using namespace llvm;
 
 /** Provides the generator for class storage and method operations. */
 namespace sun::codegen::classes {
 
-// -------------------------------------------------------------------
-
-GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
-    ClassType* classType, InterfaceType* ifaceType) {
-  if (!classType->belongsTo(state_.analysis->declarations) ||
-      !ifaceType->belongsTo(state_.analysis->declarations)) {
-    sun::support::logAndThrowError(
-        "Interface dispatch types belong to another analysis session");
-  }
-  auto& table = vtableGlobals[{classType->getDeclarationId(),
-                               ifaceType->getDeclarationId()}];
-  if (table) {
-    return table;
-  }
-
-  auto* ptrTy = PointerType::getUnqual(ctx.getContext());
-
-  // Build one function pointer per non-generic interface method. Methods not
-  // present here are declared as externals and resolved from the defining
-  // module at link/JIT time. An optional parent table link follows the methods.
-  std::vector<Constant*> vtableEntries;
-  for (const auto& m : ifaceType->getMethods()) {
-    if (m.isGeneric()) {
-      continue;
+llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
+    semantic_analysis::program::TypeId source,
+    semantic_analysis::program::TypeId target) {
+  const auto& program = state_.semanticProgram();
+  const auto& concrete = program.types().get(source);
+  const auto& contract = program.types().get(target);
+  const auto& definition =
+      program.declarations()
+          .get<semantic_analysis::program::ClassDeclarationRecord>(
+              concrete.declaration);
+  const auto name = program.instanceSymbol(contract.declaration,
+                                           concrete.declaration, "vtable");
+  auto* table = module->getNamedGlobal(name);
+  if (!table) {
+    std::vector<llvm::Constant*> entries;
+    for (auto requirement : contract.members) {
+      const auto implementation = std::find_if(
+          definition.interfaceMethods.begin(),
+          definition.interfaceMethods.end(),
+          [&](const auto& binding) { return binding.first == requirement; });
+      if (implementation == definition.interfaceMethods.end()) {
+        sun::support::logAndThrowError(
+            "Interface requirement has no selected implementation");
+      }
+      auto* method = functions().lookupFunctionById(implementation->second);
+      auto* signature = typeResolver.resolveDirectFunctionSignature(
+          program, program.declarations().get(requirement).getType());
+      if (method->getFunctionType() != signature) {
+        sun::support::logAndThrowError(
+            "Interface conversion requires a compatible dispatch result "
+            "representation");
+      }
+      entries.push_back(method);
     }
-
-    vtableEntries.push_back(functions().lookupFunctionById(
-        classType->getInterfaceMethod(m.declarationId)));
+    if (!contract.interfaces.empty()) {
+      entries.push_back(
+          getOrCreateInterfaceVtable(source, contract.interfaces.front()));
+    }
+    std::vector<llvm::Type*> slots(
+        entries.size(), llvm::PointerType::getUnqual(ctx.getContext()));
+    auto* layout = llvm::StructType::get(ctx.getContext(), slots);
+    table = new llvm::GlobalVariable(
+        *module, layout, true, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantStruct::get(layout, entries), name);
   }
-  if (ifaceType->getParent()) {
-    vtableEntries.push_back(
-        getOrCreateInterfaceVtable(classType, ifaceType->getParent().get()));
-  }
-
-  std::vector<llvm::Type*> slotTypes(vtableEntries.size(), ptrTy);
-  llvm::StructType* vtableType =
-      llvm::StructType::get(ctx.getContext(), slotTypes);
-
-  std::string vtableName =
-      PersistentDeclarationId::inInstance(
-          PersistentDeclarationId::fromDeclaration(
-              ifaceType->getDeclarationId(), state_.analysis->declarations),
-          PersistentDeclarationId::fromDeclaration(
-              classType->getDeclarationId(), state_.analysis->declarations))
-          .symbol("vtable");
-  Constant* vtableInit = ConstantStruct::get(vtableType, vtableEntries);
-  auto* vtableGlobal =
-      new GlobalVariable(*module, vtableType, /*isConstant=*/true,
-                         GlobalValue::InternalLinkage, vtableInit, vtableName);
-
-  table = vtableGlobal;
   return table;
 }
 
-Value* ClassGenerator::interfaceViewAddress(Value* address,
-                                            TypePtr sourceType) {
-  if (!sourceType->isInterface()) {
-    return address;
+llvm::Value* ClassGenerator::createSemanticInterfaceView(
+    llvm::Value* address, semantic_analysis::program::TypeId source,
+    semantic_analysis::program::TypeId target) {
+  const auto& program = state_.semanticProgram();
+  auto* layout = LLVMValueLayouts::getBorrowedInterfaceType(ctx.getContext());
+  llvm::Value* view = nullptr;
+  if (semantic_analysis::program::isInterfaceValue(program, source)) {
+    view = ctx.builder->CreateLoad(layout, address, "interface.view");
+    while (source != target) {
+      const auto& current = program.types().get(source);
+      if (current.interfaces.empty()) {
+        sun::support::logAndThrowError(
+            "Interface view has no requested ancestor");
+      }
+      auto* table = ctx.builder->CreateExtractValue(view, 1);
+      auto* pointer = llvm::PointerType::getUnqual(ctx.getContext());
+      auto* slot = ctx.builder->CreateGEP(
+          pointer, table, ctx.builder->getInt64(current.members.size()));
+      view = ctx.builder->CreateInsertValue(
+          view, ctx.builder->CreateLoad(pointer, slot), 1);
+      source = current.interfaces.front();
+    }
+  } else {
+    view = llvm::UndefValue::get(layout);
+    view = ctx.builder->CreateInsertValue(view, address, 0);
+    view = ctx.builder->CreateInsertValue(
+        view, getOrCreateInterfaceVtable(source, target), 1);
   }
-  return ctx.builder->CreateStructGEP(
-      sun::codegen::LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext()),
-      address, InterfaceType::Object, "iface.view");
-}
-
-Value* ClassGenerator::createInterfaceView(Value* address, TypePtr sourceType,
-                                           InterfaceType* target) {
-  auto source = sun::types::unwrapRef(sourceType);
-  if (auto* concrete = sun::codegen::support::tryGetType<ClassType>(source)) {
-    Value* view = UndefValue::get(
-        sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
-            ctx.getContext()));
-    view = ctx.builder->CreateInsertValue(view, address, 0, "fat.data");
-    return ctx.builder->CreateInsertValue(
-        view, getOrCreateInterfaceVtable(concrete, target), 1, "fat.vtable");
-  }
-  auto& interface = sun::codegen::support::requireType<InterfaceType>(
-      source, "borrowed interface view");
-  return upcastInterface(interfaceViewAddress(address, sourceType), &interface,
-                         target);
-}
-
-Value* ClassGenerator::upcastInterface(Value* value, InterfaceType* source,
-                                       InterfaceType* target) {
-  if (!source->extendsInterface(*target)) {
-    sun::support::logAndThrowError("Invalid interface upcast");
-  }
-  auto* fatType = sun::codegen::LLVMValueLayouts::getBorrowedInterfaceType(
-      ctx.getContext());
-  if (value->getType()->isPointerTy()) {
-    value = ctx.builder->CreateLoad(fatType, value, "iface.borrow");
-  }
-  auto* ptrType = PointerType::getUnqual(ctx.getContext());
-  const unsigned tableIndex =
-      value->getType() == fatType ? 1 : InterfaceType::Vtable;
-  while (!source->equals(*target)) {
-    Value* table =
-        ctx.builder->CreateExtractValue(value, tableIndex, "iface.table");
-    Value* slot = ctx.builder->CreateGEP(
-        ptrType, table, ctx.builder->getInt32(source->getParentIndex()),
-        "iface.parent.slot");
-    Value* parent =
-        ctx.builder->CreateLoad(ptrType, slot, "iface.parent.table");
-    value = ctx.builder->CreateInsertValue(value, parent, tableIndex,
-                                           "iface.parent");
-    source = source->getParent().get();
-  }
-  return value;
-}
-
-Value* ClassGenerator::prepareInterfaceReference(Value* address,
-                                                 TypePtr sourceType,
-                                                 TypePtr targetType) {
-  if (!targetType || !targetType->isReference()) {
-    return address;
-  }
-  auto* target = sun::codegen::support::tryGetType<InterfaceType>(
-      sun::types::unwrapRef(targetType));
-  if (!target) {
-    return address;
-  }
-  auto source = sun::types::unwrapRef(sourceType);
-  if (source->equals(*target)) {
-    return interfaceViewAddress(address, sourceType);
-  }
-  Value* view = createInterfaceView(address, sourceType, target);
-  auto* storage =
-      ctx.builder->CreateAlloca(view->getType(), nullptr, "iface.ref.tmp");
+  auto* storage = ctx.builder->CreateAlloca(layout, nullptr, "interface.view");
   ctx.builder->CreateStore(view, storage);
   return storage;
 }

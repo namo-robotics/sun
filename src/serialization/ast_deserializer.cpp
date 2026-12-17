@@ -71,7 +71,7 @@ std::vector<sun::ast::TypeParameter> ASTDeserializer::deserializeTypeParameters(
 
 void ASTDeserializer::deserializeIdentity(
     const pbc::DeclarationIdentity& proto,
-    sun::semantic_analysis::DeclarationIdentity& identity) const {
+    sun::ast::SourceDeclaration& identity) const {
   if (!config_.import_declarations) {
     return;
   }
@@ -219,8 +219,7 @@ void ASTDeserializer::deserializeExprBase(const pbc::ASTNode& node,
     expr->setLocation(Position::fileOnly(config_.default_file_path));
   }
   if (node.has_declaration_identity()) {
-    deserializeIdentity(node.declaration_identity(),
-                        expr->declarationIdentity());
+    deserializeIdentity(node.declaration_identity(), expr->sourceDeclaration());
   }
   expr->setSourceFileId(node.source_file_id());
   if (node.has_module_declaration_persistent_id()) {
@@ -228,8 +227,6 @@ void ASTDeserializer::deserializeExprBase(const pbc::ASTNode& node,
         node.module_declaration_persistent_id()));
   }
   expr->setPrecompiled(node.precompiled());
-  expr->setSkipCodegen(node.skip_codegen());
-  expr->setSymbolPrefix(node.symbol_prefix());
   // A serialized tree carries no analysis: what comes back is a parse tree,
   // and the semantic analyzer runs over it again.
 }
@@ -265,7 +262,7 @@ std::unique_ptr<sun::ast::PrototypeAST> ASTDeserializer::deserializePrototype(
       deserializeTypeParameters(proto), std::move(variadicParam));
   if (proto.has_declaration_identity()) {
     deserializeIdentity(proto.declaration_identity(),
-                        result->declarationIdentity());
+                        result->sourceDeclaration());
   }
   result->setLifetimeParameters(toLifetimeParameters(proto));
 
@@ -631,8 +628,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeVariableCreation(
     var->setImportedConstant(deserializeConstantValue(proto.constant_value()));
   }
   if (proto.has_declaration_identity()) {
-    deserializeIdentity(proto.declaration_identity(),
-                        var->declarationIdentity());
+    deserializeIdentity(proto.declaration_identity(), var->sourceDeclaration());
   }
   return var;
 }
@@ -939,8 +935,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeModule(
     mod->setNameLocation(deserializePosition(proto.name_location()));
   }
   if (proto.has_declaration_identity()) {
-    deserializeIdentity(proto.declaration_identity(),
-                        mod->declarationIdentity());
+    deserializeIdentity(proto.declaration_identity(), mod->sourceDeclaration());
   }
   return mod;
 }
@@ -1039,7 +1034,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeClassDef(
   classDef->setDoc(proto.doc());
   if (proto.has_declaration_identity()) {
     deserializeIdentity(proto.declaration_identity(),
-                        classDef->declarationIdentity());
+                        classDef->sourceDeclaration());
   }
   return classDef;
 }
@@ -1073,7 +1068,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeInterfaceDef(
   iface->setDoc(proto.doc());
   if (proto.has_declaration_identity()) {
     deserializeIdentity(proto.declaration_identity(),
-                        iface->declarationIdentity());
+                        iface->sourceDeclaration());
   }
   return iface;
 }
@@ -1106,7 +1101,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeEnumDef(
   enumDef->setDoc(proto.doc());
   if (proto.has_declaration_identity()) {
     deserializeIdentity(proto.declaration_identity(),
-                        enumDef->declarationIdentity());
+                        enumDef->sourceDeclaration());
   }
   return enumDef;
 }

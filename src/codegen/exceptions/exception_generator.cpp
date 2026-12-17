@@ -11,12 +11,4 @@ sun::codegen::scopes::ScopeManager& ExceptionGenerator::scopes() {
   return gen_.scopeManager();
 }
 
-llvm::Value* ExceptionGenerator::codegen(const sun::ast::ExprAST& expr) {
-  return gen_.codegen(expr);
-}
-
-llvm::Value* ExceptionGenerator::codegen(const sun::ast::BlockExprAST& block) {
-  return gen_.codegen(block);
-}
-
 }  // namespace sun::codegen::exceptions

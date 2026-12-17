@@ -10,14 +10,6 @@
 /** Provides the registry of generated functions and their metadata. */
 namespace sun::codegen::functions {
 
-llvm::Value* FunctionGenerator::codegen(const sun::ast::ExprAST& expr) {
-  return gen_.codegen(expr);
-}
-
-llvm::Value* FunctionGenerator::codegen(const sun::ast::BlockExprAST& block) {
-  return gen_.codegen(block);
-}
-
 sun::codegen::scopes::ScopeManager& FunctionGenerator::scopes() {
   return gen_.scopeManager();
 }
@@ -35,21 +27,8 @@ llvm::AllocaInst* FunctionGenerator::createEntryBlockAlloca(
   return gen_.createEntryBlockAlloca(func, name, type);
 }
 
-void FunctionGenerator::debugDeclareParam(llvm::AllocaInst* alloca,
-                                          const std::string& name,
-                                          const sun::ast::PrototypeAST& proto,
-                                          unsigned userArgIdx,
-                                          unsigned argNoBase) {
-  gen_.debugDeclareParam(alloca, name, proto, userArgIdx, argNoBase);
-}
-
 sun::codegen::abi::ExternCEmitter& FunctionGenerator::externC() {
   return gen_.externCEmitter();
-}
-
-llvm::Value* FunctionGenerator::applyMoveSemantics(
-    llvm::Value* argVal, sun::types::TypePtr argSunType) {
-  return gen_.applyMoveSemantics(argVal, std::move(argSunType));
 }
 
 }  // namespace sun::codegen::functions

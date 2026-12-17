@@ -3,6 +3,7 @@
 
 #include <cstddef>
 
+#include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/program/program_id.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -82,19 +83,7 @@ struct TypeId final : RecordId {
   bool operator==(const TypeId& other) const { return sameRecord(other); }
 };
 
-/** A local ID for a declaration within its semantic program. */
-struct DeclarationId final : RecordId {
-  /** Construct an absent reference. */
-  DeclarationId() = default;
-
-  /** Construct a local ID allocated by the program builder. */
-  DeclarationId(ProgramId programId, size_t index)
-      : RecordId(programId, index) {}
-
-  /** Compare local IDs of this record kind, including program identity. */
-  bool operator==(const DeclarationId& other) const {
-    return sameRecord(other);
-  }
-};
+/** The shared declaration identity, preserved from frontend registration. */
+using sun::semantic_analysis::DeclarationId;
 
 }  // namespace sun::semantic_analysis::program

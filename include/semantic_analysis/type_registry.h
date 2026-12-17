@@ -44,12 +44,12 @@ struct SpecializationKeyHash {
  * TypeRegistry - Per-compilation-unit registry for class and interface types.
  *
  * This replaces the static caches in Types class to avoid cross-test pollution.
- * One exists per compilation, as part of its AnalysisResults, next to the
- * DeclarationTable whose declarations its types are created for.
+ * One exists per compilation, as part of its SemanticAnalysisState, next to the
+ * DeclarationRegistry whose declarations its types are created for.
  */
 class TypeRegistry {
-  // The declarations types are created for; owned by the analysis results.
-  DeclarationTable& declarations_;
+  // The declarations types are created for; owned by the analysis state.
+  DeclarationRegistry& declarations_;
   std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
       nominalTypes_;
 
@@ -78,7 +78,7 @@ class TypeRegistry {
  public:
   /** Creates nominal types tied to declarations, which must outlive this
    * registry. */
-  explicit TypeRegistry(DeclarationTable& declarations)
+  explicit TypeRegistry(DeclarationRegistry& declarations)
       : declarations_(declarations) {}
 
   /**

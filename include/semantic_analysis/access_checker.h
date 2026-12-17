@@ -8,7 +8,7 @@
 
 #include <string>
 
-#include "semantic_analysis/declaration_table.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/visibility.h"
 #include "support/position.h"
 
@@ -25,23 +25,25 @@ struct ItemRef {
 };
 
 /** Describe the declaring module and enclosing type for diagnostics. */
-std::string describeOwner(const ItemRef& item, const DeclarationTable& table);
+std::string describeOwner(const ItemRef& item,
+                          const DeclarationRegistry& table);
 
 /** Explain why a declaration is inaccessible. */
-std::string denialMessage(const ItemRef& item, const DeclarationTable& table);
+std::string denialMessage(const ItemRef& item,
+                          const DeclarationRegistry& table);
 
 /** Check visibility using the declaring module and its ancestors. */
 bool isAccessible(DeclarationId from, const ItemRef& item,
-                  const DeclarationTable& table);
+                  const DeclarationRegistry& table);
 
 /** Report an inaccessible declaration at its use site. */
 [[noreturn]] void denyAccess(const ItemRef& item,
                              const sun::support::Position& loc,
-                             const DeclarationTable& table);
+                             const DeclarationRegistry& table);
 
 /** Reject a use outside the declaration's allowed module scope. */
 void requireAccessible(DeclarationId from, const ItemRef& item,
                        const sun::support::Position& loc,
-                       const DeclarationTable& table);
+                       const DeclarationRegistry& table);
 
 }  // namespace sun::semantic_analysis

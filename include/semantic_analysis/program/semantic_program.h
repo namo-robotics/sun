@@ -2,6 +2,8 @@
  */
 #pragma once
 
+#include <algorithm>
+#include <set>
 #include <vector>
 
 #include "semantic_analysis/program/declaration_table.h"
@@ -15,12 +17,24 @@ namespace sun::semantic_analysis::program {
 /** Owns the read-only semantic tree, tables and whole-program metadata. */
 class SemanticProgram {
   friend class SemanticProgramBuilder;
+  friend class SemanticSnapshot;
   ProgramId programId_ = createProgramId();
   SemanticTree tree_{programId_};
   TypeTable types_{programId_};
-  DeclarationTable declarations_{programId_};
+  DeclarationTable declarations_;
   std::vector<SourceSpan> syntax_;
+  std::vector<SourceValue> sourceValues_;
   std::vector<Initialization> initialization_;
+  /** Target-dependent assertions evaluated before emitting executable bodies.
+   */
+  std::vector<SemanticNodeId> targetAssertions_;
+  /** Directed nominal borrow conversions authorized by import ABI validation.
+   */
+  std::vector<std::pair<TypeId, TypeId>> nominalBorrows_;
+  /** Owned aggregate results consumed by their semantic use sites. */
+  std::set<size_t> ownershipTransfers_;
+  /** Explicit destructor calls that finish the receiver's cleanup. */
+  std::set<size_t> cleanupSuppressions_;
   /** Create storage privately for one builder. */
   SemanticProgram() = default;
 
@@ -30,6 +44,31 @@ class SemanticProgram {
   /** Prevent replacing published storage. */
   SemanticProgram& operator=(const SemanticProgram&) = delete;
 
+  /** Report an explicitly authorized borrow between distinct library revisions.
+   */
+  bool acceptsNominalBorrow(TypeId source, TypeId target) const {
+    return std::find(nominalBorrows_.begin(), nominalBorrows_.end(),
+                     std::pair{source, target}) != nominalBorrows_.end();
+  }
+
+  /** Report whether this result moves into its consumer.
+   * @param id Operation belonging to this program.
+   * @return Whether the semantic use transfers ownership of its aggregate.
+   */
+  bool transfersOwnership(SemanticNodeId id) const {
+    tree_.node(id);
+    return ownershipTransfers_.contains(id.index());
+  }
+
+  /** Report whether a call explicitly completes its receiver's cleanup.
+   * @param id Operation belonging to this program.
+   * @return Whether automatic receiver cleanup must be suppressed afterward.
+   */
+  bool suppressesCleanup(SemanticNodeId id) const {
+    tree_.node(id);
+    return cleanupSuppressions_.contains(id.index());
+  }
+
   /** Read the operation tree; function declarations retain its body roots. */
   const SemanticTree& tree() const { return tree_; }
 
@@ -38,6 +77,18 @@ class SemanticProgram {
 
   /** Read the program's resolved declaration table. */
   const DeclarationTable& declarations() const { return declarations_; }
+
+  /** Read a declaration's immutable artifact identity for ABI metadata. */
+  const std::string& artifactIdentity(DeclarationId id) const;
+  /** Derive a linker symbol from a published declaration and emission role. */
+  std::string linkerSymbol(DeclarationId id, const std::string& role) const;
+  /** Derive a role-specific symbol for a declaration used within an instance.
+   */
+  std::string instanceSymbol(DeclarationId origin, DeclarationId instance,
+                             const std::string& role) const;
+
+  /** Read expression results associated with original source instances. */
+  const std::vector<SourceValue>& sourceValues() const { return sourceValues_; }
 
   /** Read the owned source range for prepared syntax. */
   const SourceSpan& source(SyntaxId id) const {
@@ -56,6 +107,11 @@ class SemanticProgram {
   /** Read an original or instance ID assigned before publication. */
   const semantic_analysis::PersistentDeclarationId& persistentId(
       DeclarationId id) const;
+
+  /** Read module assertions whose operands are exact compile-time constants. */
+  const std::vector<SemanticNodeId>& targetAssertions() const {
+    return targetAssertions_;
+  }
 
   /** Read constant globals and startup operations in the order selected by
    * semantic analysis. */

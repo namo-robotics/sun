@@ -8,8 +8,12 @@ namespace sun::semantic_analysis::program {
 
 /** Projects an element using an already resolved index value. */
 struct IndexNode final : SemanticNode {
+  /** Named storage or an evaluated array value whose inline storage is
+   * projected. */
   SemanticNodeId base;
   SemanticNodeId index;
+  /** Remaining coordinates for a view whose rank is known only at runtime. */
+  std::vector<SemanticNodeId> additionalIndices;
 
   /** Construct a resolved node with its metadata and named operands. */
   IndexNode(TypeId type, ValueCategory category, SourceOrigin origin,

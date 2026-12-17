@@ -8,7 +8,6 @@
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "support/error.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -16,21 +15,20 @@ using namespace llvm;
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
 
-Value* IntrinsicsGenerator::codegenAlignmentPaddingIntrinsic(
-    const CallExprAST& expr) {
+Value* IntrinsicsGenerator::codegenAlignmentPaddingIntrinsic(Value* pointer,
+                                                             Value* alignment) {
   auto* integer = llvm::Type::getInt64Ty(ctx.getContext());
-  auto* address =
-      ctx.builder->CreatePtrToInt(codegen(*expr.getArgs()[0]), integer);
-  auto* alignment = codegen(*expr.getArgs()[1]);
+  auto* address = ctx.builder->CreatePtrToInt(pointer, integer);
   return ctx.builder->CreateAnd(
       ctx.builder->CreateNeg(address),
       ctx.builder->CreateSub(alignment, llvm::ConstantInt::get(integer, 1)));
 }
 
-Value* IntrinsicsGenerator::codegenAlignedAllocIntrinsic(
-    const CallExprAST& expr) {
-  auto* bytes = codegen(*expr.getArgs()[0]);
-  auto* alignment = codegen(*expr.getArgs()[1]);
+Value* IntrinsicsGenerator::codegenAlignedAllocIntrinsic(Value* bytes,
+                                                         Value* alignment) {
+  if (auto* constant = llvm::dyn_cast<llvm::ConstantInt>(alignment)) {
+    return allocateAlignedBytes(bytes, constant->getZExtValue());
+  }
   auto* integer = llvm::Type::getInt64Ty(ctx.getContext());
   auto* pointer = llvm::PointerType::getUnqual(ctx.getContext());
   auto* function = ctx.builder->GetInsertBlock()->getParent();
@@ -65,57 +63,23 @@ Value* IntrinsicsGenerator::codegenAlignedAllocIntrinsic(
   return merged;
 }
 
-// -------------------------------------------------------------------
-// Non-generic memory intrinsics: _load_i64, _store_i64, _malloc, _free
-// -------------------------------------------------------------------
-
-Value* IntrinsicsGenerator::codegenLoadI64Intrinsic(const CallExprAST& expr) {
-  // _load_i64(ptr, index) - load i64 from ptr at element offset index
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError("_load_i64 expects 2 arguments: (ptr, index)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* index = codegen(*args[1]);
-  if (!ptr || !index) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenLoadI64Intrinsic(Value* ptr, Value* index) {
   auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
   llvm::Value* elemPtr = ctx.builder->CreateGEP(i64Ty, ptr, index, "i64.ptr");
   return ctx.builder->CreateLoad(i64Ty, elemPtr, "i64.val");
 }
 
-Value* IntrinsicsGenerator::codegenStoreI64Intrinsic(const CallExprAST& expr) {
-  // _store_i64(ptr, index, value) - store i64 to ptr at element offset index
-  const auto& args = expr.getArgs();
-  if (args.size() != 3) {
-    logAndThrowError("_store_i64 expects 3 arguments: (ptr, index, value)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* index = codegen(*args[1]);
-  llvm::Value* value = codegen(*args[2]);
-  if (!ptr || !index || !value) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenStoreI64Intrinsic(Value* ptr, Value* index,
+                                                     Value* value) {
   auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
   llvm::Value* elemPtr = ctx.builder->CreateGEP(i64Ty, ptr, index, "i64.ptr");
   ctx.builder->CreateStore(value, elemPtr);
   return value;
 }
 
-llvm::Value* IntrinsicsGenerator::codegenStackAlloc(const CallExprAST& expr) {
+llvm::Value* IntrinsicsGenerator::codegenStackAlloc(llvm::Value* byteCount) {
   constexpr uint64_t maxScratchBytes = 64 * 1024;
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("_stack_alloc expects one constant byte count");
-  }
-  auto* bytes =
-      llvm::dyn_cast_or_null<llvm::ConstantInt>(codegen(*expr.getArgs()[0]));
+  auto* bytes = llvm::dyn_cast_or_null<llvm::ConstantInt>(byteCount);
   if (!bytes || bytes->isNegative() || bytes->isZero() ||
       bytes->getValue().ugt(maxScratchBytes)) {
     logAndThrowError("_stack_alloc requires a constant byte count in 1..65536");
@@ -130,19 +94,7 @@ llvm::Value* IntrinsicsGenerator::codegenStackAlloc(const CallExprAST& expr) {
   return storage;
 }
 
-Value* IntrinsicsGenerator::codegenMallocIntrinsic(const CallExprAST& expr) {
-  // _malloc(size) - allocate size bytes, returns raw_ptr<i8>
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError("_malloc expects 1 argument: (size)");
-    return nullptr;
-  }
-
-  llvm::Value* size = codegen(*args[0]);
-  if (!size) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMallocIntrinsic(Value* size) {
   // Get or declare libc malloc: void* malloc(size_t)
   auto* i8PtrTy = llvm::PointerType::getUnqual(ctx.getContext());
   auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
@@ -165,19 +117,7 @@ Value* IntrinsicsGenerator::codegenMallocIntrinsic(const CallExprAST& expr) {
   return allocation;
 }
 
-Value* IntrinsicsGenerator::codegenFreeIntrinsic(const CallExprAST& expr) {
-  // _free(ptr) - free previously allocated memory
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError("_free expects 1 argument: (ptr)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  if (!ptr) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFreeIntrinsic(Value* ptr) {
   // Get or declare libc free: void free(void*)
   auto* i8PtrTy = llvm::PointerType::getUnqual(ctx.getContext());
   auto* voidTy = llvm::Type::getVoidTy(ctx.getContext());
@@ -189,63 +129,24 @@ Value* IntrinsicsGenerator::codegenFreeIntrinsic(const CallExprAST& expr) {
   return llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
 }
 
-Value* IntrinsicsGenerator::codegenMemcpyIntrinsic(const CallExprAST& expr) {
-  // _memcpy(dst, src, len) - copy len bytes from src to dst
-  const auto& args = expr.getArgs();
-  if (args.size() != 3) {
-    logAndThrowError("_memcpy expects 3 arguments: (dst, src, len)");
-    return nullptr;
-  }
-
-  llvm::Value* dst = codegen(*args[0]);
-  llvm::Value* src = codegen(*args[1]);
-  llvm::Value* len = codegen(*args[2]);
-  if (!dst || !src || !len) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMemcpyIntrinsic(Value* dst, Value* src,
+                                                   Value* len) {
   // Use LLVM's memcpy intrinsic for optimal codegen
   ctx.builder->CreateMemCpy(dst, llvm::MaybeAlign(1), src, llvm::MaybeAlign(1),
                             len);
   return llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
 }
 
-Value* IntrinsicsGenerator::codegenMemmoveIntrinsic(const CallExprAST& expr) {
-  // _memmove(dst, src, len) - copy len bytes, allowing overlapping ranges
-  const auto& args = expr.getArgs();
-  if (args.size() != 3) {
-    logAndThrowError("_memmove expects 3 arguments: (dst, src, len)");
-    return nullptr;
-  }
-
-  llvm::Value* dst = codegen(*args[0]);
-  llvm::Value* src = codegen(*args[1]);
-  llvm::Value* len = codegen(*args[2]);
-  if (!dst || !src || !len) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMemmoveIntrinsic(Value* dst, Value* src,
+                                                    Value* len) {
   // LLVM preserves the source bytes when the ranges overlap.
   ctx.builder->CreateMemMove(dst, llvm::MaybeAlign(1), src, llvm::MaybeAlign(1),
                              len);
   return llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
 }
 
-Value* IntrinsicsGenerator::codegenMemsetIntrinsic(const CallExprAST& expr) {
-  // _memset(dst, value, len) - set len bytes at dst to value
-  const auto& args = expr.getArgs();
-  if (args.size() != 3) {
-    logAndThrowError("_memset expects 3 arguments: (dst, value, len)");
-    return nullptr;
-  }
-
-  llvm::Value* dst = codegen(*args[0]);
-  llvm::Value* val = codegen(*args[1]);
-  llvm::Value* len = codegen(*args[2]);
-  if (!dst || !val || !len) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMemsetIntrinsic(Value* dst, Value* val,
+                                                   Value* len) {
   // Memset wants an i8 value
   auto* i8Ty = llvm::Type::getInt8Ty(ctx.getContext());
   if (val->getType() != i8Ty) {
@@ -255,20 +156,8 @@ Value* IntrinsicsGenerator::codegenMemsetIntrinsic(const CallExprAST& expr) {
   return llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
 }
 
-Value* IntrinsicsGenerator::codegenPtrOffsetIntrinsic(const CallExprAST& expr) {
-  // _ptr_offset(ptr, byte_offset) - offset a pointer by byte_offset bytes
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError("_ptr_offset expects 2 arguments: (ptr, byte_offset)");
-    return nullptr;
-  }
-
-  llvm::Value* ptr = codegen(*args[0]);
-  llvm::Value* offset = codegen(*args[1]);
-  if (!ptr || !offset) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenPtrOffsetIntrinsic(Value* ptr,
+                                                      Value* offset) {
   // GEP with i8 type to do byte-level pointer arithmetic
   auto* i8Ty = llvm::Type::getInt8Ty(ctx.getContext());
   return ctx.builder->CreateGEP(i8Ty, ptr, offset, "ptr.offset");

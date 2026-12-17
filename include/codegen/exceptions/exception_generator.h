@@ -20,12 +20,10 @@ class ScopeManager;
 
 #include <type_traits>
 
-#include "ast.h"
 #include "codegen/codegen_state.h"
 
 /** Generates native exception handling and ownership cleanup. */
 namespace sun::codegen::exceptions {
-using sun::ast::ExprAST;
 
 /** Emits throws, handlers, unsafe blocks, and calls with ownership cleanup. */
 class ExceptionGenerator {
@@ -44,12 +42,6 @@ class ExceptionGenerator {
   ExceptionGenerator& operator=(const ExceptionGenerator&) = delete;
 
   /**
-   * The body is emitted as written, in a scope of its own; the block's value
-   * is handed out to the enclosing scope. Safety checks are done in sema.
-   */
-  llvm::Value* codegen(const sun::ast::UnsafeBlockAST& expr);
-
-  /**
    * Applies the callee ABI and drops live owners if the call unwinds.
    */
   llvm::Value* emitPossiblyThrowingCall(llvm::FunctionType* fnTy,
@@ -61,23 +53,31 @@ class ExceptionGenerator {
                                         llvm::ArrayRef<llvm::Value*> args,
                                         bool canThrow, const llvm::Twine& name);
 
-  /** Emits a bounded transfer through the native unwinder. */
-  llvm::Value* codegen(const sun::ast::ThrowAST& statement);
-  /** Emits protected blocks and stack-owned catches. */
-  llvm::Value* codegen(const sun::ast::TryCatchAST& statement);
-  /** Terminates if a destructor violates its non-throwing boundary. */
-  void emitDestructorCall(llvm::Function* callee, llvm::Value* receiver);
+  /** Emit a resolved throw using program-owned payload and binding identities.
+   */
+  llvm::Value* codegen(
+      const sun::semantic_analysis::program::ThrowNode& statement);
+  /** Emit resolved protected blocks and stack-owned exception handlers. */
+  llvm::Value* codegen(
+      const sun::semantic_analysis::program::TryNode& statement);
+  /** Wrap a throwing entrypoint with reporting and process exit after unwind.
+   * @param target Source main function, renamed before the public wrapper is
+   * emitted.
+   * @param location Source location used for the generated reporting boundary.
+   * @return Public main wrapper preserving the source calling convention.
+   */
+  llvm::Function* wrapMain(llvm::Function* target,
+                           const sun::support::Position& location);
   /** Reserves destructor-owned propagation storage and restores it at every
    * return. */
   void protectDestructor(llvm::Function* function);
   /** Removes destructor storage only when a fixed-point call analysis proves it
    * unnecessary. */
   void omitInfallibleDestructorStorage();
-  /** Lowers current-stack reporting and catch-only exception trace intrinsics.
-   */
-  std::optional<llvm::Value*> emitTraceOperation(
-      const sun::ast::ExprAST& call,
-      const std::vector<std::unique_ptr<sun::ast::ExprAST>>& arguments);
+
+  /** Emit reporting or trace extraction using a resolved catch binding. */
+  llvm::Value* emitTraceOperation(
+      const sun::semantic_analysis::program::IntrinsicNode& operation);
   /** Reports the retained value of this function's current catch, including
    * anonymous catches. */
   llvm::Value* reportCurrentException(const sun::support::Position& location,
@@ -96,14 +96,16 @@ class ExceptionGenerator {
   /** Retains the full concrete value while a catch exposes its family view. */
   struct NativeCatch {
     llvm::Function* function;
-    sun::semantic_analysis::DeclarationId binding;
     llvm::Value* record;
+    sun::semantic_analysis::program::DeclarationId semanticBinding;
   };
 
   std::vector<NativeHandler> nativeHandlers_;
   std::vector<NativeCatch> nativeCatches_;
-  /** Emits immutable nominal metadata including the payload layout contract. */
-  llvm::Constant* exceptionDescriptor(const sun::types::ClassType& type);
+
+  /** Emit bounded exception metadata from a published nominal type. */
+  llvm::Constant* exceptionDescriptor(
+      sun::semantic_analysis::program::TypeId type);
   /** Allocates bounded storage in the entry block instead of growing loops. */
   llvm::AllocaInst* exceptionStorage(llvm::Type* type, const llvm::Twine& name);
   /** Emits an invoke and the cleanup edges needed for Sun-native exceptions. */
@@ -122,26 +124,6 @@ class ExceptionGenerator {
   // Aliases into the shared state, so the emission code reads the same way
   // the rest of codegen does
   llvm::Module* module;
-
-  /**
-   * Delegates expression generation to the enclosing visitor.
-   */
-  llvm::Value* codegen(const ExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::BlockExprAST& block);
-
-  /**
-   * A node kind with its own overload must not silently bind to the
-   * ExprAST forwarder above: that path attaches an expression debug location,
-   * so a block routed through it changes DWARF output. Make it a compile
-   * error instead. Add an overload here when a new kind is needed.
-   */
-  template <typename T>
-    requires(!std::is_same_v<T, ExprAST> &&
-             !std::is_same_v<T, sun::ast::BlockExprAST> &&
-             std::is_base_of_v<ExprAST, T>)
-  llvm::Value* codegen(const T&) = delete;
 
   /** Provides the scope manager responsible for variable storage and cleanup.
    */

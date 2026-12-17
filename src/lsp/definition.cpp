@@ -11,11 +11,11 @@ namespace sun::lsp {
 
 /** Returns the definition location for the symbol at a document offset. */
 std::optional<SymbolLocation> computeDefinition(
-    const sun::ast::BlockExprAST& program, const std::string& filePath,
-    const std::string& source, int byteOffset) {
+    const sun::ast::BlockExprAST& program, const SemanticQueries& queries,
+    const std::string& filePath, const std::string& source, int byteOffset) {
   std::string documentPath = normalizePath(filePath);
   std::optional<Declaration> declaration =
-      findDeclarationAt(program, documentPath, source, byteOffset);
+      findDeclarationAt(program, queries, documentPath, source, byteOffset);
   // A declaration with no file cannot be opened (a bundle built before
   // source paths were recorded)
   if (!declaration || !declaration->location.filePath) {

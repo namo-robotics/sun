@@ -11,13 +11,14 @@ namespace {
 
 /** Read the declaring module from semantic ownership, including imported items.
  */
-DeclarationId ownerModule(const ItemRef& item, const DeclarationTable& table) {
+DeclarationId ownerModule(const ItemRef& item,
+                          const DeclarationRegistry& table) {
   return item.declaration ? table.get(item.declaration).module
                           : DeclarationId{};
 }
 
 /** Build a diagnostic path from the module ownership chain. */
-ModulePath ownerPath(const ItemRef& item, const DeclarationTable& table) {
+ModulePath ownerPath(const ItemRef& item, const DeclarationRegistry& table) {
   ModulePath path;
   for (auto module = ownerModule(item, table); module;
        module = table.get(module).owner) {
@@ -34,7 +35,8 @@ ModulePath ownerPath(const ItemRef& item, const DeclarationTable& table) {
 }  // namespace
 
 /** Describes the scope owning an inaccessible declaration. */
-std::string describeOwner(const ItemRef& item, const DeclarationTable& table) {
+std::string describeOwner(const ItemRef& item,
+                          const DeclarationRegistry& table) {
   const auto owner = ownerPath(item, table);
   std::string modulePart;
   std::string moduleName = displayModulePath(owner);
@@ -52,7 +54,8 @@ std::string describeOwner(const ItemRef& item, const DeclarationTable& table) {
 }
 
 /** Builds a diagnostic explaining why a declaration cannot be accessed. */
-std::string denialMessage(const ItemRef& item, const DeclarationTable& table) {
+std::string denialMessage(const ItemRef& item,
+                          const DeclarationRegistry& table) {
   std::string kind = item.kind ? item.kind : "item";
   std::string subject = kind == "field" || kind == "method"
                             ? "'" + item.name + "'"
@@ -64,7 +67,7 @@ std::string denialMessage(const ItemRef& item, const DeclarationTable& table) {
 /** Reports whether the requesting declaration may access the target
  * declaration. */
 bool isAccessible(DeclarationId from, const ItemRef& item,
-                  const DeclarationTable& table) {
+                  const DeclarationRegistry& table) {
   if (item.visibility == Visibility::Public) {
     return true;
   }
@@ -82,7 +85,7 @@ bool isAccessible(DeclarationId from, const ItemRef& item,
 
 /** Reports why the current scope cannot access the supplied declaration. */
 void denyAccess(const ItemRef& item, const sun::support::Position& loc,
-                const DeclarationTable& table) {
+                const DeclarationRegistry& table) {
   sun::support::logSemanticError(denialMessage(item, table), loc);
 }
 
@@ -90,7 +93,7 @@ void denyAccess(const ItemRef& item, const sun::support::Position& loc,
  * target. */
 void requireAccessible(DeclarationId from, const ItemRef& item,
                        const sun::support::Position& loc,
-                       const DeclarationTable& table) {
+                       const DeclarationRegistry& table) {
   if (!isAccessible(from, item, table)) {
     denyAccess(item, loc, table);
   }

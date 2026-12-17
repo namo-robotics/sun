@@ -1,6 +1,5 @@
 /** Checks a declaration on its own, without looking anything up in scope. */
 #pragma once
-
 #include <optional>
 #include <set>
 #include <string>
@@ -9,6 +8,7 @@
 #include "ast/ast_common.h"
 #include "ast/ast_fwd.h"
 #include "ast/type_annotation.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "support/error.h"
 #include "support/position.h"
 
@@ -28,7 +28,8 @@ void validateNotReserved(const std::string& name, const std::string& kind,
  * correctly; arrays, slices, interfaces and lambdas do not, and must error
  * rather than silently miscompile. Needs the prototype's resolved types.
  */
-void validateExternSignature(const sun::ast::FunctionAST& func);
+void validateExternSignature(const PrototypeFacts& prototypes,
+                             const sun::ast::FunctionAST& func);
 
 /**
  * Rejects a '<'_>' lambda type in return position: its captured

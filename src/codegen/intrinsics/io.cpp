@@ -6,13 +6,11 @@
 
 #include <llvm/TargetParser/Triple.h>
 
-#include "ast.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -225,27 +223,8 @@ static Function* getOrCreateFileReadHelper(llvm::Module* module,
   return func;
 }
 
-// -------------------------------------------------------------------
-// File I/O codegen methods
-// -------------------------------------------------------------------
-
-// file_open(path: string, flags: i32) -> i32
-Value* IntrinsicsGenerator::codegenFileOpen(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError(
-        "file_open expects 2 arguments: (path: string, flags: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFileOpen(Value* path, Value* flags) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* path = codegen(*expr.getArgs()[0]);
-  if (!path) {
-    return nullptr;
-  }
-  Value* flags = codegen(*expr.getArgs()[1]);
-  if (!flags) {
-    return nullptr;
-  }
 
   // String literals are static_ptr<u8> which is a fat pointer struct { ptr, i64
   // } Extract the raw data pointer (element 0) for the syscall
@@ -263,18 +242,8 @@ Value* IntrinsicsGenerator::codegenFileOpen(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {path, flags}, "fd");
 }
 
-// file_close(fd: i32) -> i32
-Value* IntrinsicsGenerator::codegenFileClose(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("file_close expects 1 argument: (fd: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFileClose(Value* fd) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -284,22 +253,8 @@ Value* IntrinsicsGenerator::codegenFileClose(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd}, "close_result");
 }
 
-// file_write(fd: i32, data: string) -> i32
-Value* IntrinsicsGenerator::codegenFileWrite(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError("file_write expects 2 arguments: (fd: i32, data: string)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFileWrite(Value* fd, Value* data) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* data = codegen(*expr.getArgs()[1]);
-  if (!data) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -315,22 +270,8 @@ Value* IntrinsicsGenerator::codegenFileWrite(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, data}, "written");
 }
 
-// file_read(fd: i32, count: i32) -> string
-Value* IntrinsicsGenerator::codegenFileRead(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError("file_read expects 2 arguments: (fd: i32, count: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFileRead(Value* fd, Value* count) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* count = codegen(*expr.getArgs()[1]);
-  if (!count) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -471,31 +412,9 @@ static Function* getOrCreateReadHelper(llvm::Module* module,
       {i32Ty, ptrTy, i64Ty}, i64Ty);
 }
 
-// -------------------------------------------------------------------
-// Extended file I/O codegen methods
-// -------------------------------------------------------------------
-
-// __lseek(fd: i32, offset: i64, whence: i32) -> i64
-Value* IntrinsicsGenerator::codegenLseek(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__lseek expects 3 arguments: (fd: i32, offset: i64, whence: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenLseek(Value* fd, Value* offset,
+                                         Value* whence) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* offset = codegen(*expr.getArgs()[1]);
-  if (!offset) {
-    return nullptr;
-  }
-  Value* whence = codegen(*expr.getArgs()[2]);
-  if (!whence) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -513,23 +432,8 @@ Value* IntrinsicsGenerator::codegenLseek(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, offset, whence}, "lseek_result");
 }
 
-// __fstat(fd: i32, stat_buf: raw_ptr<i8>) -> i32
-Value* IntrinsicsGenerator::codegenFstat(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError(
-        "__fstat expects 2 arguments: (fd: i32, stat_buf: raw_ptr<i8>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFstat(Value* fd, Value* statBuf) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* statBuf = codegen(*expr.getArgs()[1]);
-  if (!statBuf) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -539,18 +443,8 @@ Value* IntrinsicsGenerator::codegenFstat(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, statBuf}, "fstat_result");
 }
 
-// __fsync(fd: i32) -> i32
-Value* IntrinsicsGenerator::codegenFsync(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("__fsync expects 1 argument: (fd: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFsync(Value* fd) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -560,22 +454,8 @@ Value* IntrinsicsGenerator::codegenFsync(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd}, "fsync_result");
 }
 
-// __ftruncate(fd: i32, length: i64) -> i32
-Value* IntrinsicsGenerator::codegenFtruncate(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError("__ftruncate expects 2 arguments: (fd: i32, length: i64)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenFtruncate(Value* fd, Value* length) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* length = codegen(*expr.getArgs()[1]);
-  if (!length) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -589,18 +469,8 @@ Value* IntrinsicsGenerator::codegenFtruncate(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, length}, "ftruncate_result");
 }
 
-// __unlink(path: static_ptr<u8>) -> i32
-Value* IntrinsicsGenerator::codegenUnlink(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("__unlink expects 1 argument: (path: static_ptr<u8>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenUnlink(Value* path) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* path = codegen(*expr.getArgs()[0]);
-  if (!path) {
-    return nullptr;
-  }
 
   // Extract raw pointer from static_ptr struct
   if (path->getType()->isStructTy()) {
@@ -611,23 +481,8 @@ Value* IntrinsicsGenerator::codegenUnlink(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {path}, "unlink_result");
 }
 
-// __rename(old_path: static_ptr<u8>, new_path: static_ptr<u8>) -> i32
-Value* IntrinsicsGenerator::codegenRename(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError(
-        "__rename expects 2 arguments: (old_path, new_path: static_ptr<u8>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenRename(Value* oldPath, Value* newPath) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* oldPath = codegen(*expr.getArgs()[0]);
-  if (!oldPath) {
-    return nullptr;
-  }
-  Value* newPath = codegen(*expr.getArgs()[1]);
-  if (!newPath) {
-    return nullptr;
-  }
 
   // Extract raw pointers from static_ptr structs
   if (oldPath->getType()->isStructTy()) {
@@ -641,23 +496,8 @@ Value* IntrinsicsGenerator::codegenRename(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {oldPath, newPath}, "rename_result");
 }
 
-// __mkdir(path: static_ptr<u8>, mode: i32) -> i32
-Value* IntrinsicsGenerator::codegenMkdir(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError(
-        "__mkdir expects 2 arguments: (path: static_ptr<u8>, mode: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMkdir(Value* path, Value* mode) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* path = codegen(*expr.getArgs()[0]);
-  if (!path) {
-    return nullptr;
-  }
-  Value* mode = codegen(*expr.getArgs()[1]);
-  if (!mode) {
-    return nullptr;
-  }
 
   // Extract raw pointer from static_ptr struct
   if (path->getType()->isStructTy()) {
@@ -672,18 +512,8 @@ Value* IntrinsicsGenerator::codegenMkdir(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {path, mode}, "mkdir_result");
 }
 
-// __rmdir(path: static_ptr<u8>) -> i32
-Value* IntrinsicsGenerator::codegenRmdir(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("__rmdir expects 1 argument: (path: static_ptr<u8>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenRmdir(Value* path) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* path = codegen(*expr.getArgs()[0]);
-  if (!path) {
-    return nullptr;
-  }
 
   // Extract raw pointer from static_ptr struct
   if (path->getType()->isStructTy()) {
@@ -694,27 +524,8 @@ Value* IntrinsicsGenerator::codegenRmdir(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {path}, "rmdir_result");
 }
 
-// __write(fd: i32, buf: raw_ptr<u8>, len: i64) -> i64
-Value* IntrinsicsGenerator::codegenWrite(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__write expects 3 arguments: (fd: i32, buf: raw_ptr<u8>, len: i64)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenWrite(Value* fd, Value* buf, Value* len) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -727,27 +538,8 @@ Value* IntrinsicsGenerator::codegenWrite(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, buf, len}, "write_result");
 }
 
-// __read(fd: i32, buf: raw_ptr<u8>, len: i64) -> i64
-Value* IntrinsicsGenerator::codegenRead(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__read expects 3 arguments: (fd: i32, buf: raw_ptr<u8>, len: i64)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenRead(Value* fd, Value* buf, Value* len) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
