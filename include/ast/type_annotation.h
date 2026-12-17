@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/position.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
@@ -50,7 +50,8 @@ struct ArrayDimension {
  * Error union types: T, error (value or error)
  */
 struct TypeAnnotation {
-  std::optional<sun::semantic_analysis::PortableDeclarationKey> declarationKey;
+  std::optional<sun::semantic_analysis::PersistentDeclarationId>
+      declarationPersistentId;
   std::string baseName;  // "i32", "f64", "ptr", "fn", "lambda", "array", etc.
   std::unique_ptr<TypeAnnotation>
       elementType;  // For ptr/ref/array: element type
@@ -97,7 +98,7 @@ struct TypeAnnotation {
 
   /** Creates a type annotation from a name or an existing annotation. */
   TypeAnnotation(const TypeAnnotation& other)
-      : declarationKey(other.declarationKey),
+      : declarationPersistentId(other.declarationPersistentId),
         baseName(other.baseName),
         arrayDimensions(other.arrayDimensions),
         canError(other.canError),
@@ -124,7 +125,7 @@ struct TypeAnnotation {
   /** Replaces the stored state with a copy of another instance. */
   TypeAnnotation& operator=(const TypeAnnotation& other) {
     if (this != &other) {
-      declarationKey = other.declarationKey;
+      declarationPersistentId = other.declarationPersistentId;
       baseName = other.baseName;
       arrayDimensions = other.arrayDimensions;
       canError = other.canError;
@@ -229,8 +230,8 @@ struct TypeAnnotation {
       }
       return true;
     };
-    return (declarationKey || other.declarationKey
-                ? declarationKey == other.declarationKey
+    return (declarationPersistentId || other.declarationPersistentId
+                ? declarationPersistentId == other.declarationPersistentId
                 : baseName == other.baseName) &&
            equalOptional(elementType, other.elementType) &&
            equalOptional(returnType, other.returnType) &&

@@ -10,10 +10,9 @@ var x = foo(bar());
 analysis checks that the return type of `bar` is compatible with the 
 parameter type of `foo` and sets the type of `x` to be `foo`'s return-type.
 
-Analysis runs a series of "passes" over the syntax tree. Each pass populates
-analysis data in an `AnalaysisResults` object which is shared with codegen.
-Some analysis data is also stored directly on the AST nodes in their "analysis" field.
-
+The analyzer coordinates whole-program operations and resolves individual
+declarations on demand. It shares program-wide data with codegen through
+`AnalysisResults` and stores per-expression decisions on the AST.
 
 ## Source organization
 
@@ -32,14 +31,24 @@ Headers in `include/semantic_analysis/` and implementations in
 | `interface_analysis/` | Interface contracts, default methods, and class conformance |
 | `type_analysis/` | Type resolution, inference, and compatibility |
 
-Shared context, declaration identities, scopes, and pipeline coordination remain
-at the root. Ordered passes live in `passes/`, and constant evaluation lives in
+Shared context, declaration identities, scopes and whole-program operations
+live at the root. Traversals live in `passes/` and constant evaluation lives in
 `constants/`.
 
-`SemanticAnalyzer` owns the analysis session and its services. Its node entry
-point establishes source context, then dispatches to `DeclarationAnalyzer`,
-`BodyAnalyzer`, or `ExpressionAnalyzer`. The ordered registration passes remain
-in the pipeline.
+`SemanticAnalyzer` owns the session. Its `analyzeProgram()` entry point calls
+`prepareImports()`, `prepareDeclarations()`, `resolveTypesAndSignatures()`,
+`analyzeBodies()` and `evaluateGlobalInitializers()` in order. The driver can
+bind persistent IDs after source declarations receive local IDs.
+
+Individual checks can request more work. For example, resolving a generic call
+can invoke `prepareGenerated()` to register a specialization. One declaration
+collector tracks native signatures across imports, source and generated code.
+The generic specializer checks queued bodies after imports, after signature
+resolution and after source body checking. If analysis fails, the analyzer
+discards pending bodies.
+
+The single-node entry point, `analyzeExpr()`, establishes source context and
+dispatches to `DeclarationAnalyzer`, `BodyAnalyzer` or `ExpressionAnalyzer`.
 
 `DeclarationAnalyzer` checks declarations and signatures, discovers captures,
 and tracks pending global initializers. It delegates class, interface, and enum
@@ -112,7 +121,7 @@ flowchart LR
     subgraph RESULTS["AnalysisResults"]
         DECLS["DeclarationTable<br/>records of declared entities"]
         TYPES["TypeRegistry<br/>class, interface and enum descriptions"]
-        TYPES -.->|declaration IDs| DECLS
+        TYPES -.->|local declaration IDs| DECLS
     end
 
     subgraph TREE["Analyzed AST"]
@@ -121,7 +130,7 @@ flowchart LR
         NODES -->|carry| ANNOTATIONS
     end
 
-    ANNOTATIONS -.->|selected IDs| DECLS
+    ANNOTATIONS -.->|selected local IDs| DECLS
     ANNOTATIONS -.->|nominal type references| TYPES
     DECLS -.->|syntax links| NODES
     DECLS --> CODEGEN["Codegen"]
@@ -139,7 +148,7 @@ references, arrays and function signatures also have semantic type descriptions,
 but are not entries in this registry.
 
 **A declaration introduces an entity into the program**, such as a class,
-function, variable or field. `DeclarationTable` gives each one an identity and
+function, variable or field. `DeclarationTable` gives each one a local declaration ID and
 records its name, kind, enclosing declaration and module. Where available, the
 record also links to its syntax. Two variables can have the same type while
 remaining distinct declarations.
@@ -153,7 +162,7 @@ bodies remain in the AST, including generated specializations.
 ### Example: `point.x`
 
 Suppose `point` has type `Point`, with a field `x: i32`. The diagrams show selected
-fields using illustrative declaration IDs: `#10` for `Point`, `#11` for `x`, and
+fields using illustrative local declaration IDs: `#10` for `Point`, `#11` for `x`, and
 `#1` for their module.
 
 **AST node.** Syntax and analysis results live together. The analysis block
@@ -171,13 +180,13 @@ flowchart TB
     end
 ```
 
-**Type registry value.** Looking up the class identity gives its semantic shape.
-The field's type describes its values; its declaration ID identifies the field.
+**Type registry value.** Looking up the class by its local declaration ID gives its semantic shape.
+The field's type describes its values; its local declaration ID identifies the field.
 
 ```mermaid
 flowchart TB
     subgraph REGISTRY["TypeRegistry"]
-        KEY["DeclarationId #10"]
+        KEY["Local DeclarationId #10"]
         subgraph TYPE["ClassType"]
             CLASS["name: Point<br/>declarationId: #10"]
             FIELD["Field<br/>name: x<br/>type: i32<br/>declarationId: #11"]
@@ -187,13 +196,13 @@ flowchart TB
     end
 ```
 
-**Declaration record.** The same field ID leads to a record describing what was
+**Declaration record.** The same local field ID leads to a record describing what was
 declared and where it belongs. Its owner is the `Point` class.
 
 ```mermaid
 flowchart TB
     subgraph TABLE["DeclarationTable"]
-        KEY["DeclarationId #11"]
+        KEY["Local DeclarationId #11"]
         subgraph RECORD["DeclarationRecord"]
             IDENTITY["name: x<br/>kind: Field<br/>owner: #10<br/>module: #1"]
         end
@@ -201,9 +210,16 @@ flowchart TB
     end
 ```
 
-A `DeclarationId` connects these structures within one compilation.
-`PortableDeclarationKey` provides identity across bundle boundaries. Names
+A local `DeclarationId` connects these structures within one compilation.
+`PersistentDeclarationId` provides identity across bundle boundaries. Names
 support source lookup; identities distinguish declarations even when names match.
+Original persistent IDs are assigned after declarations are collected. Instance
+and generated-member persistent IDs are stored as soon as their input persistent
+IDs are known; waiting declarations are notified when an input becomes available. Looking up a
+declaration's persistent ID only reads the stored value. The new semantic
+program also stores `PersistentTypeId` values on completed type records.
+Persistent IDs are artifact identities, not edit-stable names: changing an
+artifact's contents can change its hash and therefore its persistent declaration IDs.
 
 Scopes and the specialization queue are analysis working state. Scopes determine
 which names are visible; the queue tracks bodies still needing checks. Codegen

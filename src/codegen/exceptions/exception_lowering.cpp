@@ -10,7 +10,7 @@
 #include "codegen/llvm_value_layouts.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 
 /** Generates exception descriptors, transfer operations, and handler tables. */
 namespace sun::codegen::exceptions {
@@ -88,7 +88,7 @@ Constant* ExceptionGenerator::exceptionDescriptor(
                      "' exceeds the bounded payload layout");
   }
   auto identity =
-      sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+      sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
           type.getDeclarationId(), state_.analysis->declarations)
           .encoding();
   identity += ":sun-exception-v2:" + std::to_string(size) + ":" +

@@ -582,8 +582,8 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
 }
 
 TypePtr ExpressionAnalyzer::resolveModuleReference(const ExprAST& expr) {
-  auto id =
-      ctx_.results().declarations.findPortable(*expr.getModuleDeclaration());
+  auto id = ctx_.results().declarations.findPersistentId(
+      *expr.getModuleDeclaration());
   auto* module = ctx_.lookupModuleScope(id);
   ctx_.requireModuleAccessible(*module, expr.getLocation());
   return Types::Module(

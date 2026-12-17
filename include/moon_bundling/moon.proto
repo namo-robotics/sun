@@ -34,7 +34,7 @@ enum DeclarationKind {
  * Original declaration ownership, independent of import aliases and load order.
  */
 message DeclarationRecord {
-  string key = 1;
+  string persistent_id = 1;
   DeclarationKind kind = 2;
   string name = 3;
   string owner = 4;

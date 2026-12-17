@@ -45,12 +45,20 @@ class SemanticProgram {
   }
 
   /** Return all concrete operations originating from one source node. */
-  std::vector<NodeId> instances(SyntaxId id) const;
+  std::vector<SemanticNodeId> instances(SyntaxId id) const;
   /** Return declarations associated with a source node, including generated
    * ones. */
   std::vector<DeclarationId> declarationsFor(SyntaxId id) const;
 
-  /** Read startup operations in the order selected by semantic analysis. */
+  /** Read the persistent ID assigned during construction; missing IDs are
+   * errors. */
+  const semantic_analysis::PersistentTypeId& persistentId(TypeId id) const;
+  /** Read an original or instance ID assigned before publication. */
+  const semantic_analysis::PersistentDeclarationId& persistentId(
+      DeclarationId id) const;
+
+  /** Read constant globals and startup operations in the order selected by
+   * semantic analysis. */
   const std::vector<Initialization>& initializationOrder() const {
     return initialization_;
   }

@@ -73,7 +73,7 @@ void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
         // A global imported from a .moon: the storage and its initial
         // value live in the bundle, so there is nothing to analyze — only
         // the type to resolve and the name to register.
-        sema_.pipeline().declarations().registerPrecompiledModuleVariable(
+        sema_.getDeclarationCollector().registerPrecompiledModuleVariable(
             varCreate);
         continue;
       }

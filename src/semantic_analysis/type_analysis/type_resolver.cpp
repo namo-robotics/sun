@@ -370,9 +370,9 @@ TypePtr TypeResolver::typeAnnotationToType(
 }
 
 TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
-  if (annot.declarationKey) {
-    auto id = ctx_.requireDeclaration(*annot.declarationKey, "", std::nullopt,
-                                      annot.baseName);
+  if (annot.declarationPersistentId) {
+    auto id = ctx_.requireDeclaration(*annot.declarationPersistentId, "",
+                                      std::nullopt, annot.baseName);
     std::vector<TypePtr> arguments;
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));

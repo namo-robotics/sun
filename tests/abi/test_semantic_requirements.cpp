@@ -14,7 +14,7 @@
 #include "abi/lowering_descriptors.h"
 #include "abi/semantic_requirements.h"
 #include "moon_bundling/moon.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
 
 /** Diagnostic changes and declaration-map traversal do not change semantics. */
@@ -22,8 +22,8 @@ TEST(ABI_Compatibility,
      SemanticEncodingExcludesDiagnosticsAndSortsDeclarations) {
   sun::moon::ModuleMetadata metadata;
   metadata.set_module_name("example");
-  metadata.add_declarations()->set_key("first");
-  metadata.add_declarations()->set_key("second");
+  metadata.add_declarations()->set_persistent_id("first");
+  metadata.add_declarations()->set_persistent_id("second");
   auto* variable = metadata.add_globals();
   variable->set_name("value");
   variable->mutable_type_annotation()->set_base_name("i32");
@@ -113,10 +113,10 @@ TEST(ABI_Compatibility,
      DeclarationGraphRejectsDuplicatesMissingOwnersAndCycles) {
   sun::moon::ModuleMetadata metadata;
   auto* module = metadata.add_declarations();
-  module->set_key("module");
+  module->set_persistent_id("module");
   module->set_kind(sun::moon::MODULE);
   auto* function = metadata.add_declarations();
-  function->set_key("function");
+  function->set_persistent_id("function");
   function->set_kind(sun::moon::FUNCTION);
   function->set_owner("module");
   function->set_module("module");
@@ -155,21 +155,22 @@ TEST(ABI_Compatibility,
      RetainedReferencesResolveAcrossCompleteDeclarationGraph) {
   sun::moon::ModuleMetadata owner, user;
   auto* record = owner.add_declarations();
-  record->set_key("private-class");
+  record->set_persistent_id("private-class");
   record->set_kind(sun::moon::CLASS);
   auto* function = user.add_functions();
   auto* reference = function->mutable_proto()->mutable_return_type();
-  reference->set_declaration_key("private-class");
+  reference->set_declaration_persistent_id("private-class");
   EXPECT_NO_THROW(sun::abi::validateDeclarationGraph({&owner, &user}));
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&user}),
                sun::support::SunError);
-  reference->mutable_element_type()->set_declaration_key("missing-nested-type");
+  reference->mutable_element_type()->set_declaration_persistent_id(
+      "missing-nested-type");
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&owner, &user}),
                sun::support::SunError);
   reference->clear_element_type();
   auto* node = function->mutable_body()->add_body();
   node->mutable_bool_literal()->set_value(true);
-  node->set_module_declaration_key("private-class");
+  node->set_module_declaration_persistent_id("private-class");
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&owner, &user}),
                sun::support::SunError);
   record->set_kind(sun::moon::MODULE);
@@ -185,25 +186,25 @@ TEST(ABI_Compatibility, LocalReferencesCannotHideAsExternalDependencies) {
   sun::moon::ModuleMetadata metadata;
   const std::string localScope = "$" + std::string(64, 'a') + "$_";
   auto* record = metadata.add_declarations();
-  record->set_key(localScope + "1");
+  record->set_persistent_id(localScope + "1");
   record->set_kind(sun::moon::CLASS);
   auto* reference = metadata.add_globals()->mutable_type_annotation();
-  reference->set_declaration_key(localScope + "2");
+  reference->set_declaration_persistent_id(localScope + "2");
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&metadata}),
                sun::support::SunError);
-  reference->set_declaration_key("$" + std::string(64, 'b') + "$_1");
+  reference->set_declaration_persistent_id("$" + std::string(64, 'b') + "$_1");
   EXPECT_NO_THROW(sun::abi::validateDeclarationGraph({&metadata}));
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&metadata}, true),
                sun::support::SunError);
   sun::moon::ModuleMetadata dependency;
   auto* external = dependency.add_declarations();
-  external->set_key(reference->declaration_key());
+  external->set_persistent_id(reference->declaration_persistent_id());
   external->set_kind(sun::moon::CLASS);
   EXPECT_NO_THROW(
       sun::abi::validateDeclarationGraph({&metadata, &dependency}, true));
   EXPECT_NO_THROW(sun::abi::validateDeclarationGraph(
       {&dependency, &metadata, &dependency}, true));
-  reference->set_declaration_key("$" + std::string(64, 'z') + "$_1");
+  reference->set_declaration_persistent_id("$" + std::string(64, 'z') + "$_1");
   EXPECT_THROW(sun::abi::validateDeclarationGraph({&metadata}),
                sun::support::SunError);
 }
@@ -226,7 +227,7 @@ TEST(ABI_Compatibility, RehashedSpecializationCannotInventMethodBodies) {
   first.set_source_hash("first");
   second.set_source_hash("second");
   auto* shape = second.add_classes()->add_compiled_specializations();
-  shape->set_declaration_key("shape");
+  shape->set_declaration_persistent_id("shape");
   shape->add_method_symbols("present_method");
   sun::moon_bundling::MoonWriter writer(std::string(64, 'a'));
   writer.addModule(module, first);
@@ -285,8 +286,8 @@ TEST(ABI_Compatibility, NavigationImportsAreRequiredForRetainedCode) {
   sun::moon::ModuleMetadata metadata;
   auto* navigation = metadata.add_using_declarations();
   navigation->mutable_using_stmt()->set_is_module_import(true);
-  navigation->set_module_declaration_key("$" + std::string(64, 'e') +
-                                         "$_module");
+  navigation->set_module_declaration_persistent_id("$" + std::string(64, 'e') +
+                                                   "$_module");
   EXPECT_NO_THROW(sun::abi::validateDeclarationGraph({&metadata}, true));
   metadata.add_functions()
       ->mutable_body()
@@ -297,7 +298,7 @@ TEST(ABI_Compatibility, NavigationImportsAreRequiredForRetainedCode) {
                sun::support::SunError);
   sun::moon::ModuleMetadata dependency;
   auto* module = dependency.add_declarations();
-  module->set_key(navigation->module_declaration_key());
+  module->set_persistent_id(navigation->module_declaration_persistent_id());
   module->set_kind(sun::moon::MODULE);
   EXPECT_NO_THROW(
       sun::abi::validateDeclarationGraph({&metadata, &dependency}, true));
@@ -312,10 +313,10 @@ TEST(ABI_Compatibility, RehashedClassMetadataMustMatchCompiledLayout) {
   module.setDataLayout(
       sun::abi::compatibilityTarget(module.getTargetTriple()).data_layout());
   const auto functionKey =
-      sun::semantic_analysis::PortableDeclarationKey::original(
+      sun::semantic_analysis::PersistentDeclarationId::original(
           std::string(64, 'a'), 1);
   const auto classKey =
-      sun::semantic_analysis::PortableDeclarationKey::original(
+      sun::semantic_analysis::PersistentDeclarationId::original(
           std::string(64, 'a'), 2);
   auto* storage = sun::abi::AggregateLayout::build(
       context,
@@ -333,24 +334,26 @@ TEST(ABI_Compatibility, RehashedClassMetadataMustMatchCompiledLayout) {
   sun::moon::ModuleMetadata metadata;
   metadata.set_source_hash("layout");
   auto* record = metadata.add_declarations();
-  record->set_key(functionKey.encoding());
+  record->set_persistent_id(functionKey.encoding());
   record->set_kind(sun::moon::FUNCTION);
   record = metadata.add_declarations();
-  record->set_key(classKey.encoding());
+  record->set_persistent_id(classKey.encoding());
   record->set_kind(sun::moon::CLASS);
   auto* cls = metadata.add_classes();
   cls->set_name("Pair");
-  cls->mutable_declaration_identity()->set_key(classKey.encoding());
+  cls->mutable_declaration_identity()->set_persistent_id(classKey.encoding());
   cls->add_fields()->mutable_type()->set_base_name("i8");
   cls->add_fields()->mutable_type()->set_base_name("i64");
   auto* proto = metadata.add_functions()->mutable_proto();
   proto->set_name("make");
-  proto->mutable_declaration_identity()->set_key(functionKey.encoding());
+  proto->mutable_declaration_identity()->set_persistent_id(
+      functionKey.encoding());
   proto->mutable_return_type()->set_base_name("i32");
   auto* parameter = proto->add_args()->mutable_type();
   parameter->set_base_name("ref");
   parameter->mutable_element_type()->set_base_name("Pair");
-  parameter->mutable_element_type()->set_declaration_key(classKey.encoding());
+  parameter->mutable_element_type()->set_declaration_persistent_id(
+      classKey.encoding());
   const auto path =
       std::filesystem::path("tmp") /
       ("abi_payload_layout_" + std::to_string(getpid()) + ".moon");
@@ -411,10 +414,11 @@ TEST(ABI_Compatibility, EnumMetadataMustMatchCompiledSignature) {
   module.setDataLayout(
       sun::abi::compatibilityTarget(module.getTargetTriple()).data_layout());
   const auto functionKey =
-      sun::semantic_analysis::PortableDeclarationKey::original(
+      sun::semantic_analysis::PersistentDeclarationId::original(
           std::string(64, 'a'), 1);
-  const auto enumKey = sun::semantic_analysis::PortableDeclarationKey::original(
-      std::string(64, 'a'), 2);
+  const auto enumKey =
+      sun::semantic_analysis::PersistentDeclarationId::original(
+          std::string(64, 'a'), 2);
   auto layout = sun::abi::EnumLayout::build(
       context, module.getDataLayout(), {{}, {llvm::Type::getInt64Ty(context)}});
   auto* function = llvm::Function::Create(
@@ -429,18 +433,20 @@ TEST(ABI_Compatibility, EnumMetadataMustMatchCompiledSignature) {
   sun::moon::ModuleMetadata metadata;
   auto* enumeration = metadata.add_enums();
   enumeration->set_name("Option");
-  enumeration->mutable_declaration_identity()->set_key(enumKey.encoding());
+  enumeration->mutable_declaration_identity()->set_persistent_id(
+      enumKey.encoding());
   enumeration->add_variants()->set_name("None");
   auto* variant = enumeration->add_variants();
   variant->set_name("Some");
   variant->add_payload_types()->set_base_name("i64");
   auto* proto = metadata.add_functions()->mutable_proto();
   proto->set_name("consume");
-  proto->mutable_declaration_identity()->set_key(functionKey.encoding());
+  proto->mutable_declaration_identity()->set_persistent_id(
+      functionKey.encoding());
   proto->mutable_return_type()->set_base_name("void");
   auto* argument = proto->add_args()->mutable_type();
   argument->set_base_name("Option");
-  argument->set_declaration_key(enumKey.encoding());
+  argument->set_declaration_persistent_id(enumKey.encoding());
   EXPECT_NO_THROW(sun::abi::validatePayloadDeclarations({&metadata}, module));
   variant->mutable_payload_types(0)->set_base_name("i32");
   EXPECT_THROW(sun::abi::validatePayloadDeclarations({&metadata}, module),
@@ -458,9 +464,10 @@ TEST(ABI_Compatibility, RecursiveGenericStorageFollowsPointerBoundaries) {
   module.setTargetTriple("x86_64-linux-gnu");
   module.setDataLayout(
       sun::abi::compatibilityTarget(module.getTargetTriple()).data_layout());
-  const auto nodeKey = sun::semantic_analysis::PortableDeclarationKey::original(
-      std::string(64, 'a'), 1);
-  const auto boxKey = sun::semantic_analysis::PortableDeclarationKey::original(
+  const auto nodeKey =
+      sun::semantic_analysis::PersistentDeclarationId::original(
+          std::string(64, 'a'), 1);
+  const auto boxKey = sun::semantic_analysis::PersistentDeclarationId::original(
       std::string(64, 'a'), 2);
   auto* boxStorage = sun::abi::AggregateLayout::build(
       context, {llvm::PointerType::getUnqual(context)});
@@ -470,16 +477,16 @@ TEST(ABI_Compatibility, RecursiveGenericStorageFollowsPointerBoundaries) {
   sun::moon::ModuleMetadata metadata;
   auto* node = metadata.add_classes();
   node->set_name("Node");
-  node->mutable_declaration_identity()->set_key(nodeKey.encoding());
+  node->mutable_declaration_identity()->set_persistent_id(nodeKey.encoding());
   auto* boxField = node->add_fields()->mutable_type();
   boxField->set_base_name("Box");
-  boxField->set_declaration_key(boxKey.encoding());
+  boxField->set_declaration_persistent_id(boxKey.encoding());
   auto* argument = boxField->add_type_arguments();
   argument->set_base_name("Node");
-  argument->set_declaration_key(nodeKey.encoding());
+  argument->set_declaration_persistent_id(nodeKey.encoding());
   auto* box = metadata.add_classes();
   box->set_name("Box");
-  box->mutable_declaration_identity()->set_key(boxKey.encoding());
+  box->mutable_declaration_identity()->set_persistent_id(boxKey.encoding());
   box->add_type_params()->set_name("T");
   auto* pointer = box->add_fields()->mutable_type();
   pointer->set_base_name("raw_ptr");

@@ -28,11 +28,11 @@ pbc::DeclarationIdentity ASTSerializer::serializeIdentity(
         "Cannot export declarations from another analysis session");
   }
   auto key = [&](sun::semantic_analysis::DeclarationId id) {
-    return sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+    return sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                id, *config_.declarations)
         .encoding();
   };
-  result.set_key(key(identity.id));
+  result.set_persistent_id(key(identity.id));
   for (auto id : identity.parameters) {
     result.add_parameters(key(id));
   }
@@ -102,8 +102,9 @@ pbc::TypeAnnotation ASTSerializer::serializeTypeAnnotation(
   if (config_.include_location && type.span.hasSourceLocation()) {
     *proto.mutable_location() = serializePosition(type.span);
   }
-  if (type.declarationKey) {
-    proto.set_declaration_key(type.declarationKey->encoding());
+  if (type.declarationPersistentId) {
+    proto.set_declaration_persistent_id(
+        type.declarationPersistentId->encoding());
   }
 
   if (type.elementType) {
@@ -152,7 +153,8 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
   }
   node->set_source_file_id(expr.getSourceFileId());
   if (expr.getModuleDeclaration()) {
-    node->set_module_declaration_key(expr.getModuleDeclaration()->encoding());
+    node->set_module_declaration_persistent_id(
+        expr.getModuleDeclaration()->encoding());
   }
   node->set_precompiled(expr.isPrecompiled());
   node->set_skip_codegen(expr.shouldSkipCodegen());
@@ -190,8 +192,9 @@ void ASTSerializer::serializeTypeParameterInto(
   for (const auto& argument : constraint.typeArguments) {
     *proto->add_constraint_arguments() = serializeTypeAnnotation(argument);
   }
-  if (constraint.declarationKey) {
-    proto->set_declaration_key(constraint.declarationKey->encoding());
+  if (constraint.declarationPersistentId) {
+    proto->set_declaration_persistent_id(
+        constraint.declarationPersistentId->encoding());
   }
 }
 
@@ -933,7 +936,7 @@ void ASTSerializer::serializeClassDef(const sun::ast::ClassDefinitionAST& expr,
         serializeTypeAnnotation(*expr.getExceptionParent());
   }
   for (const auto& name : expr.getCompiledSpecializations()) {
-    cls->add_compiled_specializations()->set_declaration_key(name);
+    cls->add_compiled_specializations()->set_declaration_persistent_id(name);
   }
 
   for (const auto& parameter : expr.getTypeParameters()) {
@@ -950,8 +953,9 @@ void ASTSerializer::serializeClassDef(const sun::ast::ClassDefinitionAST& expr,
     if (config_.include_location && iface.location) {
       *ifaceProto->mutable_location() = serializePosition(*iface.location);
     }
-    if (iface.declarationKey) {
-      ifaceProto->set_declaration_key(iface.declarationKey->encoding());
+    if (iface.declarationPersistentId) {
+      ifaceProto->set_declaration_persistent_id(
+          iface.declarationPersistentId->encoding());
     }
     for (const auto& typeArg : iface.typeArguments) {
       *ifaceProto->add_type_arguments() = serializeTypeAnnotation(typeArg);

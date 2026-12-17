@@ -5,7 +5,7 @@
 #include "driver/driver.h"
 #include "moon_bundling/moon.h"
 #include "parsing/lowering_pass.h"
-#include "semantic_analysis/semantic_pipeline.h"
+#include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 #include "types/class_type.h"
 #include "types/enum_type.h"
@@ -133,20 +133,18 @@ sun::ast::FunctionAST* Driver::prepareMainEntry(sun::ast::BlockExprAST& block,
   parser.setFilePath("<main-exception-adapter>");
   auto generated = parser.parseProgram();
   sun::parsing::LoweringPass().run(*generated);
-  auto& pipeline = analyzer->pipeline();
-  pipeline.prepareGenerated(*generated, std::vector<std::string>{});
-  using sun::semantic_analysis::PortableDeclarationKey;
-  const auto identity = PortableDeclarationKey::fromDeclaration(
+  analyzer->prepareGenerated(*generated, std::vector<std::string>{});
+  using sun::semantic_analysis::PersistentDeclarationId;
+  const auto identity = PersistentDeclarationId::fromDeclaration(
       proto.getDeclarationId(), analysisResults->declarations);
-  PortableDeclarationKey::assignOriginals(
+  PersistentDeclarationId::assignOriginals(
       *generated, analysisResults->declarations,
       sun::support::blake3Hex(identity.encoding() + source.str()));
-  pipeline.declarations().run(*generated);
+  analyzer->getDeclarationCollector().run(*generated);
   for (auto& statement : generated->mutableBody()) {
     analyzer->analyzeExpr(*statement);
   }
-  sun::semantic_analysis::passes::SpecializationBodyAnalysisPass(*analyzer)
-      .run();
+  analyzer->generics().analyzePendingBodies();
   auto* adapter = static_cast<FunctionAST*>(generated->getBody().back().get());
   for (auto& statement : generated->mutableBody()) {
     block.addExpression(std::move(statement));

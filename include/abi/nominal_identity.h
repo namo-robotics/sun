@@ -15,7 +15,7 @@ void validateLibraryId(const std::string& library);
 
 /** Identifies a declaration across revisions of an explicitly named library.
  * Equality identifies a candidate correspondence, not ABI compatibility.
- * PortableDeclarationKey continues to identify exact code and linker symbols.
+ * PersistentDeclarationId continues to identify exact code and linker symbols.
  */
 class NominalIdentity {
  public:

@@ -25,7 +25,8 @@ class TypeTable {
   /** Prevent replacing program-owned storage. */
   TypeTable& operator=(const TypeTable&) = delete;
 
-  /** Read an existing record after validating its program identity and range.
+  /** Read a record by its local ID, validating program ownership and table
+   * bounds.
    */
   const TypeRecord& get(TypeId id) const {
     return records_[id.checkedIndex(programId_, records_.size())];

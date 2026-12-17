@@ -7,7 +7,7 @@
 #include "serialization/token_kind_proto_map.h"
 #include "types.pb.h"
 
-using sun::semantic_analysis::PortableDeclarationKey;
+using sun::semantic_analysis::PersistentDeclarationId;
 
 using sun::ast::BlockExprAST;
 using sun::ast::ExprAST;
@@ -61,9 +61,9 @@ std::vector<sun::ast::TypeParameter> ASTDeserializer::deserializeTypeParameters(
     for (const auto& argument : tp.constraint_arguments()) {
       constraint.typeArguments.push_back(deserializeTypeAnnotation(argument));
     }
-    if (tp.has_declaration_key()) {
-      constraint.declarationKey =
-          PortableDeclarationKey::fromString(tp.declaration_key());
+    if (tp.has_declaration_persistent_id()) {
+      constraint.declarationPersistentId =
+          PersistentDeclarationId::fromString(tp.declaration_persistent_id());
     }
   }
   return params;
@@ -75,16 +75,16 @@ void ASTDeserializer::deserializeIdentity(
   if (!config_.import_declarations) {
     return;
   }
-  if (proto.key().empty()) {
+  if (proto.persistent_id().empty()) {
     sun::support::logAndThrowError(
-        "Imported declaration has no portable identity");
+        "Imported declaration has no persistent identity");
   }
   auto validate = [](const std::string& value) {
-    PortableDeclarationKey::fromString(value);
+    PersistentDeclarationId::fromString(value);
     return value;
   };
   sun::semantic_analysis::LibraryDeclarationIdentity imported;
-  imported.key = validate(proto.key());
+  imported.persistentId = validate(proto.persistent_id());
   for (const auto& value : proto.parameters()) {
     imported.parameters.push_back(validate(value));
   }
@@ -163,9 +163,9 @@ sun::ast::TypeAnnotation ASTDeserializer::deserializeTypeAnnotation(
   } else if (!config_.default_file_path.empty()) {
     result.span = Position::fileOnly(config_.default_file_path);
   }
-  if (type.has_declaration_key()) {
-    result.declarationKey =
-        PortableDeclarationKey::fromString(type.declaration_key());
+  if (type.has_declaration_persistent_id()) {
+    result.declarationPersistentId =
+        PersistentDeclarationId::fromString(type.declaration_persistent_id());
   }
 
   if (type.has_element_type()) {
@@ -223,9 +223,9 @@ void ASTDeserializer::deserializeExprBase(const pbc::ASTNode& node,
                         expr->declarationIdentity());
   }
   expr->setSourceFileId(node.source_file_id());
-  if (node.has_module_declaration_key()) {
-    expr->setModuleDeclaration(
-        PortableDeclarationKey::fromString(node.module_declaration_key()));
+  if (node.has_module_declaration_persistent_id()) {
+    expr->setModuleDeclaration(PersistentDeclarationId::fromString(
+        node.module_declaration_persistent_id()));
   }
   expr->setPrecompiled(node.precompiled());
   expr->setSkipCodegen(node.skip_codegen());
@@ -987,9 +987,9 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeClassDef(
     if (ifaceProto.has_location()) {
       iface.location = deserializePosition(ifaceProto.location());
     }
-    if (ifaceProto.has_declaration_key()) {
-      iface.declarationKey =
-          PortableDeclarationKey::fromString(ifaceProto.declaration_key());
+    if (ifaceProto.has_declaration_persistent_id()) {
+      iface.declarationPersistentId = PersistentDeclarationId::fromString(
+          ifaceProto.declaration_persistent_id());
     }
     for (const auto& typeArg : ifaceProto.type_arguments()) {
       iface.typeArguments.push_back(deserializeTypeAnnotation(typeArg));
@@ -1025,7 +1025,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeClassDef(
       std::move(fields), std::move(methods));
   classDef->setLifetimeParameters(toLifetimeParameters(proto));
   for (const auto& name : proto.compiled_specializations()) {
-    classDef->addCompiledSpecialization(name.declaration_key());
+    classDef->addCompiledSpecialization(name.declaration_persistent_id());
   }
   classDef->setException(proto.is_exception());
   if (proto.has_exception_parent()) {

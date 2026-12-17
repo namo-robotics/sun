@@ -6,12 +6,13 @@
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-/** Identifies one semantic program; zero means unassigned, never a portable ID.
+/** A process-local ID for one semantic program; zero means unassigned.
+ * This is not a persistent ID.
  */
 using ProgramId = uint64_t;
 
-/** Allocate a unique nonzero ID across threads; throw if the counter is
- * exhausted. */
+/** Allocate a unique nonzero process-local ID across threads; throw if the
+ * counter is exhausted. */
 ProgramId createProgramId();
 
 }  // namespace sun::semantic_analysis::program

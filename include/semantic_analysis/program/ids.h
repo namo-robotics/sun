@@ -1,4 +1,4 @@
-/** @file Concrete record IDs sharing program identity and table position. */
+/** @file Local record IDs sharing program identity and table position. */
 #pragma once
 
 #include <cstddef>
@@ -8,9 +8,9 @@
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-/** Shared program identity and table position for concrete record IDs.
+/** Shared program identity and table position for local record IDs.
  * This base supplies storage and checks; each derived ID defines same-kind
- * equality so a TypeId cannot be compared with a NodeId accidentally.
+ * equality so a TypeId cannot be compared with a SemanticNodeId accidentally.
  */
 class RecordId {
   /** Program containing this record; zero means unassigned. */
@@ -43,52 +43,55 @@ class RecordId {
   size_t checkedIndex(ProgramId programId, size_t size) const;
 };
 
-/** Identifies prepared syntax, including templates shared by instances. */
+/** A local ID for prepared syntax, including templates shared by instances. */
 struct SyntaxId final : RecordId {
   /** Construct an absent reference. */
   SyntaxId() = default;
 
-  /** Identify a record allocated by the program builder. */
+  /** Construct a local ID allocated by the program builder. */
   SyntaxId(ProgramId programId, size_t index) : RecordId(programId, index) {}
 
-  /** Compare IDs of this record kind, including program identity. */
+  /** Compare local IDs of this record kind, including program identity. */
   bool operator==(const SyntaxId& other) const { return sameRecord(other); }
 };
 
-/** Identifies a resolved node in a SemanticTree. */
-struct NodeId final : RecordId {
+/** A local ID for a resolved node in a SemanticTree. */
+struct SemanticNodeId final : RecordId {
   /** Construct an absent reference. */
-  NodeId() = default;
+  SemanticNodeId() = default;
 
-  /** Identify a record allocated by the program builder. */
-  NodeId(ProgramId programId, size_t index) : RecordId(programId, index) {}
+  /** Construct a local ID allocated by the program builder. */
+  SemanticNodeId(ProgramId programId, size_t index)
+      : RecordId(programId, index) {}
 
-  /** Compare IDs of this record kind, including program identity. */
-  bool operator==(const NodeId& other) const { return sameRecord(other); }
+  /** Compare local IDs of this record kind, including program identity. */
+  bool operator==(const SemanticNodeId& other) const {
+    return sameRecord(other);
+  }
 };
 
-/** Identifies a language type in the program type table. */
+/** A local ID for a language type in the program type table. */
 struct TypeId final : RecordId {
   /** Construct an absent reference. */
   TypeId() = default;
 
-  /** Identify a record allocated by the program builder. */
+  /** Construct a local ID allocated by the program builder. */
   TypeId(ProgramId programId, size_t index) : RecordId(programId, index) {}
 
-  /** Compare IDs of this record kind, including program identity. */
+  /** Compare local IDs of this record kind, including program identity. */
   bool operator==(const TypeId& other) const { return sameRecord(other); }
 };
 
-/** Identifies a declaration within its semantic program. */
+/** A local ID for a declaration within its semantic program. */
 struct DeclarationId final : RecordId {
   /** Construct an absent reference. */
   DeclarationId() = default;
 
-  /** Identify a record allocated by the program builder. */
+  /** Construct a local ID allocated by the program builder. */
   DeclarationId(ProgramId programId, size_t index)
       : RecordId(programId, index) {}
 
-  /** Compare IDs of this record kind, including program identity. */
+  /** Compare local IDs of this record kind, including program identity. */
   bool operator==(const DeclarationId& other) const {
     return sameRecord(other);
   }

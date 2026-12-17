@@ -37,7 +37,7 @@ message ArrayDimension {
  */
 message TypeAnnotation {
   optional Position location = 15;
-  optional string declaration_key = 12;
+  optional string declaration_persistent_id = 12;
   string base_name = 1;                         // "i32", "f64", "ptr", "fn", etc.
   optional TypeAnnotation element_type = 2;     // For ptr/ref/array: element type
   repeated TypeAnnotation param_types = 3;      // For fn/lambda: parameter types

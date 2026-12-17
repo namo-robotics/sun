@@ -976,11 +976,11 @@ SemanticScopeBase* SemanticContext::lookupModuleScope(DeclarationId id) const {
 }
 
 DeclarationId SemanticContext::requireDeclaration(
-    const sun::semantic_analysis::PortableDeclarationKey& key,
+    const sun::semantic_analysis::PersistentDeclarationId& key,
     const std::string& exporter,
     std::optional<sun::types::Type::Kind> expectedKind,
     const std::string& displayName) const {
-  auto id = results_->declarations.findPortable(key);
+  auto id = results_->declarations.findPersistentId(key);
   bool wrongKind = false;
   if (id) {
     auto kind = results_->declarations.get(id).kind;
@@ -1008,10 +1008,10 @@ DeclarationId SemanticContext::requireDeclaration(
     const auto& table = results_->declarations;
     for (uint64_t i = 1; i <= table.size(); ++i) {
       const auto& candidate = table.get(DeclarationId(i));
-      if (candidate.portableKey &&
+      if (candidate.persistentId &&
           (candidate.name == displayName ||
            displayName.ends_with("." + candidate.name)) &&
-          !(*candidate.portableKey == key)) {
+          !(*candidate.persistentId == key)) {
         message += " (conflicting bundle supplied)";
         break;
       }

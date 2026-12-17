@@ -10,7 +10,6 @@
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_pipeline.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 
 using sun::semantic_analysis::AnalysisResults;
@@ -208,7 +207,7 @@ TEST(Tooling_Frontend_DeclarationNames,
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
-     pipeline_prepares_names_and_registers_before_bodies) {
+     analyzer_prepares_names_and_registers_before_bodies) {
   auto program = parseDeclarations(R"(
     function answer() i32 {
       var counter = Counter();
@@ -218,8 +217,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     function identity<T>(value: T) T { return value; }
   )");
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  auto& pipeline = analyzer.pipeline();
-  pipeline.run(*program);
+  analyzer.analyzeProgram(*program);
 
   const auto& counter =
       static_cast<ClassDefinitionAST&>(*program->getBody()[1]);
@@ -244,10 +242,9 @@ TEST(Tooling_Frontend_DeclarationNames,
   FieldInitializerPreparationPass{}.run(*program);
   DeclarationNamingPass{}.run(*program);
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  auto& pipeline = analyzer.pipeline();
-  pipeline.prepareGenerated(*program);
+  analyzer.prepareGenerated(*program);
 
-  auto& collection = pipeline.declarations();
+  auto& collection = analyzer.getDeclarationCollector();
   EXPECT_NO_THROW(collection.run(*program));
   EXPECT_EQ(analyzer.context().getAllFunctions("answer").size(), 1u);
 
@@ -293,7 +290,7 @@ TEST(Tooling_Frontend_DeclarationNames,
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
-     pipeline_checks_local_classes_without_lowering) {
+     analyzer_checks_local_classes_without_lowering) {
   auto program = parseDeclarations(R"(
     function value<T>(x: T) i32 {
       class Local { var value: i32 = 21; }
@@ -319,7 +316,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     }
   )");
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  EXPECT_NO_THROW(analyzer.pipeline().run(*program));
+  EXPECT_NO_THROW(analyzer.analyzeProgram(*program));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -329,7 +326,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Item { var value: i32; }
   )");
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.pipeline().run(*program),
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeProgram(*program),
                                 "Redefinition of class 'Item'");
 }
 
@@ -367,7 +364,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   auto results = std::make_shared<AnalysisResults>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  ASSERT_NO_THROW(analyzer.pipeline().run(*program));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*program));
   const auto& first = static_cast<const FunctionAST&>(*program->getBody()[0]);
   const auto& second = static_cast<const FunctionAST&>(*program->getBody()[1]);
   EXPECT_EQ(first.getProto().getQualifiedName(),
@@ -450,7 +447,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     module library { class Local {} }
   )");
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.pipeline().run(*program),
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeProgram(*program),
                                 "Redefinition of class 'Local'");
 }
 
@@ -475,7 +472,7 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
     }
   )");
   SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-  analyzer.pipeline().run(*program);
+  analyzer.analyzeProgram(*program);
   const auto& source = static_cast<const FunctionAST&>(*program->getBody()[0]);
   ASSERT_EQ(source.getSpecializations().size(), 2u);
   sun::semantic_analysis::DeclarationId previous;
@@ -500,6 +497,6 @@ TEST(Tooling_Frontend_DeclarationNames,
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
     SemanticAnalyzer analyzer(std::make_shared<AnalysisResults>());
-    EXPECT_THROW(analyzer.pipeline().run(*program), sun::support::SunError);
+    EXPECT_THROW(analyzer.analyzeProgram(*program), sun::support::SunError);
   }
 }

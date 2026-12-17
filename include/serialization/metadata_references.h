@@ -10,18 +10,20 @@
 namespace sun::serialization {
 namespace pbc = sun::proto::ast;
 
-/** Visit portable nominal references, retaining names only for diagnostics. */
+/** Visit persistent nominal references, retaining names only for diagnostics.
+ */
 inline void visitDeclarationKeys(
     const google::protobuf::Message& message,
     const std::function<void(
-        const sun::semantic_analysis::PortableDeclarationKey&,
+        const sun::semantic_analysis::PersistentDeclarationId&,
         std::optional<sun::types::Type::Kind>, const std::string&)>& visit) {
   const auto* descriptor = message.GetDescriptor();
   if (descriptor == pbc::CompiledSpecialization::descriptor()) {
     return;
   }
   const auto* reflection = message.GetReflection();
-  if (const auto* field = descriptor->FindFieldByName("declaration_key")) {
+  if (const auto* field =
+          descriptor->FindFieldByName("declaration_persistent_id")) {
     if (reflection->HasField(message, field)) {
       const bool interface =
           descriptor == pbc::ImplementedInterface::descriptor() ||
@@ -30,7 +32,7 @@ inline void visitDeclarationKeys(
           descriptor == pbc::TypeAnnotation::descriptor()  ? "base_name"
           : descriptor == pbc::TypeParameter::descriptor() ? "constraint"
                                                            : "name");
-      visit(sun::semantic_analysis::PortableDeclarationKey::fromString(
+      visit(sun::semantic_analysis::PersistentDeclarationId::fromString(
                 reflection->GetString(message, field)),
             interface ? std::optional<sun::types::Type::Kind>(
                             sun::types::Type::Kind::Interface)

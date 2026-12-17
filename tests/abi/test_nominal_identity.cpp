@@ -5,7 +5,7 @@
 #include "abi/nominal_identity.h"
 #include "driver/manifest_processor.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "support/error.h"
@@ -14,7 +14,7 @@
 namespace {
 using sun::abi::NominalIdentity;
 using sun::abi::NominalKind;
-using sun::semantic_analysis::PortableDeclarationKey;
+using sun::semantic_analysis::PersistentDeclarationId;
 }  // namespace
 
 /** Revisions may share a nominal origin while their code symbols stay isolated.
@@ -28,9 +28,9 @@ TEST(ABI_NominalIdentity, RevisionsKeepDistinctImplementationSymbols) {
   // The new revision also moves Point's source ordinal. Neither artifact
   // hash nor declaration ordering participates in the nominal origin.
   const auto original =
-      PortableDeclarationKey::original(std::string(64, 'a'), 3);
+      PersistentDeclarationId::original(std::string(64, 'a'), 3);
   const auto replacement =
-      PortableDeclarationKey::original(std::string(64, 'b'), 9);
+      PersistentDeclarationId::original(std::string(64, 'b'), 9);
   EXPECT_NE(original, replacement);
   EXPECT_NE(original.symbol("type"), replacement.symbol("type"));
   EXPECT_NE(original.symbol("function"), replacement.symbol("function"));

@@ -97,7 +97,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   auto registryResults = std::make_shared<AnalysisResults>();
   auto registry = registryResults->types;
   SemanticAnalyzer analyzer(registryResults);
-  analyzer.pipeline().run(*original);
+  analyzer.analyzeProgram(*original);
   std::vector<const sun::ast::CallExprAST*> before;
   collectCalls(*original, before);
   ASSERT_EQ(before.size(), 2u);
@@ -117,7 +117,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   auto otherRegistryResults = std::make_shared<AnalysisResults>();
   auto otherRegistry = otherRegistryResults->types;
   SemanticAnalyzer other(otherRegistryResults);
-  other.pipeline().run(*restored);
+  other.analyzeProgram(*restored);
   std::vector<const sun::ast::CallExprAST*> after;
   collectCalls(*restored, after);
   ASSERT_EQ(after.size(), before.size());

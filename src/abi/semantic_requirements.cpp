@@ -181,11 +181,11 @@ const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
     std::vector<moon::DeclarationRecord> records;
     for (size_t i = 1; i <= table.size(); ++i) {
       const auto& source = table.get(sun::semantic_analysis::DeclarationId(i));
-      if (!source.portableKey) {
+      if (!source.persistentId) {
         continue;
       }
       auto& record = records.emplace_back();
-      record.set_key(source.portableKey->encoding());
+      record.set_persistent_id(source.persistentId->encoding());
       record.set_kind(static_cast<moon::DeclarationKind>(source.kind));
       record.set_name(source.name);
     }
@@ -229,7 +229,7 @@ bool hasRetainedCode(const google::protobuf::Message& message,
   return false;
 }
 
-/** Checks portable references throughout private bodies and nested types. */
+/** Checks persistent references throughout private bodies and nested types. */
 void validateReferences(
     const google::protobuf::Message& message,
     const std::map<std::string, const moon::DeclarationRecord*>& records,
@@ -244,7 +244,7 @@ void validateReferences(
   // Compiled specializations introduce derived identities; they do not refer
   // to source declaration records. Their method symbols are checked by Moon.
   if (descriptor->full_name() == "sun.proto.ast.CompiledSpecialization") {
-    const auto* key = descriptor->FindFieldByName("declaration_key");
+    const auto* key = descriptor->FindFieldByName("declaration_persistent_id");
     if (reflection->GetString(message, key).empty()) {
       sun::support::logAndThrowError("Compiled specialization has no identity");
     }
@@ -272,8 +272,8 @@ void validateReferences(
             depth + 1);
       } else if (field->cpp_type() ==
                      google::protobuf::FieldDescriptor::CPPTYPE_STRING &&
-                 (identity || field->name() == "declaration_key" ||
-                  field->name() == "module_declaration_key")) {
+                 (identity || field->name() == "declaration_persistent_id" ||
+                  field->name() == "module_declaration_persistent_id")) {
         const auto key = repeated
                              ? reflection->GetRepeatedString(message, field, i)
                              : reflection->GetString(message, field);
@@ -314,7 +314,7 @@ void validateReferences(
               reason + ". Explicitly import the required exact bundle.");
         }
         const auto kind = found->second->kind();
-        if ((field->name() == "module_declaration_key" &&
+        if ((field->name() == "module_declaration_persistent_id" &&
              kind != moon::MODULE) ||
             (identity && field->name() == "parameters" &&
              kind != moon::PARAMETER) ||
@@ -341,19 +341,20 @@ void validateDeclarationGraph(
     bool completeImportSet) {
   std::map<std::string, const moon::DeclarationRecord*> records;
   for (const auto& record : builtinDeclarations()) {
-    records.emplace(record.key(), &record);
+    records.emplace(record.persistent_id(), &record);
   }
   for (const auto* module : modules) {
     for (const auto& record : module->declarations()) {
-      if (record.key().empty() ||
+      if (record.persistent_id().empty() ||
           !moon::DeclarationKind_IsValid(record.kind())) {
         sun::support::logAndThrowError("Invalid declaration identity or kind");
       }
-      const auto [found, inserted] = records.emplace(record.key(), &record);
+      const auto [found, inserted] =
+          records.emplace(record.persistent_id(), &record);
       if (!inserted && (!completeImportSet ||
                         encode(*found->second, 0) != encode(record, 0))) {
         sun::support::logAndThrowError("Duplicate declaration identity: " +
-                                       record.key());
+                                       record.persistent_id());
       }
     }
   }
@@ -425,7 +426,8 @@ void validateSpecializationPayload(const moon::ModuleMetadata& metadata,
         const auto* function = module.getFunction(symbol);
         if (!function || function->isDeclaration()) {
           sun::support::logAndThrowError(
-              "Compiled specialization '" + specialization.declaration_key() +
+              "Compiled specialization '" +
+              specialization.declaration_persistent_id() +
               "' has no method definition for '" + symbol + "'");
         }
       }

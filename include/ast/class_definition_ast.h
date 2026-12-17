@@ -53,7 +53,7 @@ struct ImplementedInterfaceAST {
       const sun::support::Position& fallback = {}) const {
     TypeAnnotation result(name);
     result.span = location.value_or(fallback);
-    result.declarationKey = declarationKey;
+    result.declarationPersistentId = declarationPersistentId;
     for (const auto& argument : typeArguments) {
       result.typeArguments.push_back(
           std::make_unique<TypeAnnotation>(argument));
@@ -63,7 +63,8 @@ struct ImplementedInterfaceAST {
 
   std::string name;
   std::vector<TypeAnnotation> typeArguments;
-  std::optional<sun::semantic_analysis::PortableDeclarationKey> declarationKey;
+  std::optional<sun::semantic_analysis::PersistentDeclarationId>
+      declarationPersistentId;
   std::optional<sun::support::Position> location;
 };
 
@@ -279,7 +280,7 @@ class ClassDefinitionAST : public ExprAST {
   /** Record a specialization supplied by the imported bundle. */
   void addCompiledSpecialization(std::string key) {
     compiledSpecializations_.insert(
-        sun::semantic_analysis::PortableDeclarationKey::fromString(key)
+        sun::semantic_analysis::PersistentDeclarationId::fromString(key)
             .encoding());
   }
 

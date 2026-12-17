@@ -35,7 +35,7 @@ class MoonScopeAST : public ExprAST {
  public:
   /** A referenced declaration and the type kind required by this use. */
   struct DeclarationRequirement {
-    sun::semantic_analysis::PortableDeclarationKey key;
+    sun::semantic_analysis::PersistentDeclarationId persistentId;
     std::string displayName;
     // Empty accepts any nominal type; implements and constraints require
     // Interface.

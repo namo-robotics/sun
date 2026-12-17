@@ -72,7 +72,7 @@ struct CallDescriptor {
   std::string encodedAttributes() const;
 };
 
-/** Records the actual class storage under its portable source declaration
+/** Records the actual class storage under its persistent source declaration
  * identity. */
 void recordClassLayout(llvm::Module& module, const std::string& identity,
                        llvm::StructType* storage);

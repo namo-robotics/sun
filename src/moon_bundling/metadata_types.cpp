@@ -20,8 +20,8 @@ void nominal(pbc::TypeAnnotation& out, const sun::types::NominalType& type,
              const std::vector<sun::types::TypePtr>& args,
              const sun::semantic_analysis::DeclarationTable& declarations) {
   out.set_base_name(display);
-  out.set_declaration_key(
-      sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+  out.set_declaration_persistent_id(
+      sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
           type.sourceDeclaration(declarations), declarations)
           .encoding());
   for (const auto& arg : args) {
@@ -57,7 +57,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
   if (message.GetDescriptor() == pbc::TypeAnnotation::descriptor()) {
     auto& annotation = static_cast<pbc::TypeAnnotation&>(message);
     const auto& name = annotation.base_name();
-    if (!annotation.has_declaration_key() && !names.contains(name) &&
+    if (!annotation.has_declaration_persistent_id() && !names.contains(name) &&
         !sun::types::Types::fromString(name) &&
         !sun::semantic_analysis::type_analysis::isTypeTrait(name) &&
         name != "_return_type_of" && name != "_promoted_integer" &&
@@ -90,8 +90,8 @@ void bindDeclarationTypes(google::protobuf::Message& message,
             "Cannot bind exported type '" + name + "'", ctx.currentLocation());
       }
       if (ref) {
-        annotation.set_declaration_key(
-            sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+        annotation.set_declaration_persistent_id(
+            sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 ref, ctx.results().declarations)
                 .encoding());
       }
@@ -102,8 +102,9 @@ void bindDeclarationTypes(google::protobuf::Message& message,
     pbc::TypeAnnotation annotation;
     annotation.set_base_name(impl.name());
     bindDeclarationTypes(annotation, ctx, names);
-    if (annotation.has_declaration_key()) {
-      impl.set_declaration_key(annotation.declaration_key());
+    if (annotation.has_declaration_persistent_id()) {
+      impl.set_declaration_persistent_id(
+          annotation.declaration_persistent_id());
     }
   } else if (message.GetDescriptor() == pbc::TypeParameter::descriptor()) {
     auto& param = static_cast<pbc::TypeParameter&>(message);
@@ -113,8 +114,9 @@ void bindDeclarationTypes(google::protobuf::Message& message,
       pbc::TypeAnnotation annotation;
       annotation.set_base_name(param.constraint());
       bindDeclarationTypes(annotation, ctx, names);
-      if (annotation.has_declaration_key()) {
-        param.set_declaration_key(annotation.declaration_key());
+      if (annotation.has_declaration_persistent_id()) {
+        param.set_declaration_persistent_id(
+            annotation.declaration_persistent_id());
       }
     }
   }
@@ -141,7 +143,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
 }
 }  // namespace
 
-/** Serializes a semantic type with its portable declaration identity. */
+/** Serializes a semantic type with its persistent declaration identity. */
 pbc::TypeAnnotation exportType(
     const sun::types::TypePtr& type,
     const sun::semantic_analysis::DeclarationTable& declarations) {

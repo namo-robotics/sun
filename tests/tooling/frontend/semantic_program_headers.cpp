@@ -11,7 +11,7 @@
 namespace program = sun::semantic_analysis::program;
 
 static_assert(!std::is_constructible_v<program::TypeId, size_t>);
-static_assert(!std::is_convertible_v<program::NodeId, program::TypeId>);
+static_assert(!std::is_convertible_v<program::SemanticNodeId, program::TypeId>);
 static_assert(!std::is_copy_constructible_v<program::SemanticProgram>);
 static_assert(!std::is_copy_constructible_v<program::SemanticProgramBuilder>);
 
@@ -33,7 +33,7 @@ static_assert(std::has_virtual_destructor_v<program::SemanticNode>);
 static_assert(std::is_abstract_v<program::SemanticNode>);
 static_assert(
     std::is_same_v<decltype(std::declval<const program::SemanticTree&>().node(
-                       std::declval<program::NodeId>())),
+                       std::declval<program::SemanticNodeId>())),
                    const program::SemanticNode&>);
 
 /** Detect either equality operator between record kinds. */
@@ -42,9 +42,41 @@ concept ComparableRecordIds = requires(const Left& left, const Right& right) {
   left == right;
 } || requires(const Left& left, const Right& right) { left != right; };
 
-static_assert(!ComparableRecordIds<program::TypeId, program::NodeId>);
+static_assert(!ComparableRecordIds<program::TypeId, program::SemanticNodeId>);
 static_assert(!ComparableRecordIds<program::TypeId, program::DeclarationId>);
 static_assert(!ComparableRecordIds<program::TypeId, program::SyntaxId>);
-static_assert(!ComparableRecordIds<program::NodeId, program::DeclarationId>);
-static_assert(!ComparableRecordIds<program::NodeId, program::SyntaxId>);
+static_assert(
+    !ComparableRecordIds<program::SemanticNodeId, program::DeclarationId>);
+static_assert(!ComparableRecordIds<program::SemanticNodeId, program::SyntaxId>);
 static_assert(!ComparableRecordIds<program::DeclarationId, program::SyntaxId>);
+
+static_assert(std::has_virtual_destructor_v<program::DeclarationRecord>);
+static_assert(std::is_abstract_v<program::DeclarationRecord>);
+static_assert(
+    std::is_same_v<decltype(std::declval<const program::DeclarationTable&>()
+                                .get<program::FunctionDeclarationRecord>(
+                                    std::declval<program::DeclarationId>())),
+                   const program::FunctionDeclarationRecord&>);
+
+/** Detect whether a declaration stores a type-use lifetime contract. */
+template <typename Record>
+concept HasLifetimeContract = requires(Record record) { record.lifetimes; };
+
+/** Detect whether a declaration stores an executable body. */
+template <typename Record>
+concept HasDeclarationBody = requires(Record record) { record.body; };
+
+/** Detect whether a declaration stores an enum payload layout. */
+template <typename Record>
+concept HasVariantPayload = requires(Record record) { record.payloadTypes; };
+
+static_assert(!HasLifetimeContract<program::DeclarationRecord>);
+static_assert(!HasLifetimeContract<program::ModuleDeclarationRecord>);
+static_assert(
+    !HasLifetimeContract<program::LifetimeParameterDeclarationRecord>);
+static_assert(HasLifetimeContract<program::VariableDeclarationRecord>);
+static_assert(HasLifetimeContract<program::FunctionDeclarationRecord>);
+static_assert(!HasDeclarationBody<program::VariableDeclarationRecord>);
+static_assert(HasDeclarationBody<program::FunctionDeclarationRecord>);
+static_assert(!HasVariantPayload<program::FunctionDeclarationRecord>);
+static_assert(HasVariantPayload<program::VariantDeclarationRecord>);

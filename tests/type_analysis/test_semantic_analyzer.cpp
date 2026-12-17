@@ -1,10 +1,12 @@
-/** Checks import preparation and source ordering in the semantic pipeline. */
+/** Checks import preparation and source ordering in whole-program analysis. */
 #include <gtest/gtest.h>
 
 #include "ast/class_definition_ast.h"
 #include "ast/moon_scope_ast.h"
 #include "ast/number_expr_ast.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
+#include "semantic_analysis/passes/declaration_naming_pass.h"
+#include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -13,15 +15,15 @@ namespace {
 using namespace sun::ast;
 using namespace sun::semantic_analysis;
 
-/** Creates a portable identity for a declaration in a synthetic bundle. */
-PortableDeclarationKey key(char bundle, uint64_t ordinal = 2) {
-  return PortableDeclarationKey::original(std::string(64, bundle), ordinal);
+/** Creates a persistent identity for a declaration in a synthetic bundle. */
+PersistentDeclarationId key(char bundle, uint64_t ordinal = 2) {
+  return PersistentDeclarationId::original(std::string(64, bundle), ordinal);
 }
 
 /** Builds a compiled class stub with a primitive or generic field. */
 std::unique_ptr<MoonScopeAST> bundle(
     char artifact, bool generic = false,
-    std::optional<PortableDeclarationKey> fieldKey = std::nullopt) {
+    std::optional<PersistentDeclarationId> fieldKey = std::nullopt) {
   const std::string scope = "$" + std::string(64, artifact) + "$";
   std::vector<TypeParameter> parameters;
   if (generic) {
@@ -31,7 +33,7 @@ std::unique_ptr<MoonScopeAST> bundle(
   TypeAnnotation fieldType(generic ? "T" : "i32");
   if (fieldKey) {
     fieldType.baseName = "Value";
-    fieldType.declarationKey = fieldKey;
+    fieldType.declarationPersistentId = fieldKey;
   }
   fields.push_back({"value", std::move(fieldType)});
   auto type = std::make_unique<ClassDefinitionAST>(
@@ -81,7 +83,7 @@ std::unique_ptr<ClassDefinitionAST> classWithDefault(const std::string& name) {
 }
 
 /** Owns a complete AST and a fresh analysis session without a parser. */
-class TypeAnalysis_SemanticPipeline : public ::testing::Test {
+class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
  protected:
   std::shared_ptr<AnalysisResults> results =
       std::make_shared<AnalysisResults>();
@@ -102,7 +104,7 @@ class TypeAnalysis_SemanticPipeline : public ::testing::Test {
    */
   void expectDependencyError(const std::string& detail = "") {
     try {
-      analyzer.pipeline().run(tree);
+      analyzer.analyzeProgram(tree);
       FAIL() << "Expected an exact dependency error";
     } catch (const sun::support::SunError& error) {
       const std::string message = error.what();
@@ -123,7 +125,7 @@ class TypeAnalysis_SemanticPipeline : public ::testing::Test {
 }  // namespace
 
 /** Registration across all bundles precedes validation in either AST order. */
-TEST_F(TypeAnalysis_SemanticPipeline, PreparesFieldsInEitherDependencyOrder) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
   for (bool dependencyFirst : {false, true}) {
     auto importer = bundle('a', false, key('b'));
     importer->requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
@@ -139,8 +141,8 @@ TEST_F(TypeAnalysis_SemanticPipeline, PreparesFieldsInEitherDependencyOrder) {
     auto session = std::make_shared<AnalysisResults>();
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.context();
-    ASSERT_NO_THROW(isolatedAnalyzer.pipeline().run(ordered));
-    EXPECT_TRUE(session->declarations.findPortable(key('b')));
+    ASSERT_NO_THROW(isolatedAnalyzer.analyzeProgram(ordered));
+    EXPECT_TRUE(session->declarations.findPersistentId(key('b')));
     EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
@@ -150,16 +152,16 @@ TEST_F(TypeAnalysis_SemanticPipeline, PreparesFieldsInEitherDependencyOrder) {
       auto prepared = session->types->getClass(type.getDeclarationId());
       ASSERT_NE(prepared->getField("value"), nullptr);
     }
-    auto importerType =
-        session->types->getClass(session->declarations.findPortable(key('a')));
-    EXPECT_EQ(
-        importerType->getField("value")->type,
-        session->types->getClass(session->declarations.findPortable(key('b'))));
+    auto importerType = session->types->getClass(
+        session->declarations.findPersistentId(key('a')));
+    EXPECT_EQ(importerType->getField("value")->type,
+              session->types->getClass(
+                  session->declarations.findPersistentId(key('b'))));
   }
 }
 
 /** Missing exact declarations are rejected even when source never uses them. */
-TEST_F(TypeAnalysis_SemanticPipeline, MissingDependency) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, MissingDependency) {
   add(bundle('a'))
       .requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
   expectDependencyError();
@@ -167,7 +169,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, MissingDependency) {
 
 /** A declaration with the same name from another bundle cannot satisfy a key.
  */
-TEST_F(TypeAnalysis_SemanticPipeline, ConflictingVersion) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, ConflictingVersion) {
   add(bundle('a'))
       .requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
   add(bundle('c'));
@@ -175,7 +177,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, ConflictingVersion) {
 }
 
 /** Interface requirements reject an exact key that identifies a class. */
-TEST_F(TypeAnalysis_SemanticPipeline, WrongTypeKind) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, WrongTypeKind) {
   add(bundle('a'))
       .requiredDeclarations.push_back(
           {key('b'), "Value", sun::types::Type::Kind::Interface});
@@ -185,7 +187,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, WrongTypeKind) {
 
 /** Generic metadata requirements are checked without instantiating templates.
  */
-TEST_F(TypeAnalysis_SemanticPipeline, UnusedGenericRequirement) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, UnusedGenericRequirement) {
   auto& moon = add(bundle('a', true));
   moon.requiredDeclarations.push_back(
       {key('b'), "Value", sun::types::Type::Kind::Interface});
@@ -196,7 +198,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, UnusedGenericRequirement) {
 
 /** Own-bundle metadata is ignored while its source declarations are analyzed.
  */
-TEST_F(TypeAnalysis_SemanticPipeline, TreatsOwnBundleAsSource) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
   auto source = bundle('a')->getBody().getBody()[0]->clone();
   source->setPrecompiled(false);
   auto* sourceType = source.get();
@@ -216,28 +218,28 @@ TEST_F(TypeAnalysis_SemanticPipeline, TreatsOwnBundleAsSource) {
   own->requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
   add(std::move(own));
 
-  ASSERT_NO_THROW(analyzer.pipeline().run(tree));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
   EXPECT_TRUE(sourceType->hasResolvedType());
   EXPECT_TRUE(ownType->hasResolvedType());
-  EXPECT_FALSE(results->declarations.findPortable(key('b')));
+  EXPECT_FALSE(results->declarations.findPersistentId(key('b')));
 }
 
 /** Import preparation attaches template identities without specializing them.
  */
-TEST_F(TypeAnalysis_SemanticPipeline,
+TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
   auto& moon = add(bundle('a', true));
-  ASSERT_NO_THROW(analyzer.pipeline().run(tree));
-  const auto expected = results->declarations.findPortable(key('a'));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
+  const auto expected = results->declarations.findPersistentId(key('a'));
   const auto count = results->declarations.size();
   const auto& type =
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
   EXPECT_EQ(type.getDeclarationId(), expected);
   EXPECT_EQ(type.getFields()[0].declaration.id,
-            results->declarations.findPortable(key('a', 3)));
+            results->declarations.findPersistentId(key('a', 3)));
   ASSERT_EQ(type.declarationIdentity().typeParameters.size(), 1u);
   EXPECT_EQ(type.declarationIdentity().typeParameters[0],
-            results->declarations.findPortable(key('a', 4)));
+            results->declarations.findPersistentId(key('a', 4)));
   EXPECT_EQ(results->declarations.size(), count);
   EXPECT_TRUE(type.hasResolvedType());
   const auto* generic = context.lookupGenericClass(expected);
@@ -251,7 +253,7 @@ TEST_F(TypeAnalysis_SemanticPipeline,
 }
 
 /** Imported function signatures and interface fields are ready on return. */
-TEST_F(TypeAnalysis_SemanticPipeline, CompletesSignaturesAndInterfaces) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
   auto moon = bundle('a');
   auto proto = std::make_unique<PrototypeAST>(
       "read", std::vector<std::pair<std::string, TypeAnnotation>>{},
@@ -286,17 +288,17 @@ TEST_F(TypeAnalysis_SemanticPipeline, CompletesSignaturesAndInterfaces) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.pipeline().run(tree));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
   EXPECT_EQ(importedFunction->getProto().getResolvedReturnType(),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
-      results->declarations.findPortable(key('a', 11)));
+      results->declarations.findPersistentId(key('a', 11)));
   ASSERT_NE(interfaceType->getField("size"), nullptr);
   EXPECT_EQ(interfaceType->getField("size")->type, sun::types::Types::Int32());
 }
 
 /** Source preparation sees completed imports and never analyzes them twice. */
-TEST_F(TypeAnalysis_SemanticPipeline, PipelineSkipsCompletedImports) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, AnalyzerSkipsCompletedImports) {
   auto& moon = add(bundle('a'));
   auto source = moon.getBody().getBody()[0]->clone();
   source->setPrecompiled(false);
@@ -305,7 +307,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, PipelineSkipsCompletedImports) {
   sourceNodes.push_back(std::move(source));
   tree.prependExpressions(std::move(sourceNodes));
   bool inspected = false;
-  ASSERT_NO_THROW(analyzer.pipeline().run(tree, [&] {
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, [&] {
     inspected = true;
     EXPECT_FALSE(sourceType->hasResolvedType());
     EXPECT_EQ(context.lookupClass("Value"), nullptr);
@@ -319,10 +321,10 @@ TEST_F(TypeAnalysis_SemanticPipeline, PipelineSkipsCompletedImports) {
 }
 
 /** Imported globals are registered from their types without an initializer. */
-TEST_F(TypeAnalysis_SemanticPipeline, RegistersModuleGlobals) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   auto moon = bundle('a');
   TypeAnnotation annotation("Value");
-  annotation.declarationKey = key('a');
+  annotation.declarationPersistentId = key('a');
   auto global = std::make_unique<VariableCreationAST>("shared", nullptr,
                                                       std::move(annotation));
   global->setPrecompiled(true);
@@ -352,31 +354,32 @@ TEST_F(TypeAnalysis_SemanticPipeline, RegistersModuleGlobals) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.pipeline().run(tree));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree));
   auto* scope = context.lookupModuleScope(
-      results->declarations.findPortable(key('a', 10)));
+      results->declarations.findPersistentId(key('a', 10)));
   ASSERT_NE(scope, nullptr);
   auto* variable = scope->lookupVariable("shared");
   ASSERT_NE(variable, nullptr);
-  EXPECT_EQ(variable->type, results->types->getClass(
-                                results->declarations.findPortable(key('a'))));
+  EXPECT_EQ(variable->type,
+            results->types->getClass(
+                results->declarations.findPersistentId(key('a'))));
   EXPECT_EQ(variable->declarationId, importedGlobal->getDeclarationId());
   EXPECT_FALSE(importedGlobal->getValue());
 }
 
 /** Failed member resolution restores the caller's scope and deferral state. */
-TEST_F(TypeAnalysis_SemanticPipeline,
+TEST_F(TypeAnalysis_SemanticAnalyzer,
        FailedResolutionRestoresPreparationState) {
   add(bundle('a', false, key('b')));
   auto* originalScope = context.scope();
-  EXPECT_THROW(analyzer.pipeline().run(tree), sun::support::SunError);
+  EXPECT_THROW(analyzer.analyzeProgram(tree), sun::support::SunError);
   EXPECT_EQ(context.scope(), originalScope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
 
 /** Whole-tree preparation can prune imports without pruning own-bundle source.
  */
-TEST_F(TypeAnalysis_SemanticPipeline, PreparationPassesOptionallySkipImports) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
   auto source = classWithDefault("Source");
   auto* sourceClass = source.get();
   std::vector<std::unique_ptr<ExprAST>> sourceNodes;
@@ -425,8 +428,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, PreparationPassesOptionallySkipImports) {
   EXPECT_TRUE(sourceClass->getDeclarationId());
   EXPECT_TRUE(ownClass->getDeclarationId());
 
-  // The default traversal still prepares imports when requested by the
-  // pipeline.
+  // The default traversal also prepares imported declarations.
   fields.run(tree);
   identities.run(tree);
   names.run(tree);
@@ -442,7 +444,7 @@ TEST_F(TypeAnalysis_SemanticPipeline, PreparationPassesOptionallySkipImports) {
 
 /** Lifetime scopes restore outer bindings and receiver permission after errors.
  */
-TEST_F(TypeAnalysis_SemanticPipeline, LifetimeScopesRestoreAfterErrors) {
+TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
   using sun::semantic_analysis::AnalysisResults;
   using sun::semantic_analysis::SemanticContext;
   SemanticContext context(std::make_shared<AnalysisResults>());

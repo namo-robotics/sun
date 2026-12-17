@@ -63,7 +63,7 @@ generated protobuf files excluded. Rerun a section with
 - [src/semantic_analysis/passes/declaration_identity_pass.cpp](src/semantic_analysis/passes/declaration_identity_pass.cpp): 168, 169, 177, 179, 186, 187, 188, 194, 208, 209, 237, 275, 277, 293, 295, 312
 - [src/semantic_analysis/passes/global_registration_pass.cpp](src/semantic_analysis/passes/global_registration_pass.cpp): 14, 18
 - [src/semantic_analysis/passes/type_registration_pass.cpp](src/semantic_analysis/passes/type_registration_pass.cpp): 41, 59, 77, 105, 107
-- [src/semantic_analysis/portable_declaration_key.cpp](src/semantic_analysis/portable_declaration_key.cpp): 115, 116, 248
+- [src/semantic_analysis/persistent_id.cpp](src/semantic_analysis/persistent_id.cpp): 115, 116, 248
 - [src/semantic_analysis/scope_declarations.cpp](src/semantic_analysis/scope_declarations.cpp): 104
 - [src/semantic_analysis/semantic_context.cpp](src/semantic_analysis/semantic_context.cpp): 790
 - [src/semantic_analysis/type_analysis/type_resolver.cpp](src/semantic_analysis/type_analysis/type_resolver.cpp): 686, 693
@@ -75,7 +75,7 @@ generated protobuf files excluded. Rerun a section with
 - [tests/tooling/frontend/test_declaration_identity.cpp](tests/tooling/frontend/test_declaration_identity.cpp): 65, 66, 67, 68, 69, 71, 83, 84, 89, 90, 95, 99, 110, 113, 114, 115, 116, 117, 133, 134, 136, 161, 162, 176, 180, 188, 214, 216, 231, 232, 267, 275, 291, 316, 317, 322, 323, 391, 392, 394, 397, 447, 494, 495, 496, 497, 498, 499, 504, 505, 506, 507, 562, 584, 623, 624, 625, 627, 628, 629, 655, 673, 677, 685, 751, 753, 875, 876, 878, 879, 884, 885, 889, 890
 - [tests/tooling/frontend/test_declaration_naming_pass.cpp](tests/tooling/frontend/test_declaration_naming_pass.cpp): 376, 380, 382, 383, 486
 - [tests/type_analysis/test_integration.cpp](tests/type_analysis/test_integration.cpp): 110, 127
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 40, 45, 148, 150, 194, 235, 238, 239, 261, 269, 315, 330, 340, 363, 410, 411, 412, 421, 422, 425, 426, 435, 436
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 40, 45, 148, 150, 194, 235, 238, 239, 261, 269, 315, 330, 340, 363, 410, 411, 412, 421, 422, 425, 426, 435, 436
 - [tests/type_analysis/test_specialization_bodies.cpp](tests/type_analysis/test_specialization_bodies.cpp): 198, 209, 259
 
 ## targetDeclaration
@@ -170,7 +170,7 @@ generated protobuf files excluded. Rerun a section with
 - [tests/tooling/frontend/test_declaration_identity.cpp](tests/tooling/frontend/test_declaration_identity.cpp): 85, 91, 789
 - [tests/tooling/frontend/test_declaration_naming_pass.cpp](tests/tooling/frontend/test_declaration_naming_pass.cpp): 85, 236
 - [tests/type_analysis/test_integration.cpp](tests/type_analysis/test_integration.cpp): 106, 131
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 149, 220, 221, 242, 310, 313, 318
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 149, 220, 221, 242, 310, 313, 318
 - [tests/type_analysis/test_specialization_bodies.cpp](tests/type_analysis/test_specialization_bodies.cpp): 124, 128
 
 ## moved
@@ -263,7 +263,7 @@ generated protobuf files excluded. Rerun a section with
 - [tests/tooling/backend/test_compilation.cpp](tests/tooling/backend/test_compilation.cpp): 171, 201
 - [tests/tooling/frontend/test_declaration_identity.cpp](tests/tooling/frontend/test_declaration_identity.cpp): 87, 93, 438, 532, 543, 563, 941
 - [tests/tooling/frontend/test_declaration_naming_pass.cpp](tests/tooling/frontend/test_declaration_naming_pass.cpp): 59, 60, 62, 65, 68, 70, 73, 77, 81, 99, 100, 110, 116, 117, 127, 130, 147, 154, 156, 191, 229, 235, 285, 345, 347, 350, 373, 374, 375, 384, 484, 485
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 417, 418, 419, 433
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 417, 418, 419, 433
 
 ## resolvedParamTypes
 
@@ -309,7 +309,7 @@ generated protobuf files excluded. Rerun a section with
 - [src/semantic_analysis/generic_analysis/generic_specializer.cpp](src/semantic_analysis/generic_analysis/generic_specializer.cpp): 352, 556, 843, 1071, 1295
 - [src/semantic_analysis/interface_analysis/interface_analyzer.cpp](src/semantic_analysis/interface_analysis/interface_analyzer.cpp): 622
 - [tests/tooling/frontend/test_declaration_naming_pass.cpp](tests/tooling/frontend/test_declaration_naming_pass.cpp): 84
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 290
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 290
 - [tests/type_analysis/test_specialization_bodies.cpp](tests/type_analysis/test_specialization_bodies.cpp): 79
 
 ## resolvedVariadicTypes
@@ -514,7 +514,7 @@ generated protobuf files excluded. Rerun a section with
 - [src/serialization/ast_serializer.cpp](src/serialization/ast_serializer.cpp): 157, 158, 159
 - [tests/ffi/test_moon_archives.cpp](tests/ffi/test_moon_archives.cpp): 198
 - [tests/modules/test_generic_regressions.cpp](tests/modules/test_generic_regressions.cpp): 275
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 201, 208, 260, 302, 328, 338
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 201, 208, 260, 302, 328, 338
 - [tests/type_analysis/test_specialization_bodies.cpp](tests/type_analysis/test_specialization_bodies.cpp): 206
 
 ## compiled specializations
@@ -572,11 +572,11 @@ generated protobuf files excluded. Rerun a section with
 - [src/serialization/ast_serializer.cpp](src/serialization/ast_serializer.cpp): 799, 800, 818, 819
 - [tests/tooling/frontend/test_declaration_naming_pass.cpp](tests/tooling/frontend/test_declaration_naming_pass.cpp): 190, 227, 282, 283
 - [tests/tooling/serialization/test_serialization.cpp](tests/tooling/serialization/test_serialization.cpp): 1361, 1362
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 437, 439
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 437, 439
 
-## portable type bindings
+## persistent type bindings
 
-`\bdeclarationKey\b`
+`\bdeclarationPersistentId\b`
 
 - [include/ast/class_definition_ast.h](include/ast/class_definition_ast.h): 56, 66
 - [include/ast/type_annotation.h](include/ast/type_annotation.h): 53, 100, 127, 232, 233
@@ -588,7 +588,7 @@ generated protobuf files excluded. Rerun a section with
 - [src/serialization/ast_deserializer.cpp](src/serialization/ast_deserializer.cpp): 65, 167, 991
 - [src/serialization/ast_serializer.cpp](src/serialization/ast_serializer.cpp): 105, 106, 193, 194, 953, 954
 - [tests/modules/test_file_imports.cpp](tests/modules/test_file_imports.cpp): 812, 845, 846
-- [tests/type_analysis/test_semantic_pipeline.cpp](tests/type_analysis/test_semantic_pipeline.cpp): 34, 325
+- [tests/type_analysis/test_semantic_analyzer.cpp](tests/type_analysis/test_semantic_analyzer.cpp): 34, 325
 
 ## array dimensions
 

@@ -239,7 +239,7 @@ Value* ClassGenerator::codegen(const ClassDefinitionAST& expr) {
   llvm::StructType* structType = typeResolver.getClassStorageType(*classType);
   sun::abi::recordClassLayout(
       *module,
-      sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+      sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
           expr.getDeclarationId(), state_.analysis->declarations)
           .encoding(),
       structType);

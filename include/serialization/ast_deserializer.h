@@ -76,7 +76,7 @@ class ASTDeserializer {
       const Owner& owner) const;
 
   /**
-   * Retain validated portable identities until the declaration pass interns
+   * Retain validated persistent identities until the declaration pass interns
    * them.
    */
   void deserializeIdentity(

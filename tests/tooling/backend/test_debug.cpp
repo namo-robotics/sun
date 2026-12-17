@@ -114,8 +114,8 @@ TEST(Tooling_Backend_Debug, moon_json_describes_written_metadata) {
       if (record->getString("name") == "answer") {
         EXPECT_EQ(record->getString("kind"), "FUNCTION");
       }
-      ASSERT_TRUE(record->getString("key"));
-      EXPECT_TRUE(record->getString("key")->starts_with("$"));
+      ASSERT_TRUE(record->getString("persistent_id"));
+      EXPECT_TRUE(record->getString("persistent_id")->starts_with("$"));
     }
     const auto* original =
         reader->getMetadata(entry->getString("module_key")->str());

@@ -610,8 +610,8 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
             function->setDeclarationId(method.declarationId);
             function->declarationIdentity().session =
                 ctx_.results().declarations.session();
-            sema_.pipeline().prepareGenerated(
-                *function, classType->getDeclarationId(), original);
+            sema_.prepareGenerated(*function, classType->getDeclarationId(),
+                                   original);
             ctx_.results().declarations.bindAstNode(method.declarationId,
                                                     function.get());
             auto& proto =

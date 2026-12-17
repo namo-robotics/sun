@@ -5,12 +5,13 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 #include "semantic_analysis/declaration_id.h"
-#include "semantic_analysis/portable_declaration_key.h"
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/qualified_name.h"
 #include "support/error.h"
 
@@ -44,13 +45,14 @@ enum class DeclarationKind {
   Alias = 14
 };
 
-/** The identity and ownership of a declaration in one analysis session. */
+/** A declaration record addressed by a local ID, with its persistent ID and
+ * ownership. */
 struct DeclarationRecord {
   DeclarationKind kind;
   std::string name;
   DeclarationId owner;
   DeclarationId module;
-  std::optional<PortableDeclarationKey> portableKey;
+  std::optional<PersistentDeclarationId> persistentId;
   std::shared_ptr<const SpecializationKey> specialization;
   DeclarationId origin;
   std::string generatedRole;
@@ -60,7 +62,7 @@ struct DeclarationRecord {
   // places. Valid while the analyzed tree is alive, which the owner of the
   // analysis results keeps it for.
   const sun::ast::ExprAST* astNode = nullptr;
-  // Artifact ownership is metadata, independent of the portable identifier.
+  // Artifact ownership is metadata, independent of the persistent identifier.
   std::string bundleHash;
 };
 
@@ -69,7 +71,23 @@ class DeclarationTable {
   std::deque<DeclarationRecord> records_;
   std::shared_ptr<const int> session_ = std::make_shared<const int>(0);
   std::map<std::pair<DeclarationId, std::string>, DeclarationId> modules_;
-  std::map<PortableDeclarationKey, DeclarationId> portableDeclarations_;
+  std::map<PersistentDeclarationId, DeclarationId> persistentDeclarations_;
+  /** Generated declarations are identified before their persistent inputs
+   * exist. */
+  using GeneratedIdentity =
+      std::tuple<DeclarationId, DeclarationId, std::string, uint64_t>;
+  std::map<GeneratedIdentity, DeclarationId> generatedDeclarations_;
+  std::vector<std::vector<DeclarationId>> persistentIdDependents_;
+  /** Reuse an imported local declaration ID when its persistent ID matches;
+   * otherwise track inputs and assign the new record a persistent ID.
+   */
+  DeclarationId initializePersistentId(DeclarationId id);
+  /** Prevent callers from overriding an instance or generated member's
+   * persistent ID. */
+  void validatePersistentIdBinding(
+      DeclarationId id, const PersistentDeclarationId& persistentId) const;
+  /** Assign waiting declarations when an identity input becomes available. */
+  void propagatePersistentId(DeclarationId id);
   // The file-scope and module-scope variables this program's source
   // declares, by qualified name. The first declaration of a name wins.
   std::unordered_map<QualifiedName, DeclarationId> globals_;
@@ -135,7 +153,9 @@ class DeclarationTable {
     return found == globals_.end() ? DeclarationId{} : found->second;
   }
 
-  /** Allocate an identity without making the declaration visible in a scope. */
+  /** Allocate a local source declaration ID or reuse a generated declaration
+   * with the same origin, owner and role, without making it visible in a scope.
+   */
   DeclarationId add(
       DeclarationKind kind, std::string name, DeclarationId owner = {},
       DeclarationId module = {},
@@ -151,20 +171,39 @@ class DeclarationTable {
     if (origin) {
       get(origin);
     }
+    std::optional<GeneratedIdentity> generated;
+    if (!specialization && origin && owner) {
+      generated.emplace(origin, owner, generatedRole, generatedSlot);
+      if (auto existing = generatedDeclarations_.find(*generated);
+          existing != generatedDeclarations_.end()) {
+        const auto& record = get(existing->second);
+        if (record.kind != kind || record.name != name ||
+            record.module != module) {
+          logAndThrowError("Conflicting generated declaration identity");
+        }
+        return existing->second;
+      }
+    }
     records_.push_back({kind, std::move(name), owner, module, std::nullopt,
                         std::move(specialization), origin,
                         std::move(generatedRole), generatedSlot});
-    return DeclarationId(records_.size());
+    persistentIdDependents_.emplace_back();
+    auto id = DeclarationId(records_.size());
+    id = initializePersistentId(id);
+    if (generated) {
+      generatedDeclarations_.emplace(std::move(*generated), id);
+    }
+    return id;
   }
 
   /** Intern a source declaration from an artifact, validating its ownership. */
-  DeclarationId importLibraryDeclaration(const PortableDeclarationKey& key,
+  DeclarationId importLibraryDeclaration(const PersistentDeclarationId& key,
                                          DeclarationKind kind,
                                          const std::string& name,
                                          DeclarationId owner,
                                          DeclarationId module,
                                          const std::string& bundleHash = {}) {
-    if (auto existing = findPortable(key)) {
+    if (auto existing = findPersistentId(key)) {
       const auto& record = get(existing);
       if (record.kind != kind || record.name != name || record.owner != owner ||
           record.module != module || record.bundleHash != bundleHash ||
@@ -175,7 +214,7 @@ class DeclarationTable {
     }
     auto id = kind == DeclarationKind::Module ? this->module(name, owner)
                                               : add(kind, name, owner, module);
-    bindPortable(id, key, bundleHash);
+    bindPersistentId(id, key, bundleHash);
     return id;
   }
 
@@ -186,7 +225,7 @@ class DeclarationTable {
   /** Attach imported syntax to its previously interned original declaration. */
   DeclarationId importedSyntax(const std::string& encoded, DeclarationKind kind,
                                const std::string& name) const {
-    auto id = findPortable(PortableDeclarationKey::fromString(encoded));
+    auto id = findPersistentId(PersistentDeclarationId::fromString(encoded));
     if (!id) {
       logAndThrowError("Imported syntax has no declaration record");
     }
@@ -206,35 +245,38 @@ class DeclarationTable {
     return records_[id.index() - 1];
   }
 
-  /** Find the session identity already assigned to an imported declaration. */
-  DeclarationId findPortable(const PortableDeclarationKey& key) const {
-    auto it = portableDeclarations_.find(key);
-    return it == portableDeclarations_.end() ? DeclarationId{} : it->second;
+  /** Find the local declaration ID already associated with a persistent ID. */
+  DeclarationId findPersistentId(const PersistentDeclarationId& key) const {
+    auto it = persistentDeclarations_.find(key);
+    return it == persistentDeclarations_.end() ? DeclarationId{} : it->second;
   }
 
-  /** Bind a portable identity exactly once, rejecting conflicting declarations.
+  /** Bind a persistent identity exactly once, rejecting conflicting
+   * declarations.
    */
-  void bindPortable(DeclarationId id, const PortableDeclarationKey& key,
-                    const std::string& bundleHash = {}) {
+  void bindPersistentId(DeclarationId id, const PersistentDeclarationId& key,
+                        const std::string& bundleHash = {}) {
     get(id);
     if (key.empty()) {
-      logAndThrowError("Cannot bind an unassigned portable key");
+      logAndThrowError("Cannot bind an unassigned persistent ID");
     }
+    validatePersistentIdBinding(id, key);
     auto& record = records_[id.index() - 1];
-    if (record.portableKey && !(*record.portableKey == key)) {
-      logAndThrowError("Declaration already has another portable identity");
+    if (record.persistentId && !(*record.persistentId == key)) {
+      logAndThrowError("Declaration already has another persistent identity");
     }
-    auto existing = findPortable(key);
+    auto existing = findPersistentId(key);
     if (existing && existing != id) {
       logAndThrowError(
-          "Portable identity already belongs to another declaration");
+          "Persistent identity already belongs to another declaration");
     }
     if (!record.bundleHash.empty() && record.bundleHash != bundleHash) {
       logAndThrowError("Declaration already belongs to another bundle");
     }
-    portableDeclarations_.emplace(key, id);
-    record.portableKey = key;
+    persistentDeclarations_.emplace(key, id);
+    record.persistentId = key;
     record.bundleHash = bundleHash;
+    propagatePersistentId(id);
   }
 
   /** Return how many declarations this session has allocated. */

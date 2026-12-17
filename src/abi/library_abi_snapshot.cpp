@@ -33,8 +33,8 @@ std::string frame(const std::string& value) {
 bool isReference(const google::protobuf::FieldDescriptor& field) {
   const auto& owner = field.containing_type()->full_name();
   return owner == "sun.proto.ast.DeclarationIdentity" ||
-         field.name() == "declaration_key" ||
-         field.name() == "module_declaration_key" ||
+         field.name() == "declaration_persistent_id" ||
+         field.name() == "module_declaration_persistent_id" ||
          (owner == "sun.moon.ModuleMetadata" &&
           field.name() == "module_declarations") ||
          (owner == "sun.moon.DeclarationRecord" &&
@@ -103,7 +103,7 @@ proto::LibraryAbiSnapshot describeLibraryAbiSnapshot(
       continue;
     }
     for (const auto& record : module->declarations()) {
-      records.emplace(record.key(), &record);
+      records.emplace(record.persistent_id(), &record);
     }
   }
   std::map<std::string, std::vector<std::string>> paths;

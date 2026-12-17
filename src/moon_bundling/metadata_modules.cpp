@@ -71,7 +71,7 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
 
   if (desc == pbc::ASTNode::descriptor()) {
     auto& node = static_cast<pbc::ASTNode&>(message);
-    if (node.has_module_declaration_key()) {
+    if (node.has_module_declaration_persistent_id()) {
       return;
     }
     if (node.has_using_stmt()) {
@@ -90,8 +90,8 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
         module = ctx.lookupModuleScope(path);
       }
       if (module) {
-        node.set_module_declaration_key(
-            sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+        node.set_module_declaration_persistent_id(
+            sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
                 ctx.results().declarations)
                 .encoding());
@@ -113,8 +113,8 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
         !ctx.currentScope().lookupVariable(first) && !ctx.lookupEnum(first) &&
         ctx.getAllFunctions(first).empty()) {
       if (auto* module = ctx.lookupModuleScope(path)) {
-        node.set_module_declaration_key(
-            sun::semantic_analysis::PortableDeclarationKey::fromDeclaration(
+        node.set_module_declaration_persistent_id(
+            sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
                 ctx.results().declarations)
                 .encoding());

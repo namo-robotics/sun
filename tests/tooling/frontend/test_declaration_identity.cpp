@@ -20,7 +20,7 @@ using sun::semantic_analysis::CallableSignature;
 using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationTable;
-using sun::semantic_analysis::PortableDeclarationKey;
+using sun::semantic_analysis::PersistentDeclarationId;
 using sun::semantic_analysis::SpecializationKey;
 using sun::semantic_analysis::TypeRegistry;
 using sun::semantic_analysis::passes::DeclarationIdentityPass;
@@ -262,16 +262,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
-  analyzer.pipeline().prepareGenerated(function, std::vector<std::string>{},
-                                       {});
+  analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
   auto id = function.getDeclarationId();
   ASSERT_TRUE(id);
   auto count = results->declarations.size();
   auto info = analyzer.declarations().getFunctionInfo(function);
   EXPECT_EQ(info.declarationId, id);
   EXPECT_EQ(results->declarations.size(), count);
-  analyzer.pipeline().prepareGenerated(function, std::vector<std::string>{},
-                                       {});
+  analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
   EXPECT_EQ(function.getDeclarationId(), id);
   EXPECT_EQ(results->declarations.size(), count);
 }
@@ -522,7 +520,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<AnalysisResults>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.pipeline().run(*ast);
+  analyzer.analyzeProgram(*ast);
   const auto& first = static_cast<const ModuleAST&>(*ast->getBody()[0]);
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*first.getBody().getBody()[0]);
@@ -554,7 +552,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<AnalysisResults>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.pipeline().run(*ast);
+  analyzer.analyzeProgram(*ast);
   for (const auto& declaration : ast->getBody()) {
     const auto& function = static_cast<const FunctionAST&>(*declaration);
     const auto& local = static_cast<const ClassDefinitionAST&>(
@@ -701,8 +699,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto second = types->getInterface(secondId, {{}, "View"});
   uint64_t ordinal = 1;
   for (auto id : {classId, firstId, secondId}) {
-    results->declarations.bindPortable(
-        id, PortableDeclarationKey::original(std::string(64, 'a'), ordinal++));
+    results->declarations.bindPersistentId(
+        id, PersistentDeclarationId::original(std::string(64, 'a'), ordinal++));
   }
   sun::codegen::CodegenContext context("vtable_identity", nullptr);
   sun::codegen::CodegenVisitor gen(context, results);
@@ -743,7 +741,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<AnalysisResults>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.pipeline().run(*ast);
+  analyzer.analyzeProgram(*ast);
   const auto& function = static_cast<const FunctionAST&>(*ast->getBody()[0]);
   const auto& enumeration = *function.getBody().getBody()[0];
   const auto& interface = *function.getBody().getBody()[1];
@@ -818,7 +816,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
-     portable_source_ordinals_ignore_session_allocations) {
+     persistent_source_ordinals_ignore_session_allocations) {
   const std::string source = R"(
     public module lib {
       public function work<T>(value: T) i32 {
@@ -832,12 +830,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   b.add(DeclarationKind::Variable, "unrelated");
   DeclarationIdentityPass(a).run(*first);
   DeclarationIdentityPass(b).run(*second);
-  PortableDeclarationKey::assignOriginals(*first, a, std::string(64, 'a'));
-  PortableDeclarationKey::assignOriginals(*second, b, std::string(64, 'a'));
+  PersistentDeclarationId::assignOriginals(*first, a, std::string(64, 'a'));
+  PersistentDeclarationId::assignOriginals(*second, b, std::string(64, 'a'));
   for (uint64_t i = 1; i <= a.size(); ++i) {
     const auto key =
-        PortableDeclarationKey::fromDeclaration(DeclarationId(i), a);
-    const auto imported = b.findPortable(key);
+        PersistentDeclarationId::fromDeclaration(DeclarationId(i), a);
+    const auto imported = b.findPersistentId(key);
     ASSERT_TRUE(imported);
     EXPECT_NE(imported, DeclarationId(i));
     EXPECT_EQ(a.get(DeclarationId(i)).name, b.get(imported).name);
@@ -849,15 +847,16 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto source = parse("function work<T>(value: T) i32 { return 1; }");
   DeclarationTable original;
   DeclarationIdentityPass(original).run(*source);
-  PortableDeclarationKey::assignOriginals(*source, original,
-                                          std::string(64, 'a'));
+  PersistentDeclarationId::assignOriginals(*source, original,
+                                           std::string(64, 'a'));
   sun::serialization::ASTSerializer serializer({.declarations = &original});
   sun::serialization::ASTDeserializer deserializer(
       {.import_declarations = true});
   auto imported = deserializer.deserialize(serializer.serialize(*source));
   std::vector<sun::semantic_analysis::LibraryDeclarationRecord> records;
   auto key = [&](DeclarationId id) {
-    return id ? PortableDeclarationKey::fromDeclaration(id, original).encoding()
+    return id ? PersistentDeclarationId::fromDeclaration(id, original)
+                    .encoding()
               : std::string{};
   };
   for (uint64_t i = 1; i <= original.size(); ++i) {
@@ -871,7 +870,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   DeclarationIdentityPass(first).run(*imported);
   auto& function =
       *static_cast<sun::ast::BlockExprAST&>(*imported).getBody()[0];
-  const auto portable = PortableDeclarationKey::fromDeclaration(
+  const auto persistent = PersistentDeclarationId::fromDeclaration(
       function.getDeclarationId(), first);
   const auto oldId = function.getDeclarationId();
   sun::semantic_analysis::passes::resetAnalysisSession(*imported);
@@ -882,9 +881,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   second.importLibraryDeclarationRecords(records);
   DeclarationIdentityPass(second).run(*imported);
   EXPECT_NE(function.getDeclarationId(), oldId);
-  EXPECT_EQ(PortableDeclarationKey::fromDeclaration(function.getDeclarationId(),
-                                                    second),
-            portable);
+  EXPECT_EQ(PersistentDeclarationId::fromDeclaration(
+                function.getDeclarationId(), second),
+            persistent);
   auto clone = function.clone();
   EXPECT_FALSE(clone->getDeclarationId());
   EXPECT_FALSE(clone->declarationIdentity().imported);
