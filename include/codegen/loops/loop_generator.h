@@ -32,12 +32,10 @@ class ScopeManager;
 #include <type_traits>
 #include <vector>
 
-#include "ast.h"
 #include "codegen/codegen_state.h"
 
 /** Generates loop control flow and iteration operations. */
 namespace sun::codegen::loops {
-using sun::ast::ExprAST;
 
 /**
  * Where break and continue go, and how much has to be dropped to get there.
@@ -68,21 +66,16 @@ class LoopGenerator {
    * duplicated. */
   LoopGenerator& operator=(const LoopGenerator&) = delete;
 
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::ForExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::ForInExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::WhileExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::BreakAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::ContinueAST& expr);
+  /** Emit a resolved scalar loop through the existing loop context stack.
+   * @param loop Checked condition, body and optional increment operations.
+   * @return Null because a semantic loop is a statement.
+   */
+  llvm::Value* codegen(const semantic_analysis::program::LoopNode& loop);
+  /** Emit a checked exit whose target is the current semantic loop.
+   * @param exit Resolved break or continue operation.
+   * @return The emitted branch instruction.
+   */
+  llvm::Value* codegen(const semantic_analysis::program::LoopExitNode& exit);
 
  private:
   sun::codegen::CodegenState& state_;
@@ -96,27 +89,6 @@ class LoopGenerator {
   // the rest of codegen does
   sun::codegen::LLVMTypeResolver& typeResolver;
 
-  /**
-   * What a loop borrows from the rest of codegen: emitting its parts, finding
-   * the iterator protocol's methods, and declaring the loop variable.
-   */
-  llvm::Value* codegen(const ExprAST& expr);
-  /** Emits LLVM instructions for this syntax node and returns its generated
-   * value. */
-  llvm::Value* codegen(const sun::ast::BlockExprAST& block);
-
-  /**
-   * A node kind with its own overload must not silently bind to the
-   * ExprAST forwarder above: that path attaches an expression debug location,
-   * so a block routed through it changes DWARF output. Make it a compile
-   * error instead. Add an overload here when a new kind is needed.
-   */
-  template <typename T>
-    requires(!std::is_same_v<T, ExprAST> &&
-             !std::is_same_v<T, sun::ast::BlockExprAST> &&
-             std::is_base_of_v<ExprAST, T>)
-  llvm::Value* codegen(const T&) = delete;
-
   /** Provides the scope manager responsible for variable storage and cleanup.
    */
   sun::codegen::scopes::ScopeManager& scopes();
@@ -126,10 +98,7 @@ class LoopGenerator {
   llvm::AllocaInst* createEntryBlockAlloca(llvm::Function* func,
                                            llvm::StringRef varName,
                                            llvm::Type* type);
-  /** Associates local storage with its source variable for debugging. */
-  void debugDeclareLocal(llvm::AllocaInst* alloca, const std::string& name,
-                         const sun::types::TypePtr& type,
-                         const sun::support::Position& loc);
+
   /** Builds a callable value that retains the method receiver. */
   llvm::Value* materializeMethodClosure(llvm::Value* fnPtr,
                                         llvm::Value* receiverPtr,

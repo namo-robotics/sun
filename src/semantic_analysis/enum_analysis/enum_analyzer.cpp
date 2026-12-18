@@ -27,7 +27,6 @@ using sun::support::logWarning;
 namespace sun::semantic_analysis {
 
 using sun::semantic_analysis::type_analysis::isAssignableTo;
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------
@@ -99,6 +98,58 @@ bool unifyPayloadTypeParam(const sun::ast::TypeAnnotation& annot,
 // -------------------------------------------------------------------
 
 void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
+  validateEnumDeclaration(enumDef);
+
+  // Generic enums register as templates only; payload annotations are
+  // resolved per instantiation with the type arguments bound
+  if (enumDef.isGeneric()) {
+    if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
+      ctx_.currentScope().declareGenericEnum(
+          enumDef.getName(),
+          {&enumDef,
+           enumDef.getTypeParameters(),
+           ctx_.expressionFacts().name(enumDef),
+           {},
+           ctx_.declarationRegistry().getDeclarationId(enumDef)});
+    }
+    ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
+    ctx_.expressionFacts().set(enumDef, Types::Void());
+    return;
+  }
+
+  // Create the enum type
+  auto enumType = ctx_.types()->getEnum(
+      ctx_.declarationRegistry().getDeclarationId(enumDef),
+      ctx_.expressionFacts().name(enumDef));
+  enumType->setBaseName(enumDef.getName());
+  enumType->setUnderlyingType(
+      Types::fromString(enumDef.getUnderlyingTypeName()));
+  enumType->visibility = enumDef.getVisibility();
+  enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
+
+  // Add variants to the enum type (idempotent: declaration collection
+  // already registered them)
+  for (const auto& variant : enumDef.getVariants()) {
+    enumType->addVariant(variant.name, variant.value,
+                         ctx_.declarationRegistry()
+                             .getDeclarationIdentity(variant.declaration)
+                             .id);
+  }
+
+  resolveEnumPayloads(enumDef, enumType);
+
+  // Register the enum in the namespace
+  ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
+
+  // Track symbol for redefinition detection
+  ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
+
+  ctx_.expressionFacts().set(enumDef, Types::Void());
+  sema_.builder().constructEnumDefinition(enumType);
+}
+
+void EnumAnalyzer::validateEnumDeclaration(
+    const sun::ast::EnumDefinitionAST& enumDef) {
   // Forbid redefinition of an enum in the same scope
   if (ctx_.declarations().isDeclared(enumDef.getName(), ctx_.scope())) {
     logAndThrowError("Redefinition of enum '" + enumDef.getName() + "'",
@@ -133,35 +184,11 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
                        variant.location);
     }
   }
+}
 
-  // Generic enums register as templates only; payload annotations are
-  // resolved per instantiation with the type arguments bound
-  if (enumDef.isGeneric()) {
-    if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
-      ctx_.currentScope().declareGenericEnum(
-          enumDef.getName(),
-          {&enumDef, enumDef.getTypeParameters(), enumDef.getQualifiedName()});
-    }
-    ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
-    enumDef.setResolvedType(Types::Void());
-    return;
-  }
-
-  // Create the enum type
-  auto enumType = ctx_.types()->getEnum(enumDef.getDeclarationId(),
-                                        enumDef.getQualifiedName());
-  enumType->setBaseName(enumDef.getName());
-  enumType->setUnderlyingType(
-      Types::fromString(enumDef.getUnderlyingTypeName()));
-  enumType->visibility = enumDef.getVisibility();
-  enumType->setQualifiedName(enumDef.getQualifiedName());
-
-  // Add variants to the enum type (idempotent: declaration collection
-  // already registered them)
-  for (const auto& variant : enumDef.getVariants()) {
-    enumType->addVariant(variant.name, variant.value, variant.declaration.id);
-  }
-
+void EnumAnalyzer::resolveEnumPayloads(
+    const sun::ast::EnumDefinitionAST& enumDef,
+    const std::shared_ptr<sun::types::EnumType>& enumType) {
   // Resolve payload type annotations. This runs in full analysis (not
   // declaration collection) because payloads may reference classes
   // registered later in the same collection pass.
@@ -178,14 +205,6 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
     }
     enumType->setVariantPayloadTypes(variant.name, std::move(payloadTypes));
   }
-
-  // Register the enum in the namespace
-  ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
-
-  // Track symbol for redefinition detection
-  ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
-
-  enumDef.setResolvedType(Types::Void());
 }
 
 // -------------------------------------------------------------------
@@ -229,7 +248,7 @@ bool EnumAnalyzer::tryAnalyzeEnumConstruction(CallExprAST& callExpr,
     return false;
   }
   if (auto enumType = ctx_.lookupEnum(enumName)) {
-    const_cast<ExprAST&>(*memberAccess.getObject()).setResolvedType(enumType);
+    ctx_.expressionFacts().set(*memberAccess.getObject(), enumType);
     analyzeEnumVariantConstruction(callExpr, memberAccess, enumType);
     return true;
   }
@@ -271,7 +290,7 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
   for (size_t i = 0; i < args.size(); ++i) {
     const TypePtr& payloadType = variant->payloadTypes[i];
     sema_.analyzeExpr(const_cast<ExprAST&>(*args[i]), payloadType);
-    TypePtr argType = args[i]->getResolvedType();
+    TypePtr argType = ctx_.expressionFacts().get(*(args[i]));
     // A `ref X` payload borrows, so it accepts an X the same way a `ref X`
     // parameter does: the variant stores the argument's address.
     if (argType && payloadType && payloadType->isReference() &&
@@ -279,8 +298,9 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
       continue;
     }
     if (argType && !isAssignableTo(argType, payloadType)) {
-      if (!tryCoerceIntegerLiteral(const_cast<ExprAST*>(args[i].get()),
-                                   payloadType, /*throwOnFail=*/false)) {
+      if (!sema_.expressions().coerceIntegerLiteral(
+              const_cast<ExprAST*>(args[i].get()), payloadType,
+              /*throwOnFail=*/false)) {
         logAndThrowError("Payload value " + std::to_string(i + 1) + " of '" +
                              enumType->getBaseName() + "." + variantName +
                              "' has type '" + argType->toDisplayString() +
@@ -295,8 +315,9 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
       args, variant->payloadTypes, enumType->getBaseName() + "." + variantName,
       callExpr.getLocation());
 
-  memberAccess.setResolvedType(enumType);
-  callExpr.setResolvedType(enumType);
+  ctx_.expressionFacts().set(memberAccess, enumType);
+  ctx_.expressionFacts().set(callExpr, enumType);
+  sema_.builder().constructEnum(callExpr, enumType, *variant);
 }
 
 void EnumAnalyzer::analyzeGenericEnumConstruction(
@@ -331,9 +352,10 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   // in that context, including literal byte views and numeric literals.
   if (auto expected =
           std::dynamic_pointer_cast<EnumType>(unwrapRef(expectedType));
-      expected && expected->sourceDeclaration(ctx_.results().declarations) ==
-                      genericInfo.AST->getDeclarationId()) {
-    const_cast<ExprAST&>(*memberAccess.getObject()).setResolvedType(expected);
+      expected &&
+      expected->sourceDeclaration(ctx_.state().declarationRegistry) ==
+          ctx_.declarationRegistry().getDeclarationId(*(genericInfo.AST))) {
+    ctx_.expressionFacts().set(*memberAccess.getObject(), expected);
     analyzeEnumVariantConstruction(callExpr, memberAccess, expected);
     return;
   }
@@ -347,7 +369,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   for (size_t i = 0; i < args.size(); ++i) {
     std::string conflictParam;
     if (!unifyPayloadTypeParam(
-            variant->payloadTypes[i], args[i]->getResolvedType(),
+            variant->payloadTypes[i], ctx_.expressionFacts().get(*(args[i])),
             sun::ast::typeParameterNames(genericInfo.typeParameters), bindings,
             conflictParam)) {
       logAndThrowError("Conflicting types inferred for type parameter '" +
@@ -376,7 +398,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
     logAndThrowError("Failed to instantiate generic enum '" + genericName + "'",
                      callExpr.getLocation());
   }
-  const_cast<ExprAST&>(*memberAccess.getObject()).setResolvedType(specialized);
+  ctx_.expressionFacts().set(*memberAccess.getObject(), specialized);
   analyzeEnumVariantConstruction(callExpr, memberAccess, specialized);
 }
 
@@ -401,8 +423,8 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   EnumType* expectedEnum = nullptr;
   if (expected && expected->isEnum()) {
     auto* et = static_cast<EnumType*>(expected.get());
-    if (et->sourceDeclaration(ctx_.results().declarations) ==
-        genericEnum->AST->getDeclarationId()) {
+    if (et->sourceDeclaration(ctx_.state().declarationRegistry) ==
+        ctx_.declarationRegistry().getDeclarationId(*(genericEnum->AST))) {
       expectedEnum = et;
     }
   }
@@ -425,8 +447,9 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
                          "." + memberAccess.getMemberName() + "(...)'",
                      memberAccess.getLocation());
   }
-  const_cast<ExprAST&>(*memberAccess.getObject()).setResolvedType(expected);
-  memberAccess.setResolvedType(expected);
+  ctx_.expressionFacts().set(*memberAccess.getObject(), expected);
+  ctx_.expressionFacts().set(memberAccess, expected);
+  sema_.builder().constructEnumValue(memberAccess, expected, variant->value);
   return true;
 }
 
@@ -467,7 +490,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
         logAndThrowError("Typed match bindings require a class or interface",
                          arm.pattern->getLocation());
       }
-      auto disc = matchExpr.getDiscriminant()->getResolvedType();
+      auto disc = ctx_.expressionFacts().get(*(matchExpr.getDiscriminant()));
       bool mutableBinding =
           static_cast<sun::types::ReferenceType*>(bindingType.get())
               ->isMutable();
@@ -481,7 +504,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       sema_.expressions().checkMethodReceiver(
           *matchExpr.getDiscriminant(), "typed match binding", !mutableBinding,
           false, arm.pattern->getLocation());
-      arm.matchedVariantTags.clear();
+      ctx_.expressionFacts().matchedTags(*arm.body).clear();
       bool reachable = false;
       for (const auto& variant : enumType->getVariants()) {
         if (variant.payloadTypes.size() != 1) {
@@ -511,28 +534,34 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
           logAndThrowError("Cannot bind a mutable reference to a const payload",
                            arm.pattern->getLocation());
         }
-        arm.matchedVariantTags.push_back(variant.value);
+        ctx_.expressionFacts().matchedTags(*arm.body).push_back(variant.value);
         reachable |= coveredTags.insert(variant.value).second;
       }
       const auto* functionScope = ctx_.currentFunctionScope();
       const bool optionalPattern =
           functionScope && functionScope->isGenericSpecialization;
-      if (arm.matchedVariantTags.empty() && !optionalPattern) {
+      if (ctx_.expressionFacts().matchedTags(*arm.body).empty() &&
+          !optionalPattern) {
         logAndThrowError("Typed match pattern matches no variant payloads: '" +
                              bindingType->toDisplayString() + "'",
                          arm.pattern->getLocation());
       }
-      if (!reachable && !arm.matchedVariantTags.empty()) {
+      if (!reachable &&
+          !ctx_.expressionFacts().matchedTags(*arm.body).empty()) {
         logWarning("Typed match arm is unreachable",
                    arm.pattern->getLocation());
       }
-      arm.pattern->setResolvedType(enumType);
+      ctx_.expressionFacts().set(*(arm.pattern), enumType);
       auto& binding = arm.bindings.front();
-      binding.resolvedType = bindingType;
+
+      sema_.builder().constructTypedPattern(arm, enumType, bindingType);
       ctx_.enterScope();
       if (!binding.isWildcard) {
-        ctx_.currentScope().declareVariable(binding.name, bindingType, false,
-                                            false, binding.declaration.id);
+        ctx_.currentScope().declareVariable(
+            binding.name, bindingType, false, false,
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
       sema_.analyzeExpr(*arm.body, expectedType);
       ctx_.exitScope();
@@ -561,8 +590,9 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       if (!objectType) {
         const auto* genericEnum = ctx_.lookupGenericEnum(enumName);
         if (genericEnum) {
-          if (genericEnum->AST->getDeclarationId() !=
-              enumType->sourceDeclaration(ctx_.results().declarations)) {
+          if (ctx_.declarationRegistry().getDeclarationId(
+                  *(genericEnum->AST)) !=
+              enumType->sourceDeclaration(ctx_.state().declarationRegistry)) {
             logAndThrowError("Pattern does not match discriminant enum '" +
                                  enumType->getDisplayName() + "'",
                              arm.pattern->getLocation());
@@ -573,7 +603,8 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
     }
     if (!objectType) {
       sema_.analyzeExpr(const_cast<ExprAST&>(*patternAccess.getObject()));
-      objectType = requireResolvedType(*patternAccess.getObject());
+      objectType = requireResolvedType(ctx_.expressionFacts(),
+                                       *patternAccess.getObject());
     }
     if (!objectType || !objectType->isEnum() ||
         !objectType->equals(*enumType)) {
@@ -617,24 +648,32 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
           arm.pattern->getLocation());
     }
     coveredTags.insert(variant->value);
-    arm.resolvedVariantTag = variant->value;
+    ctx_.expressionFacts().setVariantTag(*arm.body, variant->value);
 
     // Set resolved types on the pattern nodes so codegen and tooling see a
     // consistent tree (they are not analyzed via analyzeExpr).
-    patternAccess.setResolvedType(enumType);
-    const_cast<ExprAST&>(*patternAccess.getObject()).setResolvedType(enumType);
+    ctx_.expressionFacts().set(patternAccess, enumType);
+    if (!enumType->hasPayload()) {
+      sema_.builder().constructEnumValue(patternAccess, enumType,
+                                         variant->value);
+    }
+    ctx_.expressionFacts().set(*patternAccess.getObject(), enumType);
 
     // Bindings live in a per-arm scope
     ctx_.enterScope();
     for (size_t i = 0; i < arm.bindings.size(); ++i) {
       auto& binding = arm.bindings[i];
-      binding.resolvedType = variant->payloadTypes[i];
       if (!binding.isWildcard) {
         // Registered by plain name, like catch-clause bindings
-        ctx_.currentScope().declareVariable(binding.name, binding.resolvedType,
-                                            false, false,
-                                            binding.declaration.id);
+        ctx_.currentScope().declareVariable(
+            binding.name, variant->payloadTypes[i], false, false,
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
+    }
+    if (enumType->hasPayload()) {
+      sema_.builder().constructEnumPattern(arm, enumType, *variant);
     }
     sema_.analyzeExpr(const_cast<ExprAST&>(*arm.body), expectedType);
     ctx_.exitScope();

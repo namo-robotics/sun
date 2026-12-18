@@ -1,7 +1,7 @@
 #include "semantic_analysis/passes/import_library_declarations_pass.h"
 
 #include "ast.h"
-#include "semantic_analysis/declaration_table.h"
+#include "semantic_analysis/declaration_registry.h"
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace sun::semantic_analysis::passes {

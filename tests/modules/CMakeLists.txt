@@ -8,6 +8,7 @@ target_sources(sun_tests PRIVATE
     test_file_imports.cpp
     test_moon_cache.cpp
     test_metadata_cache.cpp
+    test_semantic_metadata.cpp
     test_proto_import.cpp
     test_build_graph.cpp
     test_sun_config.cpp

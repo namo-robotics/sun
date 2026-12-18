@@ -9,22 +9,22 @@
 #include <utility>
 #include <vector>
 
-#include "ast/analysis.h"
 #include "ast/ast_common.h"
+#include "ast/source_declaration.h"
+#include "ast/syntax_identity.h"
 #include "ast/type_annotation.h"
 #include "semantic_analysis/qualified_name.h"
 #include "support/position.h"
-#include "types/types.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
-using sun::semantic_analysis::DeclarationId;
-using sun::types::TypePtr;
 
 /**
  * Top-level nodes (not derived from ExprAST)
  */
 class PrototypeAST {
+  const SyntaxIdentity syntaxIdentity_ = createSyntaxIdentity();
+  sun::semantic_analysis::QualifiedName importedName_;
   std::string Name;  // Source name as written by user (for error messages)
   std::vector<TypeParameter> typeParameters;  // Generic type params: <T, U: X>
   // Lifetime params: <'a, T> declares 'a. Kept apart from typeParameters so
@@ -48,20 +48,21 @@ class PrototypeAST {
   sun::support::Position location_;      // Source span of the signature
   std::string doc_;  // Comment written above the declaration
 
-  // Analysis data populated by semantic analyzer
-  mutable std::unique_ptr<PrototypeAnalysis> analysis_;
-
-  /**
-   * Lazy accessor for analysis data
-   */
-  PrototypeAnalysis& analysis() const {
-    if (!analysis_) {
-      analysis_ = std::make_unique<PrototypeAnalysis>();
-    }
-    return *analysis_;
-  }
+  SourceDeclaration sourceDeclaration_;
 
  public:
+  /** Read the original declaration name retained from imported metadata. */
+  const sun::semantic_analysis::QualifiedName& getImportedName() const {
+    return importedName_;
+  }
+
+  /** Preserve an imported declaration's original name across source aliases. */
+  void setImportedName(sun::semantic_analysis::QualifiedName name) {
+    importedName_ = std::move(name);
+  }
+
+  /** Identify this syntax instance independently of its storage address. */
+  SyntaxIdentity syntaxIdentity() const { return syntaxIdentity_; }
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
   PrototypeAST(std::string Name,
@@ -75,23 +76,9 @@ class PrototypeAST {
         returnType(std::move(retType)),
         variadicParam_(std::move(variadicParam)) {}
 
-  /** Record the bindings selected for this closure in the current session. */
-  void setCaptures(const std::vector<Capture>& caps) {
-    analysis().captures = caps;
-  }
-
-  /** Return computed captures, or an empty list before analysis. */
-  const std::vector<Capture>& getCaptures() const {
-    static const std::vector<Capture> empty;
-    return analysis_ ? analysis_->captures : empty;
-  }
-
-  /** Report whether analysis found a closure environment. */
-  bool hasClosure() const { return !getCaptures().empty(); }
-
   /**
    * Names declared in the lambda's [ref x, ...] capture list (parser-derived
-   * source of truth; Capture::kind is derived from it during analysis)
+   * source of truth for capture checking)
    */
   void setRefCaptureNames(std::vector<std::string> names) {
     refCaptureNames = std::move(names);
@@ -138,20 +125,6 @@ class PrototypeAST {
                      name) != ownedCaptureNames.end();
   }
 
-  /**
-   * True if the closure holds state bound to the frame that built it: a
-   * borrow of a local, or a value it owns and drops there. Either way the
-   * closure must not outlive that frame.
-   */
-  bool hasRefCaptures() const {
-    for (const auto& cap : getCaptures()) {
-      if (cap.kind != CaptureKind::ByValue) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /** Returns the syntax-node kind used to dispatch tree visitors. */
   ASTNodeType getType() const { return ASTNodeType::PROTOTYPE; }
 
@@ -175,66 +148,12 @@ class PrototypeAST {
   /** Stores the source documentation comment for this declaration. */
   void setDoc(std::string doc) { doc_ = std::move(doc); }
 
-  // Analysis data access
-  /** Reports whether this object has analysis. */
-  bool hasAnalysis() const { return analysis_ != nullptr; }
+  /** Access persistent declaration metadata supplied by imported syntax. */
+  SourceDeclaration& sourceDeclaration() { return sourceDeclaration_; }
 
-  /** Return this function's identity in the current analysis session. */
-  DeclarationId getDeclarationId() const {
-    return analysis_ ? analysis_->declaration.id : DeclarationId{};
-  }
-
-  /** Assign the identity shared by the function and its prototype. */
-  void setDeclarationId(DeclarationId id) const {
-    analysis().declaration.id = id;
-  }
-
-  /** Access identities for the function and its parameters. */
-  sun::semantic_analysis::DeclarationIdentity& declarationIdentity() const {
-    return analysis().declaration;
-  }
-
-  /** Clear the resolved signature while retaining declaration identities. */
-  void clearComputedAnalysis() const {
-    if (!analysis_) {
-      return;
-    }
-    auto identity = std::move(analysis_->declaration);
-    analysis_ = std::make_unique<PrototypeAnalysis>();
-    analysis_->declaration = std::move(identity);
-  }
-
-  /** Drop all annotations when discarding the owning session. */
-  void resetAnalysisSession() const {
-    if (!analysis_) {
-      return;
-    }
-    auto imported = std::move(analysis_->declaration.imported);
-    analysis_.reset();
-    if (imported) {
-      analysis().declaration.imported = std::move(imported);
-    }
-  }
-
-  /** Returns the analysis stored by this object. */
-  const PrototypeAnalysis* getAnalysis() const { return analysis_.get(); }
-
-  /**
-   * Qualified name (after semantic analysis qualifies it)
-   */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return analysis().qualifiedName;
-  }
-
-  /** Records the declaration name together with its enclosing scopes. */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName qname) {
-    analysis().qualifiedName = std::move(qname);
-  }
-
-  /** Reports whether a name including the enclosing scopes has been assigned.
-   */
-  bool hasQualifiedName() const {
-    return analysis_ && !analysis_->qualifiedName.empty();
+  /** Read persistent import metadata without allowing source mutation. */
+  const SourceDeclaration& sourceDeclaration() const {
+    return sourceDeclaration_;
   }
 
   /**
@@ -265,19 +184,6 @@ class PrototypeAST {
   /** Reports whether this declaration still has unbound type parameters. */
   bool isGeneric() const { return !typeParameters.empty(); }
 
-  /**
-   * Emitted as one function per specialization: either because it has type
-   * parameters, or because its `args...` pack is keyed on the call's argument
-   * types. A pack-only template has no type arguments but many arities.
-   *
-   * A specialization keeps its pack — codegen needs the name to number the
-   * elements — so what marks it as no longer a template is that the pack's
-   * types are resolved, the same way clearTypeParameters() does for `<T>`.
-   */
-  bool isTemplate() const {
-    return isGeneric() || (hasVariadicParam() && !hasResolvedVariadicTypes());
-  }
-
   /** Removes generic parameters after a declaration is specialized. */
   void clearTypeParameters() { typeParameters.clear(); }
 
@@ -300,7 +206,7 @@ class PrototypeAST {
     return names;
   }
 
-  /** Returns the semantic type of the function result. */
+  /** Returns the written annotation for the function result. */
   const std::optional<TypeAnnotation>& getReturnType() const {
     return returnType;
   }
@@ -309,7 +215,7 @@ class PrototypeAST {
   bool hasReturnType() const { return returnType.has_value(); }
 
   /**
-   * Set the return type (used by semantic analyzer for type inference)
+   * Set the return type annotation while parsing or synthesizing syntax
    */
   void setReturnType(TypeAnnotation type) { returnType = std::move(type); }
 
@@ -381,134 +287,7 @@ class PrototypeAST {
     return linkName_.has_value() ? *linkName_ : Name;
   }
 
-  /**
-   * Resolved types for specialized generic functions
-   * Set during instantiation, used by codegen to skip type annotation
-   * conversion
-   */
-  void setResolvedParamTypes(std::vector<TypePtr> types) {
-    analysis().resolvedParamTypes = std::move(types);
-    analysis().resolvedParamTypesSet = true;
-  }
 
-  /** Returns the parameter types selected by analysis. */
-  const std::vector<TypePtr>& getResolvedParamTypes() const {
-    return analysis().resolvedParamTypes;
-  }
-
-  /** Reports whether this object has resolved param types. */
-  bool hasResolvedParamTypes() const {
-    return analysis_ && analysis_->resolvedParamTypesSet;
-  }
-
-  /** Updates the resolved return type stored by this object. */
-  void setResolvedReturnType(TypePtr type) {
-    analysis().resolvedReturnType = std::move(type);
-  }
-
-  /** Returns the resolved return type stored by this object. */
-  TypePtr getResolvedReturnType() const {
-    return analysis_ ? analysis_->resolvedReturnType : nullptr;
-  }
-
-  /** Reports whether this object has resolved return type. */
-  bool hasResolvedReturnType() const {
-    return analysis_ && analysis_->resolvedReturnType != nullptr;
-  }
-
-  /**
-   * The pack's element types for this specialization, in order. An empty
-   * list is still a resolved pack — the call simply passed nothing.
-   */
-  void setResolvedVariadicTypes(std::vector<TypePtr> types) {
-    analysis().resolvedVariadicTypes = std::move(types);
-    analysis().resolvedVariadicTypesSet = true;
-  }
-
-  /** Returns the concrete variadic parameter types. */
-  const std::vector<TypePtr>& getResolvedVariadicTypes() const {
-    return analysis().resolvedVariadicTypes;
-  }
-
-  /** Reports whether this object has resolved variadic types. */
-  bool hasResolvedVariadicTypes() const {
-    return analysis_ && analysis_->resolvedVariadicTypesSet;
-  }
-
-  /**
-   * The full parameter list this specialization is emitted with: the fixed
-   * parameters followed by the pack's elements. Codegen appends them in this
-   * order, so every argument check lines up against the same list.
-   */
-  std::vector<TypePtr> getAllParamTypes() const {
-    std::vector<TypePtr> all = getResolvedParamTypes();
-    const auto& pack = getResolvedVariadicTypes();
-    all.insert(all.end(), pack.begin(), pack.end());
-    return all;
-  }
-
-  /**
-   * Their names, in the same order. A pack's elements are `args.0`, `args.1`,
-   * … — the names the body's expanded references resolve against.
-   */
-  std::vector<std::string> getAllParamNames() const {
-    std::vector<std::string> names = getArgNames();
-    if (!hasVariadicParam()) {
-      return names;
-    }
-    const VariadicParam& pack = getVariadicParam();
-    for (size_t i = 0; i < getResolvedVariadicTypes().size(); ++i) {
-      names.push_back(pack.elementName(i));
-    }
-    return names;
-  }
-
-  /**
-   * The declared type of the parameter named `name`, or null if there is no
-   * such parameter. Codegen walks a function's LLVM arguments, which are
-   * named from getAllParamNames(), so asking by name rather than by index
-   * keeps the two lists from drifting — and a closure or fat-pointer
-   * argument, which is not a parameter at all, simply answers null.
-   */
-  TypePtr paramTypeNamed(const std::string& name) const {
-    if (!hasResolvedParamTypes()) {
-      return nullptr;
-    }
-    const std::vector<TypePtr>& fixed = getResolvedParamTypes();
-    for (size_t i = 0; i < args.size() && i < fixed.size(); ++i) {
-      if (args[i].first == name) {
-        return fixed[i];
-      }
-    }
-    if (!hasVariadicParam()) {
-      return nullptr;
-    }
-    const VariadicParam& pack = getVariadicParam();
-    const std::vector<TypePtr>& packTypes = getResolvedVariadicTypes();
-    for (size_t i = 0; i < packTypes.size(); ++i) {
-      if (pack.elementName(i) == name) {
-        return packTypes[i];
-      }
-    }
-    return nullptr;
-  }
-
-  /**
-   * Type parameter bindings for specialized generic functions
-   */
-  void setTypeBindings(std::vector<std::pair<std::string, TypePtr>> bindings) {
-    analysis().typeBindings = std::move(bindings);
-  }
-
-  /** Returns the type bindings stored by this object. */
-  const std::vector<std::pair<std::string, TypePtr>>& getTypeBindings() const {
-    return analysis().typeBindings;
-  }
-
-  /** Reports whether this object has type bindings. */
-  bool hasTypeBindings() const {
-    return analysis_ && !analysis_->typeBindings.empty();
-  }
 
   /**
    * Check if this function can throw (declared with "throws")

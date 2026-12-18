@@ -6,14 +6,11 @@
 #include <string>
 #include <vector>
 
-#include "ast/analysis.h"
-#include "ast/ast_utils.h"
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
-using sun::types::TypePtr;
 
 /**
  * Member access expression: object.fieldName or object.methodName
@@ -26,25 +23,6 @@ class MemberAccessAST : public ExprAST {
   std::string memberName;           // The field or method name
   std::vector<std::unique_ptr<TypeAnnotation>>
       typeArguments;  // Generic type arguments for methods
-
- protected:
-  /**
-   * Override to allocate MemberAccessAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<MemberAccessAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as MemberAccessAnalysis
-   */
-  MemberAccessAnalysis& memberAnalysis() const {
-    ensureAnalysis();
-    return static_cast<MemberAccessAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -93,73 +71,6 @@ class MemberAccessAST : public ExprAST {
   /** Provides the concrete types supplied for generic specialization. */
   const std::vector<std::unique_ptr<TypeAnnotation>>& getTypeArguments() const {
     return typeArguments;
-  }
-
-  /**
-   * Resolved type arguments for generic method calls (set by semantic analyzer)
-   */
-  void setResolvedTypeArgs(std::vector<TypePtr> types) const {
-    memberAnalysis().resolvedTypeArgs = std::move(types);
-  }
-
-  /** Returns the concrete generic type arguments. */
-  const std::vector<TypePtr>& getResolvedTypeArgs() const {
-    return memberAnalysis().resolvedTypeArgs;
-  }
-
-  /** Reports whether this object has resolved type args. */
-  bool hasResolvedTypeArgs() const {
-    return analysis_ && !static_cast<MemberAccessAnalysis&>(*analysis_)
-                             .resolvedTypeArgs.empty();
-  }
-
-  /**
-   * Resolved types of the actual variadic arguments for a generic method call
-   * with an `args...` pack (set by semantic analyzer). They are part of the
-   * specialization's identity, and so of its name.
-   */
-  void setResolvedVariadicArgTypes(std::vector<TypePtr> types) const {
-    memberAnalysis().resolvedVariadicArgTypes = std::move(types);
-  }
-
-  /** Returns the concrete variadic argument types. */
-  const std::vector<TypePtr>& getResolvedVariadicArgTypes() const {
-    return memberAnalysis().resolvedVariadicArgTypes;
-  }
-
-  /**
-   * Bound method reference: method used in value position (set by semantic
-   * analyzer); the resolved type is then a LambdaType.
-   */
-  void setIsBoundMethodRef(bool value) const {
-    memberAnalysis().isBoundMethodRef = value;
-  }
-
-  /** Reports whether this syntax node represents a bound method reference. */
-  bool isBoundMethodRef() const {
-    return analysis_ &&
-           static_cast<MemberAccessAnalysis&>(*analysis_).isBoundMethodRef;
-  }
-
-  /**
-   * The symbol this access denotes — a module's function or variable, or the
-   * specialization instantiated for a generic call (set by the semantic
-   * analyzer). Codegen calls this name; it never spells one itself.
-   */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName name) const {
-    memberAnalysis().qualifiedName = std::move(name);
-  }
-
-  /** Returns the declaration name together with its enclosing scopes. */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return memberAnalysis().qualifiedName;
-  }
-
-  /** Reports whether a name including the enclosing scopes has been assigned.
-   */
-  bool hasQualifiedName() const {
-    return analysis_ && !static_cast<MemberAccessAnalysis&>(*analysis_)
-                             .qualifiedName.empty();
   }
 
   /** Returns the node label used in syntax-tree graph visualizations. */

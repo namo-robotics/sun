@@ -13,7 +13,7 @@
 #include <sstream>
 
 #include "ast/enum_definition_ast.h"
-#include "codegen/intrinsics/declarations.h"
+#include "intrinsics/declarations.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
@@ -43,8 +43,8 @@ using sun::types::unwrapRef;
 // isLibraryScope() is provided by semantic_scope.h
 
 SemanticContext::SemanticContext(
-    std::shared_ptr<sun::semantic_analysis::AnalysisResults> results)
-    : results_(std::move(results)) {
+    std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
+    : state_(std::move(state)) {
   rootScope_->accessContext = this;  // lookups filter by visibility
   registerBuiltinFunctions();
 }
@@ -107,7 +107,7 @@ void SemanticContext::enterModuleScope(const std::string& moduleName) {
   enterScope(currentScope().declareModule(moduleName));
   if (isLibraryScope(moduleName)) {
     static_cast<ModuleScope*>(currentScope_)->declarationId =
-        results_->declarations.module(moduleName);
+        state_->declarationRegistry.getOrCreateModule(moduleName);
   }
 }
 
@@ -238,22 +238,22 @@ std::vector<UsingImport> SemanticContext::getActiveUsingImports() const {
  */
 static std::vector<SemanticScope*> collectAllModuleScopes(
     const SemanticScope* startScope, const std::string& dotPath) {
-  std::vector<SemanticScope*> results;
+  std::vector<SemanticScope*> state;
   if (dotPath.empty() || !startScope) {
-    return results;
+    return state;
   }
   bool pinned = dotPath.starts_with("$");
   if (pinned) {
     if (auto* scope = startScope->lookupModuleScope(dotPath)) {
-      results.push_back(scope);
+      state.push_back(scope);
     }
-    return results;
+    return state;
   }
 
   // Helper to add a scope if not already present
-  auto addUnique = [&results](SemanticScope* scope) {
-    if (std::find(results.begin(), results.end(), scope) == results.end()) {
-      results.push_back(scope);
+  auto addUnique = [&state](SemanticScope* scope) {
+    if (std::find(state.begin(), state.end(), scope) == state.end()) {
+      state.push_back(scope);
     }
   };
 
@@ -365,7 +365,7 @@ static std::vector<SemanticScope*> collectAllModuleScopes(
     lastDot = parentPath.rfind('.');
   }
 
-  return results;
+  return state;
 }
 
 SymbolMatch SemanticContext::findSymbolInModule(
@@ -682,18 +682,18 @@ std::optional<FunctionInfo> SemanticContext::lookupFunction(
 // -------------------------------------------------------------------
 
 void SemanticContext::registerBuiltinFunctions() {
-  for (const auto* proto : sun::codegen::intrinsics::intrinsicDeclarations()) {
+  for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
     if (!proto->getTypeParameters().empty()) {
       currentScope().declareGenericIntrinsic(*proto);
       continue;
     }
     std::vector<TypePtr> parameters;
     for (const auto& [name, annotation] : proto->getArgs()) {
-      parameters.push_back(sun::codegen::intrinsics::intrinsicType(annotation));
+      parameters.push_back(sun::intrinsics::intrinsicType(annotation));
     }
     currentScope().declareFunction(
         proto->getName(),
-        {sun::codegen::intrinsics::intrinsicType(*proto->getReturnType()),
+        {sun::intrinsics::intrinsicType(*proto->getReturnType()),
          std::move(parameters),
          {}});
   }
@@ -787,7 +787,7 @@ const Info* findTemplate(
     const SemanticScopeBase& scope, DeclarationId id,
     std::map<std::string, Info> SemanticScopeBase::* members) {
   for (const auto& [name, info] : scope.*members) {
-    if (info.AST && info.AST->getDeclarationId() == id) {
+    if (info.AST && info.declarationId == id) {
       return &info;
     }
   }
@@ -808,19 +808,19 @@ const Info* findTemplate(
 
 const GenericClassInfo* SemanticContext::lookupGenericClass(
     DeclarationId id) const {
-  results_->declarations.get(id);
+  state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate(*rootScope_, id, &SemanticScopeBase::genericClasses);
 }
 
 const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
     DeclarationId id) const {
-  results_->declarations.get(id);
+  state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate(*rootScope_, id, &SemanticScopeBase::genericInterfaces);
 }
 
 const GenericEnumInfo* SemanticContext::lookupGenericEnum(
     DeclarationId id) const {
-  results_->declarations.get(id);
+  state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate(*rootScope_, id, &SemanticScopeBase::genericEnums);
 }
 
@@ -879,7 +879,7 @@ void SemanticContext::denyAccess(
     const sun::semantic_analysis::ItemRef& item) const {
   auto loc = currentLocation();
   sun::support::logSemanticError(
-      sun::semantic_analysis::denialMessage(item, declarationTable()), loc);
+      sun::semantic_analysis::denialMessage(item, declarationRegistry()), loc);
 }
 
 const sun::types::ClassField* SemanticContext::accessibleField(
@@ -947,7 +947,8 @@ SemanticScopeBase* SemanticContext::lookupModuleScope(DeclarationId id) const {
         "Imported module identity is missing; import the required exact "
         "bundle");
   }
-  if (results_->declarations.get(id).kind != DeclarationKind::Module) {
+  if (state_->declarationRegistry.getDeclarationRecord(id).kind !=
+      DeclarationKind::Module) {
     logAndThrowError(
         "Imported module reference has the wrong declaration kind");
   }
@@ -980,10 +981,10 @@ DeclarationId SemanticContext::requireDeclaration(
     const std::string& exporter,
     std::optional<sun::types::Type::Kind> expectedKind,
     const std::string& displayName) const {
-  auto id = results_->declarations.findPersistentId(key);
+  auto id = state_->declarationRegistry.findDeclarationByPersistentId(key);
   bool wrongKind = false;
   if (id) {
-    auto kind = results_->declarations.get(id).kind;
+    auto kind = state_->declarationRegistry.getDeclarationRecord(id).kind;
     auto actual =
         kind == DeclarationKind::Class       ? sun::types::Type::Kind::Class
         : kind == DeclarationKind::Interface ? sun::types::Type::Kind::Interface
@@ -1005,13 +1006,13 @@ DeclarationId SemanticContext::requireDeclaration(
     message += " (declaration has the wrong type kind)";
   }
   if (!id) {
-    const auto& table = results_->declarations;
-    for (uint64_t i = 1; i <= table.size(); ++i) {
-      const auto& candidate = table.get(DeclarationId(i));
-      if (candidate.persistentId &&
+    const auto& table = state_->declarationRegistry;
+    for (auto id : table.getDeclarationIds()) {
+      const auto& candidate = table.getDeclarationRecord(id);
+      if (table.getPersistentId(id) &&
           (candidate.name == displayName ||
            displayName.ends_with("." + candidate.name)) &&
-          !(*candidate.persistentId == key)) {
+          !(*table.getPersistentId(id) == key)) {
         message += " (conflicting bundle supplied)";
         break;
       }

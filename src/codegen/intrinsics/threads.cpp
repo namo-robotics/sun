@@ -14,14 +14,11 @@
 // file and the standard library cannot drift apart. All thread plumbing goes
 // through libc (see intrinsics/libc.h), so the emitted IR is target-neutral.
 
-#include "ast.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
-
-using sun::types::TypePtr;
 
 using sun::support::logAndThrowError;
 
@@ -30,122 +27,20 @@ using namespace llvm;
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
 
-// -------------------------------------------------------------------
-// The thread context, as the standard library declares it
-// -------------------------------------------------------------------
-
-// { ptr func, ptr env, ptr result, i64 tid, ptr args } — see
-// stdlib/std/thread/thread.sun. Read off the type semantic analysis already
-// resolved rather than synthesized here, so there is one definition of the
-// layout and codegen never has to spell the class's name (which carries a
-// library hash once std.thread arrives through a bundle).
-StructType* IntrinsicsGenerator::getThreadContextStruct(
-    const TypePtr& contextPtrType) {
-  auto* pointer = sun::codegen::support::tryGetType<sun::types::RawPointerType>(
-      contextPtrType);
-  auto* contextClass =
-      pointer ? sun::codegen::support::tryGetType<sun::types::ClassType>(
-                    pointer->getPointeeType())
-              : nullptr;
-  StructType* contextType =
-      contextClass ? typeResolver.getClassStorageType(*contextClass) : nullptr;
-  if (!contextType || contextType->getNumElements() != 5) {
-    logAndThrowError(
-        "the thread intrinsics take a raw_ptr<ThreadContext>, and "
-        "std.thread.ThreadContext must keep the five fields the compiler "
-        "writes into it");
-  }
-  return contextType;
-}
-
-// -------------------------------------------------------------------
-// _spawn<F>(fn, args...)
-// -------------------------------------------------------------------
-
-// Builds the thread context on the heap — it must outlive this frame — moves
-// the arguments into it, and starts the thread. Hands back the context
-// pointer; stdlib `spawn` wraps that in the Thread<T> handle that owns it.
 Value* IntrinsicsGenerator::codegenSpawnIntrinsic(
-    const TypePtr& lambdaSunType, const TypePtr& contextPtrType,
-    const std::vector<std::unique_ptr<sun::ast::ExprAST>>& args,
-    const std::vector<sun::semantic_analysis::ArgConversion>& conversions) {
-  LLVMContext& llvmCtx = ctx.getContext();
+    llvm::FunctionType* calleeFuncType, StructType* fatType,
+    StructType* contextType, llvm::Type* resultLLVMType,
+    ArrayRef<Value*> argValues,
+    const std::function<void(size_t, Value*)>& dropArgument) {
+  auto& llvmCtx = ctx.getContext();
   auto* ptrTy = PointerType::getUnqual(llvmCtx);
   auto* i64Ty = llvm::Type::getInt64Ty(llvmCtx);
-
-  if (args.empty()) {
-    logAndThrowError("_spawn<F>() requires the function to run");
-  }
-  // F is either a lambda (fat pointer, hidden environment argument) or a
-  // named-function value (bare one-word pointer, no environment).
-  auto* lambdaType =
-      sun::codegen::support::tryGetType<sun::types::LambdaType>(lambdaSunType);
-  auto* namedFnType =
-      sun::codegen::support::tryGetType<sun::types::FunctionType>(
-          lambdaSunType);
-  if (!lambdaType && !namedFnType) {
-    logAndThrowError("_spawn<F>() requires a lambda or function type argument");
-  }
-
-  // The trampoline has no unwind handling, so an error crossing the spawn
-  // boundary would take the whole process down mid-unwind. Catch inside the
-  // spawned function and carry failures in its result instead.
-  if (lambdaType ? lambdaType->canThrow() : namedFnType->canThrow()) {
-    logAndThrowError(
-        "a spawned function must not throw; catch errors inside it and "
-        "return them as part of its result");
-  }
-
-  TypePtr returnType =
-      lambdaType ? lambdaType->getReturnType() : namedFnType->getReturnType();
-  llvm::Type* resultLLVMType = typeResolver.resolveForReturn(returnType);
-  StructType* fatType =
-      lambdaType ? cast<StructType>(typeResolver.resolve(*lambdaType))
-                 : nullptr;
-  llvm::FunctionType* calleeFuncType =
-      lambdaType ? typeResolver.resolveLambdaSignature(*lambdaType)
-                 : typeResolver.resolveDirectFunctionSignature(*namedFnType);
-  StructType* contextType = getThreadContextStruct(contextPtrType);
-
-  Value* funcPtr = nullptr;
-  Value* envPtr = ConstantPointerNull::get(cast<PointerType>(ptrTy));
-  Value* calleeSeed = nullptr;
-  if (lambdaType) {
-    // The lambda. A literal yields a pointer to the fat struct
-    // { func*, env* }; a variable holding one yields the fat struct by value.
-    Value* lambdaVal = codegen(*args[0]);
-    if (!lambdaVal) {
-      logAndThrowError("Failed to generate the lambda for _spawn");
-    }
-    Value* lambdaFat =
-        lambdaVal->getType()->isPointerTy()
-            ? ctx.builder->CreateLoad(fatType, lambdaVal, "spawn.fat")
-            : lambdaVal;
-    funcPtr = ctx.builder->CreateExtractValue(lambdaFat, 0, "spawn.func");
-    envPtr = ctx.builder->CreateExtractValue(lambdaFat, 1, "spawn.env");
-    calleeSeed = lambdaFat;
-  } else {
-    // A named-function value is already the callable address.
-    funcPtr = codegen(*args[0]);
-    if (!funcPtr) {
-      logAndThrowError("Failed to generate the function for _spawn");
-    }
-    calleeSeed = funcPtr;
-  }
-
-  // The arguments, lowered exactly as any other call to this callee would
-  // lower them: semantic analysis recorded one conversion each, and a
-  // compound argument moves, leaving its source invalidated. Slot 0 is the
-  // callee itself and never reaches the argument blob.
-  std::vector<Value*> argValues{calleeSeed};
-  const auto& calleeParams =
-      lambdaType ? lambdaType->getParamTypes() : namedFnType->getParamTypes();
-  if (!gen_.emitCallArguments(args, conversions, calleeParams, calleeFuncType,
-                              argValues, "_spawn",
-                              /*firstArg=*/1)) {
-    logAndThrowError("Failed to generate the arguments for _spawn");
-  }
-
+  auto* funcPtr = fatType
+                      ? ctx.builder->CreateExtractValue(argValues.front(), 0)
+                      : argValues.front();
+  Value* envPtr = fatType
+                      ? ctx.builder->CreateExtractValue(argValues.front(), 1)
+                      : ConstantPointerNull::get(ptrTy);
   Function* function = ctx.builder->GetInsertBlock()->getParent();
   auto* failure = BasicBlock::Create(llvmCtx, "spawn.failure", function);
   auto* complete = BasicBlock::Create(llvmCtx, "spawn.complete", function);
@@ -179,7 +74,7 @@ Value* IntrinsicsGenerator::codegenSpawnIntrinsic(
   Value* argsBlob = ConstantPointerNull::get(cast<PointerType>(ptrTy));
   if (argValues.size() > 1) {
     std::vector<llvm::Type*> fieldTypes(
-        calleeFuncType->param_begin() + (lambdaType ? 1 : 0),
+        calleeFuncType->param_begin() + (fatType ? 1 : 0),
         calleeFuncType->param_end());
     argsType = StructType::get(llvmCtx, fieldTypes);
     argsBlob = allocateAlignedBytes(
@@ -277,8 +172,7 @@ Value* IntrinsicsGenerator::codegenSpawnIntrinsic(
     auto* storage = gen_.createEntryBlockAlloca(
         function, "spawn.failed.argument", argValues[i]->getType());
     ctx.builder->CreateStore(argValues[i], storage);
-    scopes().emitDropInPlace(calleeParams[i - 1], storage,
-                             "spawn.failed.argument");
+    dropArgument(i - 1, storage);
   }
   for (auto* slot : {argumentAllocation, contextAllocation, resultAllocation}) {
     ctx.builder->CreateCall(sun::codegen::intrinsics::free(module),
@@ -294,36 +188,12 @@ Value* IntrinsicsGenerator::codegenSpawnIntrinsic(
   return result;
 }
 
-// -------------------------------------------------------------------
-// _thread_join<T>(ctx) and _thread_join_drop<T>(ctx)
-// -------------------------------------------------------------------
-
-// Block until the thread has exited, then release its context. With a
-// non-void result type the result is read out of the slot before the slot is
-// freed and handed back; otherwise the (void-typed) free call is, so callers
-// see a non-null value.
-//
-// The slot is raw memory, so freeing it releases the result's own bytes and
-// nothing they point at. Reading the result out is therefore a move: the
-// caller takes over whatever it owns. When nobody reads it — Thread<T>'s
-// deinit joining a handle that was never joined by hand — `dropResultType`
-// says what the slot holds so its deinit still runs.
 Value* IntrinsicsGenerator::codegenThreadJoinIntrinsic(
-    const TypePtr& resultType,
-    const std::vector<std::unique_ptr<sun::ast::ExprAST>>& args,
-    bool dropResult) {
-  LLVMContext& llvmCtx = ctx.getContext();
+    llvm::Type* resultLLVMType, StructType* contextType, Value* contextPtr,
+    bool dropResult, const std::function<void(Value*)>& drop) {
+  auto& llvmCtx = ctx.getContext();
   auto* ptrTy = PointerType::getUnqual(llvmCtx);
   auto* i64Ty = llvm::Type::getInt64Ty(llvmCtx);
-  if (args.size() != 1) {
-    logAndThrowError("_thread_join<T>() takes the thread context");
-  }
-  StructType* contextType = getThreadContextStruct(args[0]->getResolvedType());
-  Value* contextPtr = codegen(*args[0]);
-  if (!contextPtr) {
-    logAndThrowError("Failed to generate the context for _thread_join");
-  }
-
   // pthread_join blocks until the thread has fully exited
   Value* tid = ctx.builder->CreateLoad(
       i64Ty, ctx.builder->CreateStructGEP(contextType, contextPtr, 3),
@@ -339,13 +209,11 @@ Value* IntrinsicsGenerator::codegenThreadJoinIntrinsic(
       "join.result_ptr");
 
   Value* result = nullptr;
-  llvm::Type* resultLLVMType =
-      resultType ? typeResolver.resolveForReturn(resultType) : nullptr;
   if (!dropResult && resultLLVMType && !resultLLVMType->isVoidTy()) {
     result =
         ctx.builder->CreateLoad(resultLLVMType, resultSlotPtr, "join.result");
-  } else if (dropResult && sun::types::typeNeedsDrop(resultType)) {
-    scopes().emitDropInPlace(resultType, resultSlotPtr, "join.result");
+  } else if (dropResult && resultLLVMType && !resultLLVMType->isVoidTy()) {
+    drop(resultSlotPtr);
   }
 
   // Free the result slot (null for void threads — free(null) is a no-op) and

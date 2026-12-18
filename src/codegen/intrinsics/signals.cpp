@@ -7,11 +7,7 @@
 /** Implements compiler-owned native operations. */
 namespace sun::codegen::intrinsics {
 
-llvm::Value* IntrinsicsGenerator::codegenSignalIntrinsic(
-    const sun::ast::CallExprAST& expr, bool handler) {
-  if (!expr.getArgs().empty()) {
-    sun::support::logAndThrowError("signal intrinsics take no arguments");
-  }
+llvm::Value* IntrinsicsGenerator::codegenSignalIntrinsic(bool handler) {
   const auto triple =
       sun::support::resolvedTargetTriple(module->getTargetTriple());
   if ((!triple.isOSLinux() && !triple.isOSDarwin()) ||

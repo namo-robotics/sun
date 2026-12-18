@@ -133,8 +133,9 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
     if (classDef.isPartial() || classDef.isGeneric()) {
       continue;
     }
-    QualifiedName qualifiedClass = classDef.getQualifiedName();
-    if (ctx_.declarations().hasClassShape(classDef.getDeclarationId())) {
+    QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
+    if (ctx_.declarations().hasClassShape(
+            ctx_.declarationRegistry().getDeclarationId(classDef))) {
       continue;
     }
     auto classType = ctx_.lookupClass(classDef.getName());
@@ -143,7 +144,8 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
     }
     // A duplicate name resolves to the first declaration. Body checking
     // reports the duplicate; do not register its fields on that first type.
-    if (classType->getDeclarationId() != classDef.getDeclarationId()) {
+    if (classType->getDeclarationId() !=
+        ctx_.declarationRegistry().getDeclarationId(classDef)) {
       continue;
     }
     registerClassShape(classDef, qualifiedClass, classType);
@@ -181,7 +183,7 @@ void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
   }
 
   // Generic and parameter-pack templates were registered before resolution.
-  if (proto.isTemplate()) {
+  if (ctx_.state().prototypes.isTemplate(proto)) {
     return;
   }
 
@@ -199,14 +201,14 @@ void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
     registerNativeFunction(proto, paramTypes, returnType);
   }
 
-  const auto& qualifiedName = proto.getQualifiedName();
+  const auto& qualifiedName = ctx_.expressionFacts().name(proto);
 
   // Minimal FunctionInfo (no captures — those require body analysis)
   FunctionInfo info;
   info.returnType = returnType;
   info.paramTypes = std::move(paramTypes);
   info.qualifiedName = qualifiedName;
-  info.declarationId = proto.getDeclarationId();
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
   info.canThrow = proto.canThrow();
   info.isCVariadic = proto.isCVariadic();
   info.isCExtern = func.isCExtern();
@@ -216,6 +218,9 @@ void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
 
   ctx_.currentScope().declareFunction(qualifiedName.baseName, info,
                                       ctx_.currentLocation());
+  if (func.isPrecompiled()) {
+    sema_.builder().beginFunctionDeclarationConstruction(func, info);
+  }
 }
 
 /** Recognizes types that consistently cross the C boundary as a plain pointer.
@@ -415,8 +420,8 @@ void DeclarationCollectionPass::collectExternVariable(
 
   TypePtr type =
       sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
-  QualifiedName qualified = varCreate.getQualifiedName();
-  varCreate.setResolvedType(type);
+  QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
+  ctx_.expressionFacts().set(varCreate, type);
 
   auto found = ctx_.scope()->variables.find(varCreate.getName());
   if (found != ctx_.scope()->variables.end()) {
@@ -430,14 +435,14 @@ void DeclarationCollectionPass::collectExternVariable(
   }
 
   VariableInfo info{type, true, false, false};
-  info.declarationId = varCreate.getDeclarationId();
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
   info.visibility = varCreate.getVisibility();
   info.qualifiedName = qualified;
   info.isCExtern = true;
   ctx_.scope()->variables[varCreate.getName()] = info;
-  ctx_.currentScope().declareModuleVariable(qualified, type,
-                                            varCreate.getVisibility(), false,
-                                            true, varCreate.getDeclarationId());
+  ctx_.currentScope().declareModuleVariable(
+      qualified, type, varCreate.getVisibility(), false, true,
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
 }
 
 void DeclarationCollectionPass::registerPrecompiledModuleVariable(
@@ -451,19 +456,19 @@ void DeclarationCollectionPass::registerPrecompiledModuleVariable(
   if (!type) {
     return;
   }
-  varCreate.setResolvedType(type);
+  ctx_.expressionFacts().set(varCreate, type);
 
   // A `const` the library computed at compile time can be computed with here
   // too; the storage is still the library's.
   if (varCreate.isConst() && varCreate.getImportedConstant() &&
-      !varCreate.getGlobalInit()) {
+      !ctx_.expressionFacts().globalInitializer(varCreate)) {
     if (auto value = constants::adoptType(*varCreate.getImportedConstant(),
                                           sun::types::unwrapRef(type))) {
       constants::GlobalInitRecord record;
       record.kind = constants::GlobalInitKind::Image;
       record.isConst = true;
       record.value = std::move(*value);
-      varCreate.setGlobalInit(std::move(record));
+      ctx_.expressionFacts().setGlobalInitializer(varCreate, std::move(record));
     }
   }
 
@@ -471,18 +476,20 @@ void DeclarationCollectionPass::registerPrecompiledModuleVariable(
   // normally populate; there is no body to analyze here.
   const std::string& name = varCreate.getName();
   VariableInfo info{type, true, false, false};
-  info.declarationId = varCreate.getDeclarationId();
+  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
   info.visibility = varCreate.getVisibility();
   info.isConst = varCreate.isConst();
   info.isCExtern = varCreate.isCExtern();
-  info.qualifiedName = varCreate.getQualifiedName();
+  info.qualifiedName = ctx_.expressionFacts().name(varCreate);
   ctx_.scope()->variables[name] = info;
 
   // The stub's qualified name is already scoped by content hash; it must be
   // the one registered, since that is the symbol the bundle defines.
   ctx_.currentScope().declareModuleVariable(
-      varCreate.getQualifiedName(), type, varCreate.getVisibility(),
-      varCreate.isConst(), varCreate.isCExtern(), varCreate.getDeclarationId());
+      ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
+      varCreate.isConst(), varCreate.isCExtern(),
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
+  sema_.builder().constructVariable(varCreate, type);
 }
 
 void DeclarationCollectionPass::registerUsing(sun::ast::UsingAST& usingDecl) {
@@ -490,7 +497,7 @@ void DeclarationCollectionPass::registerUsing(sun::ast::UsingAST& usingDecl) {
   std::string namespacePath = usingDecl.getNamespacePathString();
   std::string target = usingDecl.getTarget();
   if (usingDecl.getModuleDeclaration()) {
-    auto id = ctx_.results().declarations.findPersistentId(
+    auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
         *usingDecl.getModuleDeclaration());
     // A retained using may serve only a body already compiled into the bundle.
     // Actual nominal and module references still require their exact
@@ -534,7 +541,8 @@ void DeclarationCollectionPass::registerUsing(sun::ast::UsingAST& usingDecl) {
 void DeclarationCollectionPass::registerClassShape(
     ClassDefinitionAST& classDef, const QualifiedName& qualifiedClass,
     std::shared_ptr<sun::types::ClassType> classType) {
-  if (!ctx_.declarations().noteClassShape(classDef.getDeclarationId())) {
+  if (!ctx_.declarations().noteClassShape(
+          ctx_.declarationRegistry().getDeclarationId(classDef))) {
     return;
   }
 
@@ -600,7 +608,11 @@ void DeclarationCollectionPass::registerClassShape(
       exceptionFieldLayout(fieldType, field.location);
     }
     checkPackedFieldType(classDef, field, fieldType);
-    classType->addField(field.name, fieldType, field.declaration.id)
+    classType
+        ->addField(field.name, fieldType,
+                   ctx_.declarationRegistry()
+                       .getDeclarationIdentity(field.declaration)
+                       .id)
         .visibility = field.visibility;
   }
 
@@ -643,7 +655,7 @@ void DeclarationCollectionPass::registerClassShape(
         classType->addMethod(proto.getName(), methodInfo.returnType,
                              methodInfo.paramTypes, methodDecl.isConstructor,
                              proto.getTypeParameterNames(), proto.canThrow());
-    method.declarationId = proto.getDeclarationId();
+    method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     if (proto.getName() == "deinit") {
       classType->deinitializer = method.declarationId;
     }

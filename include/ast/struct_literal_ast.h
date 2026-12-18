@@ -9,7 +9,7 @@
 
 #include "ast/expr_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -35,21 +35,7 @@ class StructLiteralAST : public ExprAST {
  private:
   std::vector<FieldInit> fields_;
 
- protected:
-  /** Creates the analysis annotations required by this node when first needed.
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<StructLiteralAnalysis>();
-    }
-  }
-
  public:
-  /** Retain selected fields separately from their source names. */
-  std::vector<sun::semantic_analysis::DeclarationId>& resolvedFields() const {
-    return static_cast<StructLiteralAnalysis&>(analysis()).fields;
-  }
-
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
   explicit StructLiteralAST(std::vector<FieldInit> fields)

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ast/block_expr_ast.h"
+#include "lsp/semantic_queries.h"
 #include "support/position.h"
 
 /** Provides compiler-backed editor features through the language server
@@ -42,6 +43,7 @@ const sun::ast::ExprAST* findInnermostNodeAt(
  * nothing for statements and untyped nodes.
  */
 std::optional<Hover> computeHover(const sun::ast::BlockExprAST& program,
+                                  const SemanticQueries& queries,
                                   const std::string& filePath,
                                   const std::string& source, int byteOffset);
 

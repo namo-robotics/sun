@@ -5,6 +5,6 @@
 namespace sun::semantic_analysis::program {
 
 /** Resolved lifetime source; inference state remains inside borrow checking. */
-enum class LifetimeKind { Elided, Anonymous, Static, Parameter };
+enum class LifetimeKind { Elided, Anonymous, Static, Parameter, Receiver };
 
 }  // namespace sun::semantic_analysis::program

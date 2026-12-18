@@ -7,7 +7,6 @@
 #include "codegen/llvm_value_layouts.h"
 #include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
-#include "types/types.h"
 
 /** Checks decoded source declarations against independently lowered signatures.
  */
@@ -15,6 +14,40 @@ namespace sun::abi {
 /** Reconstructs metadata types without borrowing types from the supplied
  * payload. */
 namespace {
+/** Lower a primitive wire-format name without constructing frontend types.
+ * For example, i32 and u32 share the same integer storage.
+ * @param context LLVM context receiving the reconstructed storage.
+ * @param name Primitive name recorded in library metadata.
+ * @return Storage type, or null when the name is not a primitive.
+ */
+llvm::Type* primitiveStorage(llvm::LLVMContext& context,
+                             const std::string& name) {
+  if (name == "void") {
+    return llvm::Type::getVoidTy(context);
+  }
+  if (name == "bool") {
+    return llvm::Type::getInt1Ty(context);
+  }
+  if (name == "char") {
+    return llvm::Type::getInt32Ty(context);
+  }
+  if (name == "f32") {
+    return llvm::Type::getFloatTy(context);
+  }
+  if (name == "f64") {
+    return llvm::Type::getDoubleTy(context);
+  }
+  if (name == "slice") {
+    return sun::codegen::LLVMValueLayouts::getSliceType(context);
+  }
+  for (unsigned width : {8u, 16u, 32u, 64u}) {
+    if (name == "i" + std::to_string(width) ||
+        name == "u" + std::to_string(width)) {
+      return llvm::Type::getIntNTy(context, width);
+    }
+  }
+  return nullptr;
+}
 /** Keeps generic arguments symbolic until their storage is needed. */
 using Bindings = std::map<std::string, sun::proto::ast::TypeAnnotation>;
 
@@ -96,8 +129,8 @@ class MetadataLayouts {
     }
     const auto& name = annotation.base_name();
     if (!annotation.has_declaration_persistent_id()) {
-      if (auto primitive = sun::types::Types::fromString(name)) {
-        return resolver_.resolve(primitive);
+      if (auto* primitive = primitiveStorage(context_, name)) {
+        return primitive;
       }
     }
     auto* pointer = llvm::PointerType::getUnqual(context_);
@@ -189,13 +222,15 @@ class MetadataLayouts {
       if (hasPayload) {
         return EnumLayout::build(context_, layout_, payloads).storage;
       }
-      auto underlying = sun::types::Types::fromString(
-          definition.underlying_type().empty() ? "i32"
-                                               : definition.underlying_type());
-      if (!underlying || !underlying->isIntegral()) {
+      const auto name = definition.underlying_type().empty()
+                            ? std::string("i32")
+                            : definition.underlying_type();
+      auto* underlying = primitiveStorage(context_, name);
+      if (!underlying || !underlying->isIntegerTy() ||
+          (name.front() != 'i' && name.front() != 'u')) {
         sun::support::logAndThrowError("Invalid ABI enum representation");
       }
-      return resolver_.resolve(underlying);
+      return underlying;
     }
     const auto found = classes_.find(annotation.declaration_persistent_id());
     if (found == classes_.end()) {

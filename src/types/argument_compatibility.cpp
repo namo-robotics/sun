@@ -139,6 +139,12 @@ bool isAssignableTo(const TypePtr& from, const TypePtr& to) {
                                      toRef->getReferencedType())) {
       return true;
     }
+    // A reference preserves the referent's storage representation. Numeric
+    // widening requires a value conversion and cannot reinterpret an address.
+    if (fromRef->getReferencedType()->isNumeric() &&
+        toRef->getReferencedType()->isNumeric()) {
+      return fromRef->getReferencedType()->equals(*toRef->getReferencedType());
+    }
     return isAssignableTo(fromRef->getReferencedType(),
                           toRef->getReferencedType());
   }

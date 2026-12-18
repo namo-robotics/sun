@@ -4,6 +4,7 @@
 
 #include "ast.pb.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "types/type_cast.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
@@ -18,7 +19,7 @@ namespace {
 void nominal(pbc::TypeAnnotation& out, const sun::types::NominalType& type,
              const std::string& display,
              const std::vector<sun::types::TypePtr>& args,
-             const sun::semantic_analysis::DeclarationTable& declarations) {
+             const sun::semantic_analysis::DeclarationRegistry& declarations) {
   out.set_base_name(display);
   out.set_declaration_persistent_id(
       sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
@@ -66,13 +67,13 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         name != "lambda") {
       sun::semantic_analysis::DeclarationId ref;
       if (auto* generic = ctx.lookupGenericClass(name)) {
-        ref = generic->AST->getDeclarationId();
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto* generic = ctx.lookupGenericInterface(name)) {
-        ref = generic->AST->getDeclarationId();
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto* generic = ctx.lookupGenericEnum(name)) {
-        ref = generic->AST->getDeclarationId();
+        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
       } else if (auto type = ctx.findTypeAlias(name)) {
-        auto expanded = exportType(type, ctx.results().declarations);
+        auto expanded = exportType(type, ctx.state().declarationRegistry);
         expanded.set_can_error(annotation.can_error() || expanded.can_error());
         if (!annotation.lifetime_arguments().empty()) {
           *expanded.mutable_lifetime_arguments() =
@@ -80,11 +81,11 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         }
         annotation = std::move(expanded);
       } else if (auto type = ctx.lookupClass(name)) {
-        ref = type->sourceDeclaration(ctx.results().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (auto type = ctx.lookupInterface(name)) {
-        ref = type->sourceDeclaration(ctx.results().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (auto type = ctx.lookupEnum(name)) {
-        ref = type->sourceDeclaration(ctx.results().declarations);
+        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
       } else if (!inBody) {
         sun::support::logAndThrowError(
             "Cannot bind exported type '" + name + "'", ctx.currentLocation());
@@ -92,7 +93,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
       if (ref) {
         annotation.set_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-                ref, ctx.results().declarations)
+                ref, ctx.state().declarationRegistry)
                 .encoding());
       }
     }
@@ -146,13 +147,12 @@ void bindDeclarationTypes(google::protobuf::Message& message,
 /** Serializes a semantic type with its persistent declaration identity. */
 pbc::TypeAnnotation exportType(
     const sun::types::TypePtr& type,
-    const sun::semantic_analysis::DeclarationTable& declarations) {
+    const sun::semantic_analysis::DeclarationRegistry& declarations) {
   pbc::TypeAnnotation out;
   if (!type) {
     sun::support::logAndThrowError("Cannot export an unresolved type");
   }
-  if (auto* value =
-          sun::codegen::support::tryGetType<sun::types::ReferenceType>(type)) {
+  if (auto* value = sun::types::tryGetType<sun::types::ReferenceType>(type)) {
     out.set_base_name("ref");
     out.set_const_ref(!value->isMutable());
     out.set_lifetime_name(value->getLifetimeName());
@@ -162,19 +162,17 @@ pbc::TypeAnnotation exportType(
       out.mutable_element_type()->add_lifetime_arguments(lifetime);
     }
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::RawPointerType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::RawPointerType>(type)) {
     out.set_base_name("raw_ptr");
     *out.mutable_element_type() =
         exportType(value->getPointeeType(), declarations);
-  } else if (auto* value = sun::codegen::support::tryGetType<
-                 sun::types::StaticPointerType>(type)) {
+  } else if (auto* value =
+                 sun::types::tryGetType<sun::types::StaticPointerType>(type)) {
     out.set_base_name("static_ptr");
     *out.mutable_element_type() =
         exportType(value->getPointeeType(), declarations);
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::ArrayType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::ArrayType>(type)) {
     out.set_base_name("array");
     *out.mutable_element_type() =
         exportType(value->getElementType(), declarations);
@@ -182,8 +180,7 @@ pbc::TypeAnnotation exportType(
       out.add_array_dimensions()->set_size(dim);
     }
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::FunctionType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::FunctionType>(type)) {
     out.set_base_name("fn");
     out.set_can_error(value->canThrow());
     out.set_requires_unsafe(value->requiresUnsafe());
@@ -193,8 +190,7 @@ pbc::TypeAnnotation exportType(
       *out.add_param_types() = exportType(arg, declarations);
     }
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::LambdaType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::LambdaType>(type)) {
     out.set_base_name("lambda");
     out.set_can_error(value->canThrow());
     out.set_requires_unsafe(value->requiresUnsafe());
@@ -206,18 +202,14 @@ pbc::TypeAnnotation exportType(
       *out.add_param_types() = exportType(arg, declarations);
     }
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::ClassType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::ClassType>(type)) {
     nominal(out, *value, value->toDisplayString(), value->getTypeArguments(),
             declarations);
   } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::InterfaceType>(
-                     type)) {
+                 sun::types::tryGetType<sun::types::InterfaceType>(type)) {
     nominal(out, *value, value->toDisplayString(), value->getTypeArguments(),
             declarations);
-  } else if (auto* value =
-                 sun::codegen::support::tryGetType<sun::types::EnumType>(
-                     type)) {
+  } else if (auto* value = sun::types::tryGetType<sun::types::EnumType>(type)) {
     nominal(out, *value, value->getDisplayName(), value->getGenericArgs(),
             declarations);
   } else {

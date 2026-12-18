@@ -15,13 +15,26 @@ namespace sun::semantic_analysis::program {
 /** Shared type, value category and source information for a resolved node. */
 class SemanticNode {
   friend struct ConstantNode;
+  friend struct IntegerBinaryNode;
+  friend struct FloatingNode;
+  friend struct CompareNode;
   friend struct StorageNode;
   friend struct LoadNode;
+  friend struct DereferenceNode;
+  friend struct MaterializeNode;
   friend struct FieldNode;
   friend struct IndexNode;
+  friend struct ArrayQueryNode;
+  friend struct TypeQueryNode;
+  friend struct TypeTestNode;
+  friend struct IntrinsicNode;
+  friend struct StaticPointerQueryNode;
+  friend struct RawMemoryNode;
   friend struct AssignNode;
+  friend struct EvaluateNode;
   friend struct ConvertNode;
   friend struct CallNode;
+  friend struct FunctionValueNode;
   friend struct ConstructNode;
   friend struct ClosureNode;
   friend struct BlockNode;

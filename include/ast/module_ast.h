@@ -11,7 +11,7 @@
 #include "ast/expr_ast.h"
 #include "semantic_analysis/qualified_name.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 using sun::semantic_analysis::QualifiedName;
 
@@ -22,7 +22,6 @@ using sun::semantic_analysis::QualifiedName;
 class ModuleAST : public ExprAST {
   std::string name;
   std::unique_ptr<BlockExprAST> body;
-  QualifiedName qualifiedName;
   std::string doc;
   std::optional<sun::support::Position> nameLocation;
 
@@ -66,17 +65,6 @@ class ModuleAST : public ExprAST {
   /** Record the source span of this module's name. */
   void setNameLocation(sun::support::Position value) {
     nameLocation = std::move(value);
-  }
-
-  /** Return the defining module name, independent of source aliases. */
-  const QualifiedName& getQualifiedName() const { return qualifiedName; }
-
-  /** Whether the module's defining name has been recorded. */
-  bool hasQualifiedName() const { return !qualifiedName.baseName.empty(); }
-
-  /** Record the module's defining name during import or semantic analysis. */
-  void setQualifiedName(QualifiedName value) {
-    qualifiedName = std::move(value);
   }
 
   /** Return the next module in the same dotted declaration, or null. */

@@ -169,6 +169,45 @@ llvm::Error trimMachOSourceSection(llvm::object::MachOObjectFile& file,
   return llvm::createStringError("Missing Mach-O exception source section");
 }
 
+/** Resize the ELF source section without replacing its relocation target.
+ * For example, append packed index data and update the existing section header;
+ * the object writer then compacts the layout while retaining section identity.
+ * @param file Object backed by the caller's mutable buffer.
+ * @param name Dedicated source-index section name.
+ * @param bytes Packed index, which may exceed the original relocation prefix.
+ * @return An owned ELF input with the updated section, or an object error.
+ */
+llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> resizeELFSourceSection(
+    llvm::object::ELF64LEObjectFile& file, llvm::StringRef name,
+    llvm::StringRef bytes) {
+  for (const auto& section : file.sections()) {
+    auto sectionName = section.getName();
+    if (!sectionName) {
+      return sectionName.takeError();
+    }
+    if (*sectionName != name) {
+      continue;
+    }
+    const auto alignment = section.getAlignment().value();
+    const auto offset =
+        (file.getData().size() + alignment - 1) & ~(alignment - 1);
+    auto resized =
+        llvm::WritableMemoryBuffer::getNewMemBuffer(offset + bytes.size());
+    std::memcpy(resized->getBufferStart(), file.getData().data(),
+                file.getData().size());
+    std::memcpy(resized->getBufferStart() + offset, bytes.data(), bytes.size());
+    const auto* original = file.getSection(section.getRawDataRefImpl());
+    const auto headerOffset =
+        reinterpret_cast<const char*>(original) - file.getData().data();
+    auto* header = reinterpret_cast<llvm::object::ELF64LE::Shdr*>(
+        resized->getBufferStart() + headerOffset);
+    header->sh_offset = offset;
+    header->sh_size = bytes.size();
+    return std::unique_ptr<llvm::MemoryBuffer>(std::move(resized));
+  }
+  return llvm::createStringError("Missing ELF exception source section");
+}
+
 /** Replaces a native index section with its exact packed contents.
  * For example, an index with only a few source rows has no instruction-based
  * padding. LLVM rewrites section offsets and preserves relocations.
@@ -198,7 +237,22 @@ llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> writeSourceSection(
     }
   }
   llvm::objcopy::ConfigManager config;
-  if (auto* macho = llvm::dyn_cast<llvm::object::MachOObjectFile>(&file)) {
+  std::unique_ptr<llvm::MemoryBuffer> resizedBuffer;
+  std::unique_ptr<llvm::object::ObjectFile> resizedObject;
+  if (auto* elf = llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(&file)) {
+    auto resized = resizeELFSourceSection(*elf, section, bytes);
+    if (!resized) {
+      return resized.takeError();
+    }
+    resizedBuffer = std::move(*resized);
+    auto parsed = llvm::object::ObjectFile::createObjectFile(
+        resizedBuffer->getMemBufferRef());
+    if (!parsed) {
+      return parsed.takeError();
+    }
+    resizedObject = std::move(*parsed);
+  } else if (auto* macho =
+                 llvm::dyn_cast<llvm::object::MachOObjectFile>(&file)) {
     if (auto error = trimMachOSourceSection(*macho, bytes)) {
       return std::move(error);
     }
@@ -208,8 +262,8 @@ llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> writeSourceSection(
   }
   std::string rewritten;
   llvm::raw_string_ostream output(rewritten);
-  if (auto error =
-          llvm::objcopy::executeObjcopyOnBinary(config, file, output)) {
+  if (auto error = llvm::objcopy::executeObjcopyOnBinary(
+          config, resizedObject ? *resizedObject : file, output)) {
     return std::move(error);
   }
   return llvm::MemoryBuffer::getMemBufferCopy(rewritten);

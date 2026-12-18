@@ -21,6 +21,7 @@
 
 #include "ast/class_definition_ast.h"
 #include "ast/member_access_ast.h"
+#include "semantic_analysis/expression_facts.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -31,8 +32,9 @@ using sun::ast::ExprAST;
  * The class a member access reads through, seeing past ref/raw_ptr/static_ptr.
  * Returns nullptr when the object is not class-shaped.
  */
-inline const sun::types::ClassType* accessedClass(const ExprAST& object) {
-  auto objectType = sun::types::unwrapRef(object.getResolvedType());
+inline const sun::types::ClassType* accessedClass(
+    const ExpressionFacts& expressionFacts, const ExprAST& object) {
+  auto objectType = sun::types::unwrapRef(expressionFacts.get(object));
   if (objectType && objectType->isRawPointer()) {
     objectType = static_cast<sun::types::RawPointerType*>(objectType.get())
                      ->getPointeeType();
@@ -51,7 +53,8 @@ inline const sun::types::ClassType* accessedClass(const ExprAST& object) {
  * Packing removes padding at that level, so everything nested beneath it
  * inherits an arbitrary offset. Reports the offending class via `ownerName`.
  */
-inline bool isFieldAccess(const ExprAST& expr,
+inline bool isFieldAccess(const ExpressionFacts& expressionFacts,
+                          const ExprAST& expr,
                           std::string* ownerName = nullptr) {
   const ExprAST* cur = &expr;
   while (cur && cur->getType() == sun::ast::ASTNodeType::MEMBER_ACCESS) {
@@ -61,7 +64,8 @@ inline bool isFieldAccess(const ExprAST& expr,
       break;
     }
 
-    if (const sun::types::ClassType* owner = accessedClass(*object)) {
+    if (const sun::types::ClassType* owner =
+            accessedClass(expressionFacts, *object)) {
       if (owner->isPacked()) {
         if (ownerName) {
           *ownerName = owner->getDisplayName();
@@ -72,28 +76,6 @@ inline bool isFieldAccess(const ExprAST& expr,
     cur = object;
   }
   return false;
-}
-
-/**
- * Alignment for accessing a field of `owner`.
- */
-inline llvm::Align fieldAlign(const sun::types::ClassType* owner,
-                              llvm::Type* fieldTy, const llvm::DataLayout& DL) {
-  if (owner && owner->isPacked()) {
-    return llvm::Align(1);
-  }
-  return DL.getABITypeAlign(fieldTy);
-}
-
-/**
- * Alignment for an assignable expression, honouring the whole access chain.
- */
-inline llvm::Align lvalueAlign(const ExprAST& target, llvm::Type* slotTy,
-                               const llvm::DataLayout& DL) {
-  if (isFieldAccess(target)) {
-    return llvm::Align(1);
-  }
-  return DL.getABITypeAlign(slotTy);
 }
 
 /**
@@ -153,11 +135,13 @@ inline std::string borrowRejection(const std::string& what,
  * Throws if `target` is a field reached through a packed class: a packed
  * field has no guaranteed alignment, so it cannot be borrowed.
  */
-void checkPackedFieldNotBorrowed(const ExprAST& target,
+void checkPackedFieldNotBorrowed(const ExpressionFacts& expressionFacts,
+                                 const ExprAST& target,
                                  const sun::support::Position& loc);
 
 /** The same rule for an argument passed to a `ref T` parameter. */
 void checkPackedRefArguments(
+    const ExpressionFacts& expressionFacts,
     const std::vector<std::unique_ptr<ExprAST>>& args,
     const std::vector<sun::types::TypePtr>& paramTypes);
 

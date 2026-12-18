@@ -185,6 +185,27 @@ TEST(Tooling_Backend_DebugInfo, class_types_described_with_members) {
             std::string::npos);
 }
 
+/** Recursive pointer fields retain a complete debug description of their owner.
+ */
+TEST(Tooling_Backend_DebugInfo, recursive_class_field_has_debug_type) {
+  auto driver = compileWithDebug(R"(
+    /** Stores a link to another node without owning it. */
+    class Node {
+      var next: raw_ptr<Node>;
+      /** Initializes an empty link. */
+      init() { this.next = null; }
+    }
+    /** Keeps a recursive type in local debug information. */
+    function main() i32 { var node = Node(); return 0; }
+  )");
+  const auto ir = printModule(driver->getModule());
+  EXPECT_NE(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"next\""),
+            std::string::npos);
+  EXPECT_NE(
+      ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"Node\""),
+      std::string::npos);
+}
+
 TEST(Tooling_Backend_DebugInfo, shadowed_variables_get_lexical_block_scopes) {
   auto driver = compileWithDebug(R"(
 function main() i32 {

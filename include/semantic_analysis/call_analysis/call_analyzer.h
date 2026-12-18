@@ -50,10 +50,17 @@ class CallAnalyzer {
   /**
    * Analyze a call: resolve the callee against the argument types, check the
    * arguments against the chosen signature, and record one ArgConversion per
-   * argument for codegen.
+   * argument for codegen. For example, a lowered class addition reuses its
+   * already analyzed left operand as the method receiver.
+   * @param callExpr Call syntax being resolved.
+   * @param expectedType Optional result type supplied by the surrounding
+   * expression.
+   * @param receiverAlreadyAnalyzed Whether operator selection already analyzed
+   * the receiver.
    */
   void analyzeCall(CallExprAST &callExpr,
-                   sun::types::TypePtr expectedType = nullptr);
+                   sun::types::TypePtr expectedType = nullptr,
+                   bool receiverAlreadyAnalyzed = false);
 
   /**
    * Analyze `name<T, ...>(args)`: an intrinsic, a generic class construction
@@ -122,6 +129,11 @@ class CallAnalyzer {
   struct CalleeResolution {
     // The overload a plain `f(...)` call resolved to, if it named a function.
     std::optional<FunctionInfo> function;
+    /** Concrete generic binding whose arguments still need signature checks. */
+    DeclarationId selectedDeclaration;
+    /** Method selected with an explicit receiver, separate from a free callee.
+     */
+    DeclarationId methodDeclaration;
     // The class a constructor call `C(...)` names, if it named one.
     std::shared_ptr<sun::types::ClassType> classType;
     // The callee swallows a variadic pack, whose arguments are not part of
@@ -135,12 +147,78 @@ class CallAnalyzer {
   /** The parameter list a call is checked against. */
   struct CallSignature {
     std::vector<sun::types::TypePtr> paramTypes;
+    /** Concrete initializer selected for a class construction. */
+    DeclarationId constructor;
     // Whether paramTypes came from a callee whose signature is actually
     // known. An empty parameter list is a real signature (`f()`), so
     // emptiness alone cannot stand in for "unknown" — that is what let calls
     // to zero-parameter methods and lambdas past the arity check (issue #87).
     bool known = false;
   };
+
+  /** Check arity, argument places and types against a resolved signature.
+   * For example, a C variadic call checks its fixed leading parameters.
+   * @param callExpr Call supplying arguments and diagnostics.
+   * @param callee Selected callable and pack behavior.
+   * @param signature Resolved parameter types and constructor selection.
+   * @param funcName Display name for diagnostics.
+   * @param calleeIsIntrinsic Whether intrinsic-only conversions are allowed.
+   */
+  void checkResolvedCallArguments(CallExprAST &callExpr,
+                                  const CalleeResolution &callee,
+                                  const CallSignature &signature,
+                                  const std::string &funcName,
+                                  bool calleeIsIntrinsic);
+  /** Enforce the caller-side safety contract of a function or lambda value.
+   * For example, invoking an unsafe callable requires an unsafe block.
+   * @param callableType Resolved callable type, if available.
+   * @param funcName Display name used by diagnostics.
+   * @param location Source call location. */
+  void checkCallableSafety(const sun::types::TypePtr &callableType,
+                           const std::string &funcName,
+                           const sun::support::Position &location);
+  /** Select the result type, applying an immutable receiver's const view.
+   * For example, a constructor yields its selected class type.
+   * @param callExpr Call syntax supplying the source location.
+   * @param callee Resolved constructor, receiver and callable selection.
+   * @param callableType Type used to infer ordinary call results.
+   * @return Checked result type, adjusted for receiver immutability. */
+  sun::types::TypePtr resolveCallResult(
+      const CallExprAST &callExpr, const CalleeResolution &callee,
+      const sun::types::TypePtr &callableType);
+  /** Retain the checked result and construct the selected call form.
+   * For example, a method emits a direct call while a lambda value emits an
+   * indirect call.
+   * @param callExpr Source expression receiving result facts.
+   * @param callee Resolved callable selection.
+   * @param signature Selected parameters and optional constructor identity.
+   * @param callableType Resolved callable type used by intrinsic and indirect
+   * calls.
+   * @param resultType Checked type of the call expression.
+   * @param funcName Display name identifying compiler intrinsics.
+   * @param calleeIsIntrinsic Whether the selected name denotes an intrinsic.
+   */
+  void recordCallResult(CallExprAST &callExpr, const CalleeResolution &callee,
+                        const CallSignature &signature,
+                        const sun::types::TypePtr &callableType,
+                        const sun::types::TypePtr &resultType,
+                        const std::string &funcName, bool calleeIsIntrinsic);
+  /** Apply concrete array hints without analyzing previously checked arguments
+   * twice. For example, generic deduction may analyze an array before choosing
+   * its element type.
+   * @param args Arguments in evaluation order.
+   * @param expectedParamTypes Parameters selected after specialization.
+   * @param argsAnalyzed Whether initial argument analysis already ran.
+   */
+  void analyzeSpecializedArguments(
+      const std::vector<std::unique_ptr<ExprAST>> &args,
+      const std::vector<sun::types::TypePtr> &expectedParamTypes,
+      bool argsAnalyzed);
+  /** Coerce integer arguments to a selected signature, reporting values that do
+   * not fit. */
+  void coerceSpecializedArguments(
+      const std::vector<std::unique_ptr<ExprAST>> &args,
+      const std::vector<sun::types::TypePtr> &expectedParamTypes);
 
   /**
    * Analyze a call's arguments and give back their types. Arguments go first
@@ -160,7 +238,8 @@ class CallAnalyzer {
    * analyzeCall's own step.
    */
   CalleeResolution resolveCallee(
-      CallExprAST &callExpr, const std::vector<sun::types::TypePtr> &argTypes);
+      CallExprAST &callExpr, const std::vector<sun::types::TypePtr> &argTypes,
+      bool receiverAlreadyAnalyzed);
 
   /** `f(args)`: an overload, a constructor, a generic, or a variable. */
   CalleeResolution resolveNamedCallee(
@@ -170,7 +249,8 @@ class CallAnalyzer {
   /** `obj.m(args)`: a method, a module member, or a builtin type's method. */
   CalleeResolution resolveMemberCallee(
       CallExprAST &callExpr, MemberAccessAST &memberAccess,
-      const std::vector<sun::types::TypePtr> &argTypes);
+      const std::vector<sun::types::TypePtr> &argTypes,
+      bool receiverAlreadyAnalyzed);
 
   /** `obj.m(args)` on a class: a callable field, or a method overload. */
   CalleeResolution resolveMethodCallee(
@@ -214,7 +294,8 @@ class CallAnalyzer {
    */
   std::optional<std::vector<sun::types::TypePtr>> resolveConstructorParams(
       const sun::types::ClassType &classType,
-      const std::vector<sun::types::TypePtr> &argTypes, const ExprAST &call);
+      const std::vector<sun::types::TypePtr> &argTypes, const ExprAST &call,
+      DeclarationId *selected = nullptr);
 
   /**
    * Expand a variadic pack (`args...`) in a call's argument list into
@@ -328,7 +409,7 @@ class CallAnalyzer {
    * Decide how each argument of an _init call reaches the parameters of the
    * constructor it selects, so codegen lowers them like any constructor call.
    */
-  void recordInitArgumentConversions(GenericCallAST &genericCall);
+  DeclarationId recordInitArgumentConversions(GenericCallAST &genericCall);
 
   /**
    * Analyze `f<T>(...)`: resolve the template, fill in any type arguments the

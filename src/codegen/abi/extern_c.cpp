@@ -6,10 +6,7 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/TargetParser/Host.h>
 
-#include "ast.h"
 #include "support/error.h"
-
-using sun::types::TypePtr;
 
 using sun::support::logAndThrowError;
 
@@ -27,34 +24,6 @@ llvm::Triple targetTriple(const llvm::Module* module) {
     triple = llvm::sys::getDefaultTargetTriple();
   }
   return llvm::Triple(triple);
-}
-
-/**
- * Use an enum's representation when choosing integer ABI extensions.
- */
-TypePtr integerRepresentation(const TypePtr& type) {
-  if (type && type->isEnum()) {
-    return static_cast<sun::types::EnumType*>(type.get())->getUnderlyingType();
-  }
-  return type;
-}
-
-/**
- * Which of the signature's integers are signed, read off the Sun-level types
- * the analyzer resolved. Darwin arm64 needs this to pick between signext and
- * zeroext; targets that never extend ignore it.
- */
-SignednessInfo signednessOf(const sun::ast::PrototypeAST& proto) {
-  SignednessInfo signs;
-  if (auto ret = integerRepresentation(proto.getResolvedReturnType())) {
-    signs.retSigned = ret->isIntegral() && ret->isSigned();
-  }
-  for (const TypePtr& parameter : proto.getResolvedParamTypes()) {
-    auto param = integerRepresentation(parameter);
-    signs.paramSigned.push_back(param && param->isIntegral() &&
-                                param->isSigned());
-  }
-  return signs;
 }
 
 /**
@@ -117,62 +86,35 @@ void attachLoweringAttributes(Target* target, const SignatureLowering& lowering,
 
 }  // namespace
 
-llvm::Function* ExternCEmitter::declare(
-    const sun::ast::PrototypeAST& proto, llvm::Type* returnType,
-    llvm::ArrayRef<llvm::Type*> paramTypes) {
-  if (auto found = declarations_.find(&proto); found != declarations_.end()) {
-    return found->second;
-  }
-  const std::string& symbol = proto.getLinkName();
+llvm::Function* ExternCEmitter::declare(const std::string& symbol,
+                                        const std::string& description,
+                                        llvm::Type* returnType,
+                                        llvm::ArrayRef<llvm::Type*> paramTypes,
+                                        const SignednessInfo& signs,
+                                        bool variadic) {
   if (llvm::GlobalValue* named = module_->getNamedValue(symbol);
       named && !llvm::isa<llvm::Function>(named)) {
     logAndThrowError("C symbol '" + symbol +
                      "' was already declared as a global variable");
   }
-  SignednessInfo signs = signednessOf(proto);
   auto lowering = lowerCSignature(targetTriple(module_), returnType, paramTypes,
                                   module_->getDataLayout(), &signs);
-  llvm::FunctionType* funcType = buildLoweredFunctionType(
-      lowering, ctx_.getContext(), proto.isCVariadic());
-
-  // Keep a typed declaration for each Sun binding during code generation.
-  // Calls and function addresses are redirected to the native symbol only
-  // after every call has received its own signature and ABI attributes.
+  auto* funcType =
+      buildLoweredFunctionType(lowering, ctx_.getContext(), variadic);
+  // Each binding keeps its own ABI attributes until calls have been emitted.
   auto* existing = module_->getFunction(symbol);
-  llvm::Function* func =
-      llvm::Function::Create(funcType, llvm::Function::ExternalLinkage,
-                             existing ? "" : symbol, module_);
-
-  declarations_[&proto] = func;
+  auto* func = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage,
+                                      existing ? "" : symbol, module_);
   if (existing) {
     aliases_.emplace_back(func, existing);
   }
-
-  // Keep the lowering on this typed declaration, not on the shared C symbol.
   lowerings_[func] = lowering;
   applyAttributes(func, lowering);
   func->addFnAttr("sun.cabi");
-  // Keep the source identity when this declaration travels in moon bitcode.
   func->setMetadata(
       "sun.cabi.declaration",
-      llvm::MDNode::get(
-          ctx_.getContext(),
-          llvm::MDString::get(ctx_.getContext(),
-                              "declaration '" + proto.getName() + "' at " +
-                                  proto.getLocation().toString())));
-
-  // Parameter names are only meaningful where a parameter survived one-to-one;
-  // coerced and indirect ones no longer correspond to a single source name.
-  if (lowering.isTrivial()) {
-    unsigned idx = 0;
-    for (auto& arg : func->args()) {
-      if (idx < proto.getArgs().size()) {
-        arg.setName(proto.getArgs()[idx].first);
-      }
-      ++idx;
-    }
-  }
-
+      llvm::MDNode::get(ctx_.getContext(),
+                        llvm::MDString::get(ctx_.getContext(), description)));
   return func;
 }
 
@@ -182,14 +124,11 @@ void ExternCEmitter::finalizeDeclarations() {
     alias->eraseFromParent();
   }
   aliases_.clear();
-  declarations_.clear();
   lowerings_.clear();
 }
 
-llvm::GlobalVariable* ExternCEmitter::declareGlobal(
-    const sun::ast::VariableCreationAST& variable, llvm::Type* valueType) {
-  const std::string& symbol = variable.getLinkName();
-
+llvm::GlobalVariable* ExternCEmitter::declareGlobal(const std::string& symbol,
+                                                    llvm::Type* valueType) {
   if (llvm::GlobalValue* named = module_->getNamedValue(symbol)) {
     auto* existing = llvm::dyn_cast<llvm::GlobalVariable>(named);
     if (!existing) {
@@ -250,37 +189,6 @@ llvm::Value* ExternCEmitter::addressOf(llvm::Value* value,
   llvm::AllocaInst* slot = entryAlloca(aggregateType, "cabi.arg");
   ctx_.builder->CreateStore(value, slot);
   return slot;
-}
-
-llvm::Value* ExternCEmitter::promoteVararg(llvm::Value* value,
-                                           const TypePtr& sunType) const {
-  if (!value) {
-    return value;
-  }
-  llvm::LLVMContext& llvmCtx = ctx_.getContext();
-
-  // static_ptr<T> is a fat { ptr, i64 }; C expects the bare data pointer.
-  // This is what makes printf("%s", "literal") work.
-  if (sunType && sunType->isStaticPointer() && value->getType()->isStructTy()) {
-    return ctx_.builder->CreateExtractValue(value, 0, "vararg.str.data");
-  }
-
-  if (value->getType()->isFloatTy()) {
-    return ctx_.builder->CreateFPExt(value, llvm::Type::getDoubleTy(llvmCtx),
-                                     "vararg.fpext");
-  }
-
-  if (value->getType()->isIntegerTy() &&
-      value->getType()->getIntegerBitWidth() < 32) {
-    llvm::Type* i32Ty = llvm::Type::getInt32Ty(llvmCtx);
-    auto representation = integerRepresentation(sunType);
-    bool isUnsigned = representation && representation->isIntegral() &&
-                      representation->isUnsigned();
-    return isUnsigned ? ctx_.builder->CreateZExt(value, i32Ty, "vararg.zext")
-                      : ctx_.builder->CreateSExt(value, i32Ty, "vararg.sext");
-  }
-
-  return value;
 }
 
 llvm::Value* ExternCEmitter::loadPiece(llvm::Value* aggregateAddr,
@@ -356,11 +264,9 @@ llvm::Value* ExternCEmitter::emitCall(llvm::Function* func,
     const ArgLowering* plan =
         i < lowering->params.size() ? &lowering->params[i] : nullptr;
 
-    // Past the declared parameters: a `...` tail, where C's promotions apply.
+    // Semantic conversions have already applied C promotions to the tail.
     if (!plan) {
-      loweredArgs.push_back(func->getFunctionType()->isVarArg()
-                                ? promoteVararg(arg.value, arg.sunType)
-                                : arg.value);
+      loweredArgs.push_back(arg.value);
       continue;
     }
 

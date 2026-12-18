@@ -15,7 +15,6 @@
 #include "codegen/intrinsics/libc.h"
 #include "support/error.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -146,32 +145,9 @@ static Function* getOrCreateGetSockOptHelper(llvm::Module* module,
       {i32Ty, i32Ty, i32Ty, ptrTy, ptrTy}, i32Ty);
 }
 
-// -------------------------------------------------------------------
-// Network socket codegen methods
-// -------------------------------------------------------------------
-
-// __socket(domain: i32, type: i32, protocol: i32) -> i32
-Value* IntrinsicsGenerator::codegenSocket(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__socket expects 3 arguments: (domain: i32, type: i32, protocol: "
-        "i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenSocket(Value* domain, Value* type,
+                                          Value* protocol) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* domain = codegen(*expr.getArgs()[0]);
-  if (!domain) {
-    return nullptr;
-  }
-  Value* type = codegen(*expr.getArgs()[1]);
-  if (!type) {
-    return nullptr;
-  }
-  Value* protocol = codegen(*expr.getArgs()[2]);
-  if (!protocol) {
-    return nullptr;
-  }
 
   if (!domain->getType()->isIntegerTy(32)) {
     domain =
@@ -190,28 +166,9 @@ Value* IntrinsicsGenerator::codegenSocket(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {domain, type, protocol}, "socket_fd");
 }
 
-// __bind(fd: i32, addr: raw_ptr<u8>, addrlen: i32) -> i32
-Value* IntrinsicsGenerator::codegenBind(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__bind expects 3 arguments: (fd: i32, addr: raw_ptr<u8>, addrlen: "
-        "i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenBind(Value* fd, Value* addr,
+                                        Value* addrlen) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* addr = codegen(*expr.getArgs()[1]);
-  if (!addr) {
-    return nullptr;
-  }
-  Value* addrlen = codegen(*expr.getArgs()[2]);
-  if (!addrlen) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -225,22 +182,8 @@ Value* IntrinsicsGenerator::codegenBind(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, addr, addrlen}, "bind_result");
 }
 
-// __listen(fd: i32, backlog: i32) -> i32
-Value* IntrinsicsGenerator::codegenListen(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError("__listen expects 2 arguments: (fd: i32, backlog: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenListen(Value* fd, Value* backlog) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* backlog = codegen(*expr.getArgs()[1]);
-  if (!backlog) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -254,28 +197,9 @@ Value* IntrinsicsGenerator::codegenListen(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, backlog}, "listen_result");
 }
 
-// __accept(fd: i32, addr: raw_ptr<u8>, addrlen: raw_ptr<i32>) -> i32
-Value* IntrinsicsGenerator::codegenAccept(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__accept expects 3 arguments: (fd: i32, addr: raw_ptr<u8>, addrlen: "
-        "raw_ptr<i32>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenAccept(Value* fd, Value* addr,
+                                          Value* addrlen) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* addr = codegen(*expr.getArgs()[1]);
-  if (!addr) {
-    return nullptr;
-  }
-  Value* addrlen = codegen(*expr.getArgs()[2]);
-  if (!addrlen) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -285,28 +209,9 @@ Value* IntrinsicsGenerator::codegenAccept(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, addr, addrlen}, "accept_fd");
 }
 
-// __connect(fd: i32, addr: raw_ptr<u8>, addrlen: i32) -> i32
-Value* IntrinsicsGenerator::codegenConnect(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__connect expects 3 arguments: (fd: i32, addr: raw_ptr<u8>, addrlen: "
-        "i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenConnect(Value* fd, Value* addr,
+                                           Value* addrlen) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* addr = codegen(*expr.getArgs()[1]);
-  if (!addr) {
-    return nullptr;
-  }
-  Value* addrlen = codegen(*expr.getArgs()[2]);
-  if (!addrlen) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -320,32 +225,9 @@ Value* IntrinsicsGenerator::codegenConnect(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, addr, addrlen}, "connect_result");
 }
 
-// __send(fd: i32, buf: raw_ptr<u8>, len: i64, flags: i32) -> i64
-Value* IntrinsicsGenerator::codegenSend(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 4) {
-    logAndThrowError(
-        "__send expects 4 arguments: (fd: i32, buf: raw_ptr<u8>, len: i64, "
-        "flags: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenSend(Value* fd, Value* buf, Value* len,
+                                        Value* flags) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
-  Value* flags = codegen(*expr.getArgs()[3]);
-  if (!flags) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -362,32 +244,9 @@ Value* IntrinsicsGenerator::codegenSend(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, buf, len, flags}, "send_result");
 }
 
-// __recv(fd: i32, buf: raw_ptr<u8>, len: i64, flags: i32) -> i64
-Value* IntrinsicsGenerator::codegenRecv(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 4) {
-    logAndThrowError(
-        "__recv expects 4 arguments: (fd: i32, buf: raw_ptr<u8>, len: i64, "
-        "flags: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenRecv(Value* fd, Value* buf, Value* len,
+                                        Value* flags) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
-  Value* flags = codegen(*expr.getArgs()[3]);
-  if (!flags) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -404,22 +263,8 @@ Value* IntrinsicsGenerator::codegenRecv(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, buf, len, flags}, "recv_result");
 }
 
-// __shutdown(fd: i32, how: i32) -> i32
-Value* IntrinsicsGenerator::codegenShutdown(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 2) {
-    logAndThrowError("__shutdown expects 2 arguments: (fd: i32, how: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenShutdown(Value* fd, Value* how) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* how = codegen(*expr.getArgs()[1]);
-  if (!how) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -432,37 +277,10 @@ Value* IntrinsicsGenerator::codegenShutdown(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, how}, "shutdown_result");
 }
 
-// __setsockopt(fd: i32, level: i32, optname: i32, optval: raw_ptr<u8>, optlen:
-// i32) -> i32
-Value* IntrinsicsGenerator::codegenSetSockOpt(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 5) {
-    logAndThrowError(
-        "__setsockopt expects 5 arguments: (fd: i32, level: i32, optname: i32, "
-        "optval: raw_ptr<u8>, optlen: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenSetSockOpt(Value* fd, Value* level,
+                                              Value* optname, Value* optval,
+                                              Value* optlen) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* level = codegen(*expr.getArgs()[1]);
-  if (!level) {
-    return nullptr;
-  }
-  Value* optname = codegen(*expr.getArgs()[2]);
-  if (!optname) {
-    return nullptr;
-  }
-  Value* optval = codegen(*expr.getArgs()[3]);
-  if (!optval) {
-    return nullptr;
-  }
-  Value* optlen = codegen(*expr.getArgs()[4]);
-  if (!optlen) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -485,37 +303,10 @@ Value* IntrinsicsGenerator::codegenSetSockOpt(const CallExprAST& expr) {
                                  "setsockopt_result");
 }
 
-// __getsockopt(fd: i32, level: i32, optname: i32, optval: raw_ptr<u8>, optlen:
-// raw_ptr<i32>) -> i32
-Value* IntrinsicsGenerator::codegenGetSockOpt(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 5) {
-    logAndThrowError(
-        "__getsockopt expects 5 arguments: (fd: i32, level: i32, optname: i32, "
-        "optval: raw_ptr<u8>, optlen: raw_ptr<i32>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenGetSockOpt(Value* fd, Value* level,
+                                              Value* optname, Value* optval,
+                                              Value* optlen) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* level = codegen(*expr.getArgs()[1]);
-  if (!level) {
-    return nullptr;
-  }
-  Value* optname = codegen(*expr.getArgs()[2]);
-  if (!optname) {
-    return nullptr;
-  }
-  Value* optval = codegen(*expr.getArgs()[3]);
-  if (!optval) {
-    return nullptr;
-  }
-  Value* optlen = codegen(*expr.getArgs()[4]);
-  if (!optlen) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -663,27 +454,8 @@ static Function* getOrCreateAcceptFdHelper(llvm::Module* module,
   return func;
 }
 
-// __bind_ipv4(fd: i32, ip: i32, port: i32) -> i32
-Value* IntrinsicsGenerator::codegenBindIPv4(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__bind_ipv4 expects 3 arguments: (fd: i32, ip: i32, port: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenBindIPv4(Value* fd, Value* ip, Value* port) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* ip = codegen(*expr.getArgs()[1]);
-  if (!ip) {
-    return nullptr;
-  }
-  Value* port = codegen(*expr.getArgs()[2]);
-  if (!port) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -700,27 +472,9 @@ Value* IntrinsicsGenerator::codegenBindIPv4(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, ip, port}, "bind_ipv4_result");
 }
 
-// __connect_ipv4(fd: i32, ip: i32, port: i32) -> i32
-Value* IntrinsicsGenerator::codegenConnectIPv4(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__connect_ipv4 expects 3 arguments: (fd: i32, ip: i32, port: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenConnectIPv4(Value* fd, Value* ip,
+                                               Value* port) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* ip = codegen(*expr.getArgs()[1]);
-  if (!ip) {
-    return nullptr;
-  }
-  Value* port = codegen(*expr.getArgs()[2]);
-  if (!port) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -737,18 +491,8 @@ Value* IntrinsicsGenerator::codegenConnectIPv4(const CallExprAST& expr) {
   return ctx.builder->CreateCall(helper, {fd, ip, port}, "connect_ipv4_result");
 }
 
-// __accept_fd(fd: i32) -> i32
-Value* IntrinsicsGenerator::codegenAcceptFd(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 1) {
-    logAndThrowError("__accept_fd expects 1 argument: (fd: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenAcceptFd(Value* fd) {
   LLVMContext& llvmCtx = ctx.getContext();
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));
@@ -911,44 +655,12 @@ static Function* getOrCreateGetSockNameIPv4Helper(llvm::Module* module,
   return func;
 }
 
-// __sendto_ipv4(fd: i32, buf: raw_ptr<u8>, len: i64, flags: i32, ip: i32,
-// port: i32) -> i64
-Value* IntrinsicsGenerator::codegenSendToIPv4(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 6) {
-    logAndThrowError(
-        "__sendto_ipv4 expects 6 arguments: (fd: i32, buf: raw_ptr<u8>, "
-        "len: i64, flags: i32, ip: i32, port: i32)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenSendToIPv4(Value* fd, Value* buf, Value* len,
+                                              Value* flags, Value* ip,
+                                              Value* port) {
   LLVMContext& llvmCtx = ctx.getContext();
   auto* i32Ty = llvm::Type::getInt32Ty(llvmCtx);
   auto* i64Ty = llvm::Type::getInt64Ty(llvmCtx);
-
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
-  Value* flags = codegen(*expr.getArgs()[3]);
-  if (!flags) {
-    return nullptr;
-  }
-  Value* ip = codegen(*expr.getArgs()[4]);
-  if (!ip) {
-    return nullptr;
-  }
-  Value* port = codegen(*expr.getArgs()[5]);
-  if (!port) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, i32Ty);
@@ -971,44 +683,12 @@ Value* IntrinsicsGenerator::codegenSendToIPv4(const CallExprAST& expr) {
                                  "sendto_ipv4_result");
 }
 
-// __recvfrom_ipv4(fd: i32, buf: raw_ptr<u8>, len: i64, flags: i32,
-// out_ip: raw_ptr<i32>, out_port: raw_ptr<i32>) -> i64
-Value* IntrinsicsGenerator::codegenRecvFromIPv4(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 6) {
-    logAndThrowError(
-        "__recvfrom_ipv4 expects 6 arguments: (fd: i32, buf: raw_ptr<u8>, "
-        "len: i64, flags: i32, out_ip: raw_ptr<i32>, out_port: raw_ptr<i32>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenRecvFromIPv4(Value* fd, Value* buf,
+                                                Value* len, Value* flags,
+                                                Value* outIp, Value* outPort) {
   LLVMContext& llvmCtx = ctx.getContext();
   auto* i32Ty = llvm::Type::getInt32Ty(llvmCtx);
   auto* i64Ty = llvm::Type::getInt64Ty(llvmCtx);
-
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* buf = codegen(*expr.getArgs()[1]);
-  if (!buf) {
-    return nullptr;
-  }
-  Value* len = codegen(*expr.getArgs()[2]);
-  if (!len) {
-    return nullptr;
-  }
-  Value* flags = codegen(*expr.getArgs()[3]);
-  if (!flags) {
-    return nullptr;
-  }
-  Value* outIp = codegen(*expr.getArgs()[4]);
-  if (!outIp) {
-    return nullptr;
-  }
-  Value* outPort = codegen(*expr.getArgs()[5]);
-  if (!outPort) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, i32Ty);
@@ -1025,30 +705,9 @@ Value* IntrinsicsGenerator::codegenRecvFromIPv4(const CallExprAST& expr) {
                                  "recvfrom_ipv4_result");
 }
 
-// __getsockname_ipv4(fd: i32, out_ip: raw_ptr<i32>, out_port: raw_ptr<i32>)
-// -> i32
-Value* IntrinsicsGenerator::codegenGetSockNameIPv4(const CallExprAST& expr) {
-  if (expr.getArgs().size() != 3) {
-    logAndThrowError(
-        "__getsockname_ipv4 expects 3 arguments: (fd: i32, "
-        "out_ip: raw_ptr<i32>, out_port: raw_ptr<i32>)");
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenGetSockNameIPv4(Value* fd, Value* outIp,
+                                                   Value* outPort) {
   LLVMContext& llvmCtx = ctx.getContext();
-
-  Value* fd = codegen(*expr.getArgs()[0]);
-  if (!fd) {
-    return nullptr;
-  }
-  Value* outIp = codegen(*expr.getArgs()[1]);
-  if (!outIp) {
-    return nullptr;
-  }
-  Value* outPort = codegen(*expr.getArgs()[2]);
-  if (!outPort) {
-    return nullptr;
-  }
 
   if (!fd->getType()->isIntegerTy(32)) {
     fd = ctx.builder->CreateSExtOrTrunc(fd, llvm::Type::getInt32Ty(llvmCtx));

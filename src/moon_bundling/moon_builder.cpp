@@ -296,11 +296,10 @@ MoonBuilder::NativeSymbols MoonBuilder::prepareNativeSymbols(
 }
 
 MoonBuilder::ExportMetadata MoonBuilder::collectMetadata(
-    const sun::ast::BlockExprAST& program,
-    sun::semantic_analysis::SemanticAnalyzer& analyzer,
-    const std::string& inputHash, uint32_t staticInitOrder) {
+    const std::vector<sun::moon::ModuleMetadata>& prepared,
+    uint32_t staticInitOrder) {
   ExportMetadata result;
-  result.records = extractAnalyzedMetadata(program, analyzer, inputHash);
+  result.records = prepared;
   std::map<SourceFileId, SourceFileId> sourceFiles;
   for (auto& metadata : result.records) {
     /** Assigns bundle-local identifiers to source files. */
@@ -345,11 +344,11 @@ MoonBuilder::CompiledBundle MoonBuilder::compile(
   driver->setOwnBundleHash(inputs.inputHash);
   driver->setExternSymbolRenames(symbols.renames);
   /** Captures validated export metadata after semantic analysis. */
-  driver->setMetadataCallback(
-      [&](const sun::ast::BlockExprAST& program,
-          sun::semantic_analysis::SemanticAnalyzer& analyzer) {
-        result.metadata = collectMetadata(program, analyzer, inputs.inputHash,
-                                          driver->getStaticInitOrder());
+  driver->setSemanticMetadataCallback(
+      [&](const sun::semantic_analysis::program::SemanticProgram&,
+          const std::vector<sun::moon::ModuleMetadata>& prepared) {
+        result.metadata =
+            collectMetadata(prepared, driver->getStaticInitOrder());
         if (!options.debugInfo) {
           const auto root = fs::canonical(entrypoint).parent_path().string();
           for (auto& metadata : result.metadata.records) {
@@ -360,7 +359,7 @@ MoonBuilder::CompiledBundle MoonBuilder::compile(
   driver->compileFiles(inputs.report.sunFiles, inputs.report.moonImports, {},
                        {}, inputs.protoModules);
   // The returned driver must not retain references to this function's locals.
-  driver->setMetadataCallback({});
+  driver->setSemanticMetadataCallback({});
   return result;
 }
 

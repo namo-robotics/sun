@@ -12,7 +12,6 @@
 #include "support/source_manager.h"
 #include "support/sun_path.h"
 
-using sun::semantic_analysis::QualifiedName;
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
@@ -134,37 +133,7 @@ bool NodeFinder::isDocumentFile(const Position& loc) {
   return matches;
 }
 
-/** Finds a concrete generic instance and its type bindings for editor lookup.
- */
-const ExprAST* firstSpecialization(const ExprAST& node, Bindings& bindings) {
-  if (node.getType() == ASTNodeType::CLASS_DEFINITION) {
-    const auto& cls = static_cast<const ClassDefinitionAST&>(node);
-    if (!cls.isGeneric() || cls.getSpecializations().empty()) {
-      return nullptr;
-    }
-    const auto& spec = cls.getSpecializations().begin()->second;
-    // Class-level bindings are recorded on every cloned method
-    for (const auto& method : spec->getMethods()) {
-      if (method.function && method.function->getProto().hasTypeBindings()) {
-        bindings = method.function->getProto().getTypeBindings();
-        break;
-      }
-    }
-    return spec.get();
-  }
-  if (node.getType() == ASTNodeType::FUNCTION) {
-    const auto& fn = static_cast<const FunctionAST&>(node);
-    if (!fn.getProto().isGeneric() || fn.getSpecializations().empty()) {
-      return nullptr;
-    }
-    const auto& spec = fn.getSpecializations().begin()->second;
-    bindings = spec->getProto().getTypeBindings();
-    return spec.get();
-  }
-  return nullptr;
-}
-
-/** Finds the syntax node and ancestor chain at a document offset. */
+/** Finds the original syntax node and ancestor chain at a document offset. */
 std::optional<Target> locate(const BlockExprAST& program,
                              const std::string& documentPath, int offset) {
   NodeFinder finder(documentPath, offset);
@@ -172,31 +141,7 @@ std::optional<Target> locate(const BlockExprAST& program,
   if (finder.chain().empty()) {
     return std::nullopt;
   }
-  Target target{finder.chain(), {}};
-
-  // The same offset is looked up inside the first specialization and its
-  // concrete types are read back through the bindings. A cursor on the
-  // template's own header stays on the template, which still carries the
-  // annotations as written.
-  for (size_t i = 0; i + 1 < target.chain.size(); ++i) {
-    Bindings bindings;
-    const ExprAST* specialization =
-        firstSpecialization(*target.chain[i], bindings);
-    if (!specialization) {
-      continue;
-    }
-    NodeFinder inner(documentPath, offset);
-    if (!inner.visit(*specialization) || inner.chain().empty()) {
-      break;
-    }
-    std::vector<const ExprAST*> chain(target.chain.begin(),
-                                      target.chain.begin() + i);
-    chain.insert(chain.end(), inner.chain().begin(), inner.chain().end());
-    target.chain = std::move(chain);
-    target.bindings.insert(target.bindings.end(), bindings.begin(),
-                           bindings.end());
-  }
-  return target;
+  return Target{finder.chain()};
 }
 
 // ---------------------------------------------------------------------------
@@ -245,25 +190,6 @@ std::string declarationName(const ExprAST& node) {
   }
 }
 
-/** Returns the declaration name together with its enclosing scopes. */
-QualifiedName declarationQualifiedName(const ExprAST& node) {
-  switch (node.getType()) {
-    case ASTNodeType::FUNCTION:
-      return static_cast<const FunctionAST&>(node)
-          .getProto()
-          .getQualifiedName();
-    case ASTNodeType::CLASS_DEFINITION:
-      return static_cast<const ClassDefinitionAST&>(node).getQualifiedName();
-    case ASTNodeType::INTERFACE_DEFINITION:
-      return static_cast<const InterfaceDefinitionAST&>(node)
-          .getQualifiedName();
-    case ASTNodeType::VARIABLE_CREATION:
-      return static_cast<const VariableCreationAST&>(node).getQualifiedName();
-    default:
-      return {};
-  }
-}
-
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
 namespace {
@@ -306,16 +232,19 @@ void forEachDeclaration(const ExprAST& node,
   }
 }
 
-/** Find analyzed source syntax by its selected declaration identity. */
-const ExprAST* findDeclarationById(const ExprAST& node,
-                                   sun::semantic_analysis::DeclarationId id) {
-  if (node.getDeclarationId() == id) {
+/** Find original syntax by source location without consulting analysis
+ * annotations. */
+const ExprAST* syntaxAt(const ExprAST& node,
+                        const semantic::SourceSpan& source) {
+  const auto& position = node.getLocation();
+  if (position.filePath == source.file && position.offset == source.begin &&
+      position.endOffset.value_or(position.offset) == source.end) {
     return &node;
   }
   const ExprAST* found = nullptr;
   forEachChild(node, [&](const ExprAST& child) {
     if (!found) {
-      found = findDeclarationById(child, id);
+      found = syntaxAt(child, source);
     }
   });
   return found;
@@ -340,79 +269,80 @@ Declaration declarationOf(const ExprAST& node) {
   return declaration;
 }
 
-/** Finds a declaration by its local and qualified names. */
+/** Find a module-level declaration by its written name and optional module
+ * path. */
 const ExprAST* findDeclaration(const BlockExprAST& program,
-                               const std::string& name,
-                               const QualifiedName& qualified) {
-  const ExprAST* byName = nullptr;
-  const ExprAST* byQualifiedName = nullptr;
-  forEachDeclaration(program, [&](const ExprAST& decl) {
-    if (declarationName(decl) != name) {
+                               const std::string& name) {
+  const ExprAST* found = nullptr;
+  std::function<void(const ExprAST&, const std::string&)> visit;
+  visit = [&](const ExprAST& node, const std::string& prefix) {
+    if (found) {
       return;
     }
-    if (!byName) {
-      byName = &decl;
+    std::string path = prefix;
+    if (const auto* module = dynamic_cast<const sun::ast::ModuleAST*>(&node)) {
+      path += module->getName() + ".";
     }
-    if (!qualified.empty() && declarationQualifiedName(decl) == qualified) {
-      byQualifiedName = &decl;
+    if (node.getType() == ASTNodeType::BLOCK ||
+        node.getType() == ASTNodeType::MODULE ||
+        node.getType() == ASTNodeType::MOON_SCOPE) {
+      forEachChild(node, [&](const ExprAST& child) { visit(child, path); });
+    } else if (declarationName(node) == name ||
+               path + declarationName(node) == name) {
+      found = &node;
     }
-  });
-  return byQualifiedName ? byQualifiedName : byName;
+  };
+  visit(program, "");
+  return found;
 }
 
-/** Unwraps reference types to inspect the underlying value type. */
-const sun::types::Type* stripReference(const sun::types::Type* type) {
-  while (type && type->getKind() == sun::types::Type::Kind::Reference) {
-    type = static_cast<const sun::types::ReferenceType*>(type)
-               ->getReferencedType()
-               .get();
+std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
+                                               const SemanticQueries& queries,
+                                               semantic::DeclarationId id) {
+  const auto* record = queries.declaration(id);
+  if (!record) {
+    return std::nullopt;
   }
-  return type;
-}
-
-/** Finds the syntax declaration corresponding to a semantic type. */
-const ExprAST* findTypeDefinition(const BlockExprAST& program,
-                                  const sun::types::Type& type) {
-  std::string name;
-  QualifiedName qualified;
-  switch (type.getKind()) {
-    case sun::types::Type::Kind::Class: {
-      const auto& cls = static_cast<const sun::types::ClassType&>(type);
-      qualified = cls.isSpecialized() ? cls.getGenericQualifiedName()
-                                      : cls.getQualifiedName();
-      if (!qualified.empty()) {
-        name = qualified.baseName;
-      } else if (cls.isSpecialized() && !cls.getBaseGenericName().empty()) {
-        name = cls.getBaseGenericName();
-      } else {
-        name = cls.getBaseName();
+  if (record->getKind() == semantic::DeclarationKind::Field ||
+      record->getKind() == semantic::DeclarationKind::Variant) {
+    auto owner = semanticDeclaration(program, queries, record->owner);
+    if (owner && owner->node) {
+      if (auto member = findMember(*owner->node, record->name)) {
+        return member;
       }
-      break;
     }
-    case sun::types::Type::Kind::Interface: {
-      const auto& iface = static_cast<const sun::types::InterfaceType&>(type);
-      name = iface.isSpecialized() && !iface.getBaseGenericName().empty()
-                 ? iface.getBaseGenericName()
-                 : iface.getBaseName();
-      qualified = iface.getQualifiedName();
-      break;
-    }
-    case sun::types::Type::Kind::Enum: {
-      const auto& enumType = static_cast<const sun::types::EnumType&>(type);
-      name = enumType.isGenericSpecialization() ? enumType.getGenericBase()
-                                                : enumType.getBaseName();
-      qualified = enumType.getQualifiedName();
-      break;
-    }
-    default:
-      return nullptr;
   }
-  // Names from the type registry may carry a scope path; keep the last part
-  size_t dot = name.rfind('.');
-  if (dot != std::string::npos) {
-    name = name.substr(dot + 1);
+  if (record->specialization) {
+    if (auto original = semanticDeclaration(program, queries,
+                                            record->specialization->origin)) {
+      return original;
+    }
   }
-  return findDeclaration(program, name, qualified);
+  if (record->origins.empty()) {
+    return std::nullopt;
+  }
+  const auto& source = queries.source(record->origins.front().syntax);
+  const auto* syntax = syntaxAt(program, source);
+  if (syntax && declarationName(*syntax) == record->name) {
+    return declarationOf(*syntax);
+  }
+  Position position(source.line, source.column, source.begin, source.file);
+  position.endOffset = source.end;
+  return Declaration{position, "", syntax, record->name};
+}
+
+const ExprAST* findTypeDefinition(const BlockExprAST& program,
+                                  const SemanticQueries& queries,
+                                  semantic::TypeId id) {
+  const auto* type = queries.type(id);
+  while (type && type->kind == semantic::TypeKind::Reference) {
+    type = queries.type(type->element);
+  }
+  if (!type || type->kind != semantic::TypeKind::Nominal) {
+    return nullptr;
+  }
+  auto declaration = semanticDeclaration(program, queries, type->declaration);
+  return declaration ? declaration->node : nullptr;
 }
 
 /** Finds a named member in a type definition. */
@@ -535,11 +465,11 @@ std::optional<Declaration> findLocalDeclaration(
 }
 
 /** Resolves the named member on the receiver's type. */
-std::optional<Declaration> findMemberDeclaration(
-    const BlockExprAST& program, const ExprAST& object,
-    const std::string& member, const QualifiedName& qualifiedName) {
-  const sun::types::Type* objectType =
-      stripReference(object.getResolvedType().get());
+std::optional<Declaration> findMemberDeclaration(const BlockExprAST& program,
+                                                 const SemanticQueries& queries,
+                                                 const ExprAST& object,
+                                                 const std::string& member) {
+  const auto objectType = queries.typeAt(object.getLocation());
   if (!objectType) {
     // A match pattern's object is never typed: `Shape.Circle(r)` names the
     // enum directly
@@ -547,25 +477,20 @@ std::optional<Declaration> findMemberDeclaration(
       return std::nullopt;
     }
     const auto& ref = static_cast<const VariableReferenceAST&>(object);
-    QualifiedName qualified;
-    if (ref.hasQualifiedName()) {
-      qualified = ref.getQualifiedName();
-    }
-    const ExprAST* definition =
-        findDeclaration(program, ref.getName(), qualified);
+    const ExprAST* definition = findDeclaration(program, ref.getName());
     if (!definition) {
       return std::nullopt;
     }
     return findMember(*definition, member);
   }
-  if (objectType->getKind() == sun::types::Type::Kind::Module) {
+  if (queries.type(objectType)->kind == semantic::TypeKind::Module) {
     // `m.f`: the analyzer recorded which module's `f` was meant
-    if (const ExprAST* decl = findDeclaration(program, member, qualifiedName)) {
+    if (const ExprAST* decl = findDeclaration(program, member)) {
       return declarationOf(*decl);
     }
     return std::nullopt;
   }
-  const ExprAST* definition = findTypeDefinition(program, *objectType);
+  const ExprAST* definition = findTypeDefinition(program, queries, objectType);
   if (!definition) {
     return std::nullopt;
   }
@@ -574,20 +499,14 @@ std::optional<Declaration> findMemberDeclaration(
 
 /** Resolves the declaration referenced by a node in its enclosing scopes. */
 std::optional<Declaration> findDeclarationOf(
-    const BlockExprAST& program, const std::vector<const ExprAST*>& chain,
-    const ExprAST& node, const DeclarationIndex* declarations) {
-  if (auto target = node.getTargetDeclarationId()) {
-    const ExprAST* declaration = nullptr;
-    if (declarations) {
-      auto found = declarations->find(target);
-      if (found != declarations->end()) {
-        declaration = found->second;
+    const BlockExprAST& program, const SemanticQueries& queries,
+    const std::vector<const ExprAST*>& chain, const ExprAST& node) {
+  if (node.getType() != ASTNodeType::THIS) {
+    if (const auto* value = queries.valueAt(node.getLocation())) {
+      if (auto declaration =
+              semanticDeclaration(program, queries, value->target)) {
+        return declaration;
       }
-    } else {
-      declaration = findDeclarationById(program, target);
-    }
-    if (declaration) {
-      return declarationOf(*declaration);
     }
   }
   switch (node.getType()) {
@@ -596,12 +515,7 @@ std::optional<Declaration> findDeclarationOf(
       if (auto local = findLocalDeclaration(chain, node, ref.getName())) {
         return local;
       }
-      QualifiedName qualified;
-      if (ref.hasQualifiedName()) {
-        qualified = ref.getQualifiedName();
-      }
-      if (const ExprAST* decl =
-              findDeclaration(program, ref.getName(), qualified)) {
+      if (const ExprAST* decl = findDeclaration(program, ref.getName())) {
         return declarationOf(*decl);
       }
       return std::nullopt;
@@ -609,16 +523,15 @@ std::optional<Declaration> findDeclarationOf(
     case ASTNodeType::GENERIC_CALL: {
       const auto& call = static_cast<const sun::ast::GenericCallAST&>(node);
       if (const ExprAST* decl =
-              findDeclaration(program, call.getFunctionName(), {})) {
+              findDeclaration(program, call.getFunctionName())) {
         return declarationOf(*decl);
       }
       return std::nullopt;
     }
     case ASTNodeType::CALL:
       return findDeclarationOf(
-          program, chain,
-          *static_cast<const sun::ast::CallExprAST&>(node).getCallee(),
-          declarations);
+          program, queries, chain,
+          *static_cast<const sun::ast::CallExprAST&>(node).getCallee());
     case ASTNodeType::THIS: {
       for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         if ((*it)->getType() == ASTNodeType::CLASS_DEFINITION) {
@@ -632,9 +545,8 @@ std::optional<Declaration> findDeclarationOf(
       if (!access.getObject()) {
         return std::nullopt;
       }
-      return findMemberDeclaration(program, *access.getObject(),
-                                   access.getMemberName(),
-                                   access.getQualifiedName());
+      return findMemberDeclaration(program, queries, *access.getObject(),
+                                   access.getMemberName());
     }
     case ASTNodeType::MEMBER_ASSIGNMENT: {
       const auto& assignment =
@@ -642,8 +554,8 @@ std::optional<Declaration> findDeclarationOf(
       if (!assignment.getObject()) {
         return std::nullopt;
       }
-      return findMemberDeclaration(program, *assignment.getObject(),
-                                   assignment.getMemberName(), {});
+      return findMemberDeclaration(program, queries, *assignment.getObject(),
+                                   assignment.getMemberName());
     }
     default:
       return std::nullopt;
@@ -833,14 +745,10 @@ const ExprAST* findAnnotatedType(const BlockExprAST& program,
     named = named->elementType.get();
   }
   std::string name = named->baseName;
-  size_t dot = name.rfind('.');
-  if (dot != std::string::npos) {
-    name = name.substr(dot + 1);
-  }
   if (name.empty()) {
     return nullptr;
   }
-  const ExprAST* decl = findDeclaration(program, name, {});
+  const ExprAST* decl = findDeclaration(program, name);
   if (!decl) {
     return nullptr;
   }
@@ -982,8 +890,8 @@ std::optional<Declaration> ownDeclaration(const ExprAST& node, int offset,
 
 /** Resolves a syntax node to the declaration it denotes. */
 std::optional<Declaration> resolveSymbol(
-    const BlockExprAST& program, const std::vector<const ExprAST*>& chain,
-    const ExprAST& node, const DeclarationIndex* declarations) {
+    const BlockExprAST& program, const SemanticQueries& queries,
+    const std::vector<const ExprAST*>& chain, const ExprAST& node) {
   std::string name;
   if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
     name = static_cast<const VariableReferenceAST&>(node).getName();
@@ -991,7 +899,7 @@ std::optional<Declaration> resolveSymbol(
     name = static_cast<const sun::ast::VariableAssignmentAST&>(node).getName();
   }
   if (name.empty()) {
-    return findDeclarationOf(program, chain, node, declarations);
+    return findDeclarationOf(program, queries, chain, node);
   }
   if (auto local = findLocalDeclaration(chain, node, name)) {
     return local;
@@ -1000,9 +908,9 @@ std::optional<Declaration> resolveSymbol(
     return parameter;
   }
   if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
-    return findDeclarationOf(program, chain, node, declarations);
+    return findDeclarationOf(program, queries, chain, node);
   }
-  const ExprAST* decl = findDeclaration(program, name, {});
+  const ExprAST* decl = findDeclaration(program, name);
   if (!decl) {
     return std::nullopt;
   }
@@ -1018,14 +926,14 @@ namespace {
  * of the literal's type
  */
 std::optional<Declaration> findLiteralField(
-    const BlockExprAST& program, const sun::ast::StructLiteralAST& literal,
-    int offset, const std::string& source) {
-  const sun::types::Type* type =
-      stripReference(literal.getResolvedType().get());
+    const BlockExprAST& program, const SemanticQueries& queries,
+    const sun::ast::StructLiteralAST& literal, int offset,
+    const std::string& source) {
+  const auto type = queries.typeAt(literal.getLocation());
   if (!type) {
     return std::nullopt;
   }
-  const ExprAST* definition = findTypeDefinition(program, *type);
+  const ExprAST* definition = findTypeDefinition(program, queries, type);
   if (!definition) {
     return std::nullopt;
   }
@@ -1043,13 +951,14 @@ std::optional<Declaration> findLiteralField(
 
 /** Resolves the declaration under a selected source position. */
 std::optional<Declaration> declarationUnder(const BlockExprAST& program,
+                                            const SemanticQueries& queries,
                                             const Target& target, int offset,
                                             const std::string& source) {
   const ExprAST& node = target.node();
   if (node.getType() == ASTNodeType::STRUCT_LITERAL) {
     return findLiteralField(
-        program, static_cast<const sun::ast::StructLiteralAST&>(node), offset,
-        source);
+        program, queries, static_cast<const sun::ast::StructLiteralAST&>(node),
+        offset, source);
   }
   if (auto own = ownDeclaration(node, offset, source)) {
     return own;
@@ -1063,11 +972,12 @@ std::optional<Declaration> declarationUnder(const BlockExprAST& program,
       }
     }
   }
-  return resolveSymbol(program, target.chain, node);
+  return resolveSymbol(program, queries, target.chain, node);
 }
 
 /** Finds the declaration associated with a document byte offset. */
 std::optional<Declaration> findDeclarationAt(const BlockExprAST& program,
+                                             const SemanticQueries& queries,
                                              const std::string& documentPath,
                                              const std::string& source,
                                              int byteOffset) {
@@ -1090,7 +1000,7 @@ std::optional<Declaration> findDeclarationAt(const BlockExprAST& program,
   if (!target) {
     return std::nullopt;
   }
-  return declarationUnder(program, *target, byteOffset, source);
+  return declarationUnder(program, queries, *target, byteOffset, source);
 }
 
 }  // namespace sun::lsp

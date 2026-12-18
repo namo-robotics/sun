@@ -19,6 +19,8 @@
 // Debug Mode Tests
 // ============================================================================
 
+/** Debug inspection preserves generated artifacts through the semantic
+ * pipeline. */
 TEST(Tooling_Backend_Debug, debug_mode_generates_scope_html) {
   sun::driver::initTestEnvironment();
 

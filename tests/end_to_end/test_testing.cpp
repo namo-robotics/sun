@@ -13,7 +13,7 @@
 
 using sun::driver::executeTestsWithStdlib;
 
-// Every test passes: exit code 0, in both parallel and sequential modes.
+/** Runs passing tests in both modes through the published semantic program. */
 TEST(EndToEnd_Testing, all_passing_tests_exit_zero) {
   const std::string program = R"(
     using std;

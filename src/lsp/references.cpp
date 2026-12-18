@@ -297,7 +297,7 @@ class DeclaredNameFinder {
     }
     from += static_cast<int>(cls.getName().size());
     for (const auto& iface : cls.getImplementedInterfaces()) {
-      const ExprAST* decl = findDeclaration(program_, iface.name, {});
+      const ExprAST* decl = findDeclaration(program_, iface.name);
       if (!decl || !out_.matches(declarationOf(*decl), file)) {
         continue;
       }
@@ -394,25 +394,19 @@ class DeclaredNameFinder {
 
 /**
  * Finds the uses: every expression naming a symbol, resolved the way the
- * cursor is. A generic body is visited through its first specialization,
- * the only analyzed copy; it keeps the template's spans.
+ * cursor is. Generic bodies use their original syntax and semantic source
+ * mappings.
  */
 class UseFinder {
  public:
   /** Connects a symbol-use walk to the shared reference collector. */
-  UseFinder(const BlockExprAST& program, Collector& out)
-      : program_(program), out_(out) {
-    indexDeclarations(program);
-  }
+  UseFinder(const BlockExprAST& program, const SemanticQueries& queries,
+            Collector& out)
+      : program_(program), queries_(queries), out_(out) {}
 
   /** Visits expressions to collect references to the selected declarations. */
   void visit(const ExprAST& node, const std::string& inheritedFile) {
     if (node.getType() == ASTNodeType::MOON_SCOPE) {
-      return;
-    }
-    Bindings bindings;
-    if (const ExprAST* specialization = firstSpecialization(node, bindings)) {
-      visit(*specialization, inheritedFile);
       return;
     }
     const Position& loc = node.getLocation();
@@ -487,7 +481,7 @@ class UseFinder {
       return;
     }
     std::optional<Declaration> declaration =
-        resolveSymbol(program_, chain_, node, &declarations_);
+        resolveSymbol(program_, queries_, chain_, node);
     if (!declaration || !out_.matches(*declaration, file)) {
       return;
     }
@@ -564,12 +558,11 @@ class UseFinder {
    */
   void considerFields(const sun::ast::StructLiteralAST& literal,
                       const std::string& file, const std::string& text) {
-    const sun::types::Type* type =
-        stripReference(literal.getResolvedType().get());
+    const auto type = queries_.typeAt(literal.getLocation());
     if (!type) {
       return;
     }
-    const ExprAST* definition = findTypeDefinition(program_, *type);
+    const ExprAST* definition = findTypeDefinition(program_, queries_, type);
     if (!definition) {
       return;
     }
@@ -585,17 +578,9 @@ class UseFinder {
     }
   }
 
-  /** Indexes declarations in traversal order, matching single-symbol lookup. */
-  void indexDeclarations(const ExprAST& node) {
-    if (auto id = node.getDeclarationId()) {
-      declarations_.emplace(id, &node);
-    }
-    forEachChild(node, [&](const ExprAST& child) { indexDeclarations(child); });
-  }
-
   const BlockExprAST& program_;
   Collector& out_;
-  DeclarationIndex declarations_;
+  const SemanticQueries& queries_;
   std::vector<const ExprAST*> chain_;
   std::string chainFile_;
 };
@@ -654,7 +639,7 @@ class GroupBuilder {
     } else {
       const auto& cls = static_cast<const ClassDefinitionAST&>(*owner);
       for (const auto& iface : cls.getImplementedInterfaces()) {
-        const ExprAST* decl = findDeclaration(program_, iface.name, {});
+        const ExprAST* decl = findDeclaration(program_, iface.name);
         if (!decl) {
           continue;
         }
@@ -698,7 +683,7 @@ class GroupBuilder {
       const auto& cls = static_cast<const ClassDefinitionAST&>(def);
       bool implements = false;
       for (const auto& iface : cls.getImplementedInterfaces()) {
-        const ExprAST* decl = findDeclaration(program_, iface.name, {});
+        const ExprAST* decl = findDeclaration(program_, iface.name);
         if (decl &&
             sameDeclaration(declarationOf(*decl), declarationOf(interface))) {
           implements = true;
@@ -732,6 +717,7 @@ MemberGroup memberGroupOf(const BlockExprAST& program,
 
 /** Collects source occurrences of the selected declarations. */
 Occurrences findOccurrences(const BlockExprAST& program,
+                            const SemanticQueries& queries,
                             const std::string& documentPath,
                             const std::string& source,
                             const std::vector<Declaration>& targets,
@@ -742,7 +728,7 @@ Occurrences findOccurrences(const BlockExprAST& program,
   }
   DeclaredNameFinder names(program, out);
   names.visit(program, "");
-  UseFinder uses(program, out);
+  UseFinder uses(program, queries, out);
   uses.visit(program, "");
 
   Occurrences occurrences;
@@ -753,19 +739,20 @@ Occurrences findOccurrences(const BlockExprAST& program,
 
 /** Returns references to the symbol selected at a document offset. */
 std::vector<SymbolLocation> computeReferences(const BlockExprAST& program,
+                                              const SemanticQueries& queries,
                                               const std::string& filePath,
                                               const std::string& source,
                                               int byteOffset,
                                               bool includeDeclaration) {
   std::string documentPath = normalizePath(filePath);
   std::optional<Declaration> declaration =
-      findDeclarationAt(program, documentPath, source, byteOffset);
+      findDeclarationAt(program, queries, documentPath, source, byteOffset);
   if (!declaration) {
     return {};
   }
 
   Occurrences occurrences = findOccurrences(
-      program, documentPath, source,
+      program, queries, documentPath, source,
       memberGroupOf(program, *declaration, documentPath).members,
       includeDeclaration);
   std::vector<SymbolLocation>& locations = occurrences.locations;

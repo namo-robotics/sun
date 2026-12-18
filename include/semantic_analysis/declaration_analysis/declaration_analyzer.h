@@ -153,6 +153,68 @@ class DeclarationAnalyzer {
   SemanticAnalyzer &sema_;
   std::vector<const sun::ast::VariableCreationAST *> globalsInProgress_;
 
+  /** Check an extern variable's scope, annotation and C representation.
+   * For example, an extern i32 has an explicit type and no initializer.
+   * @param variable Declaration whose resolved type is retained for later use.
+   */
+  void analyzeExternVariable(sun::ast::VariableCreationAST &variable);
+
+  /** Analyze an initializer using the annotation as its expected type.
+   * For example, an array literal uses the declared element type.
+   * @param variable Declaration supplying the initializer and diagnostic
+   * context.
+   * @param declaredType Expected type, or absent when the type is inferred.
+   * @return Initializer type; an unsafe block that always exits is rejected.
+   */
+  sun::types::TypePtr analyzeVariableInitializer(
+      sun::ast::VariableCreationAST &variable,
+      const sun::types::TypePtr &declaredType);
+
+  /** Check whether a variable borrows its initializer's existing storage.
+   * For example, binding a value to ref T borrows a compatible place.
+   * An initializer that already returns a reference uses normal assignability.
+   * @param variable Declaration supplying the initializer and diagnostic
+   * context.
+   * @param declaredType Annotated type, or absent for inference.
+   * @param initializerType Resolved initializer type.
+   * @return Whether this binding takes a borrow; invalid borrow targets throw.
+   */
+  bool checkVariableBorrow(const sun::ast::VariableCreationAST &variable,
+                           const sun::types::TypePtr &declaredType,
+                           const sun::types::TypePtr &initializerType);
+
+  /** Resolve a binding after checking borrowing, moving and assignability.
+   * For example, an integer literal may be coerced to the annotated type.
+   * @param variable Declaration supplying the initializer and diagnostic
+   * context.
+   * @param declaredType Annotated type, or absent for inference.
+   * @param initializerType Resolved initializer type before literal coercion.
+   * @return Validated declared type, or the inferred initializer type.
+   */
+  sun::types::TypePtr resolveVariableBinding(
+      sun::ast::VariableCreationAST &variable,
+      const sun::types::TypePtr &declaredType,
+      const sun::types::TypePtr &initializerType);
+
+  /** Reject types that cannot be stored in the variable's scope.
+   * For example, a global cannot retain a lambda's stack environment.
+   * @param variable Declaration supplying scope-sensitive diagnostic context.
+   * @param type Selected variable type, checked for void and type parameters
+   * too.
+   */
+  void validateVariableStorageType(
+      const sun::ast::VariableCreationAST &variable,
+      const sun::types::TypePtr &type);
+
+  /** Check a borrow target and require mutable storage for mutable references.
+   * For example, both a ref binding and a reference declaration use this check.
+   * @param target Analyzed expression whose storage will be borrowed.
+   * @param isMutable Whether the reference permits mutation.
+   * @param location Source location used for diagnostics.
+   */
+  void validateReferenceTarget(const sun::ast::ExprAST &target, bool isMutable,
+                               const sun::support::Position &location);
+
   /**
    * Validate parameter names and resolve their types from prototype.
    * Throws if any parameter name is reserved; applies auto-ref conversion.
@@ -171,7 +233,7 @@ class DeclarationAnalyzer {
    * The variables a lambda captures, marking the ones its `[ref x]` list asks
    * to capture by reference.
    */
-  std::vector<sun::ast::Capture> buildCaptures(
+  std::vector<sun::semantic_analysis::Capture> buildCaptures(
       const sun::ast::LambdaAST &lambda);
 };
 }  // namespace sun::semantic_analysis

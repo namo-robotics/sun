@@ -7,10 +7,8 @@
 #pragma once
 
 // Foundation headers
-#include "ast/analysis.h"
 #include "ast/ast_common.h"
 #include "ast/ast_fwd.h"
-#include "ast/ast_utils.h"
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
 

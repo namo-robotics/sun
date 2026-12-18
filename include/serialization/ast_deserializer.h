@@ -79,9 +79,8 @@ class ASTDeserializer {
    * Retain validated persistent identities until the declaration pass interns
    * them.
    */
-  void deserializeIdentity(
-      const pbc::DeclarationIdentity& proto,
-      sun::semantic_analysis::DeclarationIdentity& identity) const;
+  void deserializeIdentity(const pbc::DeclarationIdentity& proto,
+                           sun::ast::SourceDeclaration& identity) const;
 
   /**
    * Type annotation deserialization

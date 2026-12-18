@@ -10,7 +10,7 @@
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-/** A local ID for a declaration within its owning analysis session. */
+/** A process-local declaration identity preserved across compiler stages. */
 class DeclarationId {
   uint64_t value_ = 0;
 
@@ -21,7 +21,8 @@ class DeclarationId {
   /** Construct a local ID allocated by a declaration table. */
   explicit DeclarationId(uint64_t value) : value_(value) {}
 
-  /** Return the table index; this value is never a persistent identity. */
+  /** Return the opaque identity value, not a table position or persistent ID.
+   */
   uint64_t index() const { return value_; }
 
   /** Report whether this local ID has been assigned. */
@@ -37,6 +38,13 @@ class DeclarationId {
   bool operator<(DeclarationId other) const { return value_ < other.value_; }
 };
 
+/** Allocate a unique declaration identity shared by frontend and semantic
+ * records. For example, publishing a variable keeps the identity assigned
+ * during lookup.
+ * @return A nonzero process-local identity that is never reused.
+ */
+DeclarationId createDeclarationId();
+
 /** Persistent source identities retained across importing analysis sessions.
  */
 struct LibraryDeclarationIdentity {
@@ -48,15 +56,22 @@ struct LibraryDeclarationIdentity {
 
 /** One original declaration exported with its persistent ownership links. */
 struct LibraryDeclarationRecord {
+  /** Serialized persistent identity of this declaration. */
   std::string persistentId;
+  /** Numeric DeclarationKind value identifying the declaration's role. */
   uint32_t kind = 0;
+  /** Name of the declaration within its enclosing scope. */
   std::string name;
+  /** Persistent identity of the owning declaration, or empty if absent. */
   std::string owner;
+  /** Persistent identity of the containing module, or empty if absent. */
   std::string module;
+  /** Content hash of the library bundle that owns this declaration. */
   std::string bundleHash;
 };
 
-/** Annotation data that survives recomputing types within one session. */
+/** Declaration and binder identities owned by one frontend declaration table.
+ */
 struct DeclarationIdentity {
   std::optional<LibraryDeclarationIdentity> imported;
   DeclarationId id;
@@ -65,14 +80,6 @@ struct DeclarationIdentity {
   std::vector<DeclarationId> variadicParameters;
   std::vector<DeclarationId> typeParameters;
   std::vector<DeclarationId> lifetimeParameters;
-
-  /** Discard local IDs and session state while retaining persistent source IDs.
-   */
-  void resetSession() {
-    auto source = std::move(imported);
-    *this = {};
-    imported = std::move(source);
-  }
 };
 
 }  // namespace sun::semantic_analysis

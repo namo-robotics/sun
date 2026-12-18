@@ -30,25 +30,32 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (enumDef.isGeneric()) {
           if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
             ctx_.currentScope().declareGenericEnum(
-                enumDef.getName(), {&enumDef, enumDef.getTypeParameters(),
-                                    enumDef.getQualifiedName()});
+                enumDef.getName(),
+                {&enumDef,
+                 enumDef.getTypeParameters(),
+                 ctx_.expressionFacts().name(enumDef),
+                 {},
+                 ctx_.declarationRegistry().getDeclarationId(enumDef)});
           }
           break;
         }
         if (ctx_.lookupEnum(enumDef.getName())) {
           break;
         }
-        auto enumType = ctx_.types()->getEnum(enumDef.getDeclarationId(),
-                                              enumDef.getQualifiedName());
+        auto enumType = ctx_.types()->getEnum(
+            ctx_.declarationRegistry().getDeclarationId(enumDef),
+            ctx_.expressionFacts().name(enumDef));
         for (const auto& variant : enumDef.getVariants()) {
           enumType->addVariant(variant.name, variant.value,
-                               variant.declaration.id);
+                               ctx_.declarationRegistry()
+                                   .getDeclarationIdentity(variant.declaration)
+                                   .id);
         }
         enumType->setBaseName(enumDef.getName());
         enumType->setUnderlyingType(
             Types::fromString(enumDef.getUnderlyingTypeName()));
         enumType->visibility = enumDef.getVisibility();
-        enumType->setQualifiedName(enumDef.getQualifiedName());
+        enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
         ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
         break;
       }
@@ -56,7 +63,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         auto& interfaceDef =
             static_cast<sun::ast::InterfaceDefinitionAST&>(*expr);
         ctx_.interfaceDefinitions.emplace(
-            interfaceDef.getDeclarationId(),
+            ctx_.declarationRegistry().getDeclarationId(interfaceDef),
             SemanticContext::InterfaceDefinition{&interfaceDef, ctx_.scope()});
         if (ctx_.lookupInterface(interfaceDef.getName())) {
           break;
@@ -64,17 +71,21 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (interfaceDef.isGeneric()) {
           if (!ctx_.lookupGenericInterface(interfaceDef.getName())) {
             GenericInterfaceInfo info;
+            info.declarationId =
+                ctx_.declarationRegistry().getDeclarationId(interfaceDef);
             info.AST = &interfaceDef;
             info.typeParameters = interfaceDef.getTypeParameters();
-            info.qualifiedName = interfaceDef.getQualifiedName();
+            info.qualifiedName = ctx_.expressionFacts().name(interfaceDef);
             ctx_.currentScope().declareGenericInterface(interfaceDef.getName(),
                                                         info);
           }
         } else {
-          QualifiedName qualifiedInterface = interfaceDef.getQualifiedName();
+          QualifiedName qualifiedInterface =
+              ctx_.expressionFacts().name(interfaceDef);
           std::string interfaceName = qualifiedInterface.lookupName();
           auto interfaceType = ctx_.types()->getInterface(
-              interfaceDef.getDeclarationId(), qualifiedInterface);
+              ctx_.declarationRegistry().getDeclarationId(interfaceDef),
+              qualifiedInterface);
           if (interfaceName != interfaceDef.getName()) {
             interfaceType->setBaseName(interfaceDef.getName());
           }
@@ -90,9 +101,11 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (classDef.isPartial() || ctx_.lookupClass(classDef.getName())) {
           break;
         }
-        QualifiedName qualifiedClass = classDef.getQualifiedName();
+        QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
         if (classDef.isGeneric() || classDef.hasGenericMethods()) {
           GenericClassInfo genericInfo;
+          genericInfo.declarationId =
+              ctx_.declarationRegistry().getDeclarationId(classDef);
           genericInfo.AST = &classDef;
           genericInfo.typeParameters = classDef.getTypeParameters();
           genericInfo.definitionScope = ctx_.scope()->shared_from_this();
@@ -102,10 +115,11 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         }
         if (!classDef.isGeneric()) {
           ctx_.classDefinitions.emplace(
-              classDef.getDeclarationId(),
+              ctx_.declarationRegistry().getDeclarationId(classDef),
               SemanticContext::ClassDefinition{&classDef, ctx_.scope()});
-          auto classType = ctx_.types()->getClass(classDef.getDeclarationId(),
-                                                  qualifiedClass);
+          auto classType = ctx_.types()->getClass(
+              ctx_.declarationRegistry().getDeclarationId(classDef),
+              qualifiedClass);
           classType->setException(classDef.isException());
           classType->setPacked(classDef.isPacked());
           classType->setAlignment(classDef.getAlignment());
@@ -117,14 +131,19 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       case ASTNodeType::FUNCTION: {
         auto& function = static_cast<FunctionAST&>(*expr);
         const auto& prototype = function.getProto();
-        if (!prototype.getName().empty() && prototype.isTemplate()) {
-          ctx_.currentScope().declareGenericFunction(function);
+        if (!prototype.getName().empty() &&
+            ctx_.state().prototypes.isTemplate(prototype)) {
+          ctx_.currentScope().declareGenericFunction(
+              function, ctx_.expressionFacts().name(function.getProto()),
+              ctx_.declarationRegistry().getDeclarationId(function));
         }
         break;
       }
       case ASTNodeType::MODULE: {
         auto& module = static_cast<ModuleAST&>(*expr);
-        ctx_.enterScope(ctx_.currentScope().declareModule(module));
+        ctx_.enterScope(ctx_.currentScope().declareModule(
+            module, ctx_.expressionFacts().name(module),
+            ctx_.declarationRegistry().getDeclarationId(module)));
         run(const_cast<BlockExprAST&>(module.getBody()));
         ctx_.exitScope();
         break;

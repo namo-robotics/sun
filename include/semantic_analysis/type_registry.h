@@ -44,19 +44,19 @@ struct SpecializationKeyHash {
  * TypeRegistry - Per-compilation-unit registry for class and interface types.
  *
  * This replaces the static caches in Types class to avoid cross-test pollution.
- * One exists per compilation, as part of its AnalysisResults, next to the
- * DeclarationTable whose declarations its types are created for.
+ * One exists per compilation, as part of its SemanticAnalysisState, next to the
+ * DeclarationRegistry whose declarations its types are created for.
  */
 class TypeRegistry {
-  // The declarations types are created for; owned by the analysis results.
-  DeclarationTable& declarations_;
+  // The declarations types are created for; owned by the analysis state.
+  DeclarationRegistry& declarations_;
   std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
       nominalTypes_;
 
   /** Looks up the class, interface, or enum type for a declaration identity. */
   template <typename T>
   std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
-    const auto& record = declarations_.get(id);
+    const auto& record = declarations_.getDeclarationRecord(id);
     if (record.kind != kind) {
       sun::support::logAndThrowError(
           "Declaration kind does not match nominal type");
@@ -67,7 +67,7 @@ class TypeRegistry {
     }
     auto type = std::make_shared<T>(record.name);
     type->declarationId_ = id;
-    type->declarationSession_ = declarations_.session();
+    type->declarationSession_ = declarations_.getSessionIdentity();
     nominalTypes_.emplace(id, type);
     return type;
   }
@@ -78,7 +78,7 @@ class TypeRegistry {
  public:
   /** Creates nominal types tied to declarations, which must outlive this
    * registry. */
-  explicit TypeRegistry(DeclarationTable& declarations)
+  explicit TypeRegistry(DeclarationRegistry& declarations)
       : declarations_(declarations) {}
 
   /**
@@ -164,8 +164,8 @@ class TypeRegistry {
     if (found != specializations_.end()) {
       return found->second;
     }
-    const auto& source = declarations_.get(key.source);
-    auto id = declarations_.add(
+    const auto& source = declarations_.getDeclarationRecord(key.source);
+    auto id = declarations_.registerDeclaration(
         source.kind, source.name, key.enclosing ? key.enclosing : source.owner,
         source.module, std::make_shared<const SpecializationKey>(key),
         key.source);

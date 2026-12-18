@@ -12,9 +12,9 @@
 #include <set>
 
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/value_properties.h"
+#include "support/error.h"
 #include "support/source_path.h"
-
-using sun::types::TypePtr;
 
 using sun::support::Position;
 
@@ -265,69 +265,202 @@ void DebugInfoBuilder::declareVariable(llvm::IRBuilderBase& builder,
       builder.GetInsertBlock());
 }
 
-void DebugInfoBuilder::declareParameter(llvm::IRBuilderBase& builder,
-                                        llvm::AllocaInst* alloca,
-                                        const std::string& name,
-                                        const TypePtr& type,
-                                        const Position& loc, unsigned argNo,
-                                        bool artificial) {
-  if (!fullDebug_) {
-    return;
-  }
-  if (!di_ || !alloca || !builder.GetInsertBlock()) {
+void DebugInfoBuilder::declareSemanticVariable(
+    llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
+    const std::string& name,
+    const semantic_analysis::program::SemanticProgram& program,
+    semantic_analysis::program::TypeId type, const Position& loc,
+    unsigned argument) {
+  if (!fullDebug_ || !di_ || !alloca || !builder.GetInsertBlock()) {
     return;
   }
   auto* scope = currentLocalScope(builder.GetInsertBlock()->getParent());
   if (!scope) {
     return;
   }
-  auto* var = di_->createParameterVariable(
-      scope, name, argNo, getFile(loc.filePath), loc.line, resolveType(type),
-      /*AlwaysPreserve=*/true,
-      artificial ? DINode::FlagArtificial | DINode::FlagObjectPointer
-                 : DINode::FlagZero);
-  declareVariable(builder, alloca, var, loc, scope);
+  auto* metadata = resolveSemanticType(program, type);
+  auto* variable =
+      argument ? di_->createParameterVariable(scope, name, argument,
+                                              getFile(loc.filePath), loc.line,
+                                              metadata, true)
+               : di_->createAutoVariable(scope, name, getFile(loc.filePath),
+                                         loc.line, metadata, true);
+  declareVariable(builder, alloca, variable, loc, scope);
 }
 
-void DebugInfoBuilder::declareThisParameter(llvm::IRBuilderBase& builder,
-                                            llvm::AllocaInst* alloca,
-                                            const TypePtr& classType) {
-  if (!fullDebug_) {
-    return;
+DIType* DebugInfoBuilder::resolveSemanticType(
+    const semantic_analysis::program::SemanticProgram& program,
+    semantic_analysis::program::TypeId id) {
+  if (auto found = programTypeCache_.find(id);
+      found != programTypeCache_.end()) {
+    return llvm::cast_or_null<llvm::DIType>(found->second.get());
   }
-  if (!di_ || !alloca || !builder.GetInsertBlock()) {
-    return;
+  const auto& type = program.types().get(id);
+  using semantic_analysis::program::TypeKind;
+  DIType* metadata = nullptr;
+  switch (type.kind) {
+    case TypeKind::Void:
+      return nullptr;
+    case TypeKind::Bool:
+      metadata = di_->createBasicType("bool", 8, dwarf::DW_ATE_boolean);
+      break;
+    case TypeKind::Char:
+      metadata = di_->createBasicType("char", 32, dwarf::DW_ATE_UTF);
+      break;
+    case TypeKind::Integer:
+      metadata = di_->createBasicType(
+          type.name, type.bitWidth,
+          type.isSigned ? dwarf::DW_ATE_signed : dwarf::DW_ATE_unsigned);
+      break;
+    case TypeKind::Float:
+      metadata =
+          di_->createBasicType(type.name, type.bitWidth, dwarf::DW_ATE_float);
+      break;
+    case TypeKind::NullPointer:
+      metadata = pointerTo(nullptr);
+      break;
+    case TypeKind::Pointer:
+      metadata = pointerTo(resolveSemanticType(program, type.element));
+      break;
+    case TypeKind::StaticPointer: {
+      auto* storage = typeResolver_->getStaticPtrType();
+      metadata = structFor(
+          "static_ptr", storage,
+          {{"data", pointerTo(resolveSemanticType(program, type.element))},
+           {"length", di_->createBasicType("i64", 64, dwarf::DW_ATE_signed)}});
+      break;
+    }
+    case TypeKind::Nominal: {
+      using namespace semantic_analysis::program;
+      if (isClassValue(program, id)) {
+        auto* storage =
+            llvm::cast<llvm::StructType>(typeResolver_->resolve(program, id));
+        auto* forward = di_->createReplaceableCompositeType(
+            dwarf::DW_TAG_structure_type, type.name, cu_, cu_->getFile(), 0);
+        programTypeCache_[id] = llvm::TrackingMDRef(forward);
+        const auto& data = module_->getDataLayout();
+        const auto* layout = data.getStructLayout(storage);
+        llvm::SmallVector<llvm::Metadata*, 8> fields;
+        unsigned index = 0;
+        for (auto member : nominalMembers(program, type)) {
+          const auto& field = program.declarations().get(member);
+          auto* fieldStorage = storage->getElementType(index);
+          fields.push_back(di_->createMemberType(
+              forward, field.name, cu_->getFile(), 0,
+              data.getTypeSizeInBits(fieldStorage),
+              data.getABITypeAlign(fieldStorage).value() * 8,
+              layout->getElementOffsetInBits(index), DINode::FlagZero,
+              resolveSemanticType(program, field.getType())));
+          ++index;
+        }
+        metadata = di_->createStructType(
+            cu_, type.name, cu_->getFile(), 0, data.getTypeSizeInBits(storage),
+            data.getABITypeAlign(storage).value() * 8, DINode::FlagZero,
+            nullptr, di_->getOrCreateArray(fields));
+        di_->replaceTemporary(llvm::TempDIType(forward), metadata);
+        if (!metadata->isResolved()) {
+          metadata->resolveCycles();
+        }
+        break;
+      }
+      if (isInterfaceValue(program, id)) {
+        metadata = structFor(
+            type.name,
+            LLVMValueLayouts::getOwnedInterfaceType(module_->getContext()),
+            {{"owner", pointerTo(nullptr)},
+             {"data", pointerTo(nullptr)},
+             {"vtable", pointerTo(nullptr)},
+             {"deinit", pointerTo(nullptr)}});
+        break;
+      }
+      const auto& enumeration =
+          program.declarations().get<EnumDeclarationRecord>(type.declaration);
+      const auto& integer = program.types().get(enumeration.underlyingType);
+      llvm::SmallVector<llvm::Metadata*, 8> variants;
+      for (auto member : nominalMembers(program, type)) {
+        const auto& variant =
+            program.declarations().get<VariantDeclarationRecord>(member);
+        variants.push_back(di_->createEnumerator(
+            variant.name, *variant.variantTag, !integer.isSigned));
+      }
+      metadata = di_->createEnumerationType(
+          cu_, type.name, cu_->getFile(), 0, integer.bitWidth, integer.bitWidth,
+          di_->getOrCreateArray(variants),
+          resolveSemanticType(program, enumeration.underlyingType));
+      if (hasEnumPayload(program, id)) {
+        auto* storage =
+            llvm::cast<llvm::StructType>(typeResolver_->resolve(program, id));
+        const auto& layout = module_->getDataLayout();
+        auto* payload = storage->getElementType(1);
+        auto* byte = di_->createBasicType("u8", 8, dwarf::DW_ATE_unsigned_char);
+        auto* payloadMetadata = di_->createArrayType(
+            layout.getTypeSizeInBits(payload),
+            layout.getABITypeAlign(payload).value() * 8, byte,
+            di_->getOrCreateArray({di_->getOrCreateSubrange(
+                0, layout.getTypeAllocSize(payload))}));
+        metadata = structFor(type.name, storage,
+                             {{"tag", metadata}, {"payload", payloadMetadata}});
+      }
+      break;
+    }
+    case TypeKind::Lambda: {
+      auto* pointer = pointerTo(nullptr);
+      metadata = structFor("lambda", typeResolver_->getClosureType(),
+                           {{"function", pointer}, {"environment", pointer}});
+      break;
+    }
+    case TypeKind::Function: {
+      llvm::SmallVector<llvm::Metadata*, 4> signature;
+      signature.push_back(program.types().get(type.result).kind ==
+                                  TypeKind::Void
+                              ? nullptr
+                              : resolveSemanticType(program, type.result));
+      for (auto parameter : type.parameters) {
+        signature.push_back(resolveSemanticType(program, parameter));
+      }
+      metadata = pointerTo(
+          di_->createSubroutineType(di_->getOrCreateTypeArray(signature)));
+      break;
+    }
+    case TypeKind::Reference: {
+      const auto& referent = program.types().get(type.element);
+      metadata =
+          (referent.kind == TypeKind::Array && referent.dimensions.empty()) ||
+                  semantic_analysis::program::isInterfaceValue(program,
+                                                               type.element)
+              ? resolveSemanticType(program, type.element)
+              : pointerTo(resolveSemanticType(program, type.element));
+      break;
+    }
+    case TypeKind::Array: {
+      if (type.dimensions.empty()) {
+        auto* integer = di_->createBasicType("u64", 64, dwarf::DW_ATE_unsigned);
+        metadata = structFor(
+            type.name,
+            LLVMValueLayouts::getArrayViewType(module_->getContext()),
+            {{"data", pointerTo(resolveSemanticType(program, type.element))},
+             {"ndims", di_->createBasicType("i32", 32, dwarf::DW_ATE_signed)},
+             {"dims", pointerTo(integer)}});
+        break;
+      }
+      auto* layout = typeResolver_->resolve(program, id);
+      const auto& data = module_->getDataLayout();
+      llvm::SmallVector<llvm::Metadata*, 4> extents;
+      for (auto extent : type.dimensions) {
+        extents.push_back(di_->getOrCreateSubrange(0, extent));
+      }
+      metadata =
+          di_->createArrayType(data.getTypeSizeInBits(layout),
+                               data.getABITypeAlign(layout).value() * 8,
+                               resolveSemanticType(program, type.element),
+                               di_->getOrCreateArray(extents));
+      break;
+    }
+    default:
+      sun::support::logAndThrowError("Unsupported checked scalar debug type");
   }
-  auto* scope = currentLocalScope(builder.GetInsertBlock()->getParent());
-  if (!scope) {
-    return;
-  }
-  auto* var = di_->createParameterVariable(
-      scope, "this", 1, ensureCompileUnit(std::nullopt)->getFile(), 0,
-      pointerTo(resolveType(classType)),
-      /*AlwaysPreserve=*/true,
-      DINode::FlagArtificial | DINode::FlagObjectPointer);
-  declareVariable(builder, alloca, var, Position(0, 0), scope);
-}
-
-void DebugInfoBuilder::declareLocal(llvm::IRBuilderBase& builder,
-                                    llvm::AllocaInst* alloca,
-                                    const std::string& name,
-                                    const TypePtr& type, const Position& loc) {
-  if (!fullDebug_) {
-    return;
-  }
-  if (!di_ || !alloca || !builder.GetInsertBlock()) {
-    return;
-  }
-  auto* scope = currentLocalScope(builder.GetInsertBlock()->getParent());
-  if (!scope) {
-    return;
-  }
-  auto* var =
-      di_->createAutoVariable(scope, name, getFile(loc.filePath), loc.line,
-                              resolveType(type), /*AlwaysPreserve=*/true);
-  declareVariable(builder, alloca, var, loc, scope);
+  programTypeCache_[id] = llvm::TrackingMDRef(metadata);
+  return metadata;
 }
 
 DIType* DebugInfoBuilder::pointerTo(DIType* pointee) {
@@ -367,222 +500,6 @@ DIType* DebugInfoBuilder::structFor(
     full->resolveCycles();
   }
   return full;
-}
-
-DIType* DebugInfoBuilder::resolveType(const TypePtr& type) {
-  if (!di_) {
-    return nullptr;
-  }
-  if (!type) {
-    return di_->createUnspecifiedType("unknown");
-  }
-  auto it = typeCache_.find(type.get());
-  if (it != typeCache_.end()) {
-    return it->second;
-  }
-  auto* resolved = resolveTypeImpl(*type);
-  typeCache_[type.get()] = resolved;
-  return resolved;
-}
-
-DIType* DebugInfoBuilder::resolveTypeImpl(const sun::types::Type& type) {
-  auto& ctx = module_->getContext();
-  const auto& dl = module_->getDataLayout();
-  ensureCompileUnit(std::nullopt);
-
-  auto basicInt = [&](const sun::types::Type& t) {
-    unsigned bits = 32;
-    switch (t.getKind()) {
-      case sun::types::Type::Kind::Int8:
-      case sun::types::Type::Kind::UInt8:
-        bits = 8;
-        break;
-      case sun::types::Type::Kind::Int16:
-      case sun::types::Type::Kind::UInt16:
-        bits = 16;
-        break;
-      case sun::types::Type::Kind::Int32:
-      case sun::types::Type::Kind::UInt32:
-        bits = 32;
-        break;
-      case sun::types::Type::Kind::Int64:
-      case sun::types::Type::Kind::UInt64:
-        bits = 64;
-        break;
-      default:
-        break;
-    }
-    // Signedness only exists in sun::types::Type; LLVM integers are
-    // signless.
-    return di_->createBasicType(
-        t.toString(), bits,
-        t.isSigned() ? dwarf::DW_ATE_signed : dwarf::DW_ATE_unsigned);
-  };
-
-  switch (type.getKind()) {
-    case sun::types::Type::Kind::Void:
-      return nullptr;  // DWARF spells void as an absent type
-    case sun::types::Type::Kind::Bool:
-      return di_->createBasicType("bool", 8, dwarf::DW_ATE_boolean);
-    case sun::types::Type::Kind::Int8:
-    case sun::types::Type::Kind::Int16:
-    case sun::types::Type::Kind::Int32:
-    case sun::types::Type::Kind::Int64:
-    case sun::types::Type::Kind::UInt8:
-    case sun::types::Type::Kind::UInt16:
-    case sun::types::Type::Kind::UInt32:
-    case sun::types::Type::Kind::UInt64:
-      return basicInt(type);
-    case sun::types::Type::Kind::Float32:
-      return di_->createBasicType("f32", 32, dwarf::DW_ATE_float);
-    case sun::types::Type::Kind::Float64:
-      return di_->createBasicType("f64", 64, dwarf::DW_ATE_float);
-    case sun::types::Type::Kind::Char:
-      return di_->createBasicType("char", 32, dwarf::DW_ATE_UTF);
-
-    case sun::types::Type::Kind::Reference: {
-      const auto& ref = static_cast<const sun::types::ReferenceType&>(type);
-      return di_->createReferenceType(dwarf::DW_TAG_reference_type,
-                                      resolveType(ref.getReferencedType()),
-                                      dl.getPointerSizeInBits());
-    }
-    case sun::types::Type::Kind::RawPointer: {
-      const auto& ptr = static_cast<const sun::types::RawPointerType&>(type);
-      return pointerTo(resolveType(ptr.getPointeeType()));
-    }
-    case sun::types::Type::Kind::NullPointer:
-      return pointerTo(nullptr);
-
-    case sun::types::Type::Kind::StaticPointer: {
-      const auto& sp = static_cast<const sun::types::StaticPointerType&>(type);
-      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(sp));
-      return structFor(sp.toString(), st,
-                       {{"data", pointerTo(resolveType(sp.getPointeeType()))},
-                        {"length", di_->createBasicType(
-                                       "u64", 64, dwarf::DW_ATE_unsigned)}});
-    }
-
-    case sun::types::Type::Kind::Enum: {
-      const auto& et = static_cast<const sun::types::EnumType&>(type);
-      SmallVector<Metadata*, 8> variants;
-      std::set<std::string> seen;
-      for (const auto& v : et.getVariants()) {
-        if (!seen.insert(v.name).second) {
-          continue;
-        }
-        variants.push_back(di_->createEnumerator(
-            v.name, v.value, et.getUnderlyingType()->isUnsigned()));
-      }
-      auto* tagType = typeResolver_->resolve(et.getUnderlyingType());
-      auto* tagDI = di_->createEnumerationType(
-          cu_, et.getDisplayName(), cu_->getFile(), 0,
-          dl.getTypeSizeInBits(tagType),
-          dl.getABITypeAlign(tagType).value() * 8,
-          di_->getOrCreateArray(variants), resolveType(et.getUnderlyingType()));
-      if (!et.hasPayload()) {
-        return tagDI;
-      }
-
-      // Payload enum: describe the storage struct { tag, payload bytes }.
-      // A proper DW_TAG_variant_part description is future work.
-      auto* st = typeResolver_->getEnumStorageType(et);
-      if (!st || !st->isSized()) {
-        return di_->createUnspecifiedType(et.getDisplayName());
-      }
-      llvm::Type* payloadTy = st->getElementType(1);
-      auto* byteDI = di_->createBasicType("u8", 8, dwarf::DW_ATE_unsigned_char);
-      auto* payloadDI = di_->createArrayType(
-          dl.getTypeSizeInBits(payloadTy),
-          dl.getABITypeAlign(payloadTy).value() * 8, byteDI,
-          di_->getOrCreateArray(
-              {di_->getOrCreateSubrange(0, dl.getTypeAllocSize(payloadTy))}));
-      return structFor(et.getDisplayName(), st,
-                       {{"tag", tagDI}, {"payload", payloadDI}});
-    }
-
-    case sun::types::Type::Kind::Class: {
-      const auto& ct = static_cast<const sun::types::ClassType&>(type);
-      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(ct));
-      if (!st || !st->isSized()) {
-        return di_->createUnspecifiedType(ct.getDisplayName());
-      }
-      // Break field-type recursion: cache a forward declaration first.
-      DIFile* file = cu_->getFile();
-      auto* fwd = di_->createReplaceableCompositeType(
-          dwarf::DW_TAG_structure_type, ct.getDisplayName(), cu_, file, 0);
-      typeCache_[&type] = fwd;
-      const auto* layout = dl.getStructLayout(st);
-      SmallVector<Metadata*, 8> elems;
-      for (const auto& field : ct.getFields()) {
-        if (field.index >= st->getNumElements()) {
-          continue;
-        }
-        llvm::Type* elemTy = st->getElementType(field.index);
-        elems.push_back(di_->createMemberType(
-            fwd, field.name, file, 0, dl.getTypeSizeInBits(elemTy),
-            dl.getABITypeAlign(elemTy).value() * 8,
-            layout->getElementOffsetInBits(field.index), DINode::FlagZero,
-            resolveType(field.type)));
-      }
-      auto* full = di_->createStructType(
-          cu_, ct.getDisplayName(), file, 0, dl.getTypeSizeInBits(st),
-          dl.getABITypeAlign(st).value() * 8, DINode::FlagZero,
-          /*DerivedFrom=*/nullptr, di_->getOrCreateArray(elems));
-      di_->replaceTemporary(llvm::TempDIType(fwd), full);
-      // Resolve eagerly: per-function verification runs before finalize()
-      if (!full->isResolved()) {
-        full->resolveCycles();
-      }
-      typeCache_[&type] = full;
-      return full;
-    }
-
-    case sun::types::Type::Kind::Array: {
-      const auto& at = static_cast<const sun::types::ArrayType&>(type);
-      auto* u64 = di_->createBasicType("u64", 64, dwarf::DW_ATE_unsigned);
-      // An unsized array is the view struct a `ref array<T>` carries
-      if (at.isUnsized()) {
-        auto* st = sun::codegen::LLVMValueLayouts::getArrayViewType(ctx);
-        return structFor(
-            "array<" + at.getElementType()->toString() + ">", st,
-            {{"data", pointerTo(resolveType(at.getElementType()))},
-             {"ndims", di_->createBasicType("i32", 32, dwarf::DW_ATE_signed)},
-             {"dims", pointerTo(u64)}});
-      }
-      // A sized array is inline storage: a DWARF array with one subrange
-      // per dimension
-      llvm::Type* storageTy = typeResolver_->getArrayStorageType(at);
-      SmallVector<Metadata*, 4> subscripts;
-      for (size_t dim : at.getDimensions()) {
-        subscripts.push_back(di_->getOrCreateSubrange(0, dim));
-      }
-      return di_->createArrayType(dl.getTypeSizeInBits(storageTy),
-                                  dl.getABITypeAlign(storageTy).value() * 8,
-                                  resolveType(at.getElementType()),
-                                  di_->getOrCreateArray(subscripts));
-    }
-
-    case sun::types::Type::Kind::Slice: {
-      auto* st = dyn_cast<llvm::StructType>(typeResolver_->resolve(type));
-      auto* i64 = di_->createBasicType("i64", 64, dwarf::DW_ATE_signed);
-      return structFor("slice", st, {{"start", i64}, {"end", i64}});
-    }
-
-    case sun::types::Type::Kind::Function:
-    case sun::types::Type::Kind::Lambda: {
-      // Callable values are closure structs { ptr func, ptr env }.
-      auto* st = llvm::StructType::get(
-          ctx, {PointerType::getUnqual(ctx), PointerType::getUnqual(ctx)});
-      return structFor(
-          type.toString(), st,
-          {{"func", pointerTo(nullptr)}, {"env", pointerTo(nullptr)}});
-    }
-
-    default: {
-      // Interfaces, threads, modules, type parameters: opaque but legal.
-      return di_->createUnspecifiedType(type.toString());
-    }
-  }
 }
 
 void DebugInfoBuilder::finalize() {

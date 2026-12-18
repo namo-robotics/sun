@@ -12,7 +12,14 @@
 namespace sun::semantic_analysis::program {
 
 /** Distinguishes exact scalar bits, UTF-8 bytes and ordered array elements. */
-enum class ConstantEvalResultKind { Integer, Float, String, Array };
+enum class ConstantEvalResultKind {
+  Integer,
+  Float,
+  String,
+  Array,
+  NullPointer,
+  Zero
+};
 
 /** The typed value produced by successful compile-time constant evaluation.
  * Scalar bits use the language type's precision.

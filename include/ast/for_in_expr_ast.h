@@ -5,11 +5,10 @@
 #include <memory>
 #include <string>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -25,23 +24,7 @@ class ForInExprAST : public ExprAST {
   std::unique_ptr<ExprAST> Body;
   bool isConst_;  // `for (const x: T in ...)`
 
- protected:
-  /**
-   * Override to allocate ForInAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<ForInAnalysis>();
-    }
-  }
-
  public:
-  /** Access the resolved iterator protocol and loop binding. */
-  ForInAnalysis& forInAnalysis() const {
-    ensureAnalysis();
-    return static_cast<ForInAnalysis&>(*analysis_);
-  }
-
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
   ForInExprAST(std::string LoopVar, TypeAnnotation LoopVarType,
@@ -89,27 +72,6 @@ class ForInExprAST : public ExprAST {
    * Mutable body slot for LoweringPass block normalization
    */
   std::unique_ptr<ExprAST>& bodySlot() { return Body; }
-
-  /**
-   * Resolved loop variable type (set by semantic analyzer)
-   */
-  void setResolvedLoopVarType(sun::types::TypePtr type) const {
-    forInAnalysis().resolvedLoopVarType = std::move(type);
-  }
-
-  /** Returns the loop-variable type selected by analysis. */
-  sun::types::TypePtr getResolvedLoopVarType() const {
-    return analysis_
-               ? static_cast<ForInAnalysis&>(*analysis_).resolvedLoopVarType
-               : nullptr;
-  }
-
-  /** Reports whether this object has resolved loop var type. */
-  bool hasResolvedLoopVarType() const {
-    return analysis_ &&
-           static_cast<ForInAnalysis&>(*analysis_).resolvedLoopVarType !=
-               nullptr;
-  }
 
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override { return "ForIn\n" + LoopVar; }

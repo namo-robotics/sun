@@ -222,55 +222,6 @@ void SemanticScope::collectFunctions(const std::string& name,
 }
 
 // -------------------------------------------------------------------
-// Scope management - tree-based scopes
-// -------------------------------------------------------------------
-
-std::shared_ptr<SemanticScopeBase> SemanticScopeBase::cloneSymbols(
-    SemanticScopeBase* newParent) const {
-  std::shared_ptr<SemanticScopeBase> clone;
-  switch (getType()) {
-    case ScopeType::Global:
-      clone = std::make_shared<GlobalScope>();
-      break;
-    case ScopeType::Module:
-      clone = std::make_shared<ModuleScope>();
-      break;
-    case ScopeType::Import:
-      clone = std::make_shared<ImportScope>();
-      break;
-    default:
-      // Should never happen - only persistent scopes can clone
-      return nullptr;
-  }
-  clone->isEmbeddedDependency = isEmbeddedDependency;
-  clone->scopeName = scopeName;
-  clone->scopePath = scopePath;
-  clone->parent = newParent;
-  if (auto* mod = dynamic_cast<ModuleScope*>(clone.get())) {
-    const auto& src = static_cast<const ModuleScope&>(*this);
-    mod->qualifiedName = src.qualifiedName;
-    mod->visibility = src.visibility;
-    mod->visibilityDeclared = src.visibilityDeclared;
-  }
-  // Copy all symbol tables (shallow — shares type objects)
-  clone->functions = functions;
-  clone->classes = classes;
-  clone->classDefinitions = classDefinitions;
-  clone->genericClasses = genericClasses;
-  clone->interfaces = interfaces;
-  clone->genericInterfaces = genericInterfaces;
-  clone->enums = enums;
-  clone->genericEnums = genericEnums;
-  clone->genericFunctions = genericFunctions;
-  clone->childModules = childModules;
-  clone->namespacedVariables = namespacedVariables;
-  clone->variables = variables;
-  clone->usingImports = usingImports;
-  clone->importBindings = importBindings;
-  return clone;
-}
-
-// -------------------------------------------------------------------
 // lookupClass — find a class in the scope chain
 // -------------------------------------------------------------------
 std::shared_ptr<ClassType> SemanticScopeBase::lookupClass(
@@ -393,6 +344,12 @@ VariableInfo* SemanticScopeBase::lookupVariable(const std::string& name) {
     if (found == s->variables.end()) {
       return nullptr;
     }
+    // Local bindings are reached through lexical scope. Module visibility
+    // applies only to globals, including when a default method is specialized
+    // for a class declared in another module.
+    if (!found->second.isGlobal) {
+      return &found->second;
+    }
     return filter.admit(&found->second) ? &found->second : nullptr;
   };
   for (auto* s = this; s != nullptr; s = s->lookupParent()) {
@@ -430,7 +387,8 @@ VariableInfo* SemanticScopeBase::lookupVariable(const std::string& name) {
 // findUnanalyzedGlobal — a global that is used before it is analyzed
 // -------------------------------------------------------------------
 UnanalyzedGlobal SemanticScopeBase::findUnanalyzedGlobal(
-    const std::string& name, const DeclarationTable& declarations) {
+    const std::string& name, const DeclarationRegistry& declarations,
+    const ExpressionFacts& expressionFacts) {
   // Almost every name looked up is a local, a parameter or a function
   if (!declarations.hasGlobalNamed(name)) {
     return {};
@@ -454,7 +412,7 @@ UnanalyzedGlobal SemanticScopeBase::findUnanalyzedGlobal(
         declarations,
         declarations.findGlobal(QualifiedName(scope->scopePath, name)));
     // Analysis gives a variable its type as its last step
-    if (!global || global->getResolvedType()) {
+    if (!global || expressionFacts.get(*global)) {
       return Probe::Unknown;
     }
     unanalyzed = {const_cast<sun::ast::VariableCreationAST*>(global), scope};

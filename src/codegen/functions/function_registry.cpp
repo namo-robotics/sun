@@ -10,16 +10,17 @@ using namespace llvm;
 namespace sun::codegen::functions {
 
 void FunctionRegistry::registerFunction(
-    sun::semantic_analysis::DeclarationId declaration, Function* function) {
-  const auto& record = state_.analysis->declarations.get(declaration);
-  if (record.kind != sun::semantic_analysis::DeclarationKind::Function &&
-      record.kind != sun::semantic_analysis::DeclarationKind::Lambda) {
-    logAndThrowError("Function registration requires a callable declaration");
+    semantic_analysis::program::DeclarationId declaration, Function* function) {
+  const auto& record = state_.semanticProgram().declarations().get(declaration);
+  if ((record.getKind() !=
+           semantic_analysis::program::DeclarationKind::Function &&
+       record.getKind() !=
+           semantic_analysis::program::DeclarationKind::Lambda) ||
+      !function) {
+    logAndThrowError(
+        "Function registration requires an emitted callable declaration");
   }
-  if (!function) {
-    logAndThrowError("Cannot register a missing LLVM function");
-  }
-  auto& existing = functionsById_[declaration];
+  auto& existing = semanticFunctions_[declaration];
   if (existing && existing != function) {
     logAndThrowError("Declaration already has a different LLVM function");
   }
@@ -27,9 +28,9 @@ void FunctionRegistry::registerFunction(
 }
 
 Function* FunctionRegistry::lookupFunctionById(
-    sun::semantic_analysis::DeclarationId declaration) {
-  auto found = functionsById_.find(declaration);
-  if (found == functionsById_.end() || !found->second) {
+    semantic_analysis::program::DeclarationId declaration) {
+  auto found = semanticFunctions_.find(declaration);
+  if (found == semanticFunctions_.end() || !found->second) {
     logAndThrowError("Resolved function declaration has not been emitted");
   }
   return llvm::cast<Function>(static_cast<llvm::Value*>(found->second));

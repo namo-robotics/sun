@@ -104,6 +104,59 @@ class BodyAnalyzer {
                            sun::types::TypePtr expectedType = nullptr);
 
  private:
+  /** Resolve named assignment storage and check permission to write it.
+   * For example, a global is analyzed on demand before checking its constness.
+   * @param assignment Write syntax receiving the selected declaration identity.
+   * @return Variable metadata, or null when lookup leaves the value unresolved.
+   */
+  const VariableInfo *resolveVariableAssignmentTarget(
+      sun::ast::VariableAssignmentAST &assignment);
+  /** Select the value stored through a variable or reference.
+   * For example, assigning through ref i32 checks the value against i32.
+   * @param variable Resolved target, possibly absent during incomplete
+   * analysis.
+   * @param location Source location for unsupported interface-view writes.
+   * @return Referent type, ordinary variable type, or an absent type.
+   */
+  sun::types::TypePtr assignmentValueType(
+      const VariableInfo *variable, const sun::support::Position &location);
+
+  /** Validate the signature and decide whether its body can be checked now.
+   * For example, an extern signature is checked without entering a body scope.
+   * @param function Declaration supplying signature and diagnostic location.
+   * @return False for extern declarations and unspecialized variadic bodies.
+   */
+  bool requiresFunctionBodyAnalysis(const sun::ast::FunctionAST &function);
+  /** Resolve the return type visible inside a function body.
+   * For example, a const method checks returns against a const view.
+   * @param function Declaration whose constructor and test restrictions apply.
+   * @return Body return type, possibly absent during generic analysis.
+   */
+  sun::types::TypePtr resolveFunctionBodyReturnType(
+      const sun::ast::FunctionAST &function);
+  /** Declare this in the current function scope when a class is active. */
+  void declareReceiver(const sun::ast::FunctionAST &function);
+  /** Bind generic parameters to their constrained abstract types for body
+   * checks. */
+  void declareGenericParameters(const sun::ast::PrototypeAST &prototype);
+  /** Register callable parameters in declaration order.
+   * For example, specialized methods reuse their already substituted types.
+   * @param prototype Signature supplying names and declaration identities.
+   * @param resolved Optional concrete types; otherwise resolve each annotation.
+   */
+  void declareParameters(
+      const sun::ast::PrototypeAST &prototype,
+      const std::vector<sun::types::TypePtr> *resolved = nullptr);
+  /** Register captures with their ownership and constness for nested body
+   * checks. */
+  void declareCaptures(const sun::ast::PrototypeAST &prototype);
+  /** Check synthesized field defaults before callable parameters enter scope.
+   */
+  void analyzeFieldInitializers(const sun::ast::FunctionAST &function);
+  /** Check source statements after skipping the previously checked field
+   * defaults. */
+  void analyzeFunctionStatements(const sun::ast::FunctionAST &function);
+
   /**
    * Check `mod.name = value`: the target must be a visible, assignable
    * module-level variable, and the value must fit its type. Also records the

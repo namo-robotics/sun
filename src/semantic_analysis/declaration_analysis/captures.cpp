@@ -6,14 +6,14 @@
 #include "semantic_analysis/semantic_analyzer.h"
 
 using sun::ast::ASTNodeType;
-using sun::ast::CaptureKind;
 using sun::ast::ExprAST;
+using sun::semantic_analysis::CaptureKind;
 using sun::support::logAndThrowError;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-std::vector<sun::ast::Capture> DeclarationAnalyzer::buildCaptures(
+std::vector<sun::semantic_analysis::Capture> DeclarationAnalyzer::buildCaptures(
     const sun::ast::LambdaAST& lambda) {
   const sun::ast::PrototypeAST& proto = lambda.getProto();
 
@@ -91,7 +91,7 @@ std::vector<sun::ast::Capture> DeclarationAnalyzer::buildCaptures(
     checkListedName(ownedName, /*byRef=*/false);
   }
 
-  std::vector<sun::ast::Capture> captures;
+  std::vector<sun::semantic_analysis::Capture> captures;
   for (const auto& var : freeVars) {
     // Look up the variable's type
     VariableInfo* varInfo = ctx_.currentScope().lookupVariable(var);

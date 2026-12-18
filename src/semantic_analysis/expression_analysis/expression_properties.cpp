@@ -6,9 +6,9 @@
 #include "ast/ast_children.h"
 #include "ast/control_flow.h"
 #include "codegen/intrinsics/intrinsics.h"
-#include "codegen/support/type_checks.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "types/type_cast.h"
 #include "types/type_utils.h"
 
 /** Checks expression properties during semantic analysis. */
@@ -20,8 +20,9 @@ using sun::types::unwrapRef;
 
 using sun::ast::ASTNodeType;
 
-void checkConditionType(const ExprAST& expr) {
-  const auto type = unwrapRef(requireResolvedType(expr));
+void checkConditionType(const ExpressionFacts& expressionFacts,
+                        const ExprAST& expr) {
+  const auto type = unwrapRef(requireResolvedType(expressionFacts, expr));
   if (type->isBool() || type->isNumeric() || type->isChar()) {
     return;
   }
@@ -50,15 +51,15 @@ bool isBorrowableLvalue(const ExprAST& target) {
 
 /** Reports whether an expression always leaves the current control-flow path.
  */
-bool alwaysExits(const ExprAST& expr) {
+bool alwaysExits(const ExpressionFacts& expressionFacts, const ExprAST& expr) {
   switch (expr.getType()) {
     case ASTNodeType::TRY_CATCH: {
       const auto& statement = static_cast<const sun::ast::TryCatchAST&>(expr);
-      if (!alwaysExits(*statement.body)) {
+      if (!alwaysExits(expressionFacts, *statement.body)) {
         return false;
       }
       for (const auto& handler : statement.handlers) {
-        if (!alwaysExits(*handler.body)) {
+        if (!alwaysExits(expressionFacts, *handler.body)) {
           return false;
         }
       }
@@ -71,7 +72,7 @@ bool alwaysExits(const ExprAST& expr) {
       // One exiting statement is enough: nothing after it runs
       const auto& block = static_cast<const sun::ast::BlockExprAST&>(expr);
       for (const auto& stmt : block.getBody()) {
-        if (alwaysExits(*stmt)) {
+        if (alwaysExits(expressionFacts, *stmt)) {
           return true;
         }
       }
@@ -79,11 +80,13 @@ bool alwaysExits(const ExprAST& expr) {
     }
     case ASTNodeType::UNSAFE_BLOCK:
       return alwaysExits(
+          expressionFacts,
           static_cast<const sun::ast::UnsafeBlockAST&>(expr).getBody());
     case ASTNodeType::IF: {
       const auto& ifExpr = static_cast<const sun::ast::IfExprAST&>(expr);
-      return ifExpr.getElse() != nullptr && alwaysExits(*ifExpr.getThen()) &&
-             alwaysExits(*ifExpr.getElse());
+      return ifExpr.getElse() != nullptr &&
+             alwaysExits(expressionFacts, *ifExpr.getThen()) &&
+             alwaysExits(expressionFacts, *ifExpr.getElse());
     }
     case ASTNodeType::MATCH: {
       // Every arm must exit, and no discriminant value may slip past the
@@ -95,15 +98,15 @@ bool alwaysExits(const ExprAST& expr) {
       }
       bool sawWildcard = false;
       for (const auto& arm : matchExpr.getArms()) {
-        if (!alwaysExits(*arm.body)) {
+        if (!alwaysExits(expressionFacts, *arm.body)) {
           return false;
         }
         if (arm.isWildcard) {
           sawWildcard = true;
         }
       }
-      TypePtr discType =
-          sun::types::unwrapRef(matchExpr.getDiscriminant()->getResolvedType());
+      TypePtr discType = sun::types::unwrapRef(
+          expressionFacts.get(*(matchExpr.getDiscriminant())));
       return sawWildcard || (discType && discType->isEnum());
     }
 
@@ -144,8 +147,9 @@ const ExprAST* findThisUse(const ExprAST& expr) {
 }
 
 /** Returns the recorded type or reports that analysis skipped the node. */
-TypePtr requireResolvedType(const ExprAST& expr) {
-  if (auto type = expr.getResolvedType()) {
+TypePtr requireResolvedType(const ExpressionFacts& expressionFacts,
+                            const ExprAST& expr) {
+  if (auto type = expressionFacts.get(expr)) {
     return type;
   }
   logAndThrowError(
@@ -154,36 +158,39 @@ TypePtr requireResolvedType(const ExprAST& expr) {
 }
 
 /** Takes the type of the first return, else of the trailing value. */
-TypePtr preparedBlockType(const sun::ast::BlockExprAST& block) {
+TypePtr preparedBlockType(const ExpressionFacts& expressionFacts,
+                          const sun::ast::BlockExprAST& block) {
   for (const auto& statement : block.getBody()) {
     if (statement->isReturn()) {
-      return requireResolvedType(*statement);
+      return requireResolvedType(expressionFacts, *statement);
     }
   }
   if (!block.producesValue() || block.isEmpty()) {
     return Types::Void();
   }
-  return requireResolvedType(*block.getBody().back());
+  return requireResolvedType(expressionFacts, *block.getBody().back());
 }
 
 /** Skips repeated enum variants and stops after the first wildcard. */
 std::vector<const sun::ast::MatchArm*> reachableMatchArms(
+    const ExpressionFacts& expressionFacts,
     const sun::ast::MatchExprAST& match) {
   std::vector<const sun::ast::MatchArm*> reachable;
   std::set<int64_t> coveredTags;
   for (const auto& arm : match.getArms()) {
     if (arm.bindingType) {
       bool reachable = false;
-      for (auto tag : arm.matchedVariantTags) {
+      for (auto tag : expressionFacts.matchedTags(*arm.body)) {
         reachable |= coveredTags.insert(tag).second;
       }
       if (!reachable) {
         continue;
       }
     } else if (!arm.isWildcard && arm.pattern &&
-               arm.pattern->getResolvedType() &&
-               arm.pattern->getResolvedType()->isEnum() &&
-               !coveredTags.insert(arm.resolvedVariantTag).second) {
+               expressionFacts.get(*(arm.pattern)) &&
+               expressionFacts.get(*(arm.pattern))->isEnum() &&
+               !coveredTags.insert(expressionFacts.variantTag(*arm.body))
+                    .second) {
       continue;
     }
     reachable.push_back(&arm);
@@ -195,26 +202,28 @@ std::vector<const sun::ast::MatchArm*> reachableMatchArms(
 }
 
 /** Takes the type of the first reachable arm that yields a value. */
-TypePtr preparedMatchType(const sun::ast::MatchExprAST& match) {
-  for (const auto* arm : reachableMatchArms(match)) {
+TypePtr preparedMatchType(const ExpressionFacts& expressionFacts,
+                          const sun::ast::MatchExprAST& match) {
+  for (const auto* arm : reachableMatchArms(expressionFacts, match)) {
     if (!sun::ast::exprDiverges(*arm->body)) {
-      return unwrapRef(requireResolvedType(*arm->body));
+      return unwrapRef(requireResolvedType(expressionFacts, *arm->body));
     }
   }
   return Types::Void();
 }
 
 /** Compares each value-producing reachable arm with the match's type. */
-void checkOwnedMatchArmTypes(const sun::ast::MatchExprAST& match) {
-  auto resultType = match.getResolvedType();
+void checkOwnedMatchArmTypes(const ExpressionFacts& expressionFacts,
+                             const sun::ast::MatchExprAST& match) {
+  auto resultType = expressionFacts.get(match);
   if (!sun::types::typeMovesOnRead(resultType)) {
     return;
   }
-  for (const auto* arm : reachableMatchArms(match)) {
+  for (const auto* arm : reachableMatchArms(expressionFacts, match)) {
     if (sun::ast::exprDiverges(*arm->body)) {
       continue;
     }
-    auto armType = unwrapRef(arm->body->getResolvedType());
+    auto armType = unwrapRef(expressionFacts.get(*(arm->body)));
     if (!armType || !armType->equals(*resultType)) {
       logAndThrowError("Every reachable arm must produce the same owned type",
                        arm->body->getLocation());
@@ -223,11 +232,12 @@ void checkOwnedMatchArmTypes(const sun::ast::MatchExprAST& match) {
 }
 
 /** Accepts a wildcard arm, or both boolean literals over a bool. */
-void checkOwnedMatchCoverage(const sun::ast::MatchExprAST& match,
+void checkOwnedMatchCoverage(const ExpressionFacts& expressionFacts,
+                             const sun::ast::MatchExprAST& match,
                              const TypePtr& discriminantType) {
   // Owned results need a value on every path; there is no empty resource
   // that code generation can safely invent for an unmatched input.
-  if (!sun::types::typeMovesOnRead(match.getResolvedType())) {
+  if (!sun::types::typeMovesOnRead(expressionFacts.get(match))) {
     return;
   }
   bool hasTrue = false;
@@ -238,7 +248,7 @@ void checkOwnedMatchCoverage(const sun::ast::MatchExprAST& match,
     }
     // A validated typed binding covers a direct class discriminant. Generic
     // discriminants are checked again after specialization.
-    if (arm.bindingType && !arm.matchedVariantTags.empty() &&
+    if (arm.bindingType && !expressionFacts.matchedTags(*arm.body).empty() &&
         discriminantType &&
         (discriminantType->isClass() || discriminantType->isTypeParameter())) {
       return;
@@ -290,10 +300,11 @@ std::optional<IsGuard> matchIsGuard(const ExprAST& cond) {
 
 /** Walks the access chain of a moved value looking for storage it must not
  * leave. */
-void rejectPartialMove(const ExprAST& source,
+void rejectPartialMove(const ExpressionFacts& expressionFacts,
+                       const ExprAST& source,
                        const sun::support::Position& loc) {
   // Only an owned compound value moves; scalars copy and borrows stay put
-  if (!sun::types::typeMovesOnRead(source.getResolvedType())) {
+  if (!sun::types::typeMovesOnRead(expressionFacts.get(source))) {
     return;
   }
 
@@ -301,7 +312,7 @@ void rejectPartialMove(const ExprAST& source,
   // reached by borrowing it, never by moving it out of the middle
   if (source.getType() == ASTNodeType::INDEX) {
     const auto& index = static_cast<const sun::ast::IndexAST&>(source);
-    TypePtr targetType = unwrapRef(index.getTarget()->getResolvedType());
+    TypePtr targetType = unwrapRef(expressionFacts.get(*(index.getTarget())));
     if (targetType && targetType->isArray()) {
       logAndThrowError(
           "Cannot move an element out of an array; borrow it "
@@ -316,7 +327,8 @@ void rejectPartialMove(const ExprAST& source,
   const ExprAST* part = &source;
   while (part && part->getType() == ASTNodeType::MEMBER_ACCESS) {
     const auto& member = static_cast<const sun::ast::MemberAccessAST&>(*part);
-    if (member.hasQualifiedName() || member.isBoundMethodRef()) {
+    if (expressionFacts.hasName(member) ||
+        expressionFacts.isBoundMethod(member)) {
       break;
     }
     const ExprAST* owner = member.getObject();
@@ -324,15 +336,15 @@ void rejectPartialMove(const ExprAST& source,
       break;
     }
     if (owner->getType() == ASTNodeType::THIS ||
-        (owner->getResolvedType() && owner->getResolvedType()->isReference())) {
+        (expressionFacts.get(*(owner)) &&
+         expressionFacts.get(*(owner))->isReference())) {
       logAndThrowError(
           "Cannot move a field through a reference; replace the field "
           "instead",
           loc);
     }
-    auto ownerType = unwrapRef(owner->getResolvedType());
-    if (auto* cls = sun::codegen::support::tryGetType<sun::types::ClassType>(
-            ownerType)) {
+    auto ownerType = unwrapRef(expressionFacts.get(*(owner)));
+    if (auto* cls = sun::types::tryGetType<sun::types::ClassType>(ownerType)) {
       if (cls->getMethod("deinit")) {
         logAndThrowError(
             "Cannot move a field out of a class with deinit; replace the "

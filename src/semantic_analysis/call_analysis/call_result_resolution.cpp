@@ -19,7 +19,7 @@ using sun::types::unwrapRef;
 
 TypePtr CallAnalyzer::resolveIntrinsicCallType(
     const GenericCallAST& genericCall) {
-  const auto& typeArgs = genericCall.getResolvedTypeArgs();
+  const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
   const std::string& funcName = genericCall.getFunctionName();
 
   if (funcName == "_create_interface") {
@@ -28,11 +28,11 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
       logAndThrowError("_create_interface<I> requires owner, object and deinit",
                        genericCall.getLocation());
     }
-    const auto owner = args[0]->getResolvedType();
-    const auto object = args[1]->getResolvedType();
+    const auto owner = ctx_.expressionFacts().get(*(args[0]));
+    const auto object = ctx_.expressionFacts().get(*(args[1]));
     if (!owner->isRawPointer() || !object->isRawPointer() ||
         !Types::Function(Types::Void(), {owner})
-             ->equals(*args[2]->getResolvedType())) {
+             ->equals(*ctx_.expressionFacts().get(*(args[2])))) {
       logAndThrowError(
           "_create_interface requires raw owner and object pointers and a "
           "matching nonthrowing cleanup function",
@@ -92,7 +92,9 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
   if (funcName == "_aligned_malloc") {
     if (typeArgs.size() != 1 || typeArgs[0]->isVoid() ||
         genericCall.getArgs().size() != 1 ||
-        !genericCall.getArgs()[0]->getResolvedType()->isIntegral()) {
+        !ctx_.expressionFacts()
+             .get(*(genericCall.getArgs()[0]))
+             ->isIntegral()) {
       logAndThrowError(
           "_aligned_malloc<T> requires a storage type and one integer byte "
           "count",
@@ -135,9 +137,10 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
                        genericCall.getLocation());
     }
     const auto& args = genericCall.getArgs();
-    if (args.size() != 1 || !args[0]->getResolvedType() ||
-        (!sun::types::unwrapRef(args[0]->getResolvedType())->isIntegral() &&
-         !sun::types::unwrapRef(args[0]->getResolvedType())
+    if (args.size() != 1 || !ctx_.expressionFacts().get(*(args[0])) ||
+        (!sun::types::unwrapRef(ctx_.expressionFacts().get(*(args[0])))
+              ->isIntegral() &&
+         !sun::types::unwrapRef(ctx_.expressionFacts().get(*(args[0])))
               ->isTypeParameter())) {
       logAndThrowError(
           "_enum_from_int<T> requires exactly one integer argument",
@@ -182,11 +185,11 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
 
 TypePtr CallAnalyzer::resolveGenericFunctionCallType(
     const GenericCallAST& genericCall) {
-  if (auto calleeType = genericCall.getResolvedCalleeType()) {
+  if (auto calleeType = ctx_.expressionFacts().calleeType(genericCall)) {
     return static_cast<const sun::types::FunctionType&>(*calleeType)
         .getReturnType();
   }
-  const auto& typeArgs = genericCall.getResolvedTypeArgs();
+  const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
   const std::string& funcName = genericCall.getFunctionName();
   QualifiedName resolved = ctx_.resolveNameWithUsings(funcName);
   const std::string& lookupName = resolved.baseName;

@@ -27,25 +27,33 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
     case ASTNodeType::CHAR_LITERAL: {
       // 'a' is always a char and b'a' is always a u8; neither takes its type
       // from context the way an integer literal does.
-      expr.setResolvedType(
-          static_cast<const sun::ast::CharLiteralAST&>(expr).isByte()
-              ? Types::UInt8()
-              : Types::Char());
+      ctx_.expressionFacts().set(
+          expr, static_cast<const sun::ast::CharLiteralAST&>(expr).isByte()
+                    ? Types::UInt8()
+                    : Types::Char());
+      sema_.builder().constructValue(
+          static_cast<const sun::ast::CharLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::STRING_LITERAL: {
-      expr.setResolvedType(Types::String());
+      ctx_.expressionFacts().set(expr, Types::String());
+      sema_.builder().constructValue(
+          static_cast<const sun::ast::StringLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::BOOL_LITERAL: {
-      expr.setResolvedType(Types::Bool());
+      ctx_.expressionFacts().set(expr, Types::Bool());
+      sema_.builder().constructValue(
+          static_cast<const sun::ast::BoolLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::NULL_LITERAL: {
-      expr.setResolvedType(Types::NullPointer());
+      ctx_.expressionFacts().set(expr, Types::NullPointer());
+      sema_.builder().constructValue(
+          static_cast<const sun::ast::NullLiteralAST&>(expr));
       break;
     }
 
@@ -70,7 +78,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
 
     case ASTNodeType::VARIABLE_REFERENCE: {
       if (expr.getModuleDeclaration()) {
-        expr.setResolvedType(resolveModuleReference(expr));
+        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
         break;
       }
       auto& varRef = static_cast<sun::ast::VariableReferenceAST&>(expr);
@@ -85,27 +93,32 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         const auto overloads = ctx_.getAllFunctions(resolved.baseName);
         std::vector<FunctionInfo> matches;
         for (const auto& candidate : overloads) {
-          auto candidateType = Types::Function(
-              candidate.returnType, candidate.paramTypes, candidate.canThrow);
+          auto candidateType =
+              Types::Function(candidate.returnType, candidate.paramTypes,
+                              candidate.canThrow, candidate.isCExtern);
           if (isAssignableTo(candidateType, expectedType)) {
             matches.push_back(candidate);
           }
         }
         if (matches.size() == 1) {
           const FunctionInfo& match = matches.front();
-          expr.setResolvedType(Types::Function(
-              match.returnType, match.paramTypes, match.canThrow));
-          varRef.setQualifiedName(match.qualifiedName);
-          varRef.setTargetDeclarationId(match.declarationId);
+          ctx_.expressionFacts().set(
+              expr, Types::Function(match.returnType, match.paramTypes,
+                                    match.canThrow, match.isCExtern));
+          ctx_.expressionFacts().setName(varRef, match.qualifiedName);
+          ctx_.expressionFacts().setTarget(varRef, match.declarationId);
+          sema_.builder().constructRead(varRef, match.declarationId);
           break;
         }
         if (matches.empty()) {
           if (const auto* generic =
                   ctx_.lookupGenericFunction(resolved.baseName);
               generic && !generic->intrinsicPrototype) {
-            varRef.setQualifiedName(sema_.calls().resolveGenericFunctionValue(
-                varRef, *generic,
-                static_cast<const sun::types::FunctionType&>(*expectedType)));
+            ctx_.expressionFacts().setName(
+                varRef, sema_.calls().resolveGenericFunctionValue(
+                            varRef, *generic,
+                            static_cast<const sun::types::FunctionType&>(
+                                *expectedType)));
             break;
           }
         }
@@ -117,15 +130,16 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         }
       }
 
-      expr.setResolvedType(resolveVariableReferenceType(varRef));
+      ctx_.expressionFacts().set(expr, resolveVariableReferenceType(varRef));
       sun::semantic_analysis::QualifiedName resolved =
           ctx_.resolveNameWithUsings(varRef.getName());
-      varRef.setQualifiedName(resolved);
+      ctx_.expressionFacts().setName(varRef, resolved);
       if (VariableInfo* info =
               ctx_.currentScope().lookupVariable(varRef.getName())) {
-        varRef.setTargetDeclarationId(info->declarationId);
+        ctx_.expressionFacts().setTarget(varRef, info->declarationId);
         checkExternVariableAccessAllowed(*info, resolved.display(),
                                          varRef.getLocation());
+        sema_.builder().constructRead(varRef, info->declarationId);
       }
       break;
     }
@@ -155,21 +169,25 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
 
     case ASTNodeType::QUALIFIED_NAME:
       if (expr.getModuleDeclaration()) {
-        expr.setResolvedType(resolveModuleReference(expr));
+        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
       } else {
         analyzeQualifiedName(static_cast<sun::ast::QualifiedNameAST&>(expr));
       }
       break;
 
     case ASTNodeType::THIS: {
-      expr.setResolvedType(ctx_.getCurrentClass() ? ctx_.getCurrentClass()
-                                                  : Types::Void());
+      ctx_.expressionFacts().set(expr, ctx_.getCurrentClass()
+                                           ? ctx_.getCurrentClass()
+                                           : Types::Void());
+      if (const auto* receiver = ctx_.currentScope().lookupVariable("this")) {
+        sema_.builder().constructRead(expr, receiver->declarationId);
+      }
       break;
     }
 
     case ASTNodeType::MEMBER_ACCESS:
       if (expr.getModuleDeclaration()) {
-        expr.setResolvedType(resolveModuleReference(expr));
+        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
       } else {
         analyzeMemberAccess(static_cast<MemberAccessAST&>(expr), expectedType);
       }
@@ -183,7 +201,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
     case ASTNodeType::PACK_EXPANSION: {
       // Pack expansion is handled at codegen time
       // Just set the resolved type for now
-      expr.setResolvedType(Types::Void());
+      ctx_.expressionFacts().set(expr, Types::Void());
       break;
     }
 

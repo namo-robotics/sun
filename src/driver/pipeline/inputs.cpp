@@ -24,7 +24,7 @@ using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::AnalysisResults;
+using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SemanticAnalyzer;
 using sun::support::logAndThrowError;
 using sun::support::SourceManager;
@@ -155,22 +155,24 @@ void Driver::compileString(const std::string& source,
 
 void Driver::startAnalysisSession() {
   analyzedTree_.reset();
-  analysisResults = std::make_shared<AnalysisResults>();
-  analyzer = std::make_unique<SemanticAnalyzer>(analysisResults);
-  codegenVisitor = std::make_unique<CodegenVisitor>(*ctx, analysisResults);
+  analysisState = std::make_shared<SemanticAnalysisState>();
+  analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
+  codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
 }
 
 Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
                                               const std::string& filePath) {
   startAnalysisSession();
   AnalyzedProgram result;
-  result.results = analysisResults;
+  result.state = analysisState;
   try {
     auto parser = prepareStringParser(source, filePath);
     result.ast = parser.parseProgram();
     if (result.ast) {
       sun::parsing::attachDocComments(*result.ast, source);
-      analyzeProgram(*result.ast, parser);
+      prepareProgramForAnalysis(*result.ast, parser);
+      analyzePreparedProgram(*result.ast, &result.partial);
+      result.semantic = std::move(semanticProgram_);
     }
   } catch (const SunError& error) {
     result.error = error;
@@ -185,12 +187,14 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     const std::map<std::string, std::string>& sourceOverrides) {
   startAnalysisSession();
   AnalyzedProgram result;
-  result.results = analysisResults;
+  result.state = analysisState;
   moonImports_ = moonImports;
   try {
     result.ast = parseAndMergeFiles(sourceFiles, protoFiles, sourceOverrides);
     auto stubParser = Parser::createStringParser("");
-    analyzeProgram(*result.ast, stubParser);
+    prepareProgramForAnalysis(*result.ast, stubParser);
+    analyzePreparedProgram(*result.ast, &result.partial);
+    result.semantic = std::move(semanticProgram_);
   } catch (const SunError& error) {
     result.error = error;
   }

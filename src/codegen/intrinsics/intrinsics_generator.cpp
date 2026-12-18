@@ -10,10 +10,6 @@
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
 
-llvm::Value* IntrinsicsGenerator::codegen(const sun::ast::ExprAST& expr) {
-  return gen_.codegen(expr);
-}
-
 sun::codegen::scopes::ScopeManager& IntrinsicsGenerator::scopes() {
   return gen_.scopeManager();
 }

@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -62,6 +61,11 @@ class BorrowState {
    */
   void exitScope(size_t scopeDepth);
 
+  /** Release the loan held by one temporary reference after its call completes.
+   * @param refName Identity of the temporary reference being released.
+   */
+  void releaseBorrow(const std::string& refName);
+
   /** Keeps existing loans on storage alive when a holder moves to an outer
    * scope. */
   void retainBorrows(const std::string& target, size_t scopeDepth);
@@ -72,39 +76,9 @@ class BorrowState {
   std::vector<Loan> getActiveLoans(const std::string& var) const;
 
   /**
-   * Get all active loans (for debugging)
-   */
-  std::vector<Loan> getAllActiveLoans() const;
-
-  /**
    * Check if a name refers to an active reference
    */
   bool isActiveRef(const std::string& name) const;
-
-  /**
-   * Get the variable that a reference points to (if it's an active ref)
-   */
-  const std::string* getRefTarget(const std::string& refName) const;
-
-  /**
-   * Set the lifetime for a variable or reference
-   */
-  void setLifetime(const std::string& name, const Lifetime& lt);
-
-  /**
-   * Get the lifetime for a variable or reference (if known)
-   */
-  std::optional<Lifetime> getLifetime(const std::string& name) const;
-
-  /**
-   * Forget the lifetime recorded for a name
-   */
-  void clearLifetime(const std::string& name);
-
-  /**
-   * Clear all state (for testing)
-   */
-  void clear();
 
  private:
   /// Maps variable name -> list of active loans on that variable
@@ -112,9 +86,6 @@ class BorrowState {
 
   /// Maps reference name -> target variable (for quick lookup)
   std::unordered_map<std::string, std::string> refToTarget_;
-
-  /// Maps variable/reference name -> its lifetime
-  std::unordered_map<std::string, Lifetime> lifetimes_;
 };
 
 }  // namespace sun::borrow_checker

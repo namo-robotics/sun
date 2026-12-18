@@ -9,6 +9,9 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for a enum declaration. */
 class EnumDeclarationRecord final : public ScopedDeclarationRecord {
  public:
+  /** Integer representation of every variant tag. */
+  TypeId underlyingType;
+
   /** Create a record whose language role is fixed to Enum. */
   EnumDeclarationRecord() = default;
 

@@ -41,8 +41,7 @@ message ASTNode {
   uint64 source_file_id = 100;
   Position location = 1;
   bool precompiled = 2;
-  bool skip_codegen = 3;
-  string symbol_prefix = 4;
+  reserved 3, 4;
   
   oneof node {
     // Literals
@@ -753,7 +752,9 @@ message TryCatch {
 
 /** Stores a bounded exception handler, including its ordinary local binding. */
 message NativeExceptionHandler {
-  ASTNode binding = 1;
+  /** Catch-all handlers omit the binding; explicit optionality also guides
+   * retained-template validation. */
+  optional ASTNode binding = 1;
   ASTNode body = 2;
 }
 /** Stores native exception syntax separately from the removed C++ exception ABI. */
@@ -764,7 +765,9 @@ message NativeTryCatch {
 
 /** Stores throw expression data in the compiler serialization format. */
 message ThrowExpr {
-  ASTNode error_expr = 1;
+  /** Rethrows omit the operand; retained-template validation reads this
+   * explicit optionality. */
+  optional ASTNode error_expr = 1;
 }
 
 /** Stores declare type data in the compiler serialization format. */

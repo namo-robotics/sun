@@ -8,7 +8,7 @@
 #include "ast/block_expr_ast.h"
 #include "ast/expr_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /** Allow unsafe operations in a block or a single expression. */

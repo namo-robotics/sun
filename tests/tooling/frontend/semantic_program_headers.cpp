@@ -1,5 +1,5 @@
 /** @file Checks semantic storage headers independently of the test PCH. */
-#include "semantic_analysis/program/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_program_builder.h"
 
 #ifdef LLVM_IR_TYPE_H
 #error "Semantic storage must not depend on LLVM IR types"

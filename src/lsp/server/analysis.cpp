@@ -258,8 +258,9 @@ const AnalyzedDocument* getAnalyzedDocument(const OpenDocument& document) {
 
     AnalyzedDocument analyzed;
     analyzed.contentHash = std::move(hash);
-    analyzed.driver = std::move(driver);
     analyzed.ast = std::move(program.ast);
+    analyzed.semantic = std::move(program.semantic);
+    analyzed.partial = std::move(program.partial);
     auto inserted =
         analyzedDocuments.emplace(document.uri, std::move(analyzed));
     return &inserted.first->second;

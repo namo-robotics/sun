@@ -13,7 +13,6 @@
 #include <fstream>
 #include <sstream>
 
-#include "ast/ast_children.h"
 #include "borrow_checker/borrow_checker.h"
 #include "debug/ast_dot_generator.h"
 #include "debug/scope_tree_generator.h"
@@ -33,7 +32,7 @@ using sun::codegen::CodegenVisitor;
 using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::parsing::Parser;
-using sun::semantic_analysis::AnalysisResults;
+using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SemanticAnalyzer;
 using sun::support::SunError;
 using sun::support::TimingStage;
@@ -44,35 +43,6 @@ namespace sun::driver {
 
 static llvm::ExitOnError ExitOnErr;
 using llvm::orc::ThreadSafeModule;
-
-/** Retains the exception ABI requirement even for uninstantiated generic
- * bodies. */
-static bool requiresNativeExceptions(const sun::ast::ExprAST& expression) {
-  using sun::ast::ASTNodeType;
-  if (expression.getType() == ASTNodeType::THROW ||
-      expression.getType() == ASTNodeType::TRY_CATCH) {
-    return true;
-  }
-  if (expression.getType() == ASTNodeType::CLASS_DEFINITION &&
-      static_cast<const sun::ast::ClassDefinitionAST&>(expression)
-          .isException()) {
-    return true;
-  }
-  if (expression.getType() == ASTNodeType::FUNCTION &&
-      static_cast<const sun::ast::FunctionAST&>(expression)
-          .getProto()
-          .canThrow()) {
-    return true;
-  }
-  bool required = false;
-  /** Includes retained bodies that have not yet produced LLVM functions. */
-  sun::ast::forEachChild(expression, [&](const sun::ast::ExprAST& child) {
-    if (!required) {
-      required = requiresNativeExceptions(child);
-    }
-  });
-  return required;
-}
 
 /**
  * Strip library code the program never uses before optimizing an executable.
@@ -197,9 +167,8 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     }
   }
 
-  analyzeProgram(*blockAst, parser);
-  auto* mainAdapter = prepareMainEntry(*blockAst, execute);
-
+  prepareProgramForAnalysis(*blockAst, parser);
+  analyzePreparedProgram(*blockAst);
   // Debug mode: generate scope tree HTML after semantic analysis
   if (debugMode_ && !debugFolder_.empty()) {
     sun::debug::ScopeTreeGenerator scopeGen;
@@ -215,22 +184,14 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     }
   }
 
-  // Run borrow checking on the unified AST
-  // Uses compile-time settings from sun::support::Config
-  sun::borrow_checker::BorrowChecker borrowChecker;
-  std::vector<sun::borrow_checker::BorrowError> borrowErrors;
+  prepareMainEntry(*semanticProgram_, execute);
+  // Validate ownership before metadata callbacks or executable code generation.
   {
     TimingStage borrowCheckTiming(TimingStages::BorrowCheck);
-    borrowErrors = borrowChecker.check(*blockAst);
+    sun::borrow_checker::BorrowChecker().check(*semanticProgram_);
   }
-  if (!borrowErrors.empty()) {
-    // One error carrying every borrow error and related borrow: whoever
-    // catches it renders them all, each at its own place in the source
-    throw sun::borrow_checker::buildBorrowCheckError(borrowErrors);
-  }
-
-  if (metadataCallback_) {
-    metadataCallback_(*blockAst, *analyzer);
+  if (semanticMetadataCallback_) {
+    semanticMetadataCallback_(*semanticProgram_, libraryMetadata_);
   }
 
   // Register precompiled modules for lazy linking
@@ -259,30 +220,11 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   // Generate code into single module
   {
     TimingStage irGenerationTiming(TimingStages::IRGeneration);
-    if (requiresNativeExceptions(*blockAst)) {
-      ctx->mainModule->addModuleFlag(llvm::Module::Max,
-                                     "sun.exceptions.bounded", 1);
-    }
     ctx->mainModule->addModuleFlag(llvm::Module::Error,
                                    "sun.exceptions.trace_depth",
                                    ctx->exceptionTraceDepth);
-    codegenVisitor->codegen(*blockAst);
-    if (mainAdapter) {
-      auto* adapter = codegenVisitor->functionRegistry().lookupFunctionById(
-          mainAdapter->getProto().getDeclarationId());
-      auto* original = ctx->mainModule->getFunction("main");
-      if (!adapter || !original) {
-        sun::support::logAndThrowError(
-            "Failed to generate the main result adapter");
-      }
-      original->setName("__sun_main_result_body");
-      adapter->setName("main");
-      codegenVisitor->noteUserDefinedFunction(original->getName().str());
-      codegenVisitor->noteUserDefinedFunction("main");
-    }
-    // Emit static initialization function for globals that need runtime init
-    codegenVisitor->emitStaticInitFunction(staticInitOrder_, ownBundleHash_);
-    codegenVisitor->externCEmitter().finalizeDeclarations();
+    codegenVisitor->codegen(*semanticProgram_, staticInitOrder_,
+                            ownBundleHash_);
   }
 
   // Bundles retain complete dependencies for future generic specialization.

@@ -2,11 +2,6 @@
 
 #include "abi/exception_layout.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class PrototypeAST;
-}
-
 #include <map>
 #include <stdexcept>
 
@@ -33,9 +28,6 @@ class PrototypeAST;
 
 /** Declares LLVM types referenced by the compiler interfaces. */
 using namespace llvm;
-
-/** Translates analyzed Sun programs into LLVM instructions. */
-namespace sun::codegen {}  // namespace sun::codegen
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -227,34 +219,5 @@ class CodegenContext {
   /** Transfers the stored state from another instance during move assignment.
    */
   CodegenContext& operator=(CodegenContext&&) = default;
-
-  /**
-   * Helper for temporary expression evaluation
-   */
-  std::unique_ptr<llvm::orc::ThreadSafeModule> createTempExpressionModule() {
-    auto tempCtx = std::make_unique<LLVMContext>();
-    auto tempMod = std::make_unique<Module>("__anon_expr", *tempCtx);
-
-    if (jit) {
-      tempMod->setDataLayout(jit->getDataLayout());
-    }
-
-    // Important: copy function declarations from main module
-    // so we can call previously defined functions from expressions
-    for (const Function& F : *mainModule) {
-      if (F.isIntrinsic()) {
-        continue;
-      }
-
-      // Usually copy only externally visible functions
-      if (F.hasExternalLinkage() || F.hasWeakLinkage()) {
-        tempMod->getOrInsertFunction(F.getName(), F.getFunctionType(),
-                                     F.getAttributes());
-      }
-    }
-
-    return std::make_unique<llvm::orc::ThreadSafeModule>(std::move(tempMod),
-                                                         std::move(tempCtx));
-  }
 };
 }  // namespace sun::codegen

@@ -3,12 +3,12 @@
 #include <cassert>
 #include <set>
 
-#include "codegen/abi/c_abi_types.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "semantic_analysis/visibility.h"
 #include "support/config.h"
@@ -38,8 +38,6 @@ using sun::types::Type;
 using sun::semantic_analysis::isBorrowableLvalue;
 using sun::semantic_analysis::isReservedIdentifier;
 using sun::semantic_analysis::methodVisibility;
-using sun::semantic_analysis::type_analysis::isAssignableTo;
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------
@@ -69,38 +67,27 @@ void BodyAnalyzer::analyzeModuleGlobalAssignment(
   const VariableInfo& target = *match.variableInfo;
   // display() names the declaring module without any library-hash scope
   std::string full = target.qualifiedName.display();
-  sema_.expressions().checkExternVariableAccessAllowed(target, full,
-                                                       assign.getLocation());
-  if (target.isConst) {
-    logAndThrowError("Cannot assign to constant '" + full +
-                         "'; declare it with 'var' if it must change",
-                     assign.getLocation());
-  }
-  if (sun::types::isConstRef(target.type)) {
-    logAndThrowError("Cannot assign through const reference '" + full + "'",
-                     assign.getLocation());
-  }
+  sema_.expressions().checkVariableWrite(target, full, assign.getLocation());
 
   // The declaration's own qualified name is the symbol codegen emitted the
   // global under, so that is what the write is pointed at
-  assign.setQualifiedName(target.qualifiedName);
-  assign.setTargetDeclarationId(target.declarationId);
+  ctx_.expressionFacts().setName(assign, target.qualifiedName);
+  ctx_.expressionFacts().setTarget(assign, target.declarationId);
 
   TypePtr expectedType = unwrapRef(target.type);
   sema_.analyzeExpr(const_cast<ExprAST&>(*assign.getValue()), expectedType);
   sema_.expressions().checkMoveSource(*assign.getValue(), assign.getLocation());
 
-  TypePtr rhsType = assign.getValue()->getResolvedType();
-  if (rhsType && expectedType && !isAssignableTo(rhsType, expectedType)) {
-    if (!tryCoerceIntegerLiteral(const_cast<ExprAST*>(assign.getValue()),
-                                 expectedType, false)) {
-      logAndThrowError("Cannot assign value of type '" +
-                           rhsType->toDisplayString() + "' to '" + full +
-                           "' of type '" + expectedType->toDisplayString() +
-                           "'",
-                       assign.getLocation());
-    }
+  TypePtr rhsType = ctx_.expressionFacts().get(*(assign.getValue()));
+  if (!sema_.expressions().coerceAssignmentValue(
+          const_cast<ExprAST&>(*assign.getValue()), expectedType)) {
+    logAndThrowError("Cannot assign value of type '" +
+                         rhsType->toDisplayString() + "' to '" + full +
+                         "' of type '" + expectedType->toDisplayString() + "'",
+                     assign.getLocation());
   }
+  sema_.builder().constructStore(assign, *assign.getValue(),
+                                 target.declarationId);
 }
 
 }  // namespace sun::semantic_analysis

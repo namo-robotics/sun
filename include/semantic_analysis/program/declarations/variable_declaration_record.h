@@ -9,6 +9,12 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for a variable declaration. */
 class VariableDeclarationRecord final : public TypedDeclarationRecord {
  public:
+  /** Whether the binding rejects replacement after initialization. */
+  bool isConst = false;
+  /** Original checked global initializer, retained even when evaluation folds
+   * it. */
+  SemanticNodeId initializer;
+
   /** Create a record whose language role is fixed to Variable. */
   VariableDeclarationRecord() = default;
 

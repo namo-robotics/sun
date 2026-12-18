@@ -417,8 +417,7 @@ TEST_P(Errors_SourceExceptions, normal_destructor_initializes_nested_storage) {
  * records. */
 TEST(Errors_SourceExceptions_IR, removes_all_inlined_record_pairs) {
   sun::codegen::CodegenContext context("inlined_destructor", nullptr);
-  auto analysis = std::make_shared<sun::semantic_analysis::AnalysisResults>();
-  sun::codegen::CodegenVisitor visitor(context, analysis);
+  sun::codegen::CodegenVisitor visitor(context);
   auto& module = *context.mainModule;
   llvm::IRBuilder<> builder(context.getContext());
   auto* function = llvm::Function::Create(

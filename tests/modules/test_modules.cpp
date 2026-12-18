@@ -2291,13 +2291,19 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   body.parent = &module;
   EXPECT_EQ(body.lookupVariable("consumer"), nullptr);
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
-  DeclarationTable declarations;
+  DeclarationRegistry declarations;
   sun::ast::VariableCreationAST later("later", nullptr);
-  const auto laterId = declarations.add(DeclarationKind::Variable, "later");
+  const auto laterId =
+      declarations.registerDeclaration(DeclarationKind::Variable, "later");
   declarations.bindAstNode(laterId, &later);
   declarations.registerGlobal(QualifiedName({}, "later"), laterId);
-  EXPECT_EQ(program.findUnanalyzedGlobal("later", declarations).node, &later);
-  EXPECT_EQ(body.findUnanalyzedGlobal("later", declarations).node, nullptr);
+  ExpressionFacts expressionFacts;
+  EXPECT_EQ(
+      program.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
+      &later);
+  EXPECT_EQ(
+      body.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
+      nullptr);
   EXPECT_NO_THROW(body.declareVariable("consumer", nullptr));
   EXPECT_THROW(body.declareVariable("libraryValue", nullptr),
                sun::support::SunError);
@@ -2456,4 +2462,147 @@ TEST(Modules, moon_owned_interface_preserves_arena_borrow) {
     }
   )"),
                                 "local storage");
+}
+
+/** Interface imports preserve resolved field and method array dimensions. */
+TEST(Modules, moon_keeps_interface_named_array_sizes) {
+  auto moonPath = writeMoonLib("interface_sizes", R"(
+    public module interface_sizes {
+      const N: i64 = 3;
+      public interface Buffer {
+        var cells: array<i32, N>;
+        method values() array<i32, N>;
+      }
+    }
+  )");
+  auto driver = Driver::createForJIT("interface_sizes_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString("function main() i32 { return 42; }"), 42);
+}
+
+/** Enum imports preserve resolved array dimensions in payload types. */
+TEST(Modules, moon_keeps_enum_named_array_sizes) {
+  auto moonPath = writeMoonLib("enum_sizes", R"(
+    public module enum_sizes {
+      const N: i64 = 3;
+      public enum Buffer { Values(raw_ptr<array<i32, N>>), Empty }
+    }
+  )");
+  auto driver = Driver::createForJIT("enum_sizes_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString("function main() i32 { return 42; }"), 42);
+}
+
+/** First use completes an imported interface while unrelated contracts stay absent. */
+TEST(Modules, imported_interface_contract_is_completed_on_first_use) {
+  auto moonPath = writeMoonLib("lazy_interface_contract", R"(
+    public module lazy_contract {
+      public interface Named { public method name() i32; }
+      public interface Unused { public method count() i32; }
+    }
+  )");
+  auto driver = Driver::createForJIT("lazy_interface_contract_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  auto output = driver->analyzeString(R"(
+    function read(value: ref lazy_contract.Named) i32 {
+      return value.name();
+    }
+  )");
+  ASSERT_FALSE(output.error) << output.error->what();
+  ASSERT_NE(output.semantic, nullptr);
+  bool named = false, method = false;
+  for (auto id : output.semantic->declarations().ids()) {
+    const auto& record = output.semantic->declarations().get(id);
+    EXPECT_NE(record.name, "Unused");
+    EXPECT_NE(record.name, "count");
+    named |= record.name == "Named";
+    method |= record.name == "name";
+  }
+  EXPECT_TRUE(named);
+  EXPECT_TRUE(method);
+}
+
+/** Mutually referring imported contracts complete without repeated construction. */
+TEST(Modules, imported_interface_contracts_resolve_recursive_references) {
+  auto moonPath = writeMoonLib("lazy_recursive_contract", R"(
+    public module lazy_recursive {
+      public interface Left { public method right() ref Right; }
+      public interface Right { public method left() ref Left; }
+    }
+  )");
+  auto driver = Driver::createForJIT("lazy_recursive_contract_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  auto output = driver->analyzeString(R"(
+    function read(value: ref lazy_recursive.Left) void {}
+  )");
+  ASSERT_FALSE(output.error) << output.error->what();
+  ASSERT_NE(output.semantic, nullptr);
+  size_t left = 0, right = 0;
+  for (auto id : output.semantic->declarations().ids()) {
+    const auto& record = output.semantic->declarations().get(id);
+    left += record.name == "Left";
+    right += record.name == "Right";
+  }
+  EXPECT_EQ(left, 1u);
+  EXPECT_EQ(right, 1u);
+}
+
+/** A used class pulls in its inherited interface contract but no unrelated type. */
+TEST(Modules, imported_class_completes_inherited_contract_dependencies) {
+  auto moonPath = writeMoonLib("lazy_class_contract", R"(
+    public module lazy_class_contract {
+      public interface Base { public method value() i32; }
+      public interface Child extends Base {}
+      public class Item implements Child {
+        public method value() i32 { return 42; }
+      }
+      public class Unused { public var data: i32; }
+    }
+  )");
+  auto driver = Driver::createForJIT("lazy_class_contract_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  auto output = driver->analyzeString(R"(
+    function read(value: ref lazy_class_contract.Item) i32 {
+      return value.value();
+    }
+  )");
+  ASSERT_FALSE(output.error) << output.error->what();
+  ASSERT_NE(output.semantic, nullptr);
+  std::set<std::string> names;
+  for (auto id : output.semantic->declarations().ids()) {
+    names.insert(output.semantic->declarations().get(id).name);
+  }
+  EXPECT_TRUE(names.contains("Base"));
+  EXPECT_TRUE(names.contains("Child"));
+  EXPECT_TRUE(names.contains("Item"));
+  EXPECT_FALSE(names.contains("Unused"));
+}
+
+/** Using one generic interface leaves unrelated imported templates unconstructed. */
+TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
+  auto moonPath = writeMoonLib("lazy_generic_contract", R"(
+    public module lazy_generic_contract {
+      public interface Read<T> { public method read() T; }
+      public interface Unused<T> { public method unused() T; }
+    }
+  )");
+  auto driver = Driver::createForJIT("lazy_generic_contract_main");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  auto output = driver->analyzeString(R"(
+    function read(value: ref lazy_generic_contract.Read<i32>) i32 {
+      return value.read();
+    }
+  )");
+  ASSERT_FALSE(output.error) << output.error->what();
+  ASSERT_NE(output.semantic, nullptr);
+  bool specialized = false;
+  for (auto id : output.semantic->declarations().ids()) {
+    const auto& record = output.semantic->declarations().get(id);
+    EXPECT_NE(record.name, "Unused");
+    EXPECT_NE(record.name, "unused");
+    specialized |= record.getKind() ==
+                       sun::semantic_analysis::program::DeclarationKind::Interface &&
+                   record.specialization.has_value();
+  }
+  EXPECT_TRUE(specialized);
 }

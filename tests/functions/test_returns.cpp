@@ -17,9 +17,9 @@ void analyzeReturns(const std::string& source) {
   sun::parsing::Parser parser(input);
   auto tree = parser.parseString(source);
   sun::parsing::LoweringPass().run(*tree);
-  auto results = std::make_shared<sun::semantic_analysis::AnalysisResults>();
+  auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
-  analyzer.analyzeProgram(*tree);
+  analyzer.analyzeProgram(*tree, std::string(64, 'f'));
 }
 
 /** Require a missing-value diagnostic at the bare return's source location. */

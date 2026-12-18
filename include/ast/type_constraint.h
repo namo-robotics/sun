@@ -9,7 +9,7 @@
 #include "semantic_analysis/persistent_id.h"
 #include "support/position.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**

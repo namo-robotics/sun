@@ -23,7 +23,7 @@ static const SemanticScopeBase* shadowsGlobalVariable(
     const SemanticScopeBase& scope, const std::string& name,
     DeclarationId declarationId) {
   const auto* context = scope.accessCtx();
-  const auto* declarations = context ? &context->declarationTable() : nullptr;
+  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
   // Include globals whose initializers have not been analyzed yet, while
   // allowing a global to register its own declaration.
   for (auto* current = &scope; current; current = current->lookupParent()) {
@@ -53,10 +53,10 @@ void SemanticScopeBase::declareVariable(
         "' is invalid: names starting with '_' are reserved for builtins");
   }
   const auto* context = accessCtx();
-  const auto* declarations = context ? &context->declarationTable() : nullptr;
+  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
   std::optional<Position> location;
   for (auto id = declarationId; declarations && id && !location;) {
-    const auto& record = declarations->get(id);
+    const auto& record = declarations->getDeclarationRecord(id);
     if (record.astNode) {
       location = record.astNode->getLocation();
     }
@@ -99,9 +99,10 @@ ModuleScope& SemanticScopeBase::declareModule(const std::string& name) {
 }
 
 ModuleScope& SemanticScopeBase::declareModule(
-    const sun::ast::ModuleAST& declaration) {
+    const sun::ast::ModuleAST& declaration, const QualifiedName& name,
+    DeclarationId declarationId) {
   auto& module = declareModule(declaration.getName());
-  module.declarationId = declaration.getDeclarationId();
+  module.declarationId = declarationId;
   if (module.visibilityDeclared &&
       module.visibility != declaration.getVisibility()) {
     sun::support::logSemanticError(
@@ -110,8 +111,8 @@ ModuleScope& SemanticScopeBase::declareModule(
             "; all declarations of a module must agree on its visibility",
         declaration.getLocation());
   }
-  if (declaration.hasQualifiedName()) {
-    module.qualifiedName = declaration.getQualifiedName();
+  if (!name.empty()) {
+    module.qualifiedName = name;
     module.scopePath = module.qualifiedName.scopePath;
     module.scopePath.push_back(module.qualifiedName.baseName);
   }
@@ -180,10 +181,11 @@ void SemanticScopeBase::declareGenericIntrinsic(
   genericFunctions.emplace(proto.getName(), std::move(info));
 }
 
-void SemanticScopeBase::declareGenericFunction(sun::ast::FunctionAST& func) {
+void SemanticScopeBase::declareGenericFunction(sun::ast::FunctionAST& func,
+                                               const QualifiedName& qname,
+                                               DeclarationId declarationId) {
   const sun::ast::PrototypeAST& proto = func.getProto();
-  assert(proto.hasQualifiedName() && "Generic declaration must be named first");
-  const QualifiedName& qname = proto.getQualifiedName();
+  assert(!qname.empty() && "Generic declaration must be named first");
   auto existing = genericFunctions.find(proto.getName());
   // Repeated declaration collection may visit the same template again.
   // A different declaration must not silently replace it.
@@ -195,6 +197,7 @@ void SemanticScopeBase::declareGenericFunction(sun::ast::FunctionAST& func) {
   }
 
   GenericFunctionInfo genInfo;
+  genInfo.declarationId = declarationId;
   genInfo.AST = &func;
   genInfo.typeParameters = proto.getTypeParameters();
   if (proto.hasReturnType()) {

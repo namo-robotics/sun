@@ -6,10 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**

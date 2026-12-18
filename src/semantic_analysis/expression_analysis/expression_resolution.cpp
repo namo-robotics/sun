@@ -30,7 +30,7 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
   // Look up as variable
   VariableInfo* info = ctx_.currentScope().lookupVariable(name);
   if (info) {
-    varRef.setTargetDeclarationId(info->declarationId);
+    ctx_.expressionFacts().setTarget(varRef, info->declarationId);
     // Substitute type parameters to get concrete type (e.g., T -> Box)
     TypePtr originalType =
         sema_.typeResolver().substituteTypeParameters(info->type);
@@ -57,9 +57,10 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
   // Check if it's a named function
   auto funcs = ctx_.getAllFunctions(resolved.baseName);
   if (funcs.size() == 1) {
-    varRef.setTargetDeclarationId(funcs[0].declarationId);
+    ctx_.expressionFacts().setTarget(varRef, funcs[0].declarationId);
+    sema_.builder().constructRead(varRef, funcs[0].declarationId);
     return Types::Function(funcs[0].returnType, funcs[0].paramTypes,
-                           funcs[0].canThrow);
+                           funcs[0].canThrow, funcs[0].isCExtern);
   }
   if (funcs.size() > 1) {
     logAndThrowError("Cannot reference overloaded function '" + name +
@@ -144,7 +145,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
           sun::semantic_analysis::splitModulePath(match.modulePath),
           memberName);
     }
-    memberAccess.setQualifiedName(resolvedName);
+    ctx_.expressionFacts().setName(memberAccess, resolvedName);
 
     switch (match.kind) {
       case SymbolKind::Class:
@@ -156,7 +157,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
               memberAccess.getTypeArguments(), memberAccess.getLocation(),
               "generic class instantiation");
           // Store resolved type args on the AST for codegen
-          memberAccess.setResolvedTypeArgs(typeArgs);
+          ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgs);
           // Instantiate the generic class with module-qualified name
           // (modPath.memberName so lookupGenericClass can find it)
           std::string qualifiedName = modPath + "." + memberName;
@@ -181,7 +182,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
               memberAccess.getTypeArguments(), memberAccess.getLocation(),
               "generic interface instantiation");
           // Store resolved type args on the AST for codegen
-          memberAccess.setResolvedTypeArgs(typeArgs);
+          ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgs);
           // Instantiate the generic interface with module-qualified name
           std::string qualifiedName = modPath + "." + memberName;
           auto specializedInterface =
@@ -200,10 +201,13 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
       case SymbolKind::Enum:
         return match.enumType;
       case SymbolKind::Function:
-        memberAccess.setTargetDeclarationId(match.functionInfo->declarationId);
-        return Types::Function(match.functionInfo->returnType,
-                               match.functionInfo->paramTypes,
-                               match.functionInfo->canThrow);
+        ctx_.expressionFacts().setTarget(memberAccess,
+                                         match.functionInfo->declarationId);
+        sema_.builder().constructRead(memberAccess,
+                                      match.functionInfo->declarationId);
+        return Types::Function(
+            match.functionInfo->returnType, match.functionInfo->paramTypes,
+            match.functionInfo->canThrow, match.functionInfo->isCExtern);
       case SymbolKind::GenericFunction: {
         // m.f<i32>(...): instantiate here, and point the call site at the
         // specialization rather than at the template's name. A call site
@@ -211,7 +215,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         // CallAnalyzer::resolveModuleQualifiedGenericCall) has already
         // recorded them; only a bare reference to the template has none.
         if (!memberAccess.hasTypeArguments() &&
-            !memberAccess.hasResolvedTypeArgs()) {
+            !ctx_.expressionFacts().hasTypeArguments(memberAccess)) {
           logAndThrowError(
               "Generic function '" + memberName + "' in module '" +
                   sun::semantic_analysis::displayModulePath(modPath) +
@@ -228,24 +232,29 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
               memberAccess.getLocation());
         }
         std::vector<TypePtr> typeArgs =
-            memberAccess.hasResolvedTypeArgs()
-                ? memberAccess.getResolvedTypeArgs()
+            ctx_.expressionFacts().hasTypeArguments(memberAccess)
+                ? ctx_.expressionFacts().typeArguments(memberAccess)
                 : sema_.typeResolver().resolveTypeArguments(
                       memberAccess.getTypeArguments(),
                       memberAccess.getLocation(),
                       "generic function instantiation");
-        memberAccess.setResolvedTypeArgs(typeArgs);
+        ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgs);
         SpecializedFunctionInfo specialized =
             sema_.generics().requireGenericSpecialization(
                 *match.genericFunctionInfo, typeArgs, memberName,
                 memberAccess.getLocation());
-        memberAccess.setQualifiedName(specialized.qualifiedName);
-        memberAccess.setTargetDeclarationId(
-            specialized.asFunctionInfo().declarationId);
+        ctx_.expressionFacts().setName(memberAccess, specialized.qualifiedName);
+        ctx_.expressionFacts().setTarget(
+            memberAccess, specialized.asFunctionInfo().declarationId);
+        sema_.builder().constructRead(
+            memberAccess, specialized.asFunctionInfo().declarationId);
         return specialized.functionType();
       }
       case SymbolKind::Variable:
-        memberAccess.setTargetDeclarationId(match.variableInfo->declarationId);
+        ctx_.expressionFacts().setTarget(memberAccess,
+                                         match.variableInfo->declarationId);
+        sema_.builder().constructRead(memberAccess,
+                                      match.variableInfo->declarationId);
         return match.variableInfo->type;
       default:
         break;
@@ -266,7 +275,9 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
   const sun::types::ClassField* field =
       ctx_.accessibleField(*classType, memberName, memberAccess.getLocation());
   if (field) {
-    memberAccess.setTargetDeclarationId(field->declarationId);
+    ctx_.expressionFacts().setTarget(memberAccess, field->declarationId);
+    sema_.builder().constructField(memberAccess, *memberAccess.getObject(),
+                                   *field);
     return field->type;
   }
 
@@ -275,7 +286,7 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
       ctx_.accessibleMethod(*classType, memberName, memberAccess.getLocation());
   if (method) {
     if (!method->isGeneric()) {
-      memberAccess.setTargetDeclarationId(method->declarationId);
+      ctx_.expressionFacts().setTarget(memberAccess, method->declarationId);
     }
     TypePtr returnType = method->returnType;
 
@@ -291,13 +302,14 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
           typeArgPtrs.push_back(argType);
         }
       }
-      if (memberAccess.hasResolvedTypeArgs() &&
-          memberAccess.getResolvedTypeArgs().size() > typeArgPtrs.size()) {
-        typeArgPtrs = memberAccess.getResolvedTypeArgs();
+      if (ctx_.expressionFacts().hasTypeArguments(memberAccess) &&
+          ctx_.expressionFacts().typeArguments(memberAccess).size() >
+              typeArgPtrs.size()) {
+        typeArgPtrs = ctx_.expressionFacts().typeArguments(memberAccess);
       }
 
       // Store resolved type args on the AST for codegen
-      memberAccess.setResolvedTypeArgs(typeArgPtrs);
+      ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgPtrs);
 
       if (!typeArgPtrs.empty() && typeArgPtrs.size() == typeParams.size()) {
         // Instantiate the generic method - this creates and stores the
@@ -306,7 +318,9 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
         // Retain the selected specialization independently of its symbol.
         if (auto specialized = sema_.generics().instantiateGenericMethod(
                 mutableClassType, memberName, typeArgPtrs)) {
-          memberAccess.setTargetDeclarationId(specialized->getDeclarationId());
+          ctx_.expressionFacts().setTarget(
+              memberAccess,
+              ctx_.declarationRegistry().getDeclarationId(*(specialized)));
         }
 
         ctx_.enterTypeParamScope(typeParams, typeArgPtrs);
@@ -352,7 +366,7 @@ TypePtr ExpressionAnalyzer::resolveTypeParameterMemberType(
         const sun::types::ClassField* field = ctx_.accessibleField(
             *classType, memberName, memberAccess.getLocation());
         if (field) {
-          memberAccess.setTargetDeclarationId(field->declarationId);
+          ctx_.expressionFacts().setTarget(memberAccess, field->declarationId);
           return field->type;
         }
         const ClassMethod* method = ctx_.accessibleMethod(
@@ -371,7 +385,7 @@ TypePtr ExpressionAnalyzer::resolveTypeParameterMemberType(
         const InterfaceField* field = ctx_.accessibleField(
             *ifaceType, memberName, memberAccess.getLocation());
         if (field) {
-          memberAccess.setTargetDeclarationId(field->declarationId);
+          ctx_.expressionFacts().setTarget(memberAccess, field->declarationId);
           return field->type;
         }
         const InterfaceMethod* method = ctx_.accessibleMethod(
@@ -402,7 +416,7 @@ TypePtr ExpressionAnalyzer::resolveTypeParameterMemberType(
       const InterfaceField* field = ctx_.accessibleField(
           *ifaceType, memberName, memberAccess.getLocation());
       if (field) {
-        memberAccess.setTargetDeclarationId(field->declarationId);
+        ctx_.expressionFacts().setTarget(memberAccess, field->declarationId);
         return field->type;
       }
       const InterfaceMethod* method = ctx_.accessibleMethod(
@@ -446,7 +460,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
   // 2. Unwrap references
   // 3. Check for type narrowing from _is<T> guards
   // 4. Unwrap raw_ptr<Class> to Class for member access
-  TypePtr objectType = memberAccess.getObject()->getResolvedType();
+  TypePtr objectType = ctx_.expressionFacts().get(*(memberAccess.getObject()));
   if (!objectType &&
       memberAccess.getObject()->getType() == ASTNodeType::VARIABLE_REFERENCE) {
     // Generic enum object (Option.None): only valid once analysis resolved
@@ -455,7 +469,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
         static_cast<const VariableReferenceAST&>(*memberAccess.getObject());
     if (!ctx_.currentScope().lookupVariable(varRef.getName()) &&
         ctx_.scope()->lookupGenericEnum(varRef.getName())) {
-      if (auto resolved = memberAccess.getResolvedType()) {
+      if (auto resolved = ctx_.expressionFacts().get(memberAccess)) {
         return resolved;
       }
       logAndThrowError("Cannot infer type arguments for '" + varRef.getName() +
@@ -465,7 +479,8 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
     }
   }
   if (!objectType) {
-    objectType = requireResolvedType(*memberAccess.getObject());
+    objectType =
+        requireResolvedType(ctx_.expressionFacts(), *memberAccess.getObject());
   }
   objectType = unwrapRef(objectType);
   // Cached generic fields may carry a parameter from another signature.
@@ -521,6 +536,8 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
                                "(...)'",
                            memberAccess.getLocation());
         }
+        sema_.builder().constructEnumValue(memberAccess, objectType,
+                                           variant->value);
         return objectType;  // Enum variant has the enum type
       }
       logAndThrowError("Unknown variant '" + memberName + "' in enum '" +
@@ -582,7 +599,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
 }
 
 TypePtr ExpressionAnalyzer::resolveModuleReference(const ExprAST& expr) {
-  auto id = ctx_.results().declarations.findPersistentId(
+  auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
       *expr.getModuleDeclaration());
   auto* module = ctx_.lookupModuleScope(id);
   ctx_.requireModuleAccessible(*module, expr.getLocation());

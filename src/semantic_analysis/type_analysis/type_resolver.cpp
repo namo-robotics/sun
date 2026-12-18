@@ -6,13 +6,13 @@
 
 #include "semantic_analysis/type_analysis/type_resolver.h"
 
-#include "codegen/support/type_checks.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "types/type_cast.h"
 
 using sun::semantic_analysis::DeclarationKind;
 using sun::types::InterfaceType;
@@ -56,16 +56,14 @@ TypePtr returnTypeOf(const TypePtr& target,
   if (!target) {
     return nullptr;
   }
-  if (auto* lambda = sun::codegen::support::tryGetType<LambdaType>(target)) {
+  if (auto* lambda = sun::types::tryGetType<LambdaType>(target)) {
     return lambda->getReturnType();
   }
-  if (auto* func =
-          sun::codegen::support::tryGetType<sun::types::FunctionType>(target)) {
+  if (auto* func = sun::types::tryGetType<sun::types::FunctionType>(target)) {
     return func->getReturnType();
   }
   if (auto* param =
-          sun::codegen::support::tryGetType<sun::types::TypeParameterType>(
-              target)) {
+          sun::types::tryGetType<sun::types::TypeParameterType>(target)) {
     return param->project(sun::types::TypeProjection::ReturnType);
   }
   logAndThrowError("_return_type_of<" + target->toDisplayString() +
@@ -229,7 +227,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         auto* info = ctx_.lookupGenericInterface(
-            it->sourceDeclaration(ctx_.results().declarations));
+            it->sourceDeclaration(ctx_.state().declarationRegistry));
         if (!info) {
           logAndThrowError("Selected generic interface is not registered");
         }
@@ -256,7 +254,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         auto* info = ctx_.lookupGenericEnum(
-            et->sourceDeclaration(ctx_.results().declarations));
+            et->sourceDeclaration(ctx_.state().declarationRegistry));
         if (!info) {
           logAndThrowError("Selected generic enum is not registered");
         }
@@ -296,7 +294,7 @@ std::vector<TypePtr> TypeResolver::resolveTypeArguments(
 
 size_t TypeResolver::resolveArrayDimension(
     const sun::ast::ArrayDimension& dimension) {
-  // A number, or a name that was resolved before
+  // A numeric source size or an explicit size retained in imported metadata.
   if (dimension.size) {
     return *dimension.size;
   }
@@ -330,7 +328,7 @@ size_t TypeResolver::resolveArrayDimension(
   }
 
   using sun::semantic_analysis::constants::GlobalInitKind;
-  const auto& declarations = ctx_.declarationTable();
+  const auto& declarations = ctx_.declarationRegistry();
   const auto* declaration = findVariableNode(declarations, info->declarationId);
   if (!declaration) {
     reject(
@@ -338,10 +336,12 @@ size_t TypeResolver::resolveArrayDimension(
         name + "'");
   }
   const auto& constant = *declaration;
-  const auto* decision = constant.getGlobalInit();
+  const auto* decision = ctx_.expressionFacts().globalInitializer(constant);
   if (!decision) {
-    decision = &constants::ConstantEvaluator(declarations)
-                    .evaluateGlobalInitializer(constant);
+    decision =
+        &constants::ConstantEvaluator(declarations, ctx_.expressionFacts(),
+                                      ctx_.state().prototypes)
+             .evaluateGlobalInitializer(constant);
   }
   if (decision->kind != GlobalInitKind::Image || !decision->value) {
     reject("must be known at compile time, but '" + name +
@@ -360,8 +360,7 @@ size_t TypeResolver::resolveArrayDimension(
            value.toDisplayString());
   }
 
-  dimension.size = static_cast<size_t>(value.getInteger().getZExtValue());
-  return *dimension.size;
+  return static_cast<size_t>(value.getInteger().getZExtValue());
 }
 
 TypePtr TypeResolver::typeAnnotationToType(
@@ -377,7 +376,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.results().declarations.get(id).kind;
+    auto kind = ctx_.state().declarationRegistry.getDeclarationRecord(id).kind;
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
         auto* info = ctx_.lookupGenericClass(id);
@@ -459,8 +458,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
         ->setLifetimeName(annot.lifetimeName);
     if (!annot.elementType->lifetimeArguments.empty()) {
       auto* referentClass =
-          sun::codegen::support::tryGetType<sun::types::ClassType>(
-              referencedType);
+          sun::types::tryGetType<sun::types::ClassType>(referencedType);
       size_t declared =
           referentClass ? referentClass->getLifetimeParams().size() : 0;
       if (annot.elementType->lifetimeArguments.size() != declared) {
@@ -682,9 +680,10 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // This is a reference to a generic class without type arguments
     // Return a type parameter type (this should really be an error in most
     // contexts)
-    return Types::TypeParameter(annot.baseName, {},
-                                genericInfo->AST->getDeclarationId(),
-                                ctx_.results().declarations.session());
+    return Types::TypeParameter(
+        annot.baseName, {},
+        ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
+        ctx_.state().declarationRegistry.getSessionIdentity());
   }
 
   // Check for user-defined interface types
@@ -743,7 +742,7 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
       return type;
     }
     auto* info = ctx_.lookupGenericEnum(
-        enumType->sourceDeclaration(ctx_.results().declarations));
+        enumType->sourceDeclaration(ctx_.state().declarationRegistry));
     if (!info) {
       logAndThrowError("Selected generic enum is not registered");
     }

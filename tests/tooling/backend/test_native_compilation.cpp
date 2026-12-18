@@ -20,7 +20,9 @@
 #include <optional>
 
 #include "driver/compiler.h"
+#include "driver/driver.h"
 #include "driver/parallel_compilation/native_compilation.h"
+#include "llvm/Object/ELFObjectFile.h"
 
 /** Short name for the partition planner and worker scheduling API. */
 namespace NativeCompilation = sun::driver::parallel_compilation;
@@ -384,6 +386,46 @@ function main() i32 { return sum(10) - 55 + large(0) - 6000; }
       EXPECT_EQ(WEXITSTATUS(status), 0);
     }
   }
+}
+
+/** Repacking exception metadata preserves its ELF relocation section target. */
+TEST(Tooling_Backend_NativeCompilation, preserves_source_relocation_target) {
+  auto driver = sun::driver::Driver::createForAOT();
+  driver->compileString(
+      "/** Return a scalar value. */ function main() i32 { return 42; }",
+      "source-relocations.sun");
+  const auto path = std::filesystem::current_path() / "tmp" /
+                    ("source-relocations-" + std::to_string(getpid()) + ".o");
+  auto cleanup = llvm::make_scope_exit(
+      /** Remove only this test's object file. */
+      [&] { std::filesystem::remove(path); });
+  std::string error;
+  ASSERT_TRUE(
+      sun::driver::emitObjectFile(driver->getModule(), path.string(), error))
+      << error;
+  auto buffer = llvm::MemoryBuffer::getFile(path.string());
+  ASSERT_TRUE(static_cast<bool>(buffer));
+  auto object =
+      llvm::object::ObjectFile::createObjectFile((*buffer)->getMemBufferRef());
+  ASSERT_TRUE(static_cast<bool>(object));
+  auto* elf = llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(object->get());
+  if (!elf) {
+    GTEST_SKIP() << "ELF-specific relocation contract";
+  }
+  std::optional<uint64_t> sourceIndex, relocationTarget;
+  for (const auto& section : elf->sections()) {
+    auto name = section.getName();
+    ASSERT_TRUE(static_cast<bool>(name));
+    if (*name == ".sun_exception_sources") {
+      sourceIndex = section.getIndex();
+    }
+    if (*name == ".rela.sun_exception_sources") {
+      relocationTarget = elf->getSection(section.getRawDataRefImpl())->sh_info;
+    }
+  }
+  ASSERT_TRUE(sourceIndex.has_value());
+  ASSERT_TRUE(relocationTarget.has_value());
+  EXPECT_EQ(*relocationTarget, *sourceIndex);
 }
 
 /** Auto limits concurrency when memory cannot support every available CPU. */

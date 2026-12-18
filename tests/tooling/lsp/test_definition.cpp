@@ -79,8 +79,11 @@ std::optional<sun::lsp::SymbolLocation> definitionAt(const std::string& source,
                                              : "");
     return std::nullopt;
   }
-  return sun::lsp::computeDefinition(*analysis.program.ast, kPath, source,
-                                     static_cast<int>(pos));
+  return sun::lsp::computeDefinition(
+      *analysis.program.ast,
+      sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                analysis.program.partial.get()),
+      kPath, source, static_cast<int>(pos));
 }
 
 /** Extracts the source spelling covered by an editor result range. */
@@ -373,8 +376,9 @@ TEST(Tooling_Lsp_Definition, MergedFiles) {
   EXPECT_FALSE(program.error.has_value());
 
   auto def = sun::lsp::computeDefinition(
-      *program.ast, mainPath, mainText,
-      static_cast<int>(offsetOf(mainText, "helper()")));
+      *program.ast,
+      sun::lsp::SemanticQueries(program.semantic.get(), program.partial.get()),
+      mainPath, mainText, static_cast<int>(offsetOf(mainText, "helper()")));
   ASSERT_TRUE(def);
   EXPECT_EQ(def->filePath, canonicalHelper);
   EXPECT_EQ(def->range.offset,
@@ -416,8 +420,10 @@ function main() i64 throws {
       << analysis.program.error->what();
   const auto definition = [&](const std::string& needle) {
     return sun::lsp::computeDefinition(
-        *analysis.program.ast, kPath, source,
-        static_cast<int>(offsetOf(source, needle)));
+        *analysis.program.ast,
+        sun::lsp::SemanticQueries(analysis.program.semantic.get(),
+                                  analysis.program.partial.get()),
+        kPath, source, static_cast<int>(offsetOf(source, needle)));
   };
   auto expectStdlib = [&](const std::string& needle, const std::string& file,
                           const std::string& name) {

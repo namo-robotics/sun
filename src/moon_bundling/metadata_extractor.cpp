@@ -12,6 +12,7 @@
 #include "ast.pb.h"
 #include "moon.pb.h"
 #include "moon_bundling/metadata_types.h"
+#include "moon_bundling/semantic_metadata_types.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_registry.h"
 #include "serialization/ast_serializer.h"
@@ -38,12 +39,63 @@ namespace pbc = sun::proto::ast;
 namespace {
 
 using sun::serialization::ASTSerializer;
+namespace semantic = sun::semantic_analysis::program;
+
+/** Matches retained declaration syntax to its independently published metadata.
+ */
+class ExportRecords {
+ public:
+  const semantic::SemanticProgram& program;
+  const sun::semantic_analysis::DeclarationRegistry& syntaxDeclarations;
+
+  /** Retain the frontend records used by syntax export; identities are shared.
+   */
+  ExportRecords(const semantic::SemanticProgram& program,
+                const sun::semantic_analysis::DeclarationRegistry& declarations)
+      : program(program), syntaxDeclarations(declarations) {}
+
+  /** Validate that a source declaration was retained in the published program.
+   */
+  semantic::DeclarationId id(DeclarationId source) const {
+    program.declarations().get(source);
+    return source;
+  }
+
+  /** Replace a concrete prototype's types with selected semantic type uses. */
+  void signature(const FunctionAST& source, pbc::Prototype& output) const {
+    const auto& function =
+        program.declarations().get<semantic::FunctionDeclarationRecord>(
+            id(syntaxDeclarations.getDeclarationId(source)));
+    if (function.definition == semantic::DefinitionKind::Template) {
+      return;
+    }
+    const auto& type = program.types().get(function.type);
+    const size_t receiver = function.parameters.size() - output.args_size();
+    if (receiver > 1) {
+      sun::support::logAndThrowError(
+          "Exported signature has incompatible parameter syntax");
+    }
+    for (int i = 0; i < output.args_size(); ++i) {
+      const auto& parameter =
+          program.declarations().get<semantic::ParameterDeclarationRecord>(
+              function.parameters[i + receiver]);
+      *output.mutable_args(i)->mutable_type() =
+          exportSemanticType(program, parameter.type, parameter.lifetimes);
+    }
+    *output.mutable_return_type() =
+        exportSemanticType(program, type.result,
+                           function.lifetimes.results.empty()
+                               ? semantic::LifetimeContract{}
+                               : function.lifetimes.results.front());
+    output.mutable_return_type()->set_can_error(type.canThrow);
+  }
+};
 
 /**
  * Check if a function/method is generic (has type parameters)
  */
 bool isGeneric(const sun::ast::PrototypeAST& proto) {
-  return proto.isTemplate();
+  return proto.isGeneric() || proto.hasVariadicParam();
 }
 
 /**
@@ -75,8 +127,9 @@ void clearNonGenericBodies(Proto* proto, const Definition& original) {
  * Extract a function and add to metadata
  */
 void extractFunction(const FunctionAST& func, moon::ModuleMetadata& metadata,
-                     const ASTSerializer& serializer) {
-  if (func.isExtern() && func.getTargetDeclarationId()) {
+                     const ASTSerializer& serializer,
+                     const ExportRecords& records) {
+  if (func.isExtern() && !func.isCExtern()) {
     return;
   }
   // Serialize the function AST to proto
@@ -91,6 +144,7 @@ void extractFunction(const FunctionAST& func, moon::ModuleMetadata& metadata,
 
   // Clear body if not generic
   if (!isGeneric(func.getProto())) {
+    records.signature(func, *funcDef->mutable_proto());
     clearBody(funcDef);
   }
 }
@@ -100,7 +154,7 @@ void extractFunction(const FunctionAST& func, moon::ModuleMetadata& metadata,
  */
 void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
                   const ASTSerializer& serializer,
-                  const sun::semantic_analysis::AnalysisResults& analysis) {
+                  const ExportRecords& records) {
   // Serialize the class AST to proto
   pbc::ASTNode node = serializer.serialize(cls);
 
@@ -111,64 +165,61 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
     *classDef->mutable_location() = node.location();
   }
 
-  // The writer verifies these candidates against the emitted code.
-  for (const auto& [instanceId, specialization] : cls.getSpecializations()) {
-    if (!specialization) {
+  const auto sourceId =
+      records.id(records.syntaxDeclarations.getDeclarationId(cls));
+  // The writer verifies these selected instances against the emitted code.
+  for (auto instanceId : records.program.declarations().ids()) {
+    const auto& instance = records.program.declarations().get(instanceId);
+    if (instance.getKind() != semantic::DeclarationKind::Class ||
+        !instance.specialization ||
+        instance.specialization->origin != sourceId) {
       continue;
     }
-    const auto& declarations = analysis.declarations;
     auto* candidate = classDef->add_compiled_specializations();
     candidate->set_declaration_persistent_id(
-        PersistentDeclarationId::fromDeclaration(instanceId, declarations)
-            .encoding());
-    for (const auto& method :
-         analysis.types->getClass(instanceId)->getMethods()) {
-      if (method.isGeneric()) {
-        continue;
+        records.program.persistentId(instanceId).encoding());
+    for (auto methodId : records.program.declarations().ids()) {
+      const auto& method = records.program.declarations().get(methodId);
+      if (method.owner == instanceId &&
+          method.getKind() == semantic::DeclarationKind::Function &&
+          method.definition != semantic::DefinitionKind::Template) {
+        candidate->add_method_symbols(method.externalSymbol);
       }
-      candidate->add_method_symbols(PersistentDeclarationId::fromDeclaration(
-                                        method.declarationId, declarations)
-                                        .symbol("function"));
     }
   }
-
-  // Cloned defaults can mention their interface's type parameters in source.
-  // Export concrete signatures so consumers do not need those bindings.
   if (!cls.isGeneric()) {
+    for (size_t i = 0; i < cls.getFields().size(); ++i) {
+      const auto& field =
+          records.program.declarations().get<semantic::FieldDeclarationRecord>(
+              records.id(
+                  records.syntaxDeclarations
+                      .getDeclarationIdentity(cls.getFields()[i].declaration)
+                      .id));
+      *classDef->mutable_fields(i)->mutable_type() =
+          exportSemanticType(records.program, field.type, field.lifetimes);
+    }
     for (size_t i = 0; i < cls.getMethods().size(); ++i) {
-      const auto& proto = cls.getMethods()[i].function->getProto();
-      if (proto.isGeneric() || proto.getTypeBindings().empty()) {
-        continue;
-      }
-      auto* exported =
-          classDef->mutable_methods(i)->mutable_function()->mutable_proto();
-      for (size_t j = 0; j < proto.getResolvedParamTypes().size(); ++j) {
-        *exported->mutable_args(j)->mutable_type() =
-            exportType(proto.getResolvedParamTypes()[j], analysis.declarations);
-      }
-      if (proto.hasResolvedReturnType()) {
-        *exported->mutable_return_type() =
-            exportType(proto.getResolvedReturnType(), analysis.declarations);
-        exported->mutable_return_type()->set_can_error(proto.canThrow());
+      const auto& method = *cls.getMethods()[i].function;
+      if (!(method.getProto().isGeneric() ||
+            method.getProto().hasVariadicParam())) {
+        records.signature(
+            method,
+            *classDef->mutable_methods(i)->mutable_function()->mutable_proto());
       }
     }
   }
-
-  // Clear bodies of non-generic methods
   clearNonGenericBodies(classDef, cls);
-  // Regenerate generic defaults from their interface in each consumer. Their
-  // bodies need the interface's bindings, which are not class parameters.
+  // Consumers regenerate inherited generic defaults in their own class context.
   if (!cls.isGeneric()) {
-    const auto type = analysis.types->getClass(cls.getDeclarationId());
     for (size_t i = cls.getMethods().size(); i > 0; --i) {
-      auto id = cls.getMethods()[i - 1].function->getDeclarationId();
-      for (const auto& method : type->getMethods()) {
-        if (method.declarationId == id && method.isGeneric() &&
-            method.defaultImplementation) {
-          classDef->mutable_methods()->DeleteSubrange(static_cast<int>(i - 1),
-                                                      1);
-          break;
-        }
+      const auto& method =
+          records.program.declarations()
+              .get<semantic::FunctionDeclarationRecord>(
+                  records.id(records.syntaxDeclarations.getDeclarationId(
+                      *(cls.getMethods()[i - 1].function))));
+      if (method.definition == semantic::DefinitionKind::Template &&
+          method.isInheritedDefault) {
+        classDef->mutable_methods()->DeleteSubrange(static_cast<int>(i - 1), 1);
       }
     }
   }
@@ -179,7 +230,8 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
  */
 void extractInterface(const InterfaceDefinitionAST& iface,
                       moon::ModuleMetadata& metadata,
-                      const ASTSerializer& serializer) {
+                      const ASTSerializer& serializer,
+                      const ExportRecords& records) {
   // Serialize the interface AST to proto
   pbc::ASTNode node = serializer.serialize(iface);
 
@@ -190,6 +242,26 @@ void extractInterface(const InterfaceDefinitionAST& iface,
     *ifaceDef->mutable_location() = node.location();
   }
 
+  if (!iface.isGeneric()) {
+    for (size_t i = 0; i < iface.getFields().size(); ++i) {
+      const auto& field =
+          records.program.declarations().get<semantic::FieldDeclarationRecord>(
+              records.id(
+                  records.syntaxDeclarations
+                      .getDeclarationIdentity(iface.getFields()[i].declaration)
+                      .id));
+      *ifaceDef->mutable_fields(i)->mutable_type() =
+          exportSemanticType(records.program, field.type, field.lifetimes);
+    }
+    for (size_t i = 0; i < iface.getMethods().size(); ++i) {
+      const auto& method = *iface.getMethods()[i].function;
+      if (!isGeneric(method.getProto())) {
+        records.signature(
+            method,
+            *ifaceDef->mutable_methods(i)->mutable_function()->mutable_proto());
+      }
+    }
+  }
   // Consumers specialize default bodies for their concrete class layouts.
 }
 
@@ -201,25 +273,28 @@ void extractInterface(const InterfaceDefinitionAST& iface,
  * when the source left it to inference, and the value of a `const` that was
  * computed at compile time, so the importer can compute with it too.
  */
-void extractGlobal(
-    const VariableCreationAST& var, moon::ModuleMetadata& metadata,
-    const ASTSerializer& serializer,
-    const sun::semantic_analysis::DeclarationTable& declarations) {
+void extractGlobal(const VariableCreationAST& var,
+                   moon::ModuleMetadata& metadata,
+                   const ASTSerializer& serializer,
+                   const ExportRecords& records) {
   pbc::ASTNode node = serializer.serialize(var);
   pbc::VariableCreation* global = metadata.add_globals();
   *global = std::move(*node.mutable_variable_creation());
-  if (!global->has_type_annotation()) {
-    *global->mutable_type_annotation() =
-        exportType(var.getResolvedType(), declarations);
-  }
+  const auto id = records.id(records.syntaxDeclarations.getDeclarationId(var));
+  const auto& declaration =
+      records.program.declarations().get<semantic::VariableDeclarationRecord>(
+          id);
+  *global->mutable_type_annotation() = exportSemanticType(
+      records.program, declaration.type, declaration.lifetimes);
   global->clear_value();
-
-  using sun::semantic_analysis::constants::GlobalInitKind;
-  const auto* decision = var.getGlobalInit();
-  if (var.isConst() && decision && decision->kind == GlobalInitKind::Image &&
-      decision->value) {
-    serializer.serializeConstantValue(*decision->value,
-                                      global->mutable_constant_value());
+  if (declaration.isConst) {
+    for (const auto& initializer : records.program.initializationOrder()) {
+      if (initializer.declaration == id && initializer.constantEvalResult) {
+        exportSemanticConstant(records.program, *initializer.constantEvalResult,
+                               *global->mutable_constant_value());
+        break;
+      }
+    }
   }
 }
 
@@ -228,7 +303,8 @@ void extractGlobal(
  */
 void extractEnum(const EnumDefinitionAST& enumDef,
                  moon::ModuleMetadata& metadata,
-                 const ASTSerializer& serializer) {
+                 const ASTSerializer& serializer,
+                 const ExportRecords& records) {
   // Serialize the enum AST to proto
   pbc::ASTNode node = serializer.serialize(enumDef);
 
@@ -238,18 +314,34 @@ void extractEnum(const EnumDefinitionAST& enumDef,
   if (node.has_location()) {
     *enumProto->mutable_location() = node.location();
   }
+  if (!enumDef.isGeneric()) {
+    for (size_t i = 0; i < enumDef.getVariants().size(); ++i) {
+      const auto& variant =
+          records.program.declarations()
+              .get<semantic::VariantDeclarationRecord>(
+                  records.id(records.syntaxDeclarations
+                                 .getDeclarationIdentity(
+                                     enumDef.getVariants()[i].declaration)
+                                 .id));
+      auto* output = enumProto->mutable_variants(i);
+      output->clear_payload_types();
+      for (auto type : variant.payloadTypes) {
+        *output->add_payload_types() =
+            exportSemanticType(records.program, type);
+      }
+    }
+  }
 }
 
 }  // namespace
 
 /** Exports library declaration metadata from an analyzed program. */
-std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
-    const BlockExprAST& program,
-    sun::semantic_analysis::SemanticAnalyzer& analyzer,
+std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
+    const BlockExprAST& program, sun::semantic_analysis::SemanticContext& ctx,
+    const semantic::SemanticProgram& semanticProgram,
     const std::string& bundleHash) {
-  auto& ctx = analyzer.context();
-  auto& declarations = ctx.results().declarations;
-  PersistentDeclarationId::assignOriginals(program, declarations, bundleHash);
+  auto& declarations = ctx.state().declarationRegistry;
+  const ExportRecords records(semanticProgram, declarations);
   ASTSerializer serializer(
       {.declarations = &declarations, .include_location = true});
   std::vector<moon::ModuleMetadata> result;
@@ -268,7 +360,7 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
       auto module = moduleIdentities[path];
       std::vector<std::string> modules;
       while (module) {
-        const auto& record = declarations.get(module);
+        const auto& record = declarations.getDeclarationRecord(module);
         if (record.name.starts_with("$")) {
           break;
         }
@@ -304,7 +396,8 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
                   dynamic_cast<const sun::ast::ModuleAST*>(stmt.get())) {
             auto nested = path.empty() ? module->getName()
                                        : path + "." + module->getName();
-            moduleIdentities[nested] = module->getDeclarationId();
+            moduleIdentities[nested] =
+                records.syntaxDeclarations.getDeclarationId(*(module));
             entry(nested, *module)
                 .set_visibility(module->isPublic() ? pbc::PUBLIC
                                                    : pbc::PRIVATE);
@@ -318,19 +411,19 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
             if (function->isTest()) {
               continue;
             }
-            extractFunction(*function, temporary, serializer);
+            extractFunction(*function, temporary, serializer, records);
           } else if (auto* cls =
                          dynamic_cast<const ClassDefinitionAST*>(stmt.get())) {
-            extractClass(*cls, temporary, serializer, ctx.results());
+            extractClass(*cls, temporary, serializer, records);
           } else if (auto* iface = dynamic_cast<const InterfaceDefinitionAST*>(
                          stmt.get())) {
-            extractInterface(*iface, temporary, serializer);
+            extractInterface(*iface, temporary, serializer, records);
           } else if (auto* enumeration =
                          dynamic_cast<const EnumDefinitionAST*>(stmt.get())) {
-            extractEnum(*enumeration, temporary, serializer);
+            extractEnum(*enumeration, temporary, serializer, records);
           } else if (auto* variable =
                          dynamic_cast<const VariableCreationAST*>(stmt.get())) {
-            extractGlobal(*variable, temporary, serializer, declarations);
+            extractGlobal(*variable, temporary, serializer, records);
           } else if (auto* check =
                          dynamic_cast<const sun::ast::GenericCallAST*>(
                              stmt.get());
@@ -361,11 +454,10 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
   walk(program, "", Visibility::Private);
   if (!result.empty()) {
     std::map<PersistentDeclarationId, DeclarationId> originals;
-    for (size_t i = 1; i <= declarations.size(); ++i) {
-      const auto id = DeclarationId(i);
-      const auto& record = declarations.get(id);
-      if (record.persistentId && record.bundleHash == bundleHash) {
-        originals.emplace(*record.persistentId, id);
+    for (auto id : declarations.getDeclarationIds()) {
+      const auto& record = declarations.getDeclarationRecord(id);
+      if (declarations.getPersistentId(id) && record.bundleHash == bundleHash) {
+        originals.emplace(*declarations.getPersistentId(id), id);
       }
     }
     auto key = [&](DeclarationId id) {
@@ -374,7 +466,7 @@ std::vector<moon::ModuleMetadata> extractAnalyzedMetadata(
                 : std::string{};
     };
     for (const auto& [persistent, id] : originals) {
-      const auto& record = declarations.get(id);
+      const auto& record = declarations.getDeclarationRecord(id);
       auto* out = result.front().add_declarations();
       out->set_persistent_id(persistent.encoding());
       out->set_kind(static_cast<sun::moon::DeclarationKind>(record.kind));

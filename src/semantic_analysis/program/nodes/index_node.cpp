@@ -11,7 +11,10 @@ std::unique_ptr<SemanticNode> IndexNode::clone() const {
 }
 
 std::vector<SemanticNodeId> IndexNode::children() const {
-  return detail::collectPresentChildren({base, index});
+  auto result = detail::collectPresentChildren({base, index});
+  result.insert(result.end(), additionalIndices.begin(),
+                additionalIndices.end());
+  return result;
 }
 
 }  // namespace sun::semantic_analysis::program

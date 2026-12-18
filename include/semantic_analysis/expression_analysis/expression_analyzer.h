@@ -19,6 +19,25 @@ class ExpressionAnalyzer {
   ExpressionAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
+  /** Apply the existing integer coercion rule and retain its semantic result.
+   * For example, an unsuffixed call argument can become i8 after resolution.
+   * @param expression Potential integer literal.
+   * @param targetType Contextual type selected by the caller.
+   * @param throwOnFail Whether a non-fitting value is a diagnostic.
+   * @return Whether the literal was successfully coerced.
+   */
+  bool coerceIntegerLiteral(sun::ast::ExprAST *expression,
+                            sun::types::TypePtr targetType,
+                            bool throwOnFail = false);
+
+  /** Apply contextual literal types to binary operands before recording them.
+   * For example, `byte + 1` can type the literal as u8.
+   * @param expression Binary expression whose operands have been analyzed.
+   * @param expectedType Contextual result type, absent when unconstrained.
+   */
+  void coerceBinaryLiteralOperands(const sun::ast::BinaryExprAST &expression,
+                                   const sun::types::TypePtr &expectedType);
+
   /**
    * Throw when `target` names a variable the enclosing lambda picked up
    * without a capture list. That capture is the closure's own copy, so a
@@ -99,8 +118,19 @@ class ExpressionAnalyzer {
    */
   void analyzeSliceExpr(sun::ast::ExprAST &expr);
 
-  /** Requires a handler or throwing function unless integer division is safe.
+  /** Validate primitive operands before selecting arithmetic or comparison.
+   * For example, floating-point remainder reports the established diagnostic.
+   * @param lhs Resolved left operand.
+   * @param rhs Resolved right operand.
+   * @param op Underlying binary operator.
+   * @param location Source operation responsible for a diagnostic.
    */
+  void checkNumericOperands(const sun::ast::ExprAST &lhs,
+                            const sun::ast::ExprAST &rhs,
+                            sun::parsing::TokenKind op,
+                            const sun::support::Position &location);
+
+  /** Reject constant integer division failures before emission. */
   void checkIntegerDivision(const sun::ast::ExprAST &lhs,
                             const sun::ast::ExprAST &rhs,
                             sun::parsing::TokenKind op,
@@ -187,7 +217,45 @@ class ExpressionAnalyzer {
       const VariableInfo &info, const std::string &displayName,
       const sun::support::Position &loc) const;
 
+  /** Accept an assignment value, coercing an integer literal when needed.
+   * For example, an unsuffixed integer can fit a narrower annotated type.
+   * @param value Already analyzed initializer or assignment value.
+   * @param target Expected storage type, absent while inference is incomplete.
+   * @return Whether compatible; unresolved types defer checking to the caller.
+   */
+  bool coerceAssignmentValue(sun::ast::ExprAST &value,
+                             const sun::types::TypePtr &target);
+  /** Check permission to write named storage, including extern and capture
+   * rules. For example, module writes and local writes reject constant
+   * references alike.
+   * @param variable Resolved declaration properties.
+   * @param name Display name used by diagnostics.
+   * @param location Source write operation.
+   */
+  void checkVariableWrite(const VariableInfo &variable, const std::string &name,
+                          const sun::support::Position &location);
+  /** Reject mutation of a capture copied into a callable environment.
+   * @param variable Resolved declaration properties.
+   * @param name Display name used by diagnostics.
+   * @param location Source write operation.
+   */
+  void checkCaptureWrite(const VariableInfo &variable, const std::string &name,
+                         const sun::support::Position &location);
+
  private:
+  /** Resolve a module variable or a function value selected by its expected
+   * type. For example, a function-pointer annotation selects one overloaded
+   * module member.
+   * @param memberAccess Source member expression receiving declaration facts.
+   * @param module Resolved receiver module.
+   * @param expectedType Contextual function type, if supplied.
+   * @return True when a function value is fully resolved; otherwise normal
+   * member inference continues.
+   */
+  bool analyzeModuleMemberValue(sun::ast::MemberAccessAST &memberAccess,
+                                const sun::types::ModuleType &module,
+                                const sun::types::TypePtr &expectedType);
+
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
 

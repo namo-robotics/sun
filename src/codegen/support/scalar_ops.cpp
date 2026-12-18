@@ -2,19 +2,8 @@
 
 #include "codegen/support/scalar_ops.h"
 
-using sun::types::TypePtr;
-
 /** Emits scalar conversions and arithmetic shared by code generators. */
 namespace sun::codegen::support {
-
-/** Extends an integer to the requested width using its signedness. */
-llvm::Value* extendInt(llvm::IRBuilder<>& builder, llvm::Value* value,
-                       llvm::Type* destTy, const TypePtr& sourceType) {
-  auto srcType = sun::types::unwrapRef(sourceType);
-  return srcType && srcType->isUnsigned()
-             ? builder.CreateZExt(value, destTy, "widen")
-             : builder.CreateSExt(value, destTy, "widen");
-}
 
 /** Keeps arithmetic control-flow helpers local to this file. */
 namespace {
@@ -73,33 +62,6 @@ llvm::Value* createIntShift(llvm::IRBuilder<>& builder, llvm::Value* L,
   }
   return isUnsigned ? builder.CreateLShr(L, R, "shrtmp")
                     : builder.CreateAShr(L, R, "shrtmp");
-}
-
-/** Widens numeric operands to a compatible LLVM representation when needed. */
-llvm::Value* widenNumericIfNeeded(llvm::IRBuilder<>& builder,
-                                  sun::codegen::LLVMTypeResolver& types,
-                                  llvm::Value* argVal, const TypePtr& paramType,
-                                  const TypePtr& sourceType) {
-  if (!paramType) {
-    return argVal;
-  }
-
-  llvm::Type* expectedType = types.resolve(paramType);
-
-  // Integer widening: smaller int -> larger int
-  if (argVal->getType()->isIntegerTy() && expectedType->isIntegerTy()) {
-    unsigned argBits = argVal->getType()->getIntegerBitWidth();
-    unsigned paramBits = expectedType->getIntegerBitWidth();
-    if (argBits < paramBits) {
-      return extendInt(builder, argVal, expectedType, sourceType);
-    }
-  }
-  // Float widening: f32 -> f64
-  else if (argVal->getType()->isFloatTy() && expectedType->isDoubleTy()) {
-    return builder.CreateFPExt(argVal, expectedType, "widen");
-  }
-
-  return argVal;
 }
 
 }  // namespace sun::codegen::support

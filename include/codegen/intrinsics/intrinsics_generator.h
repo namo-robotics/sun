@@ -1,5 +1,12 @@
 #pragma once
 
+#include <functional>
+
+/** Owns resolved compiler operations independently of syntax. */
+namespace sun::semantic_analysis::program {
+struct IntrinsicNode;
+}
+
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
 class CodegenVisitor;
@@ -32,17 +39,11 @@ class ScopeManager;
 #include <string>
 #include <vector>
 
-#include "ast.h"
 #include "codegen/codegen_state.h"
 #include "codegen/intrinsics/thread_utils.h"
-#include "semantic_analysis/call_analysis/argument_conversion.h"
-#include "types/types.h"
 
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
-using sun::ast::CallExprAST;
-using sun::ast::ExprAST;
-using sun::types::TypePtr;
 
 /**
  * Emits every intrinsic and built-in call. Holds the thread helpers it needs
@@ -67,300 +68,272 @@ class IntrinsicsGenerator {
    * duplicated. */
   IntrinsicsGenerator& operator=(const IntrinsicsGenerator&) = delete;
 
-  /**
-   * Generic intrinsics codegen (in intrinsics/generic.cpp)
+  /** Return alignment padding for an evaluated raw address and alignment. */
+  llvm::Value* codegenAlignmentPaddingIntrinsic(llvm::Value* pointer,
+                                                llvm::Value* alignment);
+  /** Allocate evaluated byte and alignment counts while preserving null
+   * failure. */
+  llvm::Value* codegenAlignedAllocIntrinsic(llvm::Value* bytes,
+                                            llvm::Value* alignment);
+  /** Read an i64 using an evaluated pointer and element offset. */
+  llvm::Value* codegenLoadI64Intrinsic(llvm::Value* pointer,
+                                       llvm::Value* index);
+  /** Write an i64 using evaluated address, element offset, and value operands.
    */
-  llvm::Value* codegenSizeofIntrinsic(TypePtr typeArg);
-  /** Returns the target alignment of a storage type. */
-  llvm::Value* codegenAlignofIntrinsic(TypePtr typeArg);
-  /** Returns the padding needed to align an address to a runtime alignment. */
-  llvm::Value* codegenAlignmentPaddingIntrinsic(
-      const sun::ast::CallExprAST& expr);
-  /** Allocates bytes with a checked runtime alignment supplied by the library.
+  llvm::Value* codegenStoreI64Intrinsic(llvm::Value* pointer,
+                                        llvm::Value* index, llvm::Value* value);
+  /** Allocate an evaluated byte count and preserve observable allocation
+   * failure. */
+  llvm::Value* codegenMallocIntrinsic(llvm::Value* bytes);
+  /** Release the evaluated allocation without invoking a Sun destructor. */
+  llvm::Value* codegenFreeIntrinsic(llvm::Value* pointer);
+  /** Copy an evaluated byte count between non-overlapping raw buffers. */
+  llvm::Value* codegenMemcpyIntrinsic(llvm::Value* destination,
+                                      llvm::Value* source, llvm::Value* length);
+  /** Copy an evaluated byte count between possibly overlapping raw buffers. */
+  llvm::Value* codegenMemmoveIntrinsic(llvm::Value* destination,
+                                       llvm::Value* source,
+                                       llvm::Value* length);
+  /** Fill an evaluated byte count using the low byte of the supplied value. */
+  llvm::Value* codegenMemsetIntrinsic(llvm::Value* destination,
+                                      llvm::Value* value, llvm::Value* length);
+  /** Advance the evaluated raw address by a signed byte offset. */
+  llvm::Value* codegenPtrOffsetIntrinsic(llvm::Value* pointer,
+                                         llvm::Value* offset);
+
+  /** Print a signed i32 from an evaluated operand. */
+  llvm::Value* codegenPrintI32(llvm::Value* value);
+  /** Print a signed i64 from an evaluated operand. */
+  llvm::Value* codegenPrintI64(llvm::Value* value);
+  /** Print an unsigned u64 from an evaluated operand. */
+  llvm::Value* codegenPrintU64(llvm::Value* value);
+  /** Print the established floating representation from an evaluated operand.
    */
-  llvm::Value* codegenAlignedAllocIntrinsic(const sun::ast::CallExprAST& expr);
+  llvm::Value* codegenPrintF64(llvm::Value* value);
+  /** Print a null-terminated string from an evaluated operand. */
+  llvm::Value* codegenPrintString(llvm::Value* value);
+  /** Print a Unicode scalar as UTF-8 from an evaluated operand. */
+  llvm::Value* codegenPrintChar(llvm::Value* value);
+  /** Print the evaluated byte range, retaining embedded zero bytes. */
+  llvm::Value* codegenPrintBytes(llvm::Value* pointer, llvm::Value* length);
+  /** Compare and exchange evaluated atomic operands with acquire-release
+   * ordering. */
+  llvm::Value* codegenAtomicCmpxchgIntrinsic(llvm::Value* pointer,
+                                             llvm::Value* expected,
+                                             llvm::Value* desired,
+                                             unsigned bitWidth,
+                                             bool signedValues);
+  /** Store an evaluated atomic integer with release ordering. */
+  llvm::Value* codegenAtomicStoreIntrinsic(llvm::Value* pointer,
+                                           llvm::Value* value,
+                                           unsigned bitWidth,
+                                           bool signedValues);
+  /** Load an evaluated atomic address with acquire ordering. */
+  llvm::Value* codegenAtomicLoadIntrinsic(llvm::Value* pointer,
+                                          unsigned bitWidth);
+  /** Add or subtract an evaluated delta atomically and return the previous
+   * value. */
+  llvm::Value* codegenAtomicFetchOpIntrinsic(llvm::Value* pointer,
+                                             llvm::Value* delta,
+                                             unsigned bitWidth,
+                                             bool signedValues, bool subtract);
+  /** Emit the selected acquire or release fence. */
+  llvm::Value* codegenAtomicFenceIntrinsic(bool acquire);
+  /** Wait on the evaluated address only while its value equals the expected
+   * integer. */
+  llvm::Value* codegenFutexWaitIntrinsic(llvm::Value* pointer,
+                                         llvm::Value* expected);
+  /** Wake a waiter at the evaluated address through the existing platform
+   * helper. */
+  llvm::Value* codegenFutexWakeIntrinsic(llvm::Value* pointer);
 
-  /** Adopts the supplied storage, receiver, and typed cleanup function. */
-  llvm::Value* codegenCreateInterfaceIntrinsic(
-      const sun::ast::GenericCallAST& expr);
+  /** Emit __accept with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenAccept(llvm::Value* fd, llvm::Value* addr,
+                             llvm::Value* addrlen);
+  /** Emit __accept_fd with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenAcceptFd(llvm::Value* fd);
+  /** Emit __bind with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenBind(llvm::Value* fd, llvm::Value* addr,
+                           llvm::Value* addrlen);
+  /** Emit __bind_ipv4 with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenBindIPv4(llvm::Value* fd, llvm::Value* ip,
+                               llvm::Value* port);
+  /** Emit __connect with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenConnect(llvm::Value* fd, llvm::Value* addr,
+                              llvm::Value* addrlen);
+  /** Emit __connect_ipv4 with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenConnectIPv4(llvm::Value* fd, llvm::Value* ip,
+                                  llvm::Value* port);
+  /** Emit __file_close with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenFileClose(llvm::Value* fd);
+  /** Emit __file_open with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenFileOpen(llvm::Value* path, llvm::Value* flags);
+  /** Emit __file_read with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenFileRead(llvm::Value* fd, llvm::Value* count);
+  /** Emit __file_write with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenFileWrite(llvm::Value* fd, llvm::Value* data);
+  /** Emit __fstat with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenFstat(llvm::Value* fd, llvm::Value* statBuf);
+  /** Emit __fsync with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenFsync(llvm::Value* fd);
+  /** Emit __ftruncate with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenFtruncate(llvm::Value* fd, llvm::Value* length);
+  /** Emit __getsockname_ipv4 with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenGetSockNameIPv4(llvm::Value* fd, llvm::Value* outIp,
+                                      llvm::Value* outPort);
+  /** Emit __getsockopt with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenGetSockOpt(llvm::Value* fd, llvm::Value* level,
+                                 llvm::Value* optname, llvm::Value* optval,
+                                 llvm::Value* optlen);
+  /** Emit __listen with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenListen(llvm::Value* fd, llvm::Value* backlog);
+  /** Emit __lseek with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenLseek(llvm::Value* fd, llvm::Value* offset,
+                            llvm::Value* whence);
+  /** Emit __mkdir with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenMkdir(llvm::Value* path, llvm::Value* mode);
+  /** Emit __read with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenRead(llvm::Value* fd, llvm::Value* buf, llvm::Value* len);
+  /** Emit __recv with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenRecv(llvm::Value* fd, llvm::Value* buf, llvm::Value* len,
+                           llvm::Value* flags);
+  /** Emit __recvfrom_ipv4 with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenRecvFromIPv4(llvm::Value* fd, llvm::Value* buf,
+                                   llvm::Value* len, llvm::Value* flags,
+                                   llvm::Value* outIp, llvm::Value* outPort);
+  /** Emit __rename with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenRename(llvm::Value* oldPath, llvm::Value* newPath);
+  /** Emit __rmdir with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenRmdir(llvm::Value* path);
+  /** Emit __send with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenSend(llvm::Value* fd, llvm::Value* buf, llvm::Value* len,
+                           llvm::Value* flags);
+  /** Emit __sendto_ipv4 with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenSendToIPv4(llvm::Value* fd, llvm::Value* buf,
+                                 llvm::Value* len, llvm::Value* flags,
+                                 llvm::Value* ip, llvm::Value* port);
+  /** Emit __setsockopt with already evaluated operands using the existing
+   * native helper. */
+  llvm::Value* codegenSetSockOpt(llvm::Value* fd, llvm::Value* level,
+                                 llvm::Value* optname, llvm::Value* optval,
+                                 llvm::Value* optlen);
+  /** Emit __shutdown with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenShutdown(llvm::Value* fd, llvm::Value* how);
+  /** Emit __socket with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenSocket(llvm::Value* domain, llvm::Value* type,
+                             llvm::Value* protocol);
+  /** Emit __unlink with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenUnlink(llvm::Value* path);
+  /** Emit __write with already evaluated operands using the existing native
+   * helper. */
+  llvm::Value* codegenWrite(llvm::Value* fd, llvm::Value* buf,
+                            llvm::Value* len);
 
-  /** Allocates byte storage satisfying the type alignment, freed by free. */
-  llvm::Value* codegenAlignedMallocIntrinsic(
-      const sun::ast::GenericCallAST& expr);
+  /** Evaluate a validated target name against the compilation target. */
+  llvm::Value* codegenTargetIsIntrinsic(const std::string& name);
+  /** Emit process signal storage or its native handler without syntax metadata.
+   */
+  llvm::Value* codegenSignalIntrinsic(bool handler);
+  /** Allocate bounded scratch storage from a target-folded constant byte count.
+   */
+  llvm::Value* codegenStackAlloc(llvm::Value* bytes);
+  /** Emit selected vector arithmetic from already evaluated scalar ABI
+   * operands. */
+  llvm::Value* codegenSimdF32(const std::vector<llvm::Value*>& operands,
+                              unsigned lanes, const std::string& operation);
+  /** Probe CPU and operating-system support for the isolated vector kernel. */
+  llvm::Value* codegenCpuAvx2Fma();
+  /** Emit the existing guarded matrix kernel using evaluated scalar ABI
+   * operands. */
+  llvm::Value* codegenGemmAvx2Fma(const std::vector<llvm::Value*>& operands,
+                                  bool block);
+
   /** Allocates suitably aligned bytes for compiler-owned thread storage. */
   llvm::Value* allocateAlignedBytes(llvm::Value* bytes, uint64_t alignment);
-  /** Checks literal C layout requirements without emitting runtime code. */
-  llvm::Value* codegenAssertCLayoutIntrinsic(
-      const sun::ast::GenericCallAST& expr);
-  /** Rejects bindings generated for a different normalized target triple. */
-  llvm::Value* codegenAssertCTargetIntrinsic(const sun::ast::CallExprAST& expr);
-  /** Emits LLVM code that constructs a value in supplied storage. */
-  llvm::Value* codegenInitIntrinsic(
-      TypePtr typeArg, const std::vector<std::unique_ptr<ExprAST>>& args,
-      const std::vector<sun::semantic_analysis::ArgConversion>& conversions,
-      sun::semantic_analysis::DeclarationId constructor);
-  /** Emits LLVM code that loads a typed value from an address. */
-  llvm::Value* codegenLoadIntrinsic(
-      TypePtr typeArg, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that stores a typed value at an address. */
-  llvm::Value* codegenStoreIntrinsic(
-      TypePtr typeArg, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that exposes an address as a raw pointer. */
-  llvm::Value* codegenPtrAsRawIntrinsic(
-      const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that obtains the address of a value. */
-  llvm::Value* codegenAddressOfIntrinsic(
-      const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that turns a pointer into a borrowed reference. */
-  llvm::Value* codegenToRefIntrinsic(
-      const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that tests whether a value matches a type. */
-  llvm::Value* codegenIsIntrinsic(
-      const TypePtr& target, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that destroys a value in supplied storage. */
-  llvm::Value* codegenDeinitIntrinsic(
-      TypePtr typeArg, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits code to load a wide integer from an address. */
-  llvm::Value* codegenLoadI64Intrinsic(const CallExprAST& expr);
-  /** Emits code to store a wide integer at an address. */
-  llvm::Value* codegenStoreI64Intrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that allocates raw memory. */
-  llvm::Value* codegenMallocIntrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that releases raw memory. */
-  llvm::Value* codegenFreeIntrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that copies a range of memory bytes. */
-  llvm::Value* codegenMemcpyIntrinsic(const CallExprAST& expr);
-  /** Emit a byte copy that permits overlapping source and destination. */
-  llvm::Value* codegenMemmoveIntrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that fills a range of memory bytes. */
-  llvm::Value* codegenMemsetIntrinsic(const CallExprAST& expr);
-  /** Decode an integer as an enum, returning None for unknown values. */
+
+  /** Check a published target or layout assertion before emitting function
+   * bodies. */
+  void codegenTargetAssertion(
+      const sun::semantic_analysis::program::IntrinsicNode& expr);
+
+  /** Decode an integer using published enum tags and resolved result variants.
+   */
   llvm::Value* codegenEnumFromIntIntrinsic(
-      const sun::ast::GenericCallAST& expr);
-  /** Emits LLVM code that converts a value to the requested type. */
-  llvm::Value* codegenConvertIntrinsic(
-      TypePtr targetType, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that reinterprets a value with the requested
-   * representation. */
-  llvm::Value* codegenBitcastIntrinsic(
-      TypePtr targetType, const std::vector<std::unique_ptr<ExprAST>>& args);
-  /** Emits LLVM code that advances a pointer by a byte offset. */
-  llvm::Value* codegenPtrOffsetIntrinsic(const CallExprAST& expr);
+      const sun::semantic_analysis::program::IntrinsicNode& expr);
 
-  /** Reserves bounded, constant-size stack storage for unsafe scratch use. */
-  llvm::Value* codegenStackAlloc(const CallExprAST& expr);
-
-  /** Emits fixed-width float operations on caller-provided storage aligned to
-   * f32. */
-  llvm::Value* codegenSimdF32(const CallExprAST& expr, unsigned lanes,
-                              const std::string& operation);
-
-  /** Checks CPU and OS support for an isolated AVX2/FMA kernel at runtime. */
-  llvm::Value* codegenCpuAvx2Fma(const CallExprAST& expr);
-  /** Emits an isolated packed GEMM tile or block kernel with a scalar ABI. */
-  llvm::Value* codegenGemmAvx2Fma(const CallExprAST& expr, bool block = false);
-
-  /**
-   * Bit intrinsics (in intrinsics/bits.cpp)
+  /** Return the high product bits of two already evaluated unsigned operands.
    */
-  llvm::Value* codegenMulHiU64Intrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that counts leading or trailing zero bits. */
-  llvm::Value* codegenCountZerosIntrinsic(const CallExprAST& expr,
-                                          bool leading);
-  /**
-   * Shared by _bswap_u16, _bswap_u32 and _bswap_u64
-   */
-  llvm::Value* codegenBswapIntrinsic(const CallExprAST& expr,
-                                     unsigned bitWidth);
+  llvm::Value* codegenMulHiU64Intrinsic(llvm::Value* left, llvm::Value* right);
+  /** Count zero bits of an evaluated unsigned operand, returning its width for
+   * zero. */
+  llvm::Value* codegenCountZerosIntrinsic(llvm::Value* value, bool leading);
+  /** Reverse bytes of an evaluated unsigned operand at the selected width. */
+  llvm::Value* codegenBswapIntrinsic(llvm::Value* value, unsigned bitWidth);
 
-  /** Emit the process-lifetime signal state or its async-signal-safe C handler.
-   */
-  llvm::Value* codegenSignalIntrinsic(const CallExprAST& expr, bool handler);
-
-  /**
-   * Atomic intrinsics (in atomic.cpp)
-   */
-  llvm::Value* codegenAtomicCmpxchgIntrinsic(const CallExprAST& expr,
-                                             unsigned bitWidth,
-                                             bool signedValues,
-                                             const char* name);
-  /** Emits an atomic store using the requested memory ordering. */
-  llvm::Value* codegenAtomicStoreIntrinsic(const CallExprAST& expr,
-                                           unsigned bitWidth, bool signedValues,
-                                           const char* name);
-  /** Emits an atomic load using the requested memory ordering. */
-  llvm::Value* codegenAtomicLoadIntrinsic(const CallExprAST& expr,
-                                          unsigned bitWidth, const char* name);
-  /** Emits an atomic read-modify-write operation and returns its previous
-   * value. */
-  llvm::Value* codegenAtomicFetchOpIntrinsic(const CallExprAST& expr,
-                                             unsigned bitWidth,
-                                             bool signedValues, bool subtract,
-                                             const char* name);
-  /** Emits an atomic fence using the requested memory ordering. */
-  llvm::Value* codegenAtomicFenceIntrinsic(const CallExprAST& expr,
-                                           bool acquire);
-
-  /**
-   * Futex intrinsics (in atomic.cpp)
-   */
-  llvm::Value* codegenFutexWaitIntrinsic(const CallExprAST& expr);
-  /** Emits LLVM code that wakes threads waiting on a futex. */
-  llvm::Value* codegenFutexWakeIntrinsic(const CallExprAST& expr);
-
-  /**
-   * Target intrinsics (in builtins.cpp)
-   */
-  llvm::Value* codegenTargetIsIntrinsic(const CallExprAST& expr);
   /**
    * Built-in intrinsics (libc calls; see intrinsics/libc.h). The registry
    * and dispatcher live in src/codegen/intrinsics/builtins.cpp; the codegen
    * methods below live in the per-area files beside it.
    */
-  bool isBuiltinFunction(const std::string& name);
-  /** Emits LLVM code that dispatches a recognized built-in operation. */
-  llvm::Value* codegenBuiltin(const std::string& name, const CallExprAST& expr);
 
-  /**
-   * Print built-ins
-   */
-  llvm::Value* codegenPrintI32(const CallExprAST& expr);
-  /** Emits code to print a signed integer. */
-  llvm::Value* codegenPrintI64(const CallExprAST& expr);
-  /** Emits code to print an unsigned integer. */
-  llvm::Value* codegenPrintU64(const CallExprAST& expr);
-  /** Emits code to print a floating-point value. */
-  llvm::Value* codegenPrintF64(const CallExprAST& expr);
-  /** Emits code to write a string to standard output. */
-  llvm::Value* codegenPrintString(const CallExprAST& expr);
-  /** Emits code to write a byte sequence to standard output. */
-  llvm::Value* codegenPrintBytes(const CallExprAST& expr);
-  /** Emits code to write a character to standard output. */
-  llvm::Value* codegenPrintChar(const CallExprAST& expr);
   /** Emits code to write a newline to standard output. */
   llvm::Value* codegenPrintNewline();
 
-  /**
-   * File I/O built-ins
-   */
-  llvm::Value* codegenFileOpen(const CallExprAST& expr);
-  /** Emits code to close a file handle. */
-  llvm::Value* codegenFileClose(const CallExprAST& expr);
-  /** Emits code to write bytes to a file handle. */
-  llvm::Value* codegenFileWrite(const CallExprAST& expr);
-  /** Emits code to read bytes from a file handle. */
-  llvm::Value* codegenFileRead(const CallExprAST& expr);
-
-  /**
-   * Extended file I/O built-ins
-   */
-  llvm::Value* codegenLseek(const CallExprAST& expr);
-  /** Emits code to read metadata for an open file. */
-  llvm::Value* codegenFstat(const CallExprAST& expr);
-  /** Emits code to flush a file to persistent storage. */
-  llvm::Value* codegenFsync(const CallExprAST& expr);
-  /** Emits code to change the length of a file. */
-  llvm::Value* codegenFtruncate(const CallExprAST& expr);
-  /** Emits code to remove a filesystem entry. */
-  llvm::Value* codegenUnlink(const CallExprAST& expr);
-  /** Emits code to rename a filesystem entry. */
-  llvm::Value* codegenRename(const CallExprAST& expr);
-  /** Emits code to create a directory. */
-  llvm::Value* codegenMkdir(const CallExprAST& expr);
-  /** Emits code to remove an empty directory. */
-  llvm::Value* codegenRmdir(const CallExprAST& expr);
-  /** Emits code to write bytes to a file descriptor. */
-  llvm::Value* codegenWrite(const CallExprAST& expr);
-  /** Emits code to read bytes from a file descriptor. */
-  llvm::Value* codegenRead(const CallExprAST& expr);
-
-  /**
-   * Network socket built-ins
-   */
-  llvm::Value* codegenSocket(const CallExprAST& expr);
-  /** Emits code to bind a socket to a local address. */
-  llvm::Value* codegenBind(const CallExprAST& expr);
-  /** Emits code to start listening for socket connections. */
-  llvm::Value* codegenListen(const CallExprAST& expr);
-  /** Emits code to accept an incoming socket connection. */
-  llvm::Value* codegenAccept(const CallExprAST& expr);
-  /** Emits code to connect a socket to a remote address. */
-  llvm::Value* codegenConnect(const CallExprAST& expr);
-  /** Emits code to send bytes through a socket. */
-  llvm::Value* codegenSend(const CallExprAST& expr);
-  /** Emits code to receive bytes from a socket. */
-  llvm::Value* codegenRecv(const CallExprAST& expr);
-  /** Emits code to shut down socket communication. */
-  llvm::Value* codegenShutdown(const CallExprAST& expr);
-  /** Emits code to change a socket option. */
-  llvm::Value* codegenSetSockOpt(const CallExprAST& expr);
-  /** Emits code to read a socket option. */
-  llvm::Value* codegenGetSockOpt(const CallExprAST& expr);
-
-  /**
-   * High-level IPv4 socket helpers (build sockaddr_in internally)
-   */
-  llvm::Value* codegenBindIPv4(const CallExprAST& expr);
-  /** Emits code to connect to an IPv4 address. */
-  llvm::Value* codegenConnectIPv4(const CallExprAST& expr);
-  /** Emits code to accept a connection and return its descriptor. */
-  llvm::Value* codegenAcceptFd(const CallExprAST& expr);
-  /** Emits code to send a datagram to an IPv4 address. */
-  llvm::Value* codegenSendToIPv4(const CallExprAST& expr);
-  /** Emits code to receive a datagram and its IPv4 sender address. */
-  llvm::Value* codegenRecvFromIPv4(const CallExprAST& expr);
-  /** Emits code to read the local IPv4 socket address. */
-  llvm::Value* codegenGetSockNameIPv4(const CallExprAST& expr);
-
-  // -------------------------------------------------------------------
-  // Thread support (uses ThreadUtils for syscalls and types)
-  // -------------------------------------------------------------------
-
-  /**
-   * Generates IR for `_spawn<F>(fn, args...)`.
-   * @param contextPtrType Pointer type of the shared thread context.
-   *
-   * Builds the thread context on the heap — it must outlive this frame —
-   * moves the arguments into an argument block beside it, and starts the
-   * thread on a trampoline built for this lambda's signature. Hands back the
-   * context pointer; stdlib `spawn` wraps that in the Thread&lt;T&gt; handle
-   * that owns it, so the thread is joined when that handle is dropped.
-   *
-   * @param lambdaSunType The lambda type F was inferred as.
-   * @param args The lambda followed by the arguments to move into the thread.
-   * @param conversions One ArgConversion per entry of `args`.
-   * @return The thread context pointer.
+  /** Start a worker from evaluated operands using the existing context layout.
+   * @param signature Selected LLVM callable signature.
+   * @param closureType Closure layout, or null for a named function.
+   * @param contextType Published thread context's backend layout.
+   * @param resultType Storage layout for the worker result.
+   * @param arguments Callable value followed by transferred parameter values.
+   * @param dropArgument Cleanup for a parameter when no worker starts.
+   * @return Allocated context, or null after startup failure cleanup.
    */
   llvm::Value* codegenSpawnIntrinsic(
-      const TypePtr& lambdaSunType, const TypePtr& contextPtrType,
-      const std::vector<std::unique_ptr<ExprAST>>& args,
-      const std::vector<sun::semantic_analysis::ArgConversion>& conversions);
+      llvm::FunctionType* signature, llvm::StructType* closureType,
+      llvm::StructType* contextType, llvm::Type* resultType,
+      llvm::ArrayRef<llvm::Value*> arguments,
+      const std::function<void(size_t, llvm::Value*)>& dropArgument);
 
-  /**
-   * Generates IR for _thread_join&lt;T&gt;(ctx) and
-   * _thread_join_drop&lt;T&gt;(ctx).
-   *
-   * Blocks until the thread has exited, then releases its context. Reading
-   * the result out of the slot is a move: the caller takes over whatever it
-   * owns. With `dropResult` nobody is taking it, so what the slot holds is
-   * dropped in place first — freeing the slot alone would release the
-   * result's own bytes and nothing they point at.
-   *
-   * @param resultType Sun type of the thread's result (T in Thread&lt;T&gt;).
-   * @param args The thread context, as a single argument.
-   * @param dropResult Drop the result rather than hand it back.
-   * @return The thread's result, or a non-null placeholder for void.
+  /** Join an evaluated context and transfer or release its result.
+   * @param resultType Selected result storage layout.
+   * @param contextType Selected context layout.
+   * @param context Context pointer being consumed.
+   * @param dropResult Whether the caller discards the worker result.
+   * @param drop Cleanup for a discarded result.
+   * @return Loaded result or the final release operation for a void result.
    */
   llvm::Value* codegenThreadJoinIntrinsic(
-      const TypePtr& resultType,
-      const std::vector<std::unique_ptr<ExprAST>>& args, bool dropResult);
-
-  /**
-   * The LLVM layout of std.thread.ThreadContext, read off the raw_ptr type
-   * semantic analysis resolved rather than synthesized here, so there is one
-   * definition of it and codegen never spells the class's name.
-   */
-  llvm::StructType* getThreadContextStruct(const TypePtr& contextPtrType);
+      llvm::Type* resultType, llvm::StructType* contextType,
+      llvm::Value* context, bool dropResult,
+      const std::function<void(llvm::Value*)>& drop);
 
  private:
   sun::codegen::CodegenState& state_;
@@ -374,11 +347,6 @@ class IntrinsicsGenerator {
 
   // Thread syscalls and types, used by _spawn and _thread_join
   ThreadUtils threadUtils;
-
-  /**
-   * Emit a nested expression by handing it back to the main dispatcher
-   */
-  llvm::Value* codegen(const ExprAST& expr);
 
   /**
    * The scope stack, for the intrinsics that drop a value in place

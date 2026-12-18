@@ -194,21 +194,6 @@ class InterfaceType : public NominalType {
     return equals(target) || (parent_ && parent_->extendsInterface(target));
   }
 
-  /** Returns the number of dynamically dispatchable methods.
-   */
-  unsigned getMethodCount() const {
-    unsigned result = 0;
-    for (const auto& method : methods) {
-      if (!method.isGeneric()) {
-        ++result;
-      }
-    }
-    return result;
-  }
-
-  /** Returns the direct parent's dispatch-table slot. */
-  unsigned getParentIndex() const { return getMethodCount(); }
-
   /**
    * Returns the (possibly pre-existing) record so callers can set access.
    */
@@ -337,32 +322,6 @@ class InterfaceType : public NominalType {
       return sameDeclaration(*i);
     }
     return false;
-  }
-
-  /** Identifies the pointer fields in an owning interface handle. */
-  enum OwnerField : unsigned { Owner, Object, Vtable, Deinit };
-
-  // ===================================================================
-  // Dynamic Dispatch Support (vtable-based polymorphism)
-  // ===================================================================
-
-  /**
-   * Get the slot index for a method in the vtable.
-   * Returns -1 if method not found or if the method is generic.
-   * Only non-generic methods can be dispatched via vtable.
-   */
-  int getMethodIndex(DeclarationId declaration) const {
-    int index = 0;
-    for (const auto& method : methods) {
-      if (method.isGeneric()) {
-        continue;  // Skip generic methods - they're not in the vtable
-      }
-      if (method.declarationId == declaration) {
-        return index;
-      }
-      ++index;
-    }
-    return -1;  // Method not found or is generic
   }
 };
 

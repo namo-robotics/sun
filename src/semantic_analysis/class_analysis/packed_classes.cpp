@@ -10,13 +10,15 @@ namespace sun::semantic_analysis {
 
 // `ref p.field` would hand out an address the borrower accesses at the field
 // type's natural alignment, which a packed field does not satisfy.
-void checkPackedFieldNotBorrowed(const sun::ast::ExprAST& target,
+void checkPackedFieldNotBorrowed(const ExpressionFacts& expressionFacts,
+                                 const sun::ast::ExprAST& target,
                                  const sun::support::Position& loc) {
   if (target.getType() != sun::ast::ASTNodeType::MEMBER_ACCESS) {
     return;
   }
   std::string ownerName;
-  if (!sun::semantic_analysis::isFieldAccess(target, &ownerName)) {
+  if (!sun::semantic_analysis::isFieldAccess(expressionFacts, target,
+                                             &ownerName)) {
     return;
   }
   logAndThrowError(sun::semantic_analysis::borrowRejection(
@@ -27,6 +29,7 @@ void checkPackedFieldNotBorrowed(const sun::ast::ExprAST& target,
 }
 
 void checkPackedRefArguments(
+    const ExpressionFacts& expressionFacts,
     const std::vector<std::unique_ptr<sun::ast::ExprAST>>& args,
     const std::vector<sun::types::TypePtr>& paramTypes) {
   for (size_t i = 0; i < args.size() && i < paramTypes.size(); ++i) {
@@ -37,7 +40,8 @@ void checkPackedRefArguments(
       continue;
     }
     std::string ownerName;
-    if (sun::semantic_analysis::isFieldAccess(*args[i], &ownerName)) {
+    if (sun::semantic_analysis::isFieldAccess(expressionFacts, *args[i],
+                                              &ownerName)) {
       logAndThrowError(
           sun::semantic_analysis::borrowRejection(
               "pass a " + sun::semantic_analysis::fieldPhrase(ownerName) +

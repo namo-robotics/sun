@@ -11,7 +11,7 @@ namespace sun::semantic_analysis::program {
 
 /** Identity inputs available before a declaration's description is complete. */
 struct DeclarationIdentity {
-  /** Artifact identity that remains meaningful across compilation sessions. */
+  /** Artifact key copied from the registry when construction ends. */
   std::optional<semantic_analysis::PersistentDeclarationId> persistentId;
   /** Generic origin and arguments of a concrete instance, when present. */
   std::optional<Specialization> specialization;

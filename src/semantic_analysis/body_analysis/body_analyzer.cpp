@@ -1,13 +1,15 @@
+/** @file Checks callable bodies after establishing their parameter and lifetime
+ * scopes. */
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 
 #include "ast.h"
 #include "ast/ast_children.h"
-#include "ast/ast_utils.h"
 #include "ast/control_flow.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
 
@@ -24,6 +26,7 @@ void BodyAnalyzer::analyzeBlock(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
     sema_.analyzeExpr(*expression);
   }
+  sema_.builder().constructBlock(block);
 }
 
 /**
@@ -31,14 +34,15 @@ void BodyAnalyzer::analyzeBlock(BlockExprAST& block) {
  * must leave through an explicit `return` on every path. Checked
  * after the body is analyzed, so match discriminants carry their types.
  */
-static void checkAllPathsReturn(const PrototypeAST& proto,
+static void checkAllPathsReturn(const ExpressionFacts& expressionFacts,
+                                const PrototypeAST& proto,
                                 const BlockExprAST& body,
                                 const TypePtr& returnType,
                                 const sun::support::Position& loc) {
   if (!returnType || returnType->isVoid()) {
     return;
   }
-  if (sun::semantic_analysis::alwaysExits(body)) {
+  if (sun::semantic_analysis::alwaysExits(expressionFacts, body)) {
     return;
   }
   const std::string name =
@@ -53,6 +57,58 @@ static void checkAllPathsReturn(const PrototypeAST& proto,
 void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
 
+  if (!requiresFunctionBodyAnalysis(func)) {
+    return;
+  }
+
+  // Format the function signature for scope diagnostics.
+  std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
+      ctx_.expressionFacts().name(proto).display(),
+      ctx_.state().prototypes.get(proto).getResolvedParamTypes());
+
+  const auto scopeReturnType = resolveFunctionBodyReturnType(func);
+  ctx_.enterFunctionScope(funcSig, ctx_.expressionFacts().name(proto),
+                          proto.canThrow(), scopeReturnType);
+
+  declareReceiver(func);
+
+  declareGenericParameters(proto);
+
+  // Field defaults see the definition scope and this, before parameters exist.
+  {
+    SemanticContext::LifetimeScopeGuard lifetimes(
+        ctx_, ctx_.getCurrentClass() != nullptr);
+    analyzeFieldInitializers(func);
+  }
+
+  declareParameters(proto);
+  declareCaptures(proto);
+
+  // Analyze the function body. The signature's lifetime names stay active
+  // so annotations inside the body (locals, lambdas) can use them.
+  {
+    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
+    for (const auto& lp : proto.getLifetimeParameters()) {
+      ctx_.declareLifetime(lp.name);
+    }
+    SemanticContext::LifetimeScopeGuard receiverLifetime(
+        ctx_, ctx_.getCurrentClass() != nullptr);
+    analyzeFunctionStatements(func);
+  }
+
+  // No implicit returns: a non-void signature must be met by an explicit
+  // return (or throw) on every path. Moon stubs carry no body to check.
+  if (!ctx_.isInMoonScope()) {
+    checkAllPathsReturn(ctx_.expressionFacts(), proto, func.getBody(),
+                        scopeReturnType, func.getLocation());
+  }
+
+  ctx_.exitScope();
+}
+
+bool BodyAnalyzer::requiresFunctionBodyAnalysis(
+    const sun::ast::FunctionAST& func) {
+  const auto& proto = func.getProto();
   rejectRefEnvReturnType(proto.getReturnType(), func.getLocation(),
                          /*allowNamed=*/true);
 
@@ -71,16 +127,16 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
                        func.getLocation());
     }
     if (func.isCExtern()) {
-      validateExternSignature(func);
+      validateExternSignature(ctx_.state().prototypes, func);
     }
-    return;
+    return false;
   }
 
   // A pack's arity and types come from the call site, so a template body
   // holding one has nothing concrete to check yet. Each specialization is
   // prepared on instantiation and checked by the specialization body pass.
   if (proto.hasVariadicParam()) {
-    return;
+    return false;
   }
 
   // Sun has no va_arg, so C varargs are only meaningful on an extern
@@ -93,15 +149,18 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
         func.getLocation());
   }
 
-  // Format the function signature for scope diagnostics.
-  std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
-      proto.getQualifiedName().display(), proto.getResolvedParamTypes());
+  return true;
+}
 
+TypePtr BodyAnalyzer::resolveFunctionBodyReturnType(
+    const sun::ast::FunctionAST& func) {
+  const auto& proto = func.getProto();
   // Return type for return-position inference. Some paths (class method
   // pass 2) reach here before the proto's resolved return type is applied;
   // resolve the annotation in the current scope (type parameter bindings for
   // specialized classes are active here).
-  TypePtr scopeReturnType = proto.getResolvedReturnType();
+  TypePtr scopeReturnType =
+      ctx_.state().prototypes.get(proto).getResolvedReturnType();
   if (!scopeReturnType && proto.hasReturnType() && !proto.isGeneric()) {
     scopeReturnType =
         sema_.typeResolver().typeAnnotationToType(*proto.getReturnType());
@@ -119,25 +178,25 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
         func.getLocation());
   }
 
-  // Enter the function scope with its diagnostic signature.
-  // Pass canThrow flag so throw expressions can be validated. A const method
-  // body sees the const view of its return type: borrows of `this` are
-  // `const ref` there, and the declared `ref` result is what callers with a
-  // mutable receiver get.
   if (proto.isConstMethod()) {
     scopeReturnType = sema_.typeResolver().createConstView(scopeReturnType);
   }
-  ctx_.enterFunctionScope(funcSig, proto.getQualifiedName(), proto.canThrow(),
-                          scopeReturnType);
+  return scopeReturnType;
+}
 
+void BodyAnalyzer::declareReceiver(const sun::ast::FunctionAST& func) {
+  const auto& proto = func.getProto();
   // Declare 'this' for methods (when we're inside a class context); it is
   // immutable inside a const method
   if (ctx_.getCurrentClass()) {
     ctx_.currentScope().declareVariable("this", ctx_.getCurrentClass(),
                                         /*isParam=*/true,
-                                        /*isConst=*/proto.isConstMethod());
+                                        /*isConst=*/proto.isConstMethod(),
+                                        sema_.builder().semanticReceiver(func));
   }
+}
 
+void BodyAnalyzer::declareGenericParameters(const PrototypeAST& proto) {
   // If this is a generic function/method, bind each type parameter to itself
   // so the body can be analyzed before any specialization exists. The binding
   // carries the parameter's constraint, which is what lets `<T: IShape>` reach
@@ -148,36 +207,36 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
     for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
       const auto& tp = proto.getTypeParameters()[i];
       typeParams.push_back(tp.name);
-      typeParamTypes.push_back(
-          tp.toSunType(ctx_.results().declarations,
-                       proto.declarationIdentity().typeParameters.at(i)));
+      typeParamTypes.push_back(sun::semantic_analysis::makeTypeParameter(
+          tp, ctx_.state().declarationRegistry,
+          ctx_.declarationRegistry()
+              .getDeclarationIdentity(proto)
+              .typeParameters.at(i)));
     }
     ctx_.currentScope().declareTypeParameters(typeParams, typeParamTypes);
   }
+}
 
-  // Field defaults see the definition scope and this, before parameters exist.
-  const auto& statements = func.getBody().getBody();
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(
-        ctx_, ctx_.getCurrentClass() != nullptr);
-    for (size_t i = 0; i < func.getFieldInitializerCount(); ++i) {
-      sema_.analyzeExpr(*statements.at(i));
-    }
-  }
-
+void BodyAnalyzer::declareParameters(const PrototypeAST& proto,
+                                     const std::vector<TypePtr>* resolved) {
   // Declare parameters
   for (size_t i = 0; i < proto.getArgs().size(); ++i) {
     const auto& [argName, argType] = proto.getArgs()[i];
-    TypePtr paramType = sema_.typeResolver().typeAnnotationToType(argType);
+    TypePtr paramType =
+        resolved ? resolved->at(i)
+                 : sema_.typeResolver().typeAnnotationToType(argType);
     ctx_.currentScope().declareVariable(
         argName, paramType, true, false,
-        proto.declarationIdentity().parameters.at(i));
+        ctx_.declarationRegistry().getDeclarationIdentity(proto).parameters.at(
+            i));
   }
+}
 
+void BodyAnalyzer::declareCaptures(const PrototypeAST& proto) {
   // Add captured variables to scope (so nested functions can see them),
   // marked as captures so mutation checks and nested capture lists can
   // distinguish them from ordinary locals
-  for (const auto& cap : proto.getCaptures()) {
+  for (const auto& cap : ctx_.state().prototypes.get(proto).getCaptures()) {
     ctx_.currentScope().declareVariable(cap.name, cap.type, false, cap.isConst,
                                         cap.declarationId);
     if (VariableInfo* vi = ctx_.currentScope().lookupVariable(cap.name)) {
@@ -185,30 +244,23 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
       vi->isConst = cap.isConst;
     }
   }
+}
 
-  // Analyze the function body. The signature's lifetime names stay active
-  // so annotations inside the body (locals, lambdas) can use them.
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-    for (const auto& lp : proto.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
-    }
-    SemanticContext::LifetimeScopeGuard receiverLifetime(
-        ctx_, ctx_.getCurrentClass() != nullptr);
-    for (size_t i = func.getFieldInitializerCount(); i < statements.size();
-         ++i) {
-      sema_.analyzeExpr(*statements[i]);
-    }
+void BodyAnalyzer::analyzeFieldInitializers(
+    const sun::ast::FunctionAST& function) {
+  const auto& statements = function.getBody().getBody();
+  for (size_t i = 0; i < function.getFieldInitializerCount(); ++i) {
+    sema_.analyzeExpr(*statements.at(i));
   }
+}
 
-  // No implicit returns: a non-void signature must be met by an explicit
-  // return (or throw) on every path. Moon stubs carry no body to check.
-  if (!ctx_.isInMoonScope()) {
-    checkAllPathsReturn(proto, func.getBody(), scopeReturnType,
-                        func.getLocation());
+void BodyAnalyzer::analyzeFunctionStatements(
+    const sun::ast::FunctionAST& function) {
+  const auto& statements = function.getBody().getBody();
+  for (size_t i = function.getFieldInitializerCount(); i < statements.size();
+       ++i) {
+    sema_.analyzeExpr(*statements[i]);
   }
-
-  ctx_.exitScope();
 }
 
 void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
@@ -217,31 +269,14 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   // Enter function scope (empty signature - lambdas are anonymous)
   // Nested functions in lambdas will still get outer function prefixes
   // Pass canThrow flag from the lambda's prototype
-  ctx_.enterFunctionScope("", sun::semantic_analysis::QualifiedName(),
-                          proto.canThrow(), proto.getResolvedReturnType());
+  ctx_.enterFunctionScope(
+      "", sun::semantic_analysis::QualifiedName(), proto.canThrow(),
+      ctx_.state().prototypes.get(proto).getResolvedReturnType());
 
   // Lambdas don't have type parameters (no generic lambdas)
 
-  // Declare parameters
-  for (size_t i = 0; i < proto.getArgs().size(); ++i) {
-    const auto& [argName, argType] = proto.getArgs()[i];
-    TypePtr paramType = sema_.typeResolver().typeAnnotationToType(argType);
-    ctx_.currentScope().declareVariable(
-        argName, paramType, true, false,
-        proto.declarationIdentity().parameters.at(i));
-  }
-
-  // Add captured variables to scope (so nested functions can see them),
-  // marked as captures so mutation checks and nested capture lists can
-  // distinguish them from ordinary locals
-  for (const auto& cap : proto.getCaptures()) {
-    ctx_.currentScope().declareVariable(cap.name, cap.type, false, cap.isConst,
-                                        cap.declarationId);
-    if (VariableInfo* vi = ctx_.currentScope().lookupVariable(cap.name)) {
-      vi->captureKind = cap.kind;
-      vi->isConst = cap.isConst;
-    }
-  }
+  declareParameters(proto);
+  declareCaptures(proto);
 
   // Keep the lambda's lifetime binders active for annotations nested in
   // its body, just as a named function does.
@@ -254,8 +289,10 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   }
 
   // Same rule as named functions: no implicit returns
-  checkAllPathsReturn(proto, lambda.getBody(), proto.getResolvedReturnType(),
-                      lambda.getLocation());
+  checkAllPathsReturn(
+      ctx_.expressionFacts(), proto, lambda.getBody(),
+      ctx_.state().prototypes.get(proto).getResolvedReturnType(),
+      lambda.getLocation());
 
   ctx_.exitScope();
 }
@@ -302,6 +339,15 @@ void BodyAnalyzer::analyzeMethodWithBindings(
     methodReturnType =
         sema_.typeResolver().typeAnnotationToType(*proto.getReturnType());
   }
+  FunctionInfo signature{
+      methodReturnType ? methodReturnType : sun::types::Types::Void(),
+      substitutedParamTypes,
+      {}};
+  signature.declarationId =
+      ctx_.declarationRegistry().getDeclarationId(methodFunc);
+  signature.canThrow = proto.canThrow();
+  sema_.builder().beginFunctionDeclarationConstruction(methodFunc, signature);
+  sema_.builder().beginFunctionConstruction(methodFunc);
   // A const method body sees the const view of its return type
   if (proto.isConstMethod()) {
     methodReturnType = sema_.typeResolver().createConstView(methodReturnType);
@@ -310,23 +356,16 @@ void BodyAnalyzer::analyzeMethodWithBindings(
       methodSig, classType->getQualifiedName().memberNamed(proto.getName()),
       proto.canThrow(), methodReturnType);
   if (classType) {
-    ctx_.currentScope().declareVariable("this", classType, /*isParam=*/true,
-                                        /*isConst=*/proto.isConstMethod());
-  }
-
-  sun::ast::clearResolvedTypes(methodFunc.getBody());
-  const auto& statements = methodFunc.getBody().getBody();
-  for (size_t i = 0; i < methodFunc.getFieldInitializerCount(); ++i) {
-    sema_.analyzeExpr(*statements.at(i));
-  }
-
-  // Step 5: Declare method parameters with substituted types
-  for (size_t i = 0; i < proto.getArgs().size(); ++i) {
-    const auto& [argName, argType] = proto.getArgs()[i];
     ctx_.currentScope().declareVariable(
-        argName, substitutedParamTypes[i], true, false,
-        proto.declarationIdentity().parameters.at(i));
+        "this", classType, /*isParam=*/true,
+        /*isConst=*/proto.isConstMethod(),
+        sema_.builder().semanticReceiver(methodFunc));
   }
+
+  ctx_.expressionFacts().clearTree(methodFunc.getBody());
+  analyzeFieldInitializers(methodFunc);
+
+  declareParameters(proto, &substitutedParamTypes);
 
   if (proto.getName() == "init" && methodReturnType &&
       !methodReturnType->isVoid()) {
@@ -336,14 +375,12 @@ void BodyAnalyzer::analyzeMethodWithBindings(
   }
 
   // Analyze the source body after its parameters are in scope.
-  for (size_t i = methodFunc.getFieldInitializerCount(); i < statements.size();
-       ++i) {
-    sema_.analyzeExpr(*statements[i]);
-  }
+  analyzeFunctionStatements(methodFunc);
 
   if (proto.getName() == "init" && methodReturnType &&
       !methodReturnType->isVoid()) {
-    if (!sun::semantic_analysis::alwaysExits(methodFunc.getBody())) {
+    if (!sun::semantic_analysis::alwaysExits(ctx_.expressionFacts(),
+                                             methodFunc.getBody())) {
       auto success = std::make_unique<sun::ast::ReturnExprAST>();
       success->setLocation(methodFunc.getLocation());
       analyzeReturnExpr(*success);
@@ -351,6 +388,9 @@ void BodyAnalyzer::analyzeMethodWithBindings(
           .addExpression(std::move(success));
     }
   }
+
+  sema_.builder().constructBlock(methodFunc.getBody());
+  sema_.builder().finishFunctionConstruction(methodFunc);
 
   // Step 7: Pop scopes and restore context
   ctx_.exitScope();  // method scope

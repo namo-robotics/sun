@@ -1,250 +1,267 @@
+#include "codegen/llvm_value_layouts.h"
+#include "codegen/storage_access.h"
 // match_expressions.cpp - Match expression codegen
 
-#include "ast.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/program/value_properties.h"
 
 using sun::support::logAndThrowError;
 
 using namespace llvm;
 
-/** Translates analyzed Sun programs into LLVM instructions. */
+/** Emits structured semantic matches through the existing visitor and scopes.
+ */
 namespace sun::codegen {
-
-Value* CodegenVisitor::codegen(const sun::ast::MatchExprAST& expr) {
-  // All enum matches lower as a tag switch (sema guarantees variant patterns
-  // and exhaustiveness); the equality chain below handles scalar
-  // discriminants (ints, floats, strings).
-  sun::types::TypePtr discType =
-      sun::types::unwrapRef(expr.getDiscriminant()->getResolvedType());
-  if (auto* enumType =
-          sun::codegen::support::tryGetType<sun::types::EnumType>(discType)) {
-    return enums.codegenMatch(expr, *enumType);
+llvm::Value* CodegenVisitor::codegen(
+    const semantic_analysis::program::MatchNode& match) {
+  using namespace semantic_analysis::program;
+  const auto& program = state_.semanticProgram();
+  auto* resultType = isAggregateValue(program, match.type)
+                         ? llvm::PointerType::get(ctx.getContext(), 0)
+                         : typeResolver.resolve(program, match.type);
+  auto* discriminant = codegen(match.value);
+  const bool consuming =
+      state_.semanticProgram().transfersOwnership(match.value);
+  if (consuming &&
+      isAggregateValue(program, program.tree().node(match.value).type)) {
+    auto* layout =
+        typeResolver.resolve(program, program.tree().node(match.value).type);
+    auto* storage = createEntryBlockAlloca(
+        ctx.builder->GetInsertBlock()->getParent(), "match.input", layout);
+    storeStorage(*ctx.builder, loadStorage(*ctx.builder, layout, discriminant),
+                 storage);
+    scopes.markSemanticMoved(discriminant,
+                             program.tree().node(match.value).type);
+    discriminant = storage;
   }
-
-  // Generate code for the discriminant (value being matched)
-  Value* discVal = codegen(*expr.getDiscriminant());
-  if (!discVal) {
-    logAndThrowError("Failed to generate code for match discriminant");
-    return nullptr;
+  llvm::Value* tag = nullptr;
+  if (hasEnumPayload(program, program.tree().node(match.value).type)) {
+    auto* layout = llvm::cast<llvm::StructType>(
+        typeResolver.resolve(program, program.tree().node(match.value).type));
+    tag = loadStorage(*ctx.builder, ctx.builder->getInt32Ty(),
+                      ctx.builder->CreateStructGEP(layout, discriminant, 0),
+                      "enum.tag");
   }
-
-  Function* TheFunction = ctx.builder->GetInsertBlock()->getParent();
-  const auto& arms = expr.getArms();
-
-  if (arms.empty()) {
-    logAndThrowError("Match expression must have at least one arm");
-    return nullptr;
-  }
-
-  const auto matchType = expr.getResolvedType();
-  AllocaInst* resultStorage = nullptr;
-  if (sun::types::typeMovesOnRead(matchType)) {
-    resultStorage = createEntryBlockAlloca(TheFunction, "match.result",
-                                           typeResolver.resolve(matchType));
-  }
-  auto emitBody = [&](const sun::ast::MatchArm& arm) {
-    scopes.push();
-    if (arm.bindingType && !arm.bindings.front().isWildcard) {
-      const auto& binding = arm.bindings.front();
-      auto target = sun::types::unwrapRef(binding.resolvedType);
-      Value* address = discVal;
-      if (target->isInterface()) {
-        auto* view = classes.createInterfaceView(
-            discVal, expr.getDiscriminant()->getResolvedType(),
-            static_cast<sun::types::InterfaceType*>(target.get()));
-        auto* storage = createEntryBlockAlloca(TheFunction, "match.interface",
-                                               view->getType());
-        ctx.builder->CreateStore(view, storage);
-        address = storage;
-      }
-      auto* local = createEntryBlockAlloca(
-          TheFunction, binding.name, PointerType::getUnqual(ctx.getContext()));
-      ctx.builder->CreateStore(address, local);
-      scopes.back().variables[binding.declaration.id] = local;
+  const auto previous = semanticValues_.find(match.value);
+  auto* saved = previous == semanticValues_.end() ? nullptr : previous->second;
+  semanticValues_[match.value] = discriminant;
+  /** Restore an enclosing match's saved operand when nested emission ends. */
+  auto restore = llvm::make_scope_exit([&] {
+    if (saved) {
+      semanticValues_[match.value] = saved;
+    } else {
+      semanticValues_.erase(match.value);
     }
-    Value* value = codegen(*arm.body);
-    if (!ctx.builder->GetInsertBlock()->getTerminator() && resultStorage &&
-        value && !value->getType()->isVoidTy()) {
-      ctx.builder->CreateStore(applyMoveSemantics(value, matchType),
-                               resultStorage);
-      value = resultStorage;
+  });
+  auto* function = ctx.builder->GetInsertBlock()->getParent();
+  auto* ownedResult =
+      match.category == ValueCategory::Value && needsDrop(program, match.type)
+          ? createEntryBlockAlloca(function, "match.result",
+                                   typeResolver.resolve(program, match.type))
+          : nullptr;
+  auto* merge =
+      llvm::BasicBlock::Create(ctx.getContext(), "match.end", function);
+  std::vector<std::pair<llvm::Value*, llvm::BasicBlock*>> incoming;
+  bool wildcard = false;
+  for (const auto& arm : match.arms) {
+    llvm::BasicBlock* next = nullptr;
+    if ((arm.kind == PatternKind::Value || arm.kind == PatternKind::Variant ||
+         (arm.kind == PatternKind::Type && tag)) &&
+        !(match.coversAllValues && &arm == &match.arms.back())) {
+      llvm::Value* test = nullptr;
+      if (arm.kind == PatternKind::Value) {
+        test = codegen(arm.test);
+      } else {
+        test = ctx.builder->getFalse();
+        for (auto variant : arm.variants) {
+          auto* matches = ctx.builder->CreateICmpEQ(
+              tag,
+              ctx.builder->getInt32(*program.declarations()
+                                         .get<VariantDeclarationRecord>(variant)
+                                         .variantTag));
+          test = ctx.builder->CreateOr(test, matches);
+        }
+      }
+      auto* body =
+          llvm::BasicBlock::Create(ctx.getContext(), "match.arm", function);
+      next = llvm::BasicBlock::Create(ctx.getContext(), "match.next", function);
+      ctx.builder->CreateCondBr(test, body, next);
+      ctx.builder->SetInsertPoint(body);
+    } else {
+      wildcard = true;
+    }
+    scopes.push();
+    std::vector<llvm::Value*> payloadFields;
+    if (consuming && !arm.variants.empty()) {
+      const auto variant = arm.variants.front();
+      const auto& description =
+          program.declarations().get<VariantDeclarationRecord>(variant);
+      auto* view = typeResolver.getEnumVariantStruct(program, variant);
+      for (size_t index = 0; index < description.payloadTypes.size(); ++index) {
+        auto* field = ctx.builder->CreateStructGEP(
+            view, discriminant,
+            typeResolver.enumPayloadFieldIndex(program, variant, index),
+            "match.payload");
+        payloadFields.push_back(field);
+        scopes.trackSemanticAllocation(field, "match.payload",
+                                       description.payloadTypes[index]);
+      }
+    } else if (consuming) {
+      scopes.trackSemanticAllocation(discriminant, "match.ignored",
+                                     program.tree().node(match.value).type);
+    }
+    for (const auto& binding : arm.bindings) {
+      if (!binding.declaration) {
+        continue;
+      }
+      if (arm.kind == PatternKind::Type) {
+        const auto target = program.types().get(binding.type).element;
+        /** Borrow the selected payload, preserving interface owner and view
+         * layouts. */
+        auto borrow = [&](llvm::Value* address, TypeId source) -> llvm::Value* {
+          const bool reference =
+              program.types().get(source).kind == TypeKind::Reference;
+          if (reference) {
+            if (!isInterfaceReference(program, source)) {
+              address = loadStorage(
+                  *ctx.builder, typeResolver.resolveStorage(program, source),
+                  address);
+            }
+            source = program.types().get(source).element;
+          }
+          if (isInterfaceValue(program, source) && !reference) {
+            address = ctx.builder->CreateStructGEP(
+                LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext()),
+                address, 1);
+          }
+          return source == target ? address
+                                  : classes.createSemanticInterfaceView(
+                                        address, source, target);
+        };
+        llvm::Value* address = nullptr;
+        if (!tag) {
+          address = borrow(discriminant, program.tree().node(match.value).type);
+        } else if (arm.variants.empty()) {
+          address = llvm::UndefValue::get(
+              llvm::PointerType::getUnqual(ctx.getContext()));
+        } else {
+          auto* bound = llvm::BasicBlock::Create(ctx.getContext(),
+                                                 "match.binding", function);
+          std::vector<std::pair<llvm::Value*, llvm::BasicBlock*>> values;
+          for (size_t index = 0; index < arm.variants.size(); ++index) {
+            const auto variant = arm.variants[index];
+            const auto& description =
+                program.declarations().get<VariantDeclarationRecord>(variant);
+            llvm::BasicBlock* remaining = nullptr;
+            if (index + 1 < arm.variants.size()) {
+              auto* selected = llvm::BasicBlock::Create(
+                  ctx.getContext(), "match.payload", function);
+              remaining = llvm::BasicBlock::Create(
+                  ctx.getContext(), "match.payload.next", function);
+              ctx.builder->CreateCondBr(
+                  ctx.builder->CreateICmpEQ(
+                      tag, ctx.builder->getInt32(*description.variantTag)),
+                  selected, remaining);
+              ctx.builder->SetInsertPoint(selected);
+            }
+            auto* field = ctx.builder->CreateStructGEP(
+                typeResolver.getEnumVariantStruct(program, variant),
+                discriminant,
+                typeResolver.enumPayloadFieldIndex(program, variant,
+                                                   binding.payloadIndex));
+            auto* value =
+                borrow(field, description.payloadTypes[binding.payloadIndex]);
+            values.emplace_back(value, ctx.builder->GetInsertBlock());
+            ctx.builder->CreateBr(bound);
+            if (remaining) {
+              ctx.builder->SetInsertPoint(remaining);
+            }
+          }
+          ctx.builder->SetInsertPoint(bound);
+          auto* merged = ctx.builder->CreatePHI(
+              llvm::PointerType::getUnqual(ctx.getContext()), values.size());
+          for (const auto& [value, predecessor] : values) {
+            merged->addIncoming(value, predecessor);
+          }
+          address = merged;
+        }
+        if (isInterfaceReference(program, binding.type)) {
+          address = loadStorage(
+              *ctx.builder, typeResolver.resolveStorage(program, binding.type),
+              address);
+        }
+        variables.initializeSemanticBinding(binding.declaration, address);
+        continue;
+      }
+      const auto variant = arm.variants.front();
+      auto* view = typeResolver.getEnumVariantStruct(program, variant);
+      auto* field = consuming ? payloadFields.at(binding.payloadIndex)
+                              : ctx.builder->CreateStructGEP(
+                                    view, discriminant,
+                                    typeResolver.enumPayloadFieldIndex(
+                                        program, variant, binding.payloadIndex),
+                                    "match.payload");
+      if (!consuming && isAggregateValue(program, binding.type)) {
+        variables.bindSemanticPayload(binding.declaration, field);
+      } else {
+        scopes.markSemanticMoved(field, binding.type);
+        variables.initializeSemanticBinding(
+            binding.declaration,
+            loadStorage(*ctx.builder,
+                        typeResolver.resolveStorage(program, binding.type),
+                        field));
+      }
+    }
+    auto* value = codegen(arm.body);
+    if (match.category == ValueCategory::Value &&
+        program.tree().node(arm.body).category == ValueCategory::Statement) {
+      value = llvm::UndefValue::get(resultType);
+    }
+    if (ownedResult && !ctx.builder->GetInsertBlock()->getTerminator()) {
+      storeStorage(
+          *ctx.builder,
+          loadStorage(*ctx.builder, typeResolver.resolve(program, match.type),
+                      value),
+          ownedResult);
+      scopes.markSemanticMoved(value, match.type);
     }
     scopes.pop();
-    return value;
-  };
-
-  // Create merge block (where all arms converge)
-  BasicBlock* MergeBB =
-      BasicBlock::Create(ctx.getContext(), "match.end", TheFunction);
-
-  // Track arm bodies and their values for PHI node
-  std::vector<std::pair<Value*, BasicBlock*>> armResults;
-
-  // Generate code for each arm
-  for (size_t i = 0; i < arms.size(); ++i) {
-    const auto& arm = arms[i];
-    bool isLast = (i == arms.size() - 1);
-
-    if (arm.isWildcard || arm.bindingType) {
-      // Wildcard arm: always matches, no condition needed
-      // Just generate the body and branch to merge
-      Value* bodyVal = emitBody(arm);
-
-      // Check if this block was terminated (e.g., by return)
-      bool terminated =
-          ctx.builder->GetInsertBlock()->getTerminator() != nullptr;
-
-      if (!terminated) {
-        if (bodyVal) {
-          armResults.push_back({bodyVal, ctx.builder->GetInsertBlock()});
-        }
-        ctx.builder->CreateBr(MergeBB);
-      }
-      // After wildcard, no more arms can be reached
+    auto* exit = ctx.builder->GetInsertBlock();
+    if (!exit->getTerminator()) {
+      incoming.emplace_back(value, exit);
+      ctx.builder->CreateBr(merge);
+    }
+    if (wildcard) {
       break;
     }
-
-    // Generate code for the pattern (should be a constant or literal)
-    Value* patternVal = codegen(*arm.pattern);
-    if (!patternVal) {
-      logAndThrowError("Failed to generate code for match pattern");
-      return nullptr;
-    }
-
-    // Create blocks for this arm
-    BasicBlock* ArmBB = BasicBlock::Create(
-        ctx.getContext(), "match.arm." + std::to_string(i), TheFunction);
-    BasicBlock* NextBB = nullptr;
-
-    if (!isLast) {
-      NextBB = BasicBlock::Create(ctx.getContext(),
-                                  "match.next." + std::to_string(i + 1));
-    } else {
-      // Last arm without wildcard - if doesn't match, go to merge with undef
-      NextBB = MergeBB;
-    }
-
-    // Generate equality comparison
-    Value* cmp = nullptr;
-    if (discVal->getType()->isIntegerTy() &&
-        patternVal->getType()->isIntegerTy()) {
-      // Integer comparison
-      // Handle potential type mismatch (i32 vs i64, etc.)
-      if (discVal->getType() != patternVal->getType()) {
-        // Extend the smaller type to match the larger one
-        unsigned discBits = discVal->getType()->getIntegerBitWidth();
-        unsigned patBits = patternVal->getType()->getIntegerBitWidth();
-        if (discBits < patBits) {
-          discVal = extendInt(discVal, patternVal->getType(),
-                              expr.getDiscriminant()->getResolvedType());
-        } else {
-          patternVal = extendInt(patternVal, discVal->getType(),
-                                 arm.pattern->getResolvedType());
-        }
-      }
-      cmp = ctx.builder->CreateICmpEQ(discVal, patternVal, "match.cmp");
-    } else if (discVal->getType()->isFloatingPointTy() &&
-               patternVal->getType()->isFloatingPointTy()) {
-      // Float comparison
-      // Handle potential type mismatch (f32 vs f64)
-      if (discVal->getType() != patternVal->getType()) {
-        if (discVal->getType()->isFloatTy()) {
-          discVal = ctx.builder->CreateFPExt(discVal, patternVal->getType(),
-                                             "disc.ext");
-        } else {
-          patternVal = ctx.builder->CreateFPExt(patternVal, discVal->getType(),
-                                                "pat.ext");
-        }
-      }
-      cmp = ctx.builder->CreateFCmpOEQ(discVal, patternVal, "match.cmp");
-    } else if (discVal->getType()->isPointerTy() &&
-               patternVal->getType()->isPointerTy()) {
-      // Pointer comparison (e.g., for strings - compare addresses)
-      cmp = ctx.builder->CreateICmpEQ(discVal, patternVal, "match.cmp");
-    } else {
-      logAndThrowError(
-          "Match expression: unsupported type for pattern matching");
-      return nullptr;
-    }
-
-    // Branch: if pattern matches go to ArmBB, else go to NextBB
-    if (isLast && resultStorage) {
-      ctx.builder->CreateBr(ArmBB);
-    } else {
-      ctx.builder->CreateCondBr(cmp, ArmBB, NextBB);
-    }
-
-    // Generate arm body
-    ctx.builder->SetInsertPoint(ArmBB);
-    Value* bodyVal = emitBody(arm);
-
-    // Check if this block was terminated (e.g., by return)
-    bool terminated = ctx.builder->GetInsertBlock()->getTerminator() != nullptr;
-
-    if (!terminated) {
-      if (bodyVal && !bodyVal->getType()->isVoidTy()) {
-        armResults.push_back({bodyVal, ctx.builder->GetInsertBlock()});
-      }
-      ctx.builder->CreateBr(MergeBB);
-    }
-
-    // Set up for next arm
-    if (!isLast && NextBB != MergeBB) {
-      TheFunction->insert(TheFunction->end(), NextBB);
-      ctx.builder->SetInsertPoint(NextBB);
-    }
+    ctx.builder->SetInsertPoint(next);
   }
-
-  // Set insert point to merge block
-  ctx.builder->SetInsertPoint(MergeBB);
-
-  // If all arms terminated (e.g., all return), merge block is unreachable
-  if (armResults.empty()) {
-    // Add unreachable instruction if no arm reached merge
-    // But MergeBB may still have incoming edges from failed matches
-    // Return a dummy value
-    return ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
+  if (!wildcard) {
+    auto* value = match.category == ValueCategory::Value
+                      ? llvm::UndefValue::get(resultType)
+                      : nullptr;
+    incoming.emplace_back(value, ctx.builder->GetInsertBlock());
+    ctx.builder->CreateBr(merge);
   }
-
-  if (resultStorage) {
-    if (!expr.isMoved()) {
-      scopes.trackClassAllocation(resultStorage, "match.result", matchType);
-    }
-    return resultStorage;
+  ctx.builder->SetInsertPoint(merge);
+  if (incoming.empty()) {
+    ctx.builder->CreateUnreachable();
+    return nullptr;
   }
-
-  // If only one arm produced a value, return it directly
-  if (armResults.size() == 1) {
-    return armResults[0].first;
+  if (match.category != ValueCategory::Value) {
+    return nullptr;
   }
-
-  // Multiple arms with values - create PHI node
-  // First, verify all values have the same type
-  llvm::Type* resultType = armResults[0].first->getType();
-  for (const auto& [val, bb] : armResults) {
-    if (val->getType() != resultType) {
-      // Type mismatch - return void/i32 as fallback
-      return ConstantInt::get(llvm::Type::getInt32Ty(ctx.getContext()), 0);
-    }
+  if (ownedResult) {
+    scopes.trackSemanticAllocation(ownedResult, "match.result", match.type);
+    return ownedResult;
   }
-
-  PHINode* PN =
-      ctx.builder->CreatePHI(resultType, armResults.size(), "match.result");
-  for (const auto& [val, bb] : armResults) {
-    PN->addIncoming(val, bb);
+  auto* result =
+      ctx.builder->CreatePHI(resultType, incoming.size(), "match.result");
+  for (const auto& [value, exit] : incoming) {
+    result->addIncoming(value, exit);
   }
-
-  // Add undef incoming values for any predecessor of MergeBB not covered by
-  // armResults (e.g., fallthrough from last non-wildcard arm's comparison)
-  for (auto it = llvm::pred_begin(MergeBB), et = llvm::pred_end(MergeBB);
-       it != et; ++it) {
-    if (PN->getBasicBlockIndex(*it) == -1) {
-      PN->addIncoming(UndefValue::get(resultType), *it);
-    }
-  }
-
-  return PN;
+  return result;
 }
-
 }  // namespace sun::codegen

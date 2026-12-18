@@ -7,7 +7,7 @@
 
 #include "ast/expr_ast.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /** A for loop with its initialization, condition, update, and body. */

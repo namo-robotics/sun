@@ -6,8 +6,10 @@
 namespace sun::semantic_analysis::passes {
 
 void GlobalInitializerEvaluationPass::run(
-    const sun::ast::BlockExprAST& block) const {
-  constants::ConstantEvaluator(declarations_).evaluateGlobals(block);
+    const sun::ast::BlockExprAST& block,
+    const constants::GlobalInitializationObserver& observer) const {
+  constants::ConstantEvaluator(declarations_, expressionFacts_, prototypes_)
+      .evaluateGlobals(block, observer);
 }
 
 }  // namespace sun::semantic_analysis::passes

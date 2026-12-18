@@ -2,9 +2,9 @@
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 
 #include "ast.h"
-#include "codegen/abi/c_abi_types.h"
-#include "codegen/support/type_checks.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/c_abi_types.h"
+#include "types/type_cast.h"
 
 using sun::ast::FunctionAST;
 using sun::ast::PrototypeAST;
@@ -25,7 +25,8 @@ void validateNotReserved(const std::string& name, const std::string& kind,
   }
 }
 
-void validateExternSignature(const FunctionAST& func) {
+void validateExternSignature(const PrototypeFacts& prototypes,
+                             const FunctionAST& func) {
   const PrototypeAST& proto = func.getProto();
 
   // C varargs only make sense at a C boundary — a Sun function body has no
@@ -49,14 +50,15 @@ void validateExternSignature(const FunctionAST& func) {
                        func.getLocation());
     }
     for (const auto& callbackParam : callback.getParamTypes()) {
-      if (!sun::codegen::abi::isCallbackParameter(callbackParam)) {
+      if (!sun::semantic_analysis::c_abi::isCallbackParameter(callbackParam)) {
         logAndThrowError("C callback parameter '" + paramName +
                              "' has unsupported callback argument type '" +
                              describe(callbackParam) + "'",
                          func.getLocation());
       }
     }
-    if (!sun::codegen::abi::isCallbackReturn(callback.getReturnType())) {
+    if (!sun::semantic_analysis::c_abi::isCallbackReturn(
+            callback.getReturnType())) {
       logAndThrowError("C callback parameter '" + paramName +
                            "' has unsupported callback return type '" +
                            describe(callback.getReturnType()) + "'",
@@ -64,8 +66,8 @@ void validateExternSignature(const FunctionAST& func) {
     }
   };
 
-  if (proto.hasResolvedParamTypes()) {
-    const auto& params = proto.getResolvedParamTypes();
+  if (prototypes.get(proto).hasResolvedParamTypes()) {
+    const auto& params = prototypes.get(proto).getResolvedParamTypes();
     for (size_t i = 0; i < params.size(); ++i) {
       if (params[i] && params[i]->isVoid()) {
         logAndThrowError("Parameter '" + proto.getArgs()[i].first +
@@ -74,11 +76,10 @@ void validateExternSignature(const FunctionAST& func) {
                          func.getLocation());
       }
       if (auto* callback =
-              sun::codegen::support::tryGetType<sun::types::FunctionType>(
-                  params[i])) {
+              sun::types::tryGetType<sun::types::FunctionType>(params[i])) {
         validateCallback(*callback, proto.getArgs()[i].first);
       }
-      if (!sun::codegen::abi::isValue(params[i])) {
+      if (!sun::semantic_analysis::c_abi::isValue(params[i])) {
         logAndThrowError(
             "Parameter '" + proto.getArgs()[i].first +
                 "' of extern function '" + proto.getName() + "' has type '" +
@@ -91,11 +92,12 @@ void validateExternSignature(const FunctionAST& func) {
     }
   }
 
-  if (proto.hasResolvedReturnType() &&
-      !sun::codegen::abi::isReturn(proto.getResolvedReturnType())) {
+  if (prototypes.get(proto).hasResolvedReturnType() &&
+      !sun::semantic_analysis::c_abi::isReturn(
+          prototypes.get(proto).getResolvedReturnType())) {
     logAndThrowError(
         "Extern function '" + proto.getName() + "' returns '" +
-            describe(proto.getResolvedReturnType()) +
+            describe(prototypes.get(proto).getResolvedReturnType()) +
             "', which has no C equivalent. Extern return types must be a "
             "primitive, an enum, raw_ptr<T>, or a class. Note that `ref T` "
             "cannot be returned; use raw_ptr<T>.",

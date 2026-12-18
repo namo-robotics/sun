@@ -35,10 +35,11 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
       function identity<T>(value: T) T { return value; }
     }
   )");
-  auto results = std::make_shared<AnalysisResults>();
+  auto results = std::make_shared<SemanticAnalysisState>();
   SemanticContext context(results);
-  passes::DeclarationIdentityPass(results->declarations).run(*tree);
-  passes::DeclarationNamingPass().run(*tree);
+  passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
+      .run(*tree);
+  passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
 

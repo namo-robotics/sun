@@ -4,13 +4,13 @@
 #include <cassert>
 #include <set>
 
-#include "codegen/abi/c_abi_types.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "semantic_analysis/visibility.h"
 #include "support/config.h"
@@ -41,7 +41,6 @@ using sun::semantic_analysis::isBorrowableLvalue;
 using sun::semantic_analysis::isReservedIdentifier;
 using sun::semantic_analysis::methodVisibility;
 using sun::semantic_analysis::type_analysis::isAssignableTo;
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------
@@ -56,7 +55,8 @@ void ExpressionAnalyzer::rejectBorrowOfByValueCapture(const ExprAST& target,
   const auto& varRef =
       static_cast<const sun::ast::VariableReferenceAST&>(target);
   VariableInfo* varInfo = ctx_.currentScope().lookupVariable(varRef.getName());
-  if (!varInfo || varInfo->captureKind != sun::ast::CaptureKind::ByValue) {
+  if (!varInfo ||
+      varInfo->captureKind != sun::semantic_analysis::CaptureKind::ByValue) {
     return;
   }
   const std::string& name = varRef.getName();
@@ -85,8 +85,8 @@ void ExpressionAnalyzer::validateBorrowTarget(const ExprAST& target,
   }
   if (target.getType() == ASTNodeType::INDEX) {
     const auto& indexExpr = static_cast<const IndexAST&>(target);
-    auto baseType =
-        sun::types::unwrapRef(indexExpr.getTarget()->getResolvedType());
+    auto baseType = sun::types::unwrapRef(
+        ctx_.expressionFacts().get(*(indexExpr.getTarget())));
     if (baseType && baseType->isClass()) {
       logAndThrowError(
           "Cannot create a reference to a class __index__ element - it "
@@ -97,7 +97,7 @@ void ExpressionAnalyzer::validateBorrowTarget(const ExprAST& target,
       logAndThrowError("Cannot create a reference to a slice", loc);
     }
   }
-  checkPackedFieldNotBorrowed(target, loc);
+  checkPackedFieldNotBorrowed(ctx_.expressionFacts(), target, loc);
 }
 
 void ExpressionAnalyzer::analyzeStructLiteral(
@@ -125,7 +125,7 @@ void ExpressionAnalyzer::analyzeStructLiteral(
     return;
   }
 
-  literal.resolvedFields().clear();
+  std::vector<const sun::types::ClassField*> selectedFields;
   std::set<std::string> seen;
   for (auto& field : literal.getMutableFields()) {
     const sun::types::ClassField* classField =
@@ -143,14 +143,14 @@ void ExpressionAnalyzer::analyzeStructLiteral(
       continue;
     }
 
-    literal.resolvedFields().push_back(classField->declarationId);
+    selectedFields.push_back(classField);
     sema_.analyzeExpr(*field.value, classField->type);
-    TypePtr valueType = field.value->getResolvedType();
+    TypePtr valueType = ctx_.expressionFacts().get(*(field.value));
     checkMoveSource(*field.value, field.location);
     if (valueType && classField->type &&
         !isAssignableTo(valueType, classField->type)) {
-      if (!tryCoerceIntegerLiteral(field.value.get(), classField->type,
-                                   false)) {
+      if (!sema_.expressions().coerceIntegerLiteral(field.value.get(),
+                                                    classField->type, false)) {
         logAndThrowError(
             "Cannot initialize field '" + field.name + "' of type '" +
                 classField->type->toDisplayString() +
@@ -178,7 +178,8 @@ void ExpressionAnalyzer::analyzeStructLiteral(
                      literal.getLocation());
   }
 
-  literal.setResolvedType(expectedType);
+  ctx_.expressionFacts().set(literal, expectedType);
+  sema_.builder().constructStructLiteral(literal, expectedType, selectedFields);
 }
 
 void ExpressionAnalyzer::checkExternVariableAccessAllowed(
@@ -197,7 +198,8 @@ void ExpressionAnalyzer::checkExternVariableAccessAllowed(
 
 void ExpressionAnalyzer::maybeResolveBoundMethodRef(
     MemberAccessAST& memberAccess, TypePtr expectedType) {
-  TypePtr objectType = unwrapRef(memberAccess.getObject()->getResolvedType());
+  TypePtr objectType =
+      unwrapRef(ctx_.expressionFacts().get(*(memberAccess.getObject())));
   if (!objectType) {
     return;
   }
@@ -298,9 +300,10 @@ void ExpressionAnalyzer::maybeResolveBoundMethodRef(
   // to the frame the receiver lives in - the same escape rules as a lambda
   // with a `[ref ...]` capture list apply to it.
   static_cast<LambdaType*>(boundType.get())->setHasRefCaptures(true);
-  memberAccess.setResolvedType(std::move(boundType));
-  memberAccess.setTargetDeclarationId(chosen->declarationId);
-  memberAccess.setIsBoundMethodRef(true);
+  sema_.builder().constructBoundMethod(memberAccess, *chosen, boundType);
+  ctx_.expressionFacts().set(memberAccess, std::move(boundType));
+  ctx_.expressionFacts().setTarget(memberAccess, chosen->declarationId);
+  ctx_.expressionFacts().setBoundMethod(memberAccess, true);
 }
 
 }  // namespace sun::semantic_analysis

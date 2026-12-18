@@ -21,7 +21,7 @@ std::vector<DeclarationId> SemanticProgram::declarationsFor(SyntaxId id) const {
   for (size_t i = 0; i < declarations_.records_.size(); ++i) {
     for (const auto& origin : declarations_.records_[i]->origins) {
       if (origin.syntax == id) {
-        result.push_back(DeclarationId(programId_, i + 1));
+        result.push_back(declarations_.ids_[i]);
         break;
       }
     }

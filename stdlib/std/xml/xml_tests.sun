@@ -7,7 +7,7 @@ public module std.xml {
   enum XmlChecks { Ok, Assertion(std.test.AssertionError), Xml(XmlError), Bounds(IndexOutOfBoundsError), Allocation(AllocationError), InvalidArgument(InvalidArgumentError), Overflow(OverflowError), System(Error), NotFound(NotFoundError), Empty(EmptyError), Io(IOError), Conversion(ConversionError), DivisionByZero(DivisionByZeroError), Arithmetic(ArithmeticError), Json(std.json.JsonError), Decode(ProtoDecodeError) }
 
   /** Constructs an unqualified owned name using the test allocator. */
-  function name(alloc: ref std.mem.HeapAllocator, local: static_ptr<u8>) XmlName throws {
+  function name(alloc: const ref std.mem.HeapAllocator, local: static_ptr<u8>) XmlName throws {
     return XmlName(String(alloc, ""), String(alloc, local), String(alloc, ""));
   }
 

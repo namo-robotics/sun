@@ -13,7 +13,6 @@
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "support/error.h"
 
-using sun::ast::CallExprAST;
 using sun::support::logAndThrowError;
 
 using namespace llvm;
@@ -21,18 +20,7 @@ using namespace llvm;
 /** Provides the generator for built-in operations. */
 namespace sun::codegen::intrinsics {
 
-Value* IntrinsicsGenerator::codegenMulHiU64Intrinsic(const CallExprAST& expr) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 2) {
-    logAndThrowError("_mul_hi_u64 expects 2 arguments: (a, b)");
-    return nullptr;
-  }
-  Value* a = codegen(*args[0]);
-  Value* b = codegen(*args[1]);
-  if (!a || !b) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenMulHiU64Intrinsic(Value* a, Value* b) {
   auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
   auto* i128Ty = llvm::Type::getInt128Ty(ctx.getContext());
   a = ctx.builder->CreateZExtOrTrunc(a, i64Ty, "mulhi.a");
@@ -45,19 +33,7 @@ Value* IntrinsicsGenerator::codegenMulHiU64Intrinsic(const CallExprAST& expr) {
   return ctx.builder->CreateTrunc(shifted, i64Ty, "mulhi");
 }
 
-Value* IntrinsicsGenerator::codegenCountZerosIntrinsic(const CallExprAST& expr,
-                                                       bool leading) {
-  const char* name = leading ? "_ctlz_u64" : "_cttz_u64";
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError(std::string(name) + " expects 1 argument: (x)");
-    return nullptr;
-  }
-  Value* x = codegen(*args[0]);
-  if (!x) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenCountZerosIntrinsic(Value* x, bool leading) {
   auto* i64Ty = llvm::Type::getInt64Ty(ctx.getContext());
   x = ctx.builder->CreateZExtOrTrunc(x, i64Ty, "ctz.x");
   Function* fn = llvm::Intrinsic::getOrInsertDeclaration(
@@ -68,21 +44,7 @@ Value* IntrinsicsGenerator::codegenCountZerosIntrinsic(const CallExprAST& expr,
                                  leading ? "ctlz" : "cttz");
 }
 
-// Reverse the bytes of an unsigned integer of the given width. Lowers to
-// llvm.bswap, which is a single instruction on every target Sun supports.
-Value* IntrinsicsGenerator::codegenBswapIntrinsic(const CallExprAST& expr,
-                                                  unsigned bitWidth) {
-  const auto& args = expr.getArgs();
-  if (args.size() != 1) {
-    logAndThrowError("_bswap_u" + std::to_string(bitWidth) +
-                     " expects 1 argument: (x)");
-    return nullptr;
-  }
-  Value* x = codegen(*args[0]);
-  if (!x) {
-    return nullptr;
-  }
-
+Value* IntrinsicsGenerator::codegenBswapIntrinsic(Value* x, unsigned bitWidth) {
   auto* intTy = llvm::Type::getIntNTy(ctx.getContext(), bitWidth);
   x = ctx.builder->CreateZExtOrTrunc(x, intTy, "bswap.x");
   Function* fn = llvm::Intrinsic::getOrInsertDeclaration(

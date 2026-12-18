@@ -17,15 +17,9 @@ class EnumType;
 #include "ast/type_annotation.h"
 #include "parsing/lexer.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
-using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::QualifiedName;
-
-}  // namespace sun::ast
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
 
 /**
  * Enum variant declaration: Red, Circle(f64), Rect(f64, f64)
@@ -42,7 +36,7 @@ struct EnumVariantDecl {
   /** Reports whether this object has payload. */
   bool hasPayload() const { return !payloadTypes.empty(); }
 
-  mutable sun::semantic_analysis::DeclarationIdentity declaration{};
+  SourceDeclaration declaration{};
 };
 
 /**
@@ -55,22 +49,8 @@ class EnumDefinitionAST : public ExprAST {
   std::vector<EnumVariantDecl> variants;
   std::vector<TypeParameter> typeParameters;  // empty = non-generic
   std::string doc_;                           // Comment written above the enum
-  // Populated during semantic analysis (mutable, like ClassAnalysis
-  // specializations on ClassDefinitionAST)
-  mutable std::map<DeclarationId, std::shared_ptr<sun::types::EnumType>>
-      specializations_;
 
  public:
-  QualifiedName qualifiedName;
-
-  /** The original declaration name, retained by imported enums. */
-  const QualifiedName& getQualifiedName() const { return qualifiedName; }
-
-  /** Whether this enum already carries its defining name. */
-  bool hasQualifiedName() const { return !qualifiedName.baseName.empty(); }
-
-  /** Record the defining name independently of visible aliases. */
-  void setQualifiedName(QualifiedName name) { qualifiedName = std::move(name); }
 
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
@@ -112,37 +92,6 @@ class EnumDefinitionAST : public ExprAST {
 
   /** Reports whether this declaration still has unbound type parameters. */
   bool isGeneric() const { return !typeParameters.empty(); }
-
-  /**
-   * Specialization storage for generic enums, mirroring generic classes.
-   * Enums carry no per-specialization code, so the artifact is the resolved
-   * EnumType itself (payload types substituted). Called by the semantic
-   * analyzer when the generic enum is instantiated; codegen walks these to
-   * build the storage structs.
-   */
-  void addSpecialization(
-      DeclarationId id,
-      std::shared_ptr<sun::types::EnumType> specialized) const {
-    specializations_[id] = std::move(specialized);
-  }
-
-  const std::map<DeclarationId, std::shared_ptr<sun::types::EnumType>>&
-  /** Provides the concrete instances created from this generic declaration. */
-  getSpecializations() const {
-    return specializations_;
-  }
-
-  /** Drop computed enum instances while retaining the declaration identity. */
-  void clearComputedAnalysis() const override {
-    ExprAST::clearComputedAnalysis();
-    specializations_.clear();
-  }
-
-  /** Drop instances and annotations belonging to the discarded session. */
-  void resetAnalysisSession() const override {
-    ExprAST::resetAnalysisSession();
-    specializations_.clear();
-  }
 
   /** Returns the syntax-node kind used to dispatch tree visitors. */
   ASTNodeType getType() const override { return ASTNodeType::ENUM_DEFINITION; }

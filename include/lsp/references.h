@@ -7,6 +7,7 @@
 
 #include "ast/block_expr_ast.h"
 #include "lsp/declarations.h"
+#include "lsp/semantic_queries.h"
 #include "lsp/symbol_location.h"
 
 /** Provides compiler-backed editor features through the language server
@@ -68,6 +69,7 @@ struct Occurrences {
  * into one sorted list. Declarations outside the tree are not added.
  */
 Occurrences findOccurrences(const BlockExprAST& program,
+                            const SemanticQueries& queries,
                             const std::string& documentPath,
                             const std::string& source,
                             const std::vector<Declaration>& targets,
@@ -86,6 +88,7 @@ Occurrences findOccurrences(const BlockExprAST& program,
  * Empty for literals, operators, statements and whitespace.
  */
 std::vector<SymbolLocation> computeReferences(const BlockExprAST& program,
+                                              const SemanticQueries& queries,
                                               const std::string& filePath,
                                               const std::string& source,
                                               int byteOffset,

@@ -10,7 +10,7 @@
 #include "semantic_analysis/persistent_id.h"
 #include "support/position.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -19,9 +19,8 @@ namespace sun::ast {
  * its module (`limits.N`), never as an expression.
  */
 struct ArrayDimension {
-  // The number of elements. For a named size it is filled in when the type
-  // is resolved, which is why resolving a const annotation may set it.
-  mutable std::optional<size_t> size;
+  // The number of elements when the source or imported metadata gives a number.
+  std::optional<size_t> size;
   // The constant as written, with dots; empty when a number was written.
   std::string constantName;
   // Where the size is written; not serialized

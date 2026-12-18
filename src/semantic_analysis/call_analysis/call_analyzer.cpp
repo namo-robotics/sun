@@ -1,7 +1,9 @@
+#include "intrinsics/intrinsic.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "types/type_cast.h"
 // call_analyzer.cpp — Semantic analysis of calls. See call_analyzer.h.
 
 #include <string>
@@ -64,26 +66,14 @@ std::string formatCandidates(
 }
 
 /**
- * The resolved types of a call's arguments, in order.
- */
-std::vector<TypePtr> resolvedTypesOf(
-    const std::vector<std::unique_ptr<ExprAST>>& args) {
-  std::vector<TypePtr> types;
-  types.reserve(args.size());
-  for (const auto& arg : args) {
-    types.push_back(arg->getResolvedType());
-  }
-  return types;
-}
-
-/**
  * Precompute contextual types for each unsuffixed integer argument.
  */
 std::vector<FunctionArgumentType> functionArgumentTypes(
+    const ExpressionFacts& expressionFacts,
     const std::vector<std::unique_ptr<ExprAST>>& args) {
   std::vector<FunctionArgumentType> types(args.size());
   for (size_t i = 0; i < args.size(); ++i) {
-    types[i].preferred = args[i]->getResolvedType();
+    types[i].preferred = expressionFacts.get(*(args[i]));
     if (args[i]->getType() != ASTNodeType::NUMBER) {
       continue;
     }
@@ -127,7 +117,7 @@ std::string calleeDisplayName(const CallExprAST& callExpr) {
 /** Applies contextual integer literal types before deducing promoted operands.
  */
 static void coercePromotedIntegerArguments(
-    const GenericFunctionInfo& generic,
+    ExpressionFacts& expressionFacts, const GenericFunctionInfo& generic,
     const std::vector<std::unique_ptr<ExprAST>>& args) {
   if (args.size() != 2 || generic.params.size() != 2 || !generic.returnType) {
     return;
@@ -155,44 +145,54 @@ static void coercePromotedIntegerArguments(
     return;
   }
 
-  auto left = unwrapRef(args[0]->getResolvedType());
-  auto right = unwrapRef(args[1]->getResolvedType());
+  auto left = unwrapRef(expressionFacts.get(*(args[0])));
+  auto right = unwrapRef(expressionFacts.get(*(args[1])));
   if (left->isIntegral()) {
-    tryCoerceIntegerLiteral(args[1].get(), left, false);
+    tryCoerceIntegerLiteral(expressionFacts, args[1].get(), left, false);
   }
   if (right->isIntegral()) {
-    tryCoerceIntegerLiteral(args[0].get(), right, false);
+    tryCoerceIntegerLiteral(expressionFacts, args[0].get(), right, false);
   }
 }
 
-void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType) {
-  if (analyzeSpecialIntrinsicCall(callExpr)) {
+void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType,
+                               bool receiverAlreadyAnalyzed) {
+  if (analyzeSpecialIntrinsicCall(callExpr) ||
+      sema_.enums().tryAnalyzeEnumConstruction(callExpr, expectedType)) {
     return;
   }
-  const auto calleeASTType = callExpr.getCallee()->getType();
+  const auto argTypes = analyzeCallArguments(callExpr, expectedType);
+  auto callee = resolveCallee(callExpr, argTypes, receiverAlreadyAnalyzed);
+  const auto signature = resolveCallSignature(callExpr, callee, argTypes);
+  const auto funcName = calleeDisplayName(callExpr);
+  const bool calleeIsIntrinsic =
+      callExpr.getCallee()->getType() == ASTNodeType::VARIABLE_REFERENCE &&
+      sun::semantic_analysis::isIntrinsic(funcName);
 
-  // Enum variant construction: EnumName.Variant(args...) for concrete and
-  // generic enums; intercepted before generic callee analysis.
-  if (sema_.enums().tryAnalyzeEnumConstruction(callExpr, expectedType)) {
-    return;
+  checkResolvedCallArguments(callExpr, callee, signature, funcName,
+                             calleeIsIntrinsic);
+  const auto callableType = ctx_.expressionFacts().get(*callExpr.getCallee());
+  checkCallableSafety(callableType, funcName, callExpr.getLocation());
+  checkThrowPropagation(callExpr, callee, funcName);
+  if (signature.known) {
+    validateArguments(ctx_.expressionFacts().arguments(callExpr.getArgs()),
+                      signature.paramTypes,
+                      callee.function && callee.function->isCVariadic, funcName,
+                      callExpr.getLocation());
   }
 
-  std::vector<TypePtr> argTypes = analyzeCallArguments(callExpr, expectedType);
+  const auto resultType = resolveCallResult(callExpr, callee, callableType);
+  recordCallResult(callExpr, callee, signature, callableType, resultType,
+                   funcName, calleeIsIntrinsic);
+}
+
+void CallAnalyzer::checkResolvedCallArguments(CallExprAST& callExpr,
+                                              const CalleeResolution& callee,
+                                              const CallSignature& signature,
+                                              const std::string& funcName,
+                                              bool calleeIsIntrinsic) {
   const auto& args = callExpr.getArgs();
-
-  // Work out what is actually being called, and what that means for the
-  // arguments: which overload, whether it is a constructor, whether it
-  // swallows a pack, and whether its receiver was constant.
-  CalleeResolution callee = resolveCallee(callExpr, argTypes);
-  CallSignature signature = resolveCallSignature(callExpr, callee, argTypes);
-  const std::vector<TypePtr>& paramTypes = signature.paramTypes;
-
-  // Only a plain call can name an intrinsic, so the intrinsic-only
-  // conversions key off that form.
-  std::string funcName = calleeDisplayName(callExpr);
-  bool calleeIsIntrinsic = calleeASTType == ASTNodeType::VARIABLE_REFERENCE &&
-                           sun::semantic_analysis::isIntrinsic(funcName);
-
+  const auto& paramTypes = signature.paramTypes;
   // Check argument count. A C-variadic callee fixes only its leading
   // parameters, so extra trailing arguments are allowed.
   bool calleeIsCVariadic = callee.function && callee.function->isCVariadic;
@@ -206,7 +206,7 @@ void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType) {
                      callExpr.getLocation());
   }
 
-  checkPackedRefArguments(args, paramTypes);
+  checkPackedRefArguments(ctx_.expressionFacts(), args, paramTypes);
   if (signature.known) {
     sema_.expressions().checkArgumentPlaces(args, paramTypes, funcName,
                                             callExpr.getLocation());
@@ -217,28 +217,24 @@ void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType) {
   if (!callee.function) {
     checkArgumentTypes(callExpr, paramTypes, funcName, calleeIsIntrinsic);
   }
+}
 
-  auto callableType = callExpr.getCallee()->getResolvedType();
+void CallAnalyzer::checkCallableSafety(const TypePtr& callableType,
+                                       const std::string& funcName,
+                                       const Position& location) {
   bool requiresUnsafe = false;
-  if (auto* fn = sun::codegen::support::tryGetType<sun::types::FunctionType>(
-          callableType)) {
+  if (auto* fn =
+          sun::types::tryGetType<sun::types::FunctionType>(callableType)) {
     requiresUnsafe = fn->requiresUnsafe();
-  } else if (auto* fn =
-                 sun::codegen::support::tryGetType<LambdaType>(callableType)) {
+  } else if (auto* fn = sun::types::tryGetType<LambdaType>(callableType)) {
     requiresUnsafe = fn->requiresUnsafe();
   }
-  sema_.expressions().checkUnsafeCall(requiresUnsafe, funcName,
-                                      callExpr.getLocation());
-  checkThrowPropagation(callExpr, callee, funcName);
+  sema_.expressions().checkUnsafeCall(requiresUnsafe, funcName, location);
+}
 
-  // Record how each argument reaches its parameter. Codegen carries these
-  // out and never compares Sun types at the call boundary itself.
-  if (signature.known) {
-    callExpr.setArgConversions(sun::semantic_analysis::classifyArguments(
-        callExpr.getResolvedArgTypes(), paramTypes, calleeIsCVariadic, funcName,
-        callExpr.getLocation()));
-  }
-
+TypePtr CallAnalyzer::resolveCallResult(const CallExprAST& callExpr,
+                                        const CalleeResolution& callee,
+                                        const TypePtr& callableType) {
   // A borrow handed out by a method seen through an immutable receiver may
   // only be read through
   TypePtr resultType;
@@ -249,7 +245,8 @@ void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType) {
         sun::semantic_analysis::type_analysis::TypeInferer::call(callableType),
         callExpr.getLocation(), "Cannot infer return type for call expression");
   } else if (callExpr.getCallee()->getType() == ASTNodeType::MEMBER_ACCESS) {
-    resultType = requireResolvedType(*callExpr.getCallee());
+    resultType =
+        requireResolvedType(ctx_.expressionFacts(), *callExpr.getCallee());
   } else {
     logAndThrowError("Cannot infer return type for call expression",
                      callExpr.getLocation());
@@ -257,7 +254,38 @@ void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType) {
   if (callee.receiverImmutable) {
     resultType = resolver_.createConstView(resultType);
   }
-  callExpr.setResolvedType(resultType);
+  return resultType;
+}
+
+void CallAnalyzer::recordCallResult(CallExprAST& callExpr,
+                                    const CalleeResolution& callee,
+                                    const CallSignature& signature,
+                                    const TypePtr& callableType,
+                                    const TypePtr& resultType,
+                                    const std::string& funcName,
+                                    bool calleeIsIntrinsic) {
+  ctx_.expressionFacts().set(callExpr, resultType);
+  if (calleeIsIntrinsic && sun::intrinsics::hasSemanticIntrinsic(
+                               sun::intrinsics::getIntrinsic(funcName))) {
+    sema_.builder().constructIntrinsic(callExpr, callableType);
+  } else if (callee.classType) {
+    sema_.builder().constructClass(callExpr, callExpr.getArgs(),
+                                   callee.classType, signature.constructor);
+  } else if (callee.function) {
+    sema_.builder().constructValue(callExpr, callee.function->declarationId,
+                                   resultType);
+  } else if (callee.methodDeclaration) {
+    sema_.builder().constructValue(callExpr, callee.methodDeclaration,
+                                   resultType);
+  } else if (callee.selectedDeclaration) {
+    ctx_.expressionFacts().setTarget(callExpr, callee.selectedDeclaration);
+    sema_.builder().constructValue(callExpr, callee.selectedDeclaration,
+                                   resultType);
+  } else if (callableType &&
+             (sun::types::unwrapRef(callableType)->isFunction() ||
+              sun::types::unwrapRef(callableType)->isLambda())) {
+    sema_.builder().constructIndirectCall(callExpr, callableType);
+  }
 }
 
 // The `args...` of a call, analyzed and typed. Arguments go first so that
@@ -314,29 +342,33 @@ std::vector<TypePtr> CallAnalyzer::analyzeCallArguments(CallExprAST& callExpr,
   // overload resolution, so the types below reflect the real arguments.
   expandPackArguments(callExpr.getArgsMutable());
 
-  return resolvedTypesOf(callExpr.getArgs());
+  return ctx_.expressionFacts().arguments(callExpr.getArgs());
 }
 
 CallAnalyzer::CalleeResolution CallAnalyzer::resolveCallee(
-    CallExprAST& callExpr, const std::vector<TypePtr>& argTypes) {
+    CallExprAST& callExpr, const std::vector<TypePtr>& argTypes,
+    bool receiverAlreadyAnalyzed) {
   ExprAST& callee = const_cast<ExprAST&>(*callExpr.getCallee());
   switch (callee.getType()) {
     case ASTNodeType::VARIABLE_REFERENCE:
       return resolveNamedCallee(
           callExpr, static_cast<VariableReferenceAST&>(callee), argTypes);
     case ASTNodeType::MEMBER_ACCESS:
-      return resolveMemberCallee(
-          callExpr, static_cast<MemberAccessAST&>(callee), argTypes);
+      return resolveMemberCallee(callExpr,
+                                 static_cast<MemberAccessAST&>(callee),
+                                 argTypes, receiverAlreadyAnalyzed);
     default:
       // Not a simple variable reference or method call - analyze the callee
       // expression
       sema_.analyzeExpr(callee);
       if (callee.getType() == ASTNodeType::QUALIFIED_NAME &&
-          callee.getTargetDeclarationId() &&
-          ctx_.results()
-                  .declarations.get(callee.getTargetDeclarationId())
+          ctx_.expressionFacts().target(callee) &&
+          ctx_.state()
+                  .declarationRegistry
+                  .getDeclarationRecord(ctx_.expressionFacts().target(callee))
                   .kind == sun::semantic_analysis::DeclarationKind::Function) {
-        callExpr.setTargetDeclarationId(callee.getTargetDeclarationId());
+        ctx_.expressionFacts().setTarget(callExpr,
+                                         ctx_.expressionFacts().target(callee));
       }
       return {};
   }
@@ -357,26 +389,27 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
   QualifiedName resolved = ctx_.resolveNameWithUsings(varRef.getName());
 
   // Store the qualified name so codegen doesn't need to do name resolution
-  varRef.setQualifiedName(resolved);
+  ctx_.expressionFacts().setName(varRef, resolved);
 
   const auto& args = callExpr.getArgs();
-  const auto lookupTypes = functionArgumentTypes(args);
+  const auto lookupTypes = functionArgumentTypes(ctx_.expressionFacts(), args);
   out.function = ctx_.lookupFunction(resolved.baseName, lookupTypes,
                                      callExpr.getLocation());
   if (out.function) {
     for (size_t i = 0; i < out.function->paramTypes.size(); ++i) {
-      tryCoerceIntegerLiteral(args[i].get(), out.function->paramTypes[i]);
+      sema_.expressions().coerceIntegerLiteral(args[i].get(),
+                                               out.function->paramTypes[i]);
     }
     checkExternCallAllowed(*out.function, varRef.getName(),
                            callExpr.getLocation());
-    varRef.setResolvedType(Types::Function(out.function->returnType,
-                                           out.function->paramTypes,
-                                           out.function->canThrow));
+    ctx_.expressionFacts().set(varRef, Types::Function(out.function->returnType,
+                                                       out.function->paramTypes,
+                                                       out.function->canThrow));
     // Set qualified name from the resolved function (handles import scopes)
     if (!out.function->qualifiedName.empty()) {
-      varRef.setQualifiedName(out.function->qualifiedName);
-      varRef.setTargetDeclarationId(out.function->declarationId);
-      callExpr.setTargetDeclarationId(out.function->declarationId);
+      ctx_.expressionFacts().setName(varRef, out.function->qualifiedName);
+      ctx_.expressionFacts().setTarget(varRef, out.function->declarationId);
+      ctx_.expressionFacts().setTarget(callExpr, out.function->declarationId);
     }
     return out;
   }
@@ -384,7 +417,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
   // A class constructor call, ClassName(args...): a stack-allocated instance
   out.classType = ctx_.lookupClass(resolved.baseName);
   if (out.classType) {
-    varRef.setResolvedType(out.classType);
+    ctx_.expressionFacts().set(varRef, out.classType);
     return out;
   }
 
@@ -393,18 +426,19 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
   // call resolve to it like any other named function.
   if (const GenericFunctionInfo* genericFunc =
           ctx_.lookupGenericFunction(resolved.baseName)) {
-    coercePromotedIntegerArguments(*genericFunc, callExpr.getArgs());
+    coercePromotedIntegerArguments(ctx_.expressionFacts(), *genericFunc,
+                                   callExpr.getArgs());
     GenericCallTarget target = resolveGenericCallTarget(
-        *genericFunc, resolvedTypesOf(callExpr.getArgs()),
+        *genericFunc, ctx_.expressionFacts().arguments(callExpr.getArgs()),
         /*writtenTypeArgs=*/{}, varRef.getName(), callExpr.getLocation());
     out.takesPack = target.takesPack;
     if (target.specialized) {
       out.function = target.specialized->asFunctionInfo();
-      varRef.setQualifiedName(target.specialized->qualifiedName);
-      varRef.setTargetDeclarationId(out.function->declarationId);
-      callExpr.setTargetDeclarationId(out.function->declarationId);
+      ctx_.expressionFacts().setName(varRef, target.specialized->qualifiedName);
+      ctx_.expressionFacts().setTarget(varRef, out.function->declarationId);
+      ctx_.expressionFacts().setTarget(callExpr, out.function->declarationId);
     }
-    varRef.setResolvedType(target.calleeType);
+    ctx_.expressionFacts().set(varRef, target.calleeType);
     return out;
   }
 
@@ -449,17 +483,33 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
 
 CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
     CallExprAST& callExpr, MemberAccessAST& memberAccess,
-    const std::vector<TypePtr>& argTypes) {
-  // First analyze the object expression to get its type
-  sema_.analyzeExpr(const_cast<ExprAST&>(*memberAccess.getObject()));
+    const std::vector<TypePtr>& argTypes, bool receiverAlreadyAnalyzed) {
+  // Operator selection can supply a receiver already analyzed in source order.
+  if (!receiverAlreadyAnalyzed) {
+    sema_.analyzeExpr(const_cast<ExprAST&>(*memberAccess.getObject()));
+  }
 
   // Get object type (unwrap references)
-  TypePtr objectType = memberAccess.getObject()->getResolvedType();
+  TypePtr objectType = ctx_.expressionFacts().get(*(memberAccess.getObject()));
   if (!objectType) {
-    objectType = requireResolvedType(*memberAccess.getObject());
+    objectType =
+        requireResolvedType(ctx_.expressionFacts(), *memberAccess.getObject());
   }
   objectType = unwrapRef(objectType);
 
+  if (objectType && objectType->isRawPointer()) {
+    const auto pointee =
+        static_cast<const sun::types::RawPointerType&>(*objectType)
+            .getPointeeType();
+    if (pointee && pointee->isClass()) {
+      if (!ctx_.isInUnsafeBlock()) {
+        logAndThrowError(
+            "Dereferencing 'raw_ptr' can only be done in an unsafe block",
+            memberAccess.getLocation());
+      }
+      return resolveMethodCallee(memberAccess, pointee, argTypes);
+    }
+  }
   if (objectType && objectType->isClass()) {
     return resolveMethodCallee(memberAccess, objectType, argTypes);
   }
@@ -467,9 +517,13 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
           resolveModuleQualifiedCall(memberAccess, objectType, argTypes)) {
     // Module-qualified call: the overload is chosen from the argument
     // types here. the selected signature must be retained for result typing.
-    memberAccess.setResolvedType(Types::Function(
-        modFunc->returnType, modFunc->paramTypes, modFunc->canThrow));
-    return {};
+    ctx_.expressionFacts().set(
+        memberAccess, Types::Function(modFunc->returnType, modFunc->paramTypes,
+                                      modFunc->canThrow));
+    ctx_.expressionFacts().setTarget(callExpr, modFunc->declarationId);
+    CalleeResolution out;
+    out.function = *modFunc;
+    return out;
   }
   // Module-qualified generic call: type arguments written or inferred, and
   // the callee pinned to its specialization.
@@ -504,8 +558,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
     if (selected) {
       ctx_.requireAccessible(methodRef(interface, *selected),
                              memberAccess.getLocation());
-      memberAccess.setTargetDeclarationId(selected->declarationId);
-      memberAccess.setResolvedType(
+      out.methodDeclaration = selected->declarationId;
+      ctx_.expressionFacts().setTarget(memberAccess, selected->declarationId);
+      ctx_.expressionFacts().set(
+          memberAccess,
           Types::Function(selected->returnType, selected->paramTypes,
                           selected->canThrow, selected->isUnsafe));
       out.receiverImmutable = sema_.expressions().checkMethodReceiver(
@@ -516,24 +572,31 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
   }
   if (auto* staticPtr = type_analysis::asNonClassStaticPtr(objectType)) {
     // static_ptr<T> builtin methods: length(), raw()
-    memberAccess.setResolvedType(type_analysis::resolveStaticPtrMethodType(
+    const auto resultType = type_analysis::resolveStaticPtrMethodType(
         *staticPtr, memberAccess.getMemberName(), callExpr.getArgs().size(),
-        memberAccess.getLocation()));
+        memberAccess.getLocation());
+    ctx_.expressionFacts().set(memberAccess, resultType);
+    sema_.builder().constructStaticPointerQuery(callExpr, memberAccess,
+                                                resultType);
   } else if (objectType && objectType->isArray()) {
     // Array builtin methods: ndims(), dim(i)
-    memberAccess.setResolvedType(type_analysis::resolveArrayMethodType(
-        memberAccess.getMemberName(), argTypes, memberAccess.getLocation()));
+    ctx_.expressionFacts().set(memberAccess,
+                               type_analysis::resolveArrayMethodType(
+                                   memberAccess.getMemberName(), argTypes,
+                                   memberAccess.getLocation()));
+    sema_.builder().constructArrayQuery(callExpr, memberAccess, objectType);
   } else {
     // Not a class type (interface, module, ptr-to-class, builtin...).
     // Set the type directly (the object is already analyzed) instead of
     // analyzeExpr, so a ptr-to-class method callee is not converted to a
     // bound-method lambda — call position requires a FunctionType.
-    memberAccess.setResolvedType(
-        sema_.expressions().resolveMemberType(memberAccess));
+    ctx_.expressionFacts().set(
+        memberAccess, sema_.expressions().resolveMemberType(memberAccess));
     if (objectType && objectType->isInterface()) {
       const auto* iface =
           static_cast<const sun::types::InterfaceType*>(objectType.get());
       if (const auto* method = iface->getMethod(memberAccess.getMemberName())) {
+        out.methodDeclaration = method->declarationId;
         out.receiverImmutable = sema_.expressions().checkMethodReceiver(
             *memberAccess.getObject(), method->name, method->isConst,
             /*isConstructor=*/false, memberAccess.getLocation());
@@ -570,8 +633,11 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   const sun::types::ClassField* callableField = classType->getField(methodName);
   if (callableField && callableField->type &&
       callableField->type->isCallable()) {
-    memberAccess.setTargetDeclarationId(callableField->declarationId);
-    memberAccess.setResolvedType(callableField->type);
+    ctx_.expressionFacts().setTarget(memberAccess,
+                                     callableField->declarationId);
+    ctx_.expressionFacts().set(memberAccess, callableField->type);
+    sema_.builder().constructField(memberAccess, *memberAccess.getObject(),
+                                   *callableField);
     return out;
   }
 
@@ -581,19 +647,22 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
     for (const auto& ta : memberAccess.getTypeArguments()) {
       typeArgPtrs.push_back(resolver_.typeAnnotationToType(*ta));
     }
-    memberAccess.setResolvedTypeArgs(typeArgPtrs);
+    ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgPtrs);
     // Only what is left after the method's fixed parameters fills the
     // pack; `create<T>(args...)` has none, but `(x: i32, args...)` does.
     std::vector<TypePtr> packArgTypes = *splitPackArgTypes(
         genericMethod->getProto(), argTypes, methodName, loc);
-    memberAccess.setResolvedVariadicArgTypes(packArgTypes);
 
     auto mutableClassType = std::static_pointer_cast<ClassType>(objectType);
     // Retain the selected specialization independently of its symbol.
     auto specialized = generics_.instantiateGenericMethod(
         mutableClassType, methodName, typeArgPtrs, packArgTypes);
     if (specialized) {
-      memberAccess.setTargetDeclarationId(specialized->getDeclarationId());
+      ctx_.expressionFacts().setTarget(
+          memberAccess,
+          ctx_.declarationRegistry().getDeclarationId(*(specialized)));
+      out.methodDeclaration =
+          ctx_.declarationRegistry().getDeclarationId(*(specialized));
     }
 
     if (const ClassMethod* method =
@@ -601,8 +670,12 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       TypePtr result;
       std::vector<TypePtr> parameters;
       if (specialized) {
-        result = specialized->getProto().getResolvedReturnType();
-        parameters = specialized->getProto().getResolvedParamTypes();
+        result = ctx_.state()
+                     .prototypes.get(specialized->getProto())
+                     .getResolvedReturnType();
+        parameters = ctx_.state()
+                         .prototypes.get(specialized->getProto())
+                         .getResolvedParamTypes();
       } else {
         SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
@@ -611,8 +684,9 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           parameters.push_back(resolver_.substituteTypeParameters(parameter));
         }
       }
-      memberAccess.setResolvedType(Types::Function(
-          result, std::move(parameters), method->canThrow, method->isUnsafe));
+      ctx_.expressionFacts().set(
+          memberAccess, Types::Function(result, std::move(parameters),
+                                        method->canThrow, method->isUnsafe));
       checkReceiver(*method);
     }
     return out;
@@ -628,7 +702,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           *method, argTypes, classType->getDisplayName() + "." + methodName,
           loc, arguments);
     }
-    memberAccess.setResolvedTypeArgs(arguments);
+    ctx_.expressionFacts().setTypeArguments(memberAccess, arguments);
     if (method && !arguments.empty() &&
         arguments.size() == method->typeParameters.size()) {
       auto specialized = generics_.instantiateGenericMethod(
@@ -637,9 +711,17 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       TypePtr result;
       std::vector<TypePtr> parameters;
       if (specialized) {
-        memberAccess.setTargetDeclarationId(specialized->getDeclarationId());
-        result = specialized->getProto().getResolvedReturnType();
-        parameters = specialized->getProto().getResolvedParamTypes();
+        ctx_.expressionFacts().setTarget(
+            memberAccess,
+            ctx_.declarationRegistry().getDeclarationId(*(specialized)));
+        out.methodDeclaration =
+            ctx_.declarationRegistry().getDeclarationId(*(specialized));
+        result = ctx_.state()
+                     .prototypes.get(specialized->getProto())
+                     .getResolvedReturnType();
+        parameters = ctx_.state()
+                         .prototypes.get(specialized->getProto())
+                         .getResolvedParamTypes();
       } else {
         SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
@@ -648,11 +730,12 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           parameters.push_back(resolver_.substituteTypeParameters(parameter));
         }
       }
-      memberAccess.setResolvedType(Types::Function(
-          result, std::move(parameters), method->canThrow, method->isUnsafe));
+      ctx_.expressionFacts().set(
+          memberAccess, Types::Function(result, std::move(parameters),
+                                        method->canThrow, method->isUnsafe));
     } else {
-      memberAccess.setResolvedType(
-          sema_.expressions().resolveMemberType(memberAccess));
+      ctx_.expressionFacts().set(
+          memberAccess, sema_.expressions().resolveMemberType(memberAccess));
     }
     if (method) {
       checkReceiver(*method);
@@ -663,10 +746,11 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   // Try to find a method overload matching the argument types
   if (const ClassMethod* method =
           ctx_.accessibleMethodForArgs(*classType, methodName, argTypes, loc)) {
-    memberAccess.setTargetDeclarationId(method->declarationId);
-    memberAccess.setResolvedType(
-        Types::Function(method->returnType, method->paramTypes,
-                        method->canThrow, method->isUnsafe));
+    ctx_.expressionFacts().setTarget(memberAccess, method->declarationId);
+    out.methodDeclaration = method->declarationId;
+    ctx_.expressionFacts().set(
+        memberAccess, Types::Function(method->returnType, method->paramTypes,
+                                      method->canThrow, method->isUnsafe));
     checkReceiver(*method);
     return out;
   }
@@ -680,17 +764,27 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   // Set the type directly (the object is already analyzed) instead of
   // analyzeExpr, so the callee is not converted to a bound-method lambda —
   // call position requires a FunctionType.
-  memberAccess.setResolvedType(
-      sema_.expressions().resolveMemberType(memberAccess));
+  if (const auto* method = ctx_.accessibleMethod(*classType, methodName, loc)) {
+    out.methodDeclaration = method->declarationId;
+    ctx_.expressionFacts().setTarget(memberAccess, method->declarationId);
+    ctx_.expressionFacts().set(
+        memberAccess, Types::Function(method->returnType, method->paramTypes,
+                                      method->canThrow, method->isUnsafe));
+    checkReceiver(*method);
+  } else {
+    ctx_.expressionFacts().set(
+        memberAccess, sema_.expressions().resolveMemberType(memberAccess));
+  }
   return out;
 }
 
 CallAnalyzer::CallSignature CallAnalyzer::resolveCallSignature(
     CallExprAST& callExpr, CalleeResolution& callee,
     const std::vector<TypePtr>& argTypes) {
-  TypePtr calleeType = callExpr.getCallee()->getResolvedType();
+  TypePtr calleeType = ctx_.expressionFacts().get(*(callExpr.getCallee()));
   if (!calleeType) {
-    calleeType = requireResolvedType(*callExpr.getCallee());
+    calleeType =
+        requireResolvedType(ctx_.expressionFacts(), *callExpr.getCallee());
   }
 
   // A module-qualified constructor call (`m.Point(...)`) resolves the callee
@@ -702,9 +796,10 @@ CallAnalyzer::CallSignature CallAnalyzer::resolveCallSignature(
       callExpr.getCallee()->getType() == ASTNodeType::MEMBER_ACCESS) {
     const auto& calleeMember =
         static_cast<const MemberAccessAST&>(*callExpr.getCallee());
-    TypePtr ownerType = calleeMember.getObject()->getResolvedType();
+    TypePtr ownerType = ctx_.expressionFacts().get(*(calleeMember.getObject()));
     if (!ownerType) {
-      ownerType = requireResolvedType(*calleeMember.getObject());
+      ownerType = requireResolvedType(ctx_.expressionFacts(),
+                                      *calleeMember.getObject());
     }
     if (ownerType && ownerType->isModule()) {
       callee.classType = std::static_pointer_cast<ClassType>(calleeType);
@@ -716,17 +811,15 @@ CallAnalyzer::CallSignature CallAnalyzer::resolveCallSignature(
     signature.paramTypes = callee.function->paramTypes;
     signature.known = true;
   } else if (auto* function =
-                 sun::codegen::support::tryGetType<sun::types::FunctionType>(
-                     calleeType)) {
+                 sun::types::tryGetType<sun::types::FunctionType>(calleeType)) {
     signature.paramTypes = function->getParamTypes();
     signature.known = true;
-  } else if (auto* lambda =
-                 sun::codegen::support::tryGetType<LambdaType>(calleeType)) {
+  } else if (auto* lambda = sun::types::tryGetType<LambdaType>(calleeType)) {
     signature.paramTypes = lambda->getParamTypes();
     signature.known = true;
   } else if (callee.classType && callee.classType->isClass()) {
-    if (auto params =
-            resolveConstructorParams(*callee.classType, argTypes, callExpr)) {
+    if (auto params = resolveConstructorParams(
+            *callee.classType, argTypes, callExpr, &signature.constructor)) {
       signature.paramTypes = std::move(*params);
       signature.known = true;
     }
@@ -740,7 +833,7 @@ void CallAnalyzer::checkArgumentTypes(CallExprAST& callExpr,
                                       bool calleeIsIntrinsic) {
   const auto& args = callExpr.getArgs();
   for (size_t i = 0; i < args.size() && i < paramTypes.size(); ++i) {
-    TypePtr argType = args[i]->getResolvedType();
+    TypePtr argType = ctx_.expressionFacts().get(*(args[i]));
     const TypePtr& paramType = paramTypes[i];
 
     // Unbound template arguments are checked again with concrete types at
@@ -752,8 +845,8 @@ void CallAnalyzer::checkArgumentTypes(CallExprAST& callExpr,
     }
 
     // Try to coerce integer literal to parameter type
-    if (tryCoerceIntegerLiteral(const_cast<ExprAST*>(args[i].get()),
-                                paramType)) {
+    if (sema_.expressions().coerceIntegerLiteral(
+            const_cast<ExprAST*>(args[i].get()), paramType)) {
       argType = paramType;
     }
 
@@ -788,19 +881,17 @@ void CallAnalyzer::checkThrowPropagation(const CallExprAST& callExpr,
   bool calleeThrows = callee.function && callee.function->canThrow;
   if (callee.classType) {
     for (const auto& method : callee.classType->getMethods()) {
-      if (method.declarationId == callExpr.getTargetDeclarationId()) {
+      if (method.declarationId == ctx_.expressionFacts().target(callExpr)) {
         calleeThrows = calleeThrows || method.canThrow;
       }
     }
   }
   if (!calleeThrows) {
-    TypePtr calleeType = callExpr.getCallee()->getResolvedType();
+    TypePtr calleeType = ctx_.expressionFacts().get(*(callExpr.getCallee()));
     if (auto* function =
-            sun::codegen::support::tryGetType<sun::types::FunctionType>(
-                calleeType)) {
+            sun::types::tryGetType<sun::types::FunctionType>(calleeType)) {
       calleeThrows = function->canThrow();
-    } else if (auto* lambda =
-                   sun::codegen::support::tryGetType<LambdaType>(calleeType)) {
+    } else if (auto* lambda = sun::types::tryGetType<LambdaType>(calleeType)) {
       calleeThrows = lambda->canThrow();
     }
   }
@@ -822,7 +913,7 @@ void CallAnalyzer::checkThrowPropagation(const CallExprAST& callExpr,
 
 std::optional<std::vector<TypePtr>> CallAnalyzer::resolveConstructorParams(
     const ClassType& classType, const std::vector<TypePtr>& argTypes,
-    const ExprAST& call) {
+    const ExprAST& call, DeclarationId* selected) {
   const auto& loc = call.getLocation();
   if (const auto* initMethod =
           ctx_.accessibleMethodForArgs(classType, "init", argTypes, loc)) {
@@ -830,7 +921,10 @@ std::optional<std::vector<TypePtr>> CallAnalyzer::resolveConstructorParams(
       logAndThrowError("Calling an unsafe constructor requires an unsafe block",
                        loc);
     }
-    call.setTargetDeclarationId(initMethod->declarationId);
+    ctx_.expressionFacts().setTarget(call, initMethod->declarationId);
+    if (selected) {
+      *selected = initMethod->declarationId;
+    }
     return initMethod->paramTypes;
   }
   if (!classType.getMethod("init")) {
@@ -920,8 +1014,9 @@ void CallAnalyzer::expandPackArguments(
         if (!binding || !binding->declarationId) {
           logAndThrowError("Variadic element has no declaration identity");
         }
-        vref->setTargetDeclarationId(binding->declarationId);
-        vref->setResolvedType(types[i]);
+        ctx_.expressionFacts().setTarget(*(vref), binding->declarationId);
+        ctx_.expressionFacts().set(*(vref), types[i]);
+        sema_.builder().constructRead(*vref, binding->declarationId);
         rebuilt.push_back(std::move(vref));
       }
     } else {
@@ -953,8 +1048,10 @@ const FunctionInfo* CallAnalyzer::resolveModuleQualifiedCall(
 
   checkExternCallAllowed(*match.functionInfo, memberAccess.getMemberName(),
                          memberAccess.getLocation());
-  memberAccess.setQualifiedName(match.functionInfo->qualifiedName);
-  memberAccess.setTargetDeclarationId(match.functionInfo->declarationId);
+  ctx_.expressionFacts().setName(memberAccess,
+                                 match.functionInfo->qualifiedName);
+  ctx_.expressionFacts().setTarget(memberAccess,
+                                   match.functionInfo->declarationId);
   return match.functionInfo;
 }
 
@@ -968,24 +1065,30 @@ CallAnalyzer::resolveModuleQualifiedGenericCall(
     return std::nullopt;
   }
 
-  coercePromotedIntegerArguments(*match.genericFunctionInfo, args);
+  coercePromotedIntegerArguments(ctx_.expressionFacts(),
+                                 *match.genericFunctionInfo, args);
   auto loc = memberAccess.getLocation();
   GenericCallTarget target = resolveGenericCallTarget(
-      *match.genericFunctionInfo, resolvedTypesOf(args),
+      *match.genericFunctionInfo, ctx_.expressionFacts().arguments(args),
       resolver_.resolveTypeArguments(memberAccess.getTypeArguments(), loc,
                                      "generic function call"),
       memberAccess.getMemberName(), loc);
-  memberAccess.setResolvedTypeArgs(target.typeArgs);
+  ctx_.expressionFacts().setTypeArguments(memberAccess, target.typeArgs);
   if (target.specialized) {
     // Codegen calls the name recorded here; it never spells one itself.
-    memberAccess.setQualifiedName(target.specialized->qualifiedName);
-    memberAccess.setTargetDeclarationId(
-        target.specialized->asFunctionInfo().declarationId);
+    ctx_.expressionFacts().setName(memberAccess,
+                                   target.specialized->qualifiedName);
+    ctx_.expressionFacts().setTarget(
+        memberAccess, target.specialized->asFunctionInfo().declarationId);
   }
-  memberAccess.setResolvedType(target.calleeType);
+  ctx_.expressionFacts().set(memberAccess, target.calleeType);
 
   CalleeResolution out;
   out.takesPack = target.takesPack;
+  if (target.specialized) {
+    out.selectedDeclaration =
+        target.specialized->asFunctionInfo().declarationId;
+  }
   return out;
 }
 
@@ -995,12 +1098,13 @@ QualifiedName CallAnalyzer::resolveGenericFunctionValue(
   auto target = resolveGenericCallTarget(generic, expected.getParamTypes(), {},
                                          generic.qualifiedName.display(),
                                          reference.getLocation());
-  reference.setResolvedType(target.calleeType);
+  ctx_.expressionFacts().set(reference, target.calleeType);
   if (!target.specialized) {
     return generic.qualifiedName;
   }
-  reference.setTargetDeclarationId(
-      target.specialized->asFunctionInfo().declarationId);
+  const auto selected = target.specialized->asFunctionInfo().declarationId;
+  ctx_.expressionFacts().setTarget(reference, selected);
+  sema_.builder().constructRead(reference, selected);
   return target.specialized->qualifiedName;
 }
 
@@ -1118,7 +1222,7 @@ void CallAnalyzer::analyzeGenericCall(GenericCallAST& genericCall) {
   }
 
   // Store resolved type arguments on the AST for codegen
-  genericCall.setResolvedTypeArgs(typeArgs);
+  ctx_.expressionFacts().setTypeArguments(genericCall, typeArgs);
 
   // Validate type args
   for (auto& typeArg : typeArgs) {
@@ -1127,7 +1231,9 @@ void CallAnalyzer::analyzeGenericCall(GenericCallAST& genericCall) {
 
   // Dispatch based on call type: intrinsic, generic class, or generic
   // function
-  if (sun::codegen::intrinsics::isIntrinsic(funcName)) {
+  if (sun::codegen::intrinsics::isIntrinsic(funcName) &&
+      !sun::intrinsics::isExceptionIntrinsic(
+          sun::intrinsics::getIntrinsic(funcName))) {
     checkRequiresUnsafeBlock(funcName, genericCall.getLocation());
     analyzeIntrinsicCall(genericCall);
   } else if (ctx_.lookupGenericClass(lookupName)) {
@@ -1137,6 +1243,40 @@ void CallAnalyzer::analyzeGenericCall(GenericCallAST& genericCall) {
   } else {
     logAndThrowError("Unknown generic function or class '" + funcName + "'",
                      genericCall.getLocation());
+  }
+}
+
+void CallAnalyzer::analyzeSpecializedArguments(
+    const std::vector<std::unique_ptr<ExprAST>>& args,
+    const std::vector<TypePtr>& expectedParamTypes, bool argsAnalyzed) {
+  if (argsAnalyzed) {
+    for (size_t i = 0; i < args.size() && i < expectedParamTypes.size(); ++i) {
+      if (args[i]->getType() == ASTNodeType::ARRAY_LITERAL) {
+        type_analysis::resolveArrayLiteralType(
+            ctx_.expressionFacts(),
+            static_cast<sun::ast::ArrayLiteralAST&>(*args[i]),
+            expectedParamTypes[i]);
+      }
+    }
+  }
+  if (!argsAnalyzed) {
+    for (size_t i = 0; i < args.size(); ++i) {
+      TypePtr hint = i < expectedParamTypes.size() &&
+                             args[i]->getType() == ASTNodeType::ARRAY_LITERAL
+                         ? expectedParamTypes[i]
+                         : nullptr;
+      sema_.analyzeExpr(*args[i], hint);
+    }
+  }
+}
+
+void CallAnalyzer::coerceSpecializedArguments(
+    const std::vector<std::unique_ptr<ExprAST>>& args,
+    const std::vector<TypePtr>& expectedParamTypes) {
+  for (size_t i = 0; i < args.size() && i < expectedParamTypes.size(); ++i) {
+    sema_.expressions().coerceIntegerLiteral(
+        const_cast<ExprAST*>(args[i].get()), expectedParamTypes[i],
+        /*throwOnFail=*/true);
   }
 }
 
@@ -1160,7 +1300,6 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   }
 
   // Store the generic function AST on the call node for codegen
-  genericCall.setGenericFunctionAST(genFuncInfo->AST);
 
   // The callee's own signature, which says whether it ends in a pack.
   const sun::ast::PrototypeAST* calleeProto =
@@ -1173,8 +1312,9 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   // its element types are what the specialization is keyed on.
   bool argsAnalyzed = false;
   std::vector<TypePtr> argTypes;
-  if (calleeTakesPack || genericCall.getResolvedTypeArgs().size() <
-                             genFuncInfo->typeParameters.size()) {
+  if (calleeTakesPack ||
+      ctx_.expressionFacts().typeArguments(genericCall).size() <
+          genFuncInfo->typeParameters.size()) {
     for (const auto& arg : args) {
       sema_.analyzeExpr(*arg);
     }
@@ -1182,19 +1322,20 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
     if (calleeTakesPack) {
       expandPackArguments(genericCall.getArgsMutable());
     }
-    coercePromotedIntegerArguments(*genFuncInfo, args);
-    argTypes = resolvedTypesOf(args);
+    coercePromotedIntegerArguments(ctx_.expressionFacts(), *genFuncInfo, args);
+    argTypes = ctx_.expressionFacts().arguments(args);
     argsAnalyzed = true;
-    if (genericCall.getResolvedTypeArgs().size() <
+    if (ctx_.expressionFacts().typeArguments(genericCall).size() <
         genFuncInfo->typeParameters.size()) {
-      std::vector<TypePtr> given = genericCall.getResolvedTypeArgs();
-      genericCall.setResolvedTypeArgs(
-          sun::semantic_analysis::resolveGenericTypeArguments(
-              *genFuncInfo, argTypes, funcName, genericCall.getLocation(),
-              given));
+      std::vector<TypePtr> given =
+          ctx_.expressionFacts().typeArguments(genericCall);
+      ctx_.expressionFacts().setTypeArguments(
+          genericCall, sun::semantic_analysis::resolveGenericTypeArguments(
+                           *genFuncInfo, argTypes, funcName,
+                           genericCall.getLocation(), given));
     }
   }
-  const auto& typeArgs = genericCall.getResolvedTypeArgs();
+  const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
 
   // Everything past the fixed parameters fills the pack.
   std::optional<std::vector<TypePtr>> packArgTypes;
@@ -1209,6 +1350,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   // concrete types.
   std::vector<TypePtr> expectedParamTypes;
   bool allConcrete = !generics_.templateStillAbstract(*genFuncInfo, typeArgs);
+  DeclarationId selectedFunction;
   if (allConcrete) {
     SpecializedFunctionInfo specializedFunc =
         generics_.requireGenericSpecialization(*genFuncInfo, typeArgs, funcName,
@@ -1217,53 +1359,35 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
     // Fixed parameters followed by the pack's elements, so the checks below
     // line up positionally with the expanded argument list.
     expectedParamTypes = specializedFunc.paramTypes;
-    genericCall.setResolvedCalleeType(specializedFunc.functionType());
-    genericCall.setTargetDeclarationId(
-        specializedFunc.asFunctionInfo().declarationId);
+    ctx_.expressionFacts().setCalleeType(genericCall,
+                                         specializedFunc.functionType());
+    selectedFunction = specializedFunc.asFunctionInfo().declarationId;
+    ctx_.expressionFacts().setTarget(genericCall, selectedFunction);
   }
 
-  if (argsAnalyzed) {
-    for (size_t i = 0; i < args.size() && i < expectedParamTypes.size(); ++i) {
-      if (args[i]->getType() == ASTNodeType::ARRAY_LITERAL) {
-        type_analysis::resolveArrayLiteralType(
-            static_cast<sun::ast::ArrayLiteralAST&>(*args[i]),
-            expectedParamTypes[i]);
-      }
-    }
-  }
-  if (!argsAnalyzed) {
-    for (size_t i = 0; i < args.size(); ++i) {
-      TypePtr hint = i < expectedParamTypes.size() &&
-                             args[i]->getType() == ASTNodeType::ARRAY_LITERAL
-                         ? expectedParamTypes[i]
-                         : nullptr;
-      sema_.analyzeExpr(*args[i], hint);
-    }
-  }
-
-  // Coerce integer literals to the instantiated parameter types (there is
-  // exactly one signature, so a non-fitting literal is a hard error)
-  for (size_t i = 0; i < args.size() && i < expectedParamTypes.size(); ++i) {
-    tryCoerceIntegerLiteral(const_cast<ExprAST*>(args[i].get()),
-                            expectedParamTypes[i], /*throwOnFail=*/true);
-  }
+  analyzeSpecializedArguments(args, expectedParamTypes, argsAnalyzed);
+  coerceSpecializedArguments(args, expectedParamTypes);
   sema_.expressions().checkArgumentPlaces(args, expectedParamTypes, funcName,
                                           genericCall.getLocation());
 
   if (allConcrete) {
-    genericCall.setArgConversions(sun::semantic_analysis::classifyArguments(
-        resolvedTypesOf(args), expectedParamTypes, /*cVariadic=*/false,
-        funcName, genericCall.getLocation()));
+    sun::semantic_analysis::validateArguments(
+        ctx_.expressionFacts().arguments(args), expectedParamTypes,
+        /*cVariadic=*/false, funcName, genericCall.getLocation());
   }
 
-  genericCall.setResolvedType(resolveGenericFunctionCallType(genericCall));
+  ctx_.expressionFacts().set(genericCall,
+                             resolveGenericFunctionCallType(genericCall));
+  if (selectedFunction) {
+    sema_.builder().constructValue(genericCall, selectedFunction);
+  }
 }
 
 void CallAnalyzer::analyzeGenericClassConstruction(
     GenericCallAST& genericCall) {
   const std::string& funcName = genericCall.getFunctionName();
   const auto& args = genericCall.getArgs();
-  const auto& typeArgs = genericCall.getResolvedTypeArgs();
+  const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
 
   // Resolve the class name through using imports
   QualifiedName resolved = ctx_.resolveNameWithUsings(funcName);
@@ -1285,44 +1409,38 @@ void CallAnalyzer::analyzeGenericClassConstruction(
     }
   }
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    TypePtr hint = i < expectedParamTypes.size() &&
-                           args[i]->getType() == ASTNodeType::ARRAY_LITERAL
-                       ? expectedParamTypes[i]
-                       : nullptr;
-    sema_.analyzeExpr(*args[i], hint);
-  }
+  analyzeSpecializedArguments(args, expectedParamTypes, false);
 
   // Pick the init overload from the argument types, exactly as for a
   // non-generic class. Without this, a call with the wrong argument count
   // would silently skip the constructor in codegen.
+  DeclarationId constructor;
   if (specializedClass) {
     if (auto params = resolveConstructorParams(
-            *specializedClass, resolvedTypesOf(args), genericCall)) {
+            *specializedClass, ctx_.expressionFacts().arguments(args),
+            genericCall, &constructor)) {
       expectedParamTypes = std::move(*params);
     }
   }
 
-  // Coerce integer literals to the init method's parameter types
-  for (size_t i = 0; i < args.size() && i < expectedParamTypes.size(); ++i) {
-    tryCoerceIntegerLiteral(const_cast<ExprAST*>(args[i].get()),
-                            expectedParamTypes[i], /*throwOnFail=*/true);
-  }
+  coerceSpecializedArguments(args, expectedParamTypes);
 
   if (specializedClass) {
     std::string displayName = specializedClass->toDisplayString() + ".init";
     sema_.expressions().checkArgumentPlaces(
         args, expectedParamTypes, displayName, genericCall.getLocation());
-    genericCall.setArgConversions(sun::semantic_analysis::classifyArguments(
-        resolvedTypesOf(args), expectedParamTypes, /*cVariadic=*/false,
-        displayName, genericCall.getLocation()));
+    sun::semantic_analysis::validateArguments(
+        ctx_.expressionFacts().arguments(args), expectedParamTypes,
+        /*cVariadic=*/false, displayName, genericCall.getLocation());
     // Borrow checking needs the substituted constructor parameters, including
     // references introduced by type arguments such as Unique<T, const ref A>.
-    genericCall.setResolvedCalleeType(
-        Types::Function(specializedClass, expectedParamTypes));
+    ctx_.expressionFacts().setCalleeType(
+        genericCall, Types::Function(specializedClass, expectedParamTypes));
   }
 
-  genericCall.setResolvedType(specializedClass);
+  ctx_.expressionFacts().set(genericCall, specializedClass);
+  sema_.builder().constructClass(genericCall, args, specializedClass,
+                                 constructor);
 }
 
 }  // namespace sun::semantic_analysis

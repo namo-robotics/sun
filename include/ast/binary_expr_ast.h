@@ -10,7 +10,7 @@
 #include "ast/member_access_ast.h"
 #include "parsing/lexer.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 using sun::parsing::Token;
 

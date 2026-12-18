@@ -8,6 +8,8 @@
 namespace sun::codegen {
 /** Constructs builtin layouts in the requesting LLVM context. */
 struct LLVMValueLayouts {
+  /** Identifies pointer fields in the owning interface representation. */
+  enum OwnerField : unsigned { Owner, Object, Vtable, Deinit };
   /** Returns the allocation, receiver, dispatch table, and cleanup pointers. */
   static llvm::StructType* getOwnedInterfaceType(llvm::LLVMContext& ctx) {
     if (auto* existing =

@@ -11,17 +11,11 @@ TEST(Tooling_Backend_Optimization, buffer_accessor_inlines_after_moon_linking) {
         sun::driver::Driver::createForAOT("buffer_inline", "", false, optimize);
     driver->setMoonImports(sun::driver::getStdlibMoonImports());
     std::string readerSymbol;
-    driver->setMetadataCallback([&](const sun::ast::BlockExprAST& program,
-                                    sun::semantic_analysis::SemanticAnalyzer&
-                                        analyzer) {
-      for (const auto& node : program.getBody()) {
-        auto* function = dynamic_cast<const sun::ast::FunctionAST*>(node.get());
-        if (function && function->getProto().getName() == "read_byte") {
-          readerSymbol =
-              sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-                  function->getDeclarationId(),
-                  analyzer.context().results().declarations)
-                  .symbol("function");
+    driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
+      for (auto id : program.declarations().ids()) {
+        const auto& declaration = program.declarations().get(id);
+        if (declaration.name == "read_byte") {
+          readerSymbol = declaration.externalSymbol;
         }
       }
     });

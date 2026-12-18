@@ -157,13 +157,12 @@ std::optional<ArgConversion> classifyArgument(const TypePtr& argType,
   return byValue(argType);
 }
 
-/** Checks argument types and records the conversions required by a call. */
-std::vector<ArgConversion> classifyArguments(
-    const std::vector<TypePtr>& argTypes,
-    const std::vector<TypePtr>& paramTypes, bool cVariadic,
-    const std::string& calleeName, std::optional<sun::support::Position> loc) {
-  std::vector<ArgConversion> conversions;
-  conversions.reserve(argTypes.size());
+/** Rejects argument types that have no accepted conversion to their parameters.
+ */
+void validateArguments(const std::vector<TypePtr>& argTypes,
+                       const std::vector<TypePtr>& paramTypes, bool cVariadic,
+                       const std::string& calleeName,
+                       std::optional<sun::support::Position> loc) {
   for (size_t i = 0; i < argTypes.size(); ++i) {
     TypePtr paramType = i < paramTypes.size() ? paramTypes[i] : nullptr;
     bool tail = !paramType && cVariadic;
@@ -178,9 +177,7 @@ std::vector<ArgConversion> classifyArguments(
               "safe_convert<T>())",
           loc);
     }
-    conversions.push_back(*conversion);
   }
-  return conversions;
 }
 
 }  // namespace sun::semantic_analysis

@@ -19,13 +19,10 @@ class ExprAST;
 #include "semantic_analysis/declaration_id.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
 class PersistentDeclarationId;
-class DeclarationTable;
+class DeclarationRegistry;
 
 /** Structural type identity for independently compiled generic instances. */
 class PersistentTypeId {
@@ -38,7 +35,7 @@ class PersistentTypeId {
  public:
   /** Encode a concrete semantic type at an artifact boundary. */
   static PersistentTypeId fromType(const sun::types::Type& type,
-                                   const DeclarationTable& table);
+                                   const DeclarationRegistry& table);
   /** Identify a primitive by its stable language spelling. */
   static PersistentTypeId primitive(const std::string& name);
   /** Identify a nominal type without recursively expanding its fields. */
@@ -57,7 +54,7 @@ class PersistentTypeId {
       const PersistentTypeId& result,
       const std::vector<PersistentTypeId>& parameters, bool canThrow,
       bool isLambda = false, bool hasRefEnvironment = false,
-      bool requiresUnsafe = false);
+      bool requiresUnsafe = false, bool isCVariadic = false);
 
   /** Return the canonical structural encoding. */
   const std::string& encoding() const { return encoded_; }
@@ -83,14 +80,16 @@ class PersistentDeclarationId {
   /** Assign original persistent IDs after local declaration collection,
    * excluding imported trees. */
   static void assignOriginals(const sun::ast::ExprAST& root,
-                              DeclarationTable& table,
+                              DeclarationRegistry& table,
                               const std::string& artifactHash);
   /** Read a persistent ID using a local declaration ID; never derive on
    * lookup. */
-  static PersistentDeclarationId fromDeclaration(DeclarationId id,
-                                                 const DeclarationTable& table);
+  static PersistentDeclarationId fromDeclaration(
+      DeclarationId id, const DeclarationRegistry& table);
   /** Retain an artifact identifier unchanged; reject an unset identifier. */
   static PersistentDeclarationId fromString(const std::string& value);
+  /** Retain an optional artifact identifier, treating an empty string as unset. */
+  static PersistentDeclarationId fromOptionalString(const std::string& value);
   /** Identify an original declaration in a content-addressed artifact. */
   static PersistentDeclarationId original(const std::string& bundleHash,
                                           uint64_t declarationNumber);

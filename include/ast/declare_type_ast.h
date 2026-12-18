@@ -6,11 +6,10 @@
 #include <optional>
 #include <string>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /**
@@ -20,25 +19,6 @@ namespace sun::ast {
 class DeclareTypeAST : public ExprAST {
   std::optional<std::string> aliasName;  // Optional alias name
   TypeAnnotation typeAnnotation;         // The type to instantiate
-
- protected:
-  /**
-   * Override to allocate DeclareTypeAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<DeclareTypeAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as DeclareTypeAnalysis
-   */
-  DeclareTypeAnalysis& declAnalysis() const {
-    ensureAnalysis();
-    return static_cast<DeclareTypeAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -68,27 +48,6 @@ class DeclareTypeAST : public ExprAST {
 
   /** Returns the type annotation stored by this object. */
   const TypeAnnotation& getTypeAnnotation() const { return typeAnnotation; }
-
-  /**
-   * Resolved declared type (set by semantic analysis)
-   */
-  void setResolvedDeclaredType(sun::types::TypePtr type) const {
-    declAnalysis().resolvedDeclaredType = std::move(type);
-  }
-
-  /** Returns the resolved declared type stored by this object. */
-  sun::types::TypePtr getResolvedDeclaredType() const {
-    return analysis_ ? static_cast<DeclareTypeAnalysis&>(*analysis_)
-                           .resolvedDeclaredType
-                     : nullptr;
-  }
-
-  /** Reports whether this object has resolved declared type. */
-  bool hasResolvedDeclaredType() const {
-    return analysis_ &&
-           static_cast<DeclareTypeAnalysis&>(*analysis_).resolvedDeclaredType !=
-               nullptr;
-  }
 
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override {

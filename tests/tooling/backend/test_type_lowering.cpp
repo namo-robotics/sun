@@ -6,40 +6,61 @@
 #include <memory>
 
 #include "codegen/llvm_type_resolver.h"
-#include "semantic_analysis/analysis_results.h"
+#include "parsing/lowering_pass.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/semantic_analyzer.h"
 
-/** Keeps semantic fixtures local to the type-lowering tests. */
+/** Keeps published semantic fixtures local to the type-lowering tests. */
 namespace {
 using sun::codegen::LLVMTypeResolver;
-using sun::semantic_analysis::AnalysisResults;
-using sun::semantic_analysis::DeclarationKind;
-using sun::types::Types;
+using namespace sun::semantic_analysis::program;
 
-/** Builds nested storage once so several LLVM contexts can lower the same
- * types. */
+/** Analyze source and release all frontend state before lowering starts.
+ * For example, class fields retain only program-owned type identities.
+ * @param source Complete source declarations for the fixture.
+ * @return Immutable semantic storage independent of its syntax and analyzer.
+ */
+std::unique_ptr<const SemanticProgram> analyzeTypes(const std::string& source) {
+  auto parser = sun::parsing::Parser::createStringParser(source);
+  auto syntax = parser.parseProgram();
+  sun::parsing::LoweringPass().run(*syntax);
+  sun::semantic_analysis::SemanticAnalyzer analyzer(
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>());
+  return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
+}
+
+/** Find a fixture declaration by its unique name, reporting missing fixtures.
+ */
+DeclarationId named(const SemanticProgram& program, const std::string& name) {
+  for (auto id : program.declarations().ids()) {
+    if (program.declarations().get(id).name == name) {
+      return id;
+    }
+  }
+  sun::support::logAndThrowError("Missing type-lowering fixture: " + name);
+}
+
+/** Builds nested storage once for lowering in independent LLVM contexts. */
 struct SharedTypes {
-  AnalysisResults analysis;
-  std::shared_ptr<sun::types::EnumType> choice;
-  std::shared_ptr<sun::types::ClassType> record;
-  std::shared_ptr<sun::types::ArrayType> array;
-  std::shared_ptr<sun::types::StaticPointerType> text;
+  std::unique_ptr<const SemanticProgram> program;
+  TypeId choice, record, array, text;
+  DeclarationId pointerVariant;
 
-  /** Completes all semantic fields before any lowering starts. */
-  SharedTypes() {
-    choice = analysis.types->getEnum(
-        analysis.declarations.add(DeclarationKind::Enum, "Choice"));
-    choice->addVariant("Empty", 0);
-    choice->addVariant("Pointer", 1);
-    choice->setVariantPayloadTypes(
-        "Pointer",
-        {std::make_shared<sun::types::RawPointerType>(Types::Int32())});
-    record = analysis.types->getClass(
-        analysis.declarations.add(DeclarationKind::Class, "Record"));
-    text = std::make_shared<sun::types::StaticPointerType>(Types::UInt8());
-    record->addField("choice", choice);
-    record->addField("text", text);
-    array = std::make_shared<sun::types::ArrayType>(record,
-                                                    std::vector<size_t>{2, 3});
+  /** Complete every language type before any LLVM lowering starts. */
+  SharedTypes()
+      : program(analyzeTypes(R"(
+    /** Holds either nothing or a raw address. */
+    enum Choice { Empty, Pointer(raw_ptr<i32>) }
+    /** Combines a payload enum and a static string view. */
+    class Record { var choice: Choice; var text: static_ptr<u8>; }
+    /** Publishes a multidimensional inline array type. */
+    function accept(values: array<Record, 2, 3>) void {}
+  )")) {
+    choice = program->declarations().get(named(*program, "Choice")).getType();
+    record = program->declarations().get(named(*program, "Record")).getType();
+    array = program->declarations().get(named(*program, "values")).getType();
+    text = program->declarations().get(named(*program, "text")).getType();
+    pointerVariant = named(*program, "Pointer");
   }
 };
 }  // namespace
@@ -47,25 +68,28 @@ struct SharedTypes {
 /** Shared semantic types must never return another context's LLVM objects. */
 TEST(Tooling_Backend_TypeLowering, independent_contexts) {
   SharedTypes types;
-  llvm::LLVMContext first;
-  llvm::LLVMContext second;
+  const auto& program = *types.program;
+  llvm::LLVMContext first, second;
   const llvm::DataLayout layout("e-p:64:64-i64:64");
-  LLVMTypeResolver a(first, &layout);
-  LLVMTypeResolver b(second, &layout);
-  auto* firstArray = a.resolve(types.array);
-  auto* secondArray = b.resolve(types.array);
+  LLVMTypeResolver a(first, &layout), b(second, &layout);
+  auto* firstArray = a.resolve(program, types.array);
+  auto* secondArray = b.resolve(program, types.array);
   EXPECT_EQ(&firstArray->getContext(), &first);
   EXPECT_EQ(&secondArray->getContext(), &second);
   EXPECT_NE(firstArray, secondArray);
-  EXPECT_EQ(firstArray, a.resolve(types.array));
-  EXPECT_EQ(a.getClassStorageType(*types.record)->getElementType(0),
-            a.getEnumStorageType(*types.choice));
-  EXPECT_EQ(b.getClassStorageType(*types.record)->getElementType(1),
-            b.resolve(types.text));
-  EXPECT_EQ(&a.getEnumVariantStruct(*types.choice, "Pointer")->getContext(),
-            &first);
-  EXPECT_EQ(&b.getEnumVariantStruct(*types.choice, "Pointer")->getContext(),
-            &second);
+  EXPECT_EQ(firstArray, a.resolve(program, types.array));
+  EXPECT_EQ(llvm::cast<llvm::StructType>(a.resolve(program, types.record))
+                ->getElementType(0),
+            a.resolve(program, types.choice));
+  EXPECT_EQ(llvm::cast<llvm::StructType>(b.resolve(program, types.record))
+                ->getElementType(1),
+            b.resolve(program, types.text));
+  EXPECT_EQ(
+      &a.getEnumVariantStruct(program, types.pointerVariant)->getContext(),
+      &first);
+  EXPECT_EQ(
+      &b.getEnumVariantStruct(program, types.pointerVariant)->getContext(),
+      &second);
   EXPECT_EQ(layout.getTypeAllocSize(firstArray),
             layout.getTypeAllocSize(secondArray));
 }
@@ -73,23 +97,25 @@ TEST(Tooling_Backend_TypeLowering, independent_contexts) {
 /** A target's enum sizing must not leak into a later lowering session. */
 TEST(Tooling_Backend_TypeLowering, target_layout_isolation) {
   SharedTypes types;
-  const llvm::DataLayout wide("e-p:64:64-i64:64");
-  const llvm::DataLayout narrow("e-p:32:32-i64:32");
+  const auto& program = *types.program;
+  const llvm::DataLayout wide("e-p:64:64-i64:64"), narrow("e-p:32:32-i64:32");
   {
     llvm::LLVMContext context;
     LLVMTypeResolver resolver(context, &wide);
-    EXPECT_EQ(wide.getTypeAllocSize(resolver.resolve(types.choice)), 16u);
+    EXPECT_EQ(wide.getTypeAllocSize(resolver.resolve(program, types.choice)),
+              16u);
   }
   llvm::LLVMContext context;
   LLVMTypeResolver resolver(context, &narrow);
-  EXPECT_EQ(narrow.getTypeAllocSize(resolver.resolve(types.choice)), 8u);
-  EXPECT_EQ(
-      resolver.getEnumVariantStruct(*types.choice, "Pointer")->getNumElements(),
-      2u);
+  EXPECT_EQ(narrow.getTypeAllocSize(resolver.resolve(program, types.choice)),
+            8u);
+  EXPECT_EQ(resolver.getEnumVariantStruct(program, types.pointerVariant)
+                ->getNumElements(),
+            2u);
 }
 
-/** Read-only semantic descriptions can be lowered concurrently in separate
- * contexts. */
+/** Immutable language descriptions can be lowered in separate worker contexts.
+ */
 TEST(Tooling_Backend_TypeLowering, concurrent_contexts) {
   SharedTypes types;
   std::barrier start(2);
@@ -99,7 +125,7 @@ TEST(Tooling_Backend_TypeLowering, concurrent_contexts) {
     const llvm::DataLayout layout("e-p:64:64-i64:64");
     LLVMTypeResolver resolver(context, &layout);
     start.arrive_and_wait();
-    auto* storage = resolver.resolve(types.array);
+    auto* storage = resolver.resolve(*types.program, types.array);
     EXPECT_EQ(&storage->getContext(), &context);
     return layout.getTypeAllocSize(storage).getFixedValue();
   };
@@ -111,40 +137,51 @@ TEST(Tooling_Backend_TypeLowering, concurrent_contexts) {
 /** Packing and explicit alignment remain properties of the lowered aggregate.
  */
 TEST(Tooling_Backend_TypeLowering, class_storage_constraints) {
-  AnalysisResults analysis;
-  auto packed = analysis.types->getClass(
-      analysis.declarations.add(DeclarationKind::Class, "Packed"));
-  packed->setPacked(true);
-  packed->addField("tag", Types::UInt8());
-  packed->addField("value", Types::Int64());
-  auto aligned = analysis.types->getClass(
-      analysis.declarations.add(DeclarationKind::Class, "Aligned"));
-  aligned->setAlignment(16);
-  aligned->addField("value", Types::Int32());
+  auto program = analyzeTypes(R"(
+    /** Stores fields without alignment padding. */
+    packed_class Packed { var tag: u8; var value: i64; }
+    /** Requires explicitly aligned class storage. */
+    class Aligned { alignment: 16 var value: i32; }
+  )");
+  auto packed = named(*program, "Packed"), aligned = named(*program, "Aligned");
   llvm::LLVMContext context;
   const llvm::DataLayout layout("e-p:64:64-i64:64");
   LLVMTypeResolver resolver(context, &layout);
-  EXPECT_EQ(layout.getTypeAllocSize(resolver.resolve(packed)), 9u);
-  EXPECT_EQ(layout.getABITypeAlign(resolver.resolve(aligned)).value(), 16u);
-  EXPECT_TRUE(packed->isPacked());
-  EXPECT_EQ(aligned->getFields().size(), 1u);
+  EXPECT_EQ(layout.getTypeAllocSize(resolver.resolve(
+                *program, program->declarations().get(packed).getType())),
+            9u);
+  EXPECT_EQ(layout
+                .getABITypeAlign(resolver.resolve(
+                    *program, program->declarations().get(aligned).getType()))
+                .value(),
+            16u);
+  EXPECT_TRUE(program->types()
+                  .get(program->declarations().get(packed).getType())
+                  .packed);
+  EXPECT_EQ(program->declarations()
+                .get<ClassDeclarationRecord>(aligned)
+                .fields.size(),
+            1u);
 }
 
-/** Representation-only pointer and closure types are shared within each
- * context. */
+/** Pointer and closure representations are shared within one LLVM context. */
 TEST(Tooling_Backend_TypeLowering, builtin_layouts_are_context_owned) {
+  auto program = analyzeTypes(R"(
+    /** Publishes closure and array-view parameter types. */
+    function accept(callback: (i32) => i32, values: ref array<i32>) void {}
+  )");
+  const auto lambda =
+      program->declarations().get(named(*program, "callback")).getType();
+  const auto reference =
+      program->declarations().get(named(*program, "values")).getType();
   llvm::LLVMContext context;
   const llvm::DataLayout layout("e-p:64:64-i64:64");
-  LLVMTypeResolver first(context, &layout);
-  LLVMTypeResolver second(context, &layout);
-  sun::types::LambdaType lambda(Types::Int32(), {Types::Int32()});
-  EXPECT_EQ(first.resolve(lambda), second.resolve(lambda));
-  auto array = std::make_shared<sun::types::ArrayType>(Types::Int32(),
-                                                       std::vector<size_t>{});
-  sun::types::ReferenceType reference(array, true);
-  EXPECT_EQ(first.resolve(reference), second.resolve(reference));
-  EXPECT_EQ(
-      llvm::cast<llvm::StructType>(first.resolve(reference))->getNumElements(),
-      3u);
+  LLVMTypeResolver first(context, &layout), second(context, &layout);
+  EXPECT_EQ(first.resolve(*program, lambda), second.resolve(*program, lambda));
+  EXPECT_EQ(first.resolve(*program, reference),
+            second.resolve(*program, reference));
+  EXPECT_EQ(llvm::cast<llvm::StructType>(first.resolve(*program, reference))
+                ->getNumElements(),
+            3u);
   EXPECT_EQ(first.getStaticPtrType(), second.getStaticPtrType());
 }

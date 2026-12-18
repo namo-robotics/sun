@@ -1,7 +1,6 @@
 // semantic_scope.h — Scope structures and symbol lookup types
 
 #pragma once
-
 #include <map>
 #include <memory>
 #include <optional>
@@ -13,6 +12,8 @@
 #include "ast.h"
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/capture.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
@@ -40,7 +41,7 @@ struct VariableInfo {
   bool isMoved = false;  // Has ownership been transferred (move semantics)
   // Set when the name is a lambda/function capture rather than an ordinary
   // local, and says how it was taken. Empty for everything else.
-  std::optional<sun::ast::CaptureKind> captureKind;
+  std::optional<sun::semantic_analysis::CaptureKind> captureKind;
   bool isConst = false;  // `const x`: the binding and its value never change
   sun::semantic_analysis::QualifiedName
       qualifiedName;  // Full qualified name (empty for locals)
@@ -69,7 +70,7 @@ struct UnanalyzedGlobal {
 struct FunctionInfo {
   sun::types::TypePtr returnType;
   std::vector<sun::types::TypePtr> paramTypes;
-  std::vector<sun::ast::Capture> captures;
+  std::vector<sun::semantic_analysis::Capture> captures;
   sun::semantic_analysis::QualifiedName qualifiedName;  // Full qualified name
   bool canThrow = false;  // Whether this function can throw (declared with ,
                           // IError)
@@ -365,6 +366,7 @@ struct GenericClassInfo {
   std::weak_ptr<SemanticScopeBase> definitionScope;
   sun::semantic_analysis::QualifiedName
       qualifiedName;  // Captured at registration
+  DeclarationId declarationId;
 };
 
 /**
@@ -376,6 +378,7 @@ struct GenericInterfaceInfo {
   sun::semantic_analysis::QualifiedName
       qualifiedName;  // Captured at registration
   std::weak_ptr<SemanticScopeBase> definitionScope;
+  DeclarationId declarationId;
 };
 
 /**
@@ -387,6 +390,7 @@ struct GenericEnumInfo {
   sun::semantic_analysis::QualifiedName
       qualifiedName;  // Captured at registration
   std::weak_ptr<SemanticScopeBase> definitionScope;
+  DeclarationId declarationId;
 };
 
 /**
@@ -403,15 +407,18 @@ struct GenericFunctionInfo {
   sun::semantic_analysis::QualifiedName
       qualifiedName;  // Captured at registration
   std::weak_ptr<SemanticScopeBase> definitionScope;
+  DeclarationId declarationId;
 };
 
 /**
  * Information about a specialized (monomorphized) generic function
  */
 struct SpecializedFunctionInfo {
+  DeclarationId declarationId;
   sun::types::TypePtr returnType;
   std::vector<sun::types::TypePtr> paramTypes;
-  std::vector<sun::ast::Capture> captures;  // Captures with substituted types
+  std::vector<sun::semantic_analysis::Capture>
+      captures;  // Captures with substituted types
   std::shared_ptr<FunctionAST> specializedAST;  // The analyzed clone
   // Name this specialization is emitted under: the template's qualified name
   // with the type arguments appended. Call sites carry it rather than
@@ -433,9 +440,7 @@ struct SpecializedFunctionInfo {
   FunctionInfo asFunctionInfo() const {
     FunctionInfo info{returnType, paramTypes, captures, qualifiedName,
                       canThrow()};
-    if (specializedAST) {
-      info.declarationId = specializedAST->getDeclarationId();
-    }
+    info.declarationId = declarationId;
     return info;
   }
 
@@ -480,8 +485,8 @@ struct AccessContext {
   /** The module whose source is being analyzed. */
   virtual sun::semantic_analysis::DeclarationId currentModuleId() const = 0;
   /** Declaration ownership for this analysis session. */
-  virtual const sun::semantic_analysis::DeclarationTable& declarationTable()
-      const = 0;
+  virtual const sun::semantic_analysis::DeclarationRegistry&
+  declarationRegistry() const = 0;
 
   /** The source unit performing name lookup. */
   virtual SourceFileId currentSourceFileId() const { return 0; }
@@ -538,7 +543,9 @@ struct SemanticScopeBase
   ModuleScope& declareModule(const std::string& name);
 
   /** Record a module declaration and validate visibility on reopening. */
-  ModuleScope& declareModule(const sun::ast::ModuleAST& module);
+  ModuleScope& declareModule(const sun::ast::ModuleAST& module,
+                             const QualifiedName& name,
+                             DeclarationId declarationId);
 
   /** Record the source class body associated with a name. */
   void declareClassDefinition(const std::string& name,
@@ -559,7 +566,8 @@ struct SemanticScopeBase
    * registration of the same declaration is allowed; another template with
    * the same name in this scope is rejected.
    */
-  void declareGenericFunction(FunctionAST& func);
+  void declareGenericFunction(FunctionAST& func, const QualifiedName& name,
+                              DeclarationId declarationId);
 
   /** Registers a compiler-owned generic signature without a body or emitted
    * specialization. */
@@ -722,12 +730,6 @@ struct SemanticScopeBase
   void collectFunctions(const std::string& name,
                         std::vector<FunctionInfo>& results) const;
 
-  /**
-   * Clone symbol tables (for diamond import handling)
-   */
-  std::shared_ptr<SemanticScopeBase> cloneSymbols(
-      SemanticScopeBase* newParent) const;
-
   // ===== Scope-chain lookup methods =====
   // These traverse the parent chain, import scopes,
   // and import bindings to find symbols.
@@ -784,7 +786,8 @@ struct SemanticScopeBase
    * does, nearest first, asking `declarations` which globals each declares.
    */
   UnanalyzedGlobal findUnanalyzedGlobal(const std::string& name,
-                                        const DeclarationTable& declarations);
+                                        const DeclarationRegistry& declarations,
+                                        const ExpressionFacts& expressionFacts);
 
   /**
    * Lookup a generic function by name in the scope chain
@@ -870,15 +873,6 @@ struct SemanticScopeBase
   BlockScope* asBlock();
   /** Accesses this scope as a block scope when its kind matches. */
   const BlockScope* asBlock() const;
-
-  /**
-   * Check if this is a persistent scope type
-   */
-  bool isPersistent() const {
-    auto t = getType();
-    return t == ScopeType::Global || t == ScopeType::Module ||
-           t == ScopeType::Import;
-  }
 };
 
 /**
@@ -1055,14 +1049,6 @@ inline bool isLibraryScope(const std::string& name) {
 }
 
 /**
- * Helper to check if a module name represents an import scope ($import_...$)
- */
-inline bool isImportScope(const std::string& name) {
-  return name.size() > 9 && name.substr(0, 8) == "$import_" &&
-         name.back() == '$';
-}
-
-/**
  * -------------------------------------------------------------------
  * accessItem — describe a lookup result for the access predicate
  * -------------------------------------------------------------------
@@ -1081,8 +1067,7 @@ inline sun::semantic_analysis::ItemRef accessItem(const GenericClassInfo* g) {
   return {"class", g->qualifiedName.baseName, "",
           g->AST ? g->AST->getVisibility()
                  : sun::semantic_analysis::Visibility::Private,
-          g->AST ? g->AST->getDeclarationId()
-                 : sun::semantic_analysis::DeclarationId{}};
+          g->declarationId};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.
@@ -1100,8 +1085,7 @@ inline sun::semantic_analysis::ItemRef accessItem(
   return {"interface", g->qualifiedName.baseName, "",
           g->AST ? g->AST->getVisibility()
                  : sun::semantic_analysis::Visibility::Private,
-          g->AST ? g->AST->getDeclarationId()
-                 : sun::semantic_analysis::DeclarationId{}};
+          g->declarationId};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.
@@ -1117,8 +1101,7 @@ inline sun::semantic_analysis::ItemRef accessItem(const GenericEnumInfo* g) {
   return {"enum", g->qualifiedName.baseName, "",
           g->AST ? g->AST->getVisibility()
                  : sun::semantic_analysis::Visibility::Private,
-          g->AST ? g->AST->getDeclarationId()
-                 : sun::semantic_analysis::DeclarationId{}};
+          g->declarationId};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.
@@ -1128,8 +1111,7 @@ inline sun::semantic_analysis::ItemRef accessItem(
   return {"function", g->qualifiedName.baseName, "",
           g->AST ? g->AST->getVisibility()
                  : sun::semantic_analysis::Visibility::Private,
-          g->AST ? g->AST->getDeclarationId()
-                 : sun::semantic_analysis::DeclarationId{}};
+          g->declarationId};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.
@@ -1189,7 +1171,7 @@ class AccessFilter {
   /** Accepts a declaration only if the current scope may access it. */
   bool admitItem(sun::semantic_analysis::ItemRef item) {
     if (!ctx_ || sun::semantic_analysis::isAccessible(
-                     from_, item, ctx_->declarationTable())) {
+                     from_, item, ctx_->declarationRegistry())) {
       return true;
     }
     if (!denied_) {

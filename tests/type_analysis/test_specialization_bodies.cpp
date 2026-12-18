@@ -10,6 +10,7 @@
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
 
 /** Keeps the preparation-only fixture local to these tests. */
@@ -20,8 +21,8 @@ using sun::types::Types;
 /** Prepare declarations without checking source or specialization bodies. */
 class TypeAnalysis_SpecializationBodies : public ::testing::Test {
  protected:
-  std::shared_ptr<AnalysisResults> results =
-      std::make_shared<AnalysisResults>();
+  std::shared_ptr<SemanticAnalysisState> results =
+      std::make_shared<SemanticAnalysisState>();
   SemanticAnalyzer analyzer{results};
   SemanticContext& context = analyzer.context();
   std::unique_ptr<sun::ast::BlockExprAST> tree;
@@ -37,8 +38,9 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     tree = parser.parseString(source);
     sun::parsing::LoweringPass().run(*tree);
     passes::FieldInitializerPreparationPass().run(*tree);
-    passes::DeclarationIdentityPass(results->declarations).run(*tree);
-    passes::DeclarationNamingPass().run(*tree);
+    passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
+        .run(*tree);
+    passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
     analyzer.getDeclarationCollector().run(*tree);
   }
@@ -80,7 +82,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
   auto method = generics.instantiateGenericMethod(context.lookupClass("Owner"),
                                                   "bad", {Types::Int32()});
   ASSERT_NE(method, nullptr);
-  EXPECT_EQ(method->getProto().getResolvedReturnType(), Types::Int32());
+  EXPECT_EQ(context.state()
+                .prototypes.get(method->getProto())
+                .getResolvedReturnType(),
+            Types::Int32());
   EXPECT_TRUE(generics.hasPendingBodies());
   auto* scope = context.scope();
   const auto file = context.currentSourceFileId();
@@ -124,12 +129,12 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   auto first = function("first");
   auto repeated = function("first");
   EXPECT_EQ(first.specializedAST, repeated.specializedAST);
-  EXPECT_FALSE(
-      first.specializedAST->getBody().getBody().back()->hasResolvedType());
+  EXPECT_FALSE(analyzer.context().expressionFacts().get(
+      *first.specializedAST->getBody().getBody().back()));
   ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
-  EXPECT_TRUE(
-      first.specializedAST->getBody().getBody().back()->hasResolvedType());
+  EXPECT_TRUE(analyzer.context().expressionFacts().get(
+      *first.specializedAST->getBody().getBody().back()));
   function("first");
   function("second");
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
@@ -172,16 +177,14 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionDepthRestoresAfterFailure) {
  */
 TEST_F(TypeAnalysis_SpecializationBodies, AnalysisFailureDiscardsPendingJobs) {
   prepare(R"(
-    /** Queues an otherwise valid body. */
-    function queued<T>() i32 { return 1; }
+    /** Defers an invalid body until whole-program analysis. */
+    function queued<T>() i32 { return missing; }
   )");
   function("queued");
   EXPECT_TRUE(analyzer.generics().hasPendingBodies());
   EXPECT_THROW(
-      analyzer.analyzeProgram(
-          *tree,
-          [] { throw std::runtime_error("declarations callback failed"); }),
-      std::runtime_error);
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+      sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 
@@ -198,21 +201,23 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
   )");
   auto* generic = context.lookupGenericClass("Box");
   ASSERT_NE(generic, nullptr);
-  auto parameter = generic->typeParameters[0].toSunType(
-      results->declarations,
-      generic->AST->declarationIdentity().typeParameters[0]);
+  auto parameter = sun::semantic_analysis::makeTypeParameter(
+      generic->typeParameters[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationIdentity(*(generic->AST))
+          .typeParameters[0]);
   ASSERT_NO_THROW(
       analyzer.generics().instantiateGenericClass(*generic, {parameter}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 
-  PersistentDeclarationId::assignOriginals(*tree, results->declarations,
+  PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
                                            std::string(64, 'a'));
   auto& ast = const_cast<sun::ast::ClassDefinitionAST&>(*generic->AST);
   ast.setPrecompiled(true);
   ast.addCompiledSpecialization(
       PersistentDeclarationId::specialization(
-          PersistentDeclarationId::fromDeclaration(ast.getDeclarationId(),
-                                                   results->declarations),
+          PersistentDeclarationId::fromDeclaration(
+              results->declarationRegistry.getDeclarationId(ast),
+              results->declarationRegistry),
           {PersistentTypeId::primitive("i32")})
           .encoding());
   ASSERT_NO_THROW(
@@ -260,8 +265,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
     function identity<T>(value: T) T { return value; }
   )");
   const auto* box = context.lookupGenericClass("Box");
-  auto parameter = box->typeParameters[0].toSunType(
-      results->declarations, box->AST->declarationIdentity().typeParameters[0]);
+  auto parameter = sun::semantic_analysis::makeTypeParameter(
+      box->typeParameters[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationIdentity(*(box->AST))
+          .typeParameters[0]);
   auto callable = analyzer.generics().instantiateGenericFunction(
       *context.lookupGenericFunction("identity"), {parameter});
   EXPECT_FALSE(callable);

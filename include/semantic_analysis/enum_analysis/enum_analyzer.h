@@ -1,41 +1,20 @@
-// enum_analyzer.h — Semantic analysis of enum definitions and uses.
+/** Semantic analysis of enum definitions and uses. */
 
 #pragma once
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class CallExprAST;
-}
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class EnumDefinitionAST;
-}
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class ExprAST;
-}
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class MatchExprAST;
-}
-
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
-namespace sun::ast {
-class MemberAccessAST;
-}
-
-/** Provides shared diagnostics, source tracking, and compiler utilities. */
-namespace sun::support {
-struct Position;
-}
 
 #include <memory>
 #include <string>
 
 #include "types/types.h"
+
+/** Defines syntax-tree nodes and the annotations used to analyze them. */
+namespace sun::ast {
+class CallExprAST;
+class EnumDefinitionAST;
+class ExprAST;
+class MatchExprAST;
+class MemberAccessAST;
+}  // namespace sun::ast
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -43,41 +22,12 @@ namespace sun::semantic_analysis {
 class SemanticAnalyzer;
 class SemanticContext;
 class GenericSpecializer;
+struct GenericEnumInfo;
 
 /** Resolves written types within the semantic session. */
 namespace type_analysis {
 class TypeResolver;
-}
-
-}  // namespace sun::semantic_analysis
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {
-
-struct GenericEnumInfo;
-
-}  // namespace sun::semantic_analysis
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {}
-
-/** Resolves declarations and checks the types and meaning of Sun programs. */
-namespace sun::semantic_analysis {
+}  // namespace type_analysis
 
 /** Checks enum definitions, variant construction, and match patterns. */
 class EnumAnalyzer {
@@ -116,6 +66,21 @@ class EnumAnalyzer {
                         sun::types::TypePtr expectedType);
 
  private:
+  /** Check enum names, duplicate tags and restrictions on payload variants.
+   * For example, an enum with payloads cannot declare explicit integer values.
+   * @param enumDef Source definition checked before generic registration.
+   */
+  void validateEnumDeclaration(const sun::ast::EnumDefinitionAST &enumDef);
+  /** Resolve concrete payload annotations after nominal types are registered.
+   * For example, a payload can name a class declared later in the source block.
+   * @param enumDef Source definition supplying payload annotations.
+   * @param enumType Selected type receiving each variant's checked payload
+   * types.
+   */
+  void resolveEnumPayloads(
+      const sun::ast::EnumDefinitionAST &enumDef,
+      const std::shared_ptr<sun::types::EnumType> &enumType);
+
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
   GenericSpecializer &generics_;

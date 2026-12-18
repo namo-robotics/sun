@@ -19,7 +19,8 @@
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_results.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program/semantic_program.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -28,7 +29,7 @@ namespace sun::driver {
 using sun::ast::BlockExprAST;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::AnalysisResults;
+using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SemanticAnalyzer;
 
 /**
@@ -38,11 +39,13 @@ using sun::semantic_analysis::SemanticAnalyzer;
  */
 class Driver {
  public:
-  /** Receive the analyzed program after borrow checking and before code
+  /** Receive syntax and checked semantic metadata before library code
    * generation. */
-  void setMetadataCallback(
-      std::function<void(const BlockExprAST&, SemanticAnalyzer&)> callback) {
-    metadataCallback_ = std::move(callback);
+  void setSemanticMetadataCallback(
+      std::function<void(const semantic_analysis::program::SemanticProgram&,
+                         const std::vector<sun::moon::ModuleMetadata>&)>
+          callback) {
+    semanticMetadataCallback_ = std::move(callback);
   }
 
   /**
@@ -60,10 +63,13 @@ class Driver {
   std::shared_ptr<void> exceptionRuntime_;
   // Owned components
   std::unique_ptr<sun::codegen::CodegenContext> ctx;
-  std::shared_ptr<AnalysisResults> analysisResults;
-  // The tree the pipeline analyzed. Declaration records in `analysisResults`
+  std::shared_ptr<SemanticAnalysisState> analysisState;
+  // The tree the pipeline analyzed. Declaration records in `analysisState`
   // point at its nodes, so it is kept for as long as they are.
   std::unique_ptr<BlockExprAST> analyzedTree_;
+  /** Complete output of the selected semantic producer, awaiting checking. */
+  std::unique_ptr<const sun::semantic_analysis::program::SemanticProgram>
+      semanticProgram_;
   std::unique_ptr<sun::codegen::CodegenVisitor> codegenVisitor;
   std::unique_ptr<SemanticAnalyzer> analyzer;
 
@@ -97,7 +103,14 @@ class Driver {
   // Link names of the program's own C externs that no rename applied to,
   // i.e. the symbols it expects the final link to provide unprefixed.
   std::vector<std::string> unmappedExternLinkNames_;
-  std::function<void(const BlockExprAST&, SemanticAnalyzer&)> metadataCallback_;
+  /** Export consumers receive independent outputs after successful borrow
+   * checking. */
+  std::function<void(const semantic_analysis::program::SemanticProgram&,
+                     const std::vector<sun::moon::ModuleMetadata>&)>
+      semanticMetadataCallback_;
+  /** Retained syntax and declaration metadata prepared in the library's scopes.
+   */
+  std::vector<sun::moon::ModuleMetadata> libraryMetadata_;
 
   // Whether the last compilation saw any test functions or test_files
   bool hasTests_ = false;
@@ -135,11 +148,11 @@ class Driver {
    * Private constructor - use factory methods
    */
   Driver(std::unique_ptr<sun::codegen::CodegenContext> ctx,
-         std::shared_ptr<AnalysisResults> analysisResults,
+         std::shared_ptr<SemanticAnalysisState> analysisState,
          std::unique_ptr<sun::codegen::CodegenVisitor> codegenVisitor,
          std::unique_ptr<SemanticAnalyzer> analyzer)
       : ctx(std::move(ctx)),
-        analysisResults(std::move(analysisResults)),
+        analysisState(std::move(analysisState)),
         codegenVisitor(std::move(codegenVisitor)),
         analyzer(std::move(analyzer)) {}
 
@@ -160,16 +173,27 @@ class Driver {
   /** Start independent declaration and type storage for editor analysis. */
   void startAnalysisSession();
 
-  /**
-   * Front half of the pipeline shared by compilation and analysis: lowering,
-   * moon stub injection and semantic analysis (no borrow check, no codegen)
+  /** Lower syntax and check shared prerequisites before choosing an analyzer.
+   * For example, interpolation must have the standard library available.
+   * @param blockAst Parsed syntax to prepare in place.
+   * @param parser Parser supplying source feature information.
    */
-  void analyzeProgram(BlockExprAST& blockAst, Parser& parser);
+  void prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser);
 
-  /** Validate main and append an analyzed adapter for a result-enum return.
-   * Returns the adapter, or nullptr when no adaptation is needed.
+  /** Analyze prepared syntax and publish an owned semantic program.
+   * For example, a function produces declarations and immutable operations.
+   * @param blockAst Prepared syntax for the entire compilation request.
+   * @param partial Optional destination for completed records after an error.
    */
-  sun::ast::FunctionAST* prepareMainEntry(BlockExprAST& blockAst, bool execute);
+  void analyzePreparedProgram(
+      BlockExprAST& blockAst,
+      std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
+          partial = nullptr);
+
+  /** Validate a published entrypoint against native or JIT result requirements.
+   */
+  void prepareMainEntry(
+      const semantic_analysis::program::SemanticProgram& program, bool execute);
 
   /**
    * Register a source string for error reporting and create its parser
@@ -277,15 +301,20 @@ class Driver {
   /**
    * A program that was parsed and semantically analyzed but not compiled.
    * `ast` is null only when parsing failed. `error` holds the first error
-   * raised; the tree keeps every type resolved before it, which is what
-   * editor tooling needs while a file is mid-edit.
+   * raised; semantic output or a partial snapshot retains completed records
+   * for editor tooling while a file is mid-edit.
    */
   struct AnalyzedProgram {
     /**
-     * What analysis concluded about the program. Also keeps declaration
-     * identities alive with the annotated syntax tree.
+     * Retains frontend working data for callers inspecting the analysis session.
+     * Semantic output and editor queries do not depend on this state.
      */
-    std::shared_ptr<AnalysisResults> results;
+    std::shared_ptr<SemanticAnalysisState> state;
+    /** Complete semantic output when analysis succeeds; absent after an error.
+     */
+    std::unique_ptr<const semantic_analysis::program::SemanticProgram> semantic;
+    /** Completed records retained when semantic analysis reports an error. */
+    std::unique_ptr<const semantic_analysis::program::SemanticSnapshot> partial;
     std::unique_ptr<BlockExprAST> ast;
     std::optional<sun::support::SunError> error;
   };

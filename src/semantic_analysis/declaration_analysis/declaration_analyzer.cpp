@@ -36,7 +36,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
         logAndThrowError("Forward declaration does not match its definition",
                          func.getLocation());
       }
-      func.setTargetDeclarationId(definition->second.declarationId);
+      ctx_.expressionFacts().setTarget(func, definition->second.declarationId);
     }
   }
 
@@ -46,22 +46,31 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   // Templates were registered by the type registration pass.
   // Only register non-template functions in the normal function table.
   // Templates are looked up via the genericFunctions table instead.
-  if (!proto.isTemplate()) {
+  if (!ctx_.state().prototypes.isTemplate(proto)) {
     ctx_.currentScope().declareFunction(funcInfo.qualifiedName.baseName,
                                         funcInfo, ctx_.currentLocation());
   }
 
   // Analyze the function body
-  sema_.bodies().analyzeFunction(func);
+  if (ctx_.state().prototypes.isTemplate(proto)) {
+    sema_.analyzeTemplateBody(func);
+  } else {
+    sema_.builder().beginFunctionConstruction(func);
+    sema_.bodies().analyzeFunction(func);
+  }
 
   // Set the function type on the function node
-  func.setResolvedType(Types::Function(funcInfo.returnType, funcInfo.paramTypes,
-                                       funcInfo.canThrow));
+  ctx_.expressionFacts().set(
+      func, Types::Function(funcInfo.returnType, funcInfo.paramTypes,
+                            funcInfo.canThrow));
+  sema_.builder().finishFunctionConstruction(func);
 }
 
 void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
   // Enter the namespace scope
-  ctx_.enterScope(ctx_.currentScope().declareModule(nsDecl));
+  ctx_.enterScope(ctx_.currentScope().declareModule(
+      nsDecl, ctx_.expressionFacts().name(nsDecl),
+      ctx_.declarationRegistry().getDeclarationId(nsDecl)));
 
   // Analyze the body of the namespace
   // Functions handle their own qualified name registration in FUNCTION case
@@ -91,7 +100,7 @@ void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
 
   // Exit the namespace scope
   ctx_.exitScope();
-  nsDecl.setResolvedType(Types::Void());
+  ctx_.expressionFacts().set(nsDecl, Types::Void());
 }
 
 void DeclarationAnalyzer::analyzeMoonScope(sun::ast::ExprAST& expr) {
@@ -118,7 +127,7 @@ void DeclarationAnalyzer::analyzeMoonScope(sun::ast::ExprAST& expr) {
   if (!contentHash.empty()) {
     ctx_.exitScope();
   }
-  expr.setResolvedType(Types::Void());
+  ctx_.expressionFacts().set(expr, Types::Void());
 }
 
 void DeclarationAnalyzer::analyzeDeclareType(
@@ -126,7 +135,6 @@ void DeclarationAnalyzer::analyzeDeclareType(
   // Trigger generic instantiation by resolving the type annotation
   TypePtr resolvedType = sema_.typeResolver().typeAnnotationToType(
       declareExpr.getTypeAnnotation());
-  declareExpr.setResolvedDeclaredType(resolvedType);
 
   // If there's an alias, register it
   if (declareExpr.hasAlias()) {
@@ -135,7 +143,8 @@ void DeclarationAnalyzer::analyzeDeclareType(
                                          declareExpr.getLocation());
   }
 
-  declareExpr.setResolvedType(Types::Void());
+  ctx_.expressionFacts().set(declareExpr, Types::Void());
+  sema_.builder().constructTypeDeclaration(declareExpr, resolvedType);
 }
 
 }  // namespace sun::semantic_analysis

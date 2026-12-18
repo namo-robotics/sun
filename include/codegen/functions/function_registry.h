@@ -11,11 +11,9 @@
 #include <vector>
 
 #include "codegen/codegen_state.h"
-#include "types/types.h"
 
 /** Provides the registry of generated functions and their metadata. */
 namespace sun::codegen::functions {
-using sun::semantic_analysis::DeclarationId;
 
 /**
  * Map resolved declarations to LLVM functions and track their origins.
@@ -66,18 +64,28 @@ class FunctionRegistry {
    */
   const std::set<std::string>& userDefined() const { return userDefined_; }
 
-  // ---------------------------------------------------------------
-  // Finding functions
-  // ---------------------------------------------------------------
-
-  /** Bind a source declaration to its created or imported LLVM function. */
-  void registerFunction(DeclarationId declaration, llvm::Function* function);
-
-  /** Find the emitted function selected by semantic declaration resolution. */
-  llvm::Function* lookupFunctionById(DeclarationId declaration);
+  /** Bind a program-owned callable declaration to its LLVM function. */
+  void registerFunction(semantic_analysis::program::DeclarationId declaration,
+                        llvm::Function* function);
+  /** Find the LLVM function for a program-owned callable declaration. */
+  llvm::Function* lookupFunctionById(
+      semantic_analysis::program::DeclarationId declaration);
 
  private:
-  std::unordered_map<DeclarationId, llvm::WeakTrackingVH> functionsById_;
+  /** Hash table positions; DeclarationId equality also checks program identity.
+   */
+  struct SemanticDeclarationHash {
+    /** Hash a program-owned declaration without weakening identity comparison.
+     */
+    size_t operator()(semantic_analysis::program::DeclarationId id) const {
+      return std::hash<size_t>{}(id.index());
+    }
+  };
+
+  /** Full IDs keep declarations from independent programs distinct. */
+  std::unordered_map<semantic_analysis::program::DeclarationId,
+                     llvm::WeakTrackingVH, SemanticDeclarationHash>
+      semanticFunctions_;
   sun::codegen::CodegenState& state_;
 
   // Declared from precompiled bitcode before codegen started

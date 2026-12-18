@@ -6,12 +6,12 @@
 #include <optional>
 #include <string>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "ast/type_annotation.h"
+#include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/qualified_name.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /** A variable declaration with its type, initializer, and binding properties.
@@ -29,25 +29,6 @@ class VariableCreationAST : public ExprAST {
   std::optional<sun::semantic_analysis::constants::ConstantValue>
       importedConstant_;
   std::string doc_;  // Comment written above the declaration
-
- protected:
-  /**
-   * Override to allocate VariableAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<VariableAnalysis>();
-    }
-  }
-
- private:
-  /**
-   * Access as VariableAnalysis
-   */
-  VariableAnalysis& varAnalysis() const {
-    ensureAnalysis();
-    return static_cast<VariableAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -170,45 +151,6 @@ class VariableCreationAST : public ExprAST {
     return label;
   }
 
-  /**
-   * Qualified name (after semantic analysis qualifies it)
-   */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return varAnalysis().qualifiedName;
-  }
-
-  /** Records the declaration name together with its enclosing scopes. */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName qname) {
-    varAnalysis().qualifiedName = std::move(qname);
-  }
-
-  /**
-   * How this file-scope variable gets its first value: computed at compile
-   * time and written into the program, or computed by the startup function.
-   * Null until analysis has decided, and for a variable that is not at file
-   * scope.
-   */
-  const sun::semantic_analysis::constants::GlobalInitRecord* getGlobalInit()
-      const {
-    return analysis_
-               ? static_cast<VariableAnalysis&>(*analysis_).globalInit.get()
-               : nullptr;
-  }
-
-  /** Records the decision made for this file-scope variable. */
-  void setGlobalInit(
-      sun::semantic_analysis::constants::GlobalInitRecord record) const {
-    varAnalysis().globalInit = std::make_shared<
-        const sun::semantic_analysis::constants::GlobalInitRecord>(
-        std::move(record));
-  }
-
-  /** Reports whether a name including the enclosing scopes has been assigned.
-   */
-  bool hasQualifiedName() const {
-    return analysis_ &&
-           !static_cast<VariableAnalysis&>(*analysis_).qualifiedName.empty();
-  }
 };
 
 }  // namespace sun::ast

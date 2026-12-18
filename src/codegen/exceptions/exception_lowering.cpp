@@ -44,24 +44,6 @@ void ExceptionGenerator::emitExceptionTermination(Value* exception) {
   builder.CreateUnreachable();
 }
 
-void ExceptionGenerator::emitDestructorCall(Function* callee, Value* receiver) {
-  auto& builder = *ctx.builder;
-  auto* function = builder.GetInsertBlock()->getParent();
-  ensurePersonality(function);
-  auto* done = BasicBlock::Create(ctx.getContext(), "deinit.done", function);
-  auto* failed =
-      BasicBlock::Create(ctx.getContext(), "deinit.escaped", function);
-  auto* call = builder.CreateInvoke(callee, done, failed, {receiver});
-  sun::abi::CallDescriptor::forCall(callee->getFunctionType(), callee)
-      .apply(*call);
-  builder.SetInsertPoint(failed);
-  auto* pad = builder.CreateLandingPad(
-      StructType::get(builder.getPtrTy(), builder.getInt32Ty()), 1);
-  pad->addClause(ConstantPointerNull::get(builder.getPtrTy()));
-  emitExceptionTermination(builder.CreateExtractValue(pad, 0));
-  builder.SetInsertPoint(done);
-}
-
 AllocaInst* ExceptionGenerator::exceptionStorage(Type* type,
                                                  const Twine& name) {
   auto* function = ctx.builder->GetInsertBlock()->getParent();
@@ -71,7 +53,12 @@ AllocaInst* ExceptionGenerator::exceptionStorage(Type* type,
 }
 
 Constant* ExceptionGenerator::exceptionDescriptor(
-    const sun::types::ClassType& type) {
+    sun::semantic_analysis::program::TypeId type) {
+  using namespace sun::semantic_analysis::program;
+  const auto& program = state_.semanticProgram();
+  const auto& nominal = program.types().get(type);
+  const auto& declaration =
+      program.declarations().get<ClassDeclarationRecord>(nominal.declaration);
   const Triple target(Triple::normalize(module->getTargetTriple()));
   if ((target.getArch() != Triple::x86_64 &&
        target.getArch() != Triple::aarch64) ||
@@ -79,45 +66,38 @@ Constant* ExceptionGenerator::exceptionDescriptor(
     logAndThrowError(
         "Native exceptions require a supported 64-bit Linux or Darwin target");
   }
-  auto* payload = state_.typeResolver.resolve(type);
+  auto* payload = state_.typeResolver.resolve(program, type);
   const auto& data = module->getDataLayout();
-  auto size = data.getTypeAllocSize(payload).getFixedValue();
-  auto alignment = data.getABITypeAlign(payload).value();
-  if (size > layout::payloadCapacity || alignment > layout::alignment) {
-    logAndThrowError("Exception '" + type.getDisplayName() +
+  const auto size = data.getTypeAllocSize(payload).getFixedValue();
+  const auto alignment = data.getABITypeAlign(payload).value();
+  if (!declaration.isException || size > layout::payloadCapacity ||
+      alignment > layout::alignment) {
+    logAndThrowError("Exception '" + declaration.name +
                      "' exceeds the bounded payload layout");
   }
-  auto identity =
-      sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-          type.getDeclarationId(), state_.analysis->declarations)
-          .encoding();
+  auto identity = program.artifactIdentity(nominal.declaration);
   identity += ":sun-exception-v2:" + std::to_string(size) + ":" +
               std::to_string(alignment);
-  for (const auto& field : type.getFields()) {
-    identity += ":" + field.name + ":" + field.type->toString();
-  }
-  auto name = "sun.exception." + identity;
+  identity += declaration.exceptionFieldSignature;
+  const auto name = "sun.exception." + identity;
   if (auto* existing = module->getNamedGlobal(name)) {
     return existing;
   }
-  auto* ptr = ctx.builder->getPtrTy();
-  auto* descriptorType = StructType::get(ptr, ptr, ctx.builder->getInt32Ty(),
-                                         ctx.builder->getInt32Ty(), ptr);
-  Constant* parent = ConstantPointerNull::get(ptr);
-  if (type.getExceptionParent()) {
-    parent = exceptionDescriptor(*type.getExceptionParent());
-  }
-  auto* descriptor = new GlobalVariable(
+  auto& builder = *ctx.builder;
+  auto* pointer = builder.getPtrTy();
+  auto* descriptorType = StructType::get(pointer, pointer, builder.getInt32Ty(),
+                                         builder.getInt32Ty(), pointer);
+  Constant* parent = declaration.exceptionParent
+                         ? exceptionDescriptor(declaration.exceptionParent)
+                         : ConstantPointerNull::get(pointer);
+  return new GlobalVariable(
       *module, descriptorType, true, GlobalValue::PrivateLinkage,
       ConstantStruct::get(
           descriptorType,
-          {ctx.builder->CreateGlobalString(identity, "exception.identity"),
-           parent, ctx.builder->getInt32(size),
-           ctx.builder->getInt32(alignment),
-           ctx.builder->CreateGlobalString(type.getDisplayName(),
-                                           "exception.name")}),
+          {builder.CreateGlobalString(identity, "exception.identity"), parent,
+           builder.getInt32(size), builder.getInt32(alignment),
+           builder.CreateGlobalString(declaration.name, "exception.name")}),
       name);
-  return descriptor;
 }
 
 void ExceptionGenerator::emitNativeCleanup(std::size_t depth) {
@@ -238,67 +218,40 @@ void ExceptionGenerator::omitInfallibleDestructorStorage() {
   }
 }
 
-std::optional<Value*> ExceptionGenerator::emitTraceOperation(
-    const sun::ast::ExprAST& call,
-    const std::vector<std::unique_ptr<sun::ast::ExprAST>>& arguments) {
-  const auto* ordinary = dynamic_cast<const sun::ast::CallExprAST*>(&call);
-  std::string name;
-  if (ordinary) {
-    const auto* callee = dynamic_cast<const sun::ast::VariableReferenceAST*>(
-        ordinary->getCallee());
-    if (!callee || callee->getTargetDeclarationId()) {
-      return std::nullopt;
-    }
-    name = callee->getName();
-  } else if (const auto* generic =
-                 dynamic_cast<const sun::ast::GenericCallAST*>(&call)) {
-    if (generic->getTargetDeclarationId()) {
-      return std::nullopt;
-    }
-    name = generic->getFunctionName();
-  }
-  if (name == "_report_stack_trace") {
-    auto& builder = *ctx.builder;
-    state_.debugInfo.attachExpressionLocation(builder, call.getLocation());
+Value* ExceptionGenerator::emitTraceOperation(
+    const sun::semantic_analysis::program::IntrinsicNode& operation) {
+  using sun::intrinsics::Intrinsic;
+  auto& builder = *ctx.builder;
+  const auto location = state_.position(operation.origin);
+  state_.debugInfo.attachExpressionLocation(builder, location);
+  if (operation.operation == Intrinsic::ReportStackTrace) {
     auto* report = builder.CreateCall(module->getOrInsertFunction(
         "sun_report_stack_trace", builder.getVoidTy()));
     report->setDoesNotThrow();
     report->setTailCallKind(CallInst::TCK_NoTail);
     return report;
   }
-  if (name == "_report_exception" || name == "_report_unhandled_exception") {
-    return reportCurrentException(call.getLocation(),
-                                  name == "_report_unhandled_exception");
-  }
-  const bool framesOnly = name == "_exception_trace_frames";
-  const bool statusOnly = name == "_exception_trace_status";
-  if (!framesOnly && !statusOnly) {
-    return std::nullopt;
-  }
-  assert(arguments.size() == 1 && "Intrinsic signature was not validated");
-  auto& builder = *ctx.builder;
-  auto* function = builder.GetInsertBlock()->getParent();
-  const auto* operand = arguments.front().get();
-  while (operand->getType() == sun::ast::ASTNodeType::PAREN_EXPR) {
-    operand = static_cast<const sun::ast::ParenExprAST*>(operand)->getInner();
+  if (operation.operation == Intrinsic::ReportException ||
+      operation.operation == Intrinsic::ReportUnhandledException) {
+    return reportCurrentException(
+        location, operation.operation == Intrinsic::ReportUnhandledException);
   }
   Value* retained = nullptr;
-  if (operand->getType() == sun::ast::ASTNodeType::VARIABLE_REFERENCE) {
-    for (auto active = nativeCatches_.rbegin(); active != nativeCatches_.rend();
-         ++active) {
-      if (active->function == function && active->binding &&
-          active->binding == operand->getTargetDeclarationId()) {
-        retained = active->record;
-        break;
-      }
+  auto* function = builder.GetInsertBlock()->getParent();
+  for (auto active = nativeCatches_.rbegin(); active != nativeCatches_.rend();
+       ++active) {
+    if (active->function == function &&
+        active->semanticBinding == operation.exceptionBinding) {
+      retained = active->record;
+      break;
     }
   }
   if (!retained) {
     logAndThrowError(
         "Exception trace extraction requires a direct active catch binding",
-        call.getLocation());
+        location);
   }
-  if (statusOnly) {
+  if (operation.operation == Intrinsic::ExceptionTraceStatus) {
     auto* address = builder.CreateConstGEP1_64(builder.getInt8Ty(), retained,
                                                layout::traceStatusOffset);
     return builder.CreateLoad(builder.getInt32Ty(), address);
@@ -307,8 +260,8 @@ std::optional<Value*> ExceptionGenerator::emitTraceOperation(
                                             layout::traceFramesOffset);
   auto* dimensions = builder.CreateConstGEP1_64(builder.getInt8Ty(), retained,
                                                 layout::traceOffset);
-  Value* array = UndefValue::get(
-      sun::codegen::LLVMValueLayouts::getArrayViewType(ctx.getContext()));
+  Value* array =
+      UndefValue::get(LLVMValueLayouts::getArrayViewType(ctx.getContext()));
   array = builder.CreateInsertValue(array, frames, 0);
   array = builder.CreateInsertValue(array, builder.getInt32(1), 1);
   return builder.CreateInsertValue(array, dimensions, 2);
@@ -403,39 +356,39 @@ Value* ExceptionGenerator::emitNativeCall(FunctionType* type, Value* callee,
   return invoke;
 }
 
-Value* ExceptionGenerator::codegen(const sun::ast::ThrowAST& statement) {
+Value* ExceptionGenerator::codegen(
+    const sun::semantic_analysis::program::ThrowNode& statement) {
   auto& builder = *ctx.builder;
   auto* function = builder.GetInsertBlock()->getParent();
-  const auto* operand = statement.value.get();
-  while (operand && operand->getType() == sun::ast::ASTNodeType::PAREN_EXPR) {
-    operand = static_cast<const sun::ast::ParenExprAST*>(operand)->getInner();
-  }
-  Value* value = nullptr;
+  Value* record = nullptr;
   for (auto active = nativeCatches_.rbegin(); active != nativeCatches_.rend();
        ++active) {
-    if (active->function != function) {
-      continue;
-    }
-    if (!operand ||
-        (operand->getType() == sun::ast::ASTNodeType::VARIABLE_REFERENCE &&
-         operand->getTargetDeclarationId() == active->binding)) {
-      value = active->record;
+    if (active->function == function &&
+        (!statement.value ||
+         (statement.rethrowBinding &&
+          statement.rethrowBinding == active->semanticBinding))) {
+      record = active->record;
       break;
     }
   }
-  if (!value) {
+  if (record) {
+    auto raise = module->getOrInsertFunction(
+        "sun_eh_raise", builder.getVoidTy(), builder.getPtrTy());
+    emitPossiblyThrowingCall(raise, {record}, true, "");
+  } else {
     if (!statement.value) {
       logAndThrowError("No active exception to rethrow",
-                       statement.getLocation());
+                       state_.position(statement.origin));
     }
-    auto type = std::static_pointer_cast<sun::types::ClassType>(
-        statement.value->getResolvedType());
-    auto* descriptor = exceptionDescriptor(*type);
-    // Evaluate the expression before claiming runtime storage: evaluation can
-    // itself throw.
-    auto* source = codegen(*statement.value);
-    state_.debugInfo.attachExpressionLocation(builder, statement.getLocation());
-    recordThrowSource(*module, statement.getLocation(), type->getDisplayName());
+    const auto& program = state_.semanticProgram();
+    const auto type = program.tree().node(statement.value).type;
+    auto* descriptor = exceptionDescriptor(type);
+    auto* source = gen_.codegen(statement.value);
+    const auto location = state_.position(statement.origin);
+    state_.debugInfo.attachExpressionLocation(builder, location);
+    recordThrowSource(
+        *module, location,
+        program.declarations().get(program.types().get(type).declaration).name);
     auto raise =
         module->getOrInsertFunction("sun_eh_throw", builder.getVoidTy(),
                                     builder.getPtrTy(), builder.getPtrTy());
@@ -444,74 +397,59 @@ Value* ExceptionGenerator::codegen(const sun::ast::ThrowAST& statement) {
     if (auto* direct = dyn_cast<CallInst>(call)) {
       direct->setTailCallKind(CallInst::TCK_NoTail);
     }
-  } else {
-    auto raise = module->getOrInsertFunction(
-        "sun_eh_raise", builder.getVoidTy(), builder.getPtrTy());
-    emitPossiblyThrowingCall(raise, {value}, true, "");
   }
   builder.CreateUnreachable();
   return nullptr;
 }
 
-Value* ExceptionGenerator::codegen(const sun::ast::TryCatchAST& statement) {
+Value* ExceptionGenerator::codegen(
+    const sun::semantic_analysis::program::TryNode& statement) {
+  const auto& program = state_.semanticProgram();
   auto& builder = *ctx.builder;
   auto* function = builder.GetInsertBlock()->getParent();
   auto* continuation =
       BasicBlock::Create(ctx.getContext(), "try.end", function);
   std::vector<NativeHandler> handlers;
   for (const auto& source : statement.handlers) {
-    Constant* type = ConstantPointerNull::get(builder.getPtrTy());
-    if (source.binding) {
-      type =
-          exceptionDescriptor(*std::static_pointer_cast<sun::types::ClassType>(
-              source.binding->getResolvedType()));
-    }
+    Constant* type =
+        source.binding
+            ? exceptionDescriptor(
+                  program.declarations().get(source.binding).getType())
+            : ConstantPointerNull::get(builder.getPtrTy());
     auto* block = BasicBlock::Create(ctx.getContext(), "catch.body", function);
     auto* exception =
         PHINode::Create(builder.getPtrTy(), 0, "caught.record", block);
     handlers.push_back({function, type, block, exception, scopes().size()});
   }
   const auto saved = nativeHandlers_.size();
-  // The dispatch stack is visited in reverse, preserving source order here.
   for (auto handler = handlers.rbegin(); handler != handlers.rend();
        ++handler) {
     nativeHandlers_.push_back(*handler);
   }
-  scopes().push(statement.body->getLocation());
-  codegen(*statement.body);
-  scopes().pop();
+  gen_.codegen(statement.body);
   if (!builder.GetInsertBlock()->getTerminator()) {
     builder.CreateBr(continuation);
   }
   nativeHandlers_.resize(saved);
-  for (std::size_t i = 0; i < handlers.size(); ++i) {
+  for (size_t i = 0; i < handlers.size(); ++i) {
     const auto& source = statement.handlers[i];
-    const auto& handler = handlers[i];
-    builder.SetInsertPoint(handler.block);
+    builder.SetInsertPoint(handlers[i].block);
     auto* caught =
         exceptionStorage(storageTypes(*module, ctx.exceptionTraceDepth).value,
                          "caught.exception");
     auto take =
         module->getOrInsertFunction("sun_eh_take", builder.getVoidTy(),
                                     builder.getPtrTy(), builder.getPtrTy());
-    builder.CreateCall(take, {handler.exception, caught});
-    scopes().push(source.body->getLocation());
-    sun::semantic_analysis::DeclarationId binding;
+    builder.CreateCall(take, {handlers[i].exception, caught});
     if (source.binding) {
-      binding = source.binding->getDeclarationId();
-      auto* slot = gen_.createEntryBlockAlloca(function, "catch.binding",
-                                               builder.getPtrTy());
-      builder.CreateStore(
+      gen_.variableGenerator().bindSemanticPayload(
+          source.binding,
           builder.CreateConstGEP1_64(builder.getInt8Ty(), caught,
-                                     layout::payloadOffset),
-          slot);
-      scopes().back().variables[binding] = slot;
-      scopes().back().indirectBindings.insert(binding);
+                                     layout::payloadOffset));
     }
-    nativeCatches_.push_back({function, binding, caught});
-    codegen(*source.body);
+    nativeCatches_.push_back({function, caught, source.binding});
+    gen_.codegen(source.body);
     nativeCatches_.pop_back();
-    scopes().pop();
     if (!builder.GetInsertBlock()->getTerminator()) {
       builder.CreateBr(continuation);
     }
@@ -520,6 +458,61 @@ Value* ExceptionGenerator::codegen(const sun::ast::TryCatchAST& statement) {
   if (pred_empty(continuation)) {
     builder.CreateUnreachable();
   }
-  return builder.getInt32(0);
+  return nullptr;
 }
+
+Function* ExceptionGenerator::wrapMain(Function* target,
+                                       const sun::support::Position& location) {
+  target->setName("__sun_main_result_body");
+  auto* wrapper = Function::Create(
+      target->getFunctionType(), GlobalValue::ExternalLinkage, "main", *module);
+  auto& builder = *ctx.builder;
+  CodegenState::ReturnGuard restoreReturn(state_);
+  state_.frame.canError = false;
+  builder.SetInsertPoint(
+      BasicBlock::Create(ctx.getContext(), "entry", wrapper));
+  state_.debugInfo.enterFunction(builder, wrapper, "sun_main_exception_entry",
+                                 location);
+  state_.debugInfo.attachExpressionLocation(builder, location);
+  scopes().push().isFunctionBoundary = true;
+  auto* handler =
+      BasicBlock::Create(ctx.getContext(), "main.exception", wrapper);
+  auto* exception =
+      PHINode::Create(builder.getPtrTy(), 0, "caught.record", handler);
+  nativeHandlers_.push_back({wrapper,
+                             ConstantPointerNull::get(builder.getPtrTy()),
+                             handler, exception, scopes().size()});
+  std::vector<Value*> arguments;
+  for (auto& argument : wrapper->args()) {
+    arguments.push_back(&argument);
+  }
+  auto* result = emitPossiblyThrowingCall(target->getFunctionType(), target,
+                                          arguments, true, "");
+  nativeHandlers_.pop_back();
+  if (target->getReturnType()->isVoidTy()) {
+    builder.CreateRetVoid();
+  } else {
+    builder.CreateRet(result);
+  }
+  builder.SetInsertPoint(handler);
+  auto* caught = exceptionStorage(
+      storageTypes(*module, ctx.exceptionTraceDepth).value, "main.caught");
+  auto take =
+      module->getOrInsertFunction("sun_eh_take", builder.getVoidTy(),
+                                  builder.getPtrTy(), builder.getPtrTy());
+  builder.CreateCall(take, {exception, caught});
+  nativeCatches_.push_back({wrapper, caught, {}});
+  reportCurrentException(location, true);
+  nativeCatches_.pop_back();
+  builder.CreateCall(module->getOrInsertFunction("exit", builder.getVoidTy(),
+                                                 builder.getInt32Ty()),
+                     {builder.getInt32(1)});
+  builder.CreateUnreachable();
+  scopes().pop();
+  state_.debugInfo.exitFunction(wrapper);
+  gen_.noteUserDefinedFunction(target->getName().str());
+  gen_.noteUserDefinedFunction("main");
+  return wrapper;
+}
+
 }  // namespace sun::codegen::exceptions

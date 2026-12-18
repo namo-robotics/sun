@@ -20,7 +20,7 @@ using sun::types::unwrapRef;
 
 void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
   sema_.analyzeExpr(*ifExpr.getCond());
-  checkConditionType(*ifExpr.getCond());
+  checkConditionType(ctx_.expressionFacts(), *ifExpr.getCond());
 
   // Check for type guard pattern: _is<T>(var)
   auto typeGuard = extractTypeGuard(*ifExpr.getCond());
@@ -38,7 +38,9 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
     sema_.analyzeExpr(*ifExpr.getElse());
   }
 
-  ifExpr.setResolvedType(Types::Void());
+  ctx_.expressionFacts().set(ifExpr, Types::Void());
+  sema_.builder().constructBranch(ifExpr, *ifExpr.getCond(), *ifExpr.getThen(),
+                                  ifExpr.getElse());
 }
 
 void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
@@ -48,13 +50,17 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
 
   // Enum discriminants get variant patterns, payload bindings, and
   // exhaustiveness checking
-  TypePtr discType = unwrapRef(matchExpr.getDiscriminant()->getResolvedType());
+  TypePtr discType =
+      unwrapRef(ctx_.expressionFacts().get(*(matchExpr.getDiscriminant())));
   if (discType && discType->isEnum()) {
     sema_.enums().analyzeEnumMatch(
         matchExpr, std::static_pointer_cast<sun::types::EnumType>(discType),
         expectedType);
-    matchExpr.setResolvedType(preparedMatchType(matchExpr));
-    checkOwnedMatchArmTypes(matchExpr);
+    const auto resultType =
+        preparedMatchType(ctx_.expressionFacts(), matchExpr);
+    ctx_.expressionFacts().set(matchExpr, resultType);
+    sema_.builder().constructMatch(matchExpr, resultType);
+    checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
     return;
   }
 
@@ -82,7 +88,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
             "Typed match pattern does not match the concrete discriminant",
             arm.pattern->getLocation());
       }
-      auto source = matchExpr.getDiscriminant()->getResolvedType();
+      auto source = ctx_.expressionFacts().get(*(matchExpr.getDiscriminant()));
       if (sun::types::isMutableRef(bindingType) && source->isReference() &&
           !sun::types::isMutableRef(source)) {
         logAndThrowError(
@@ -94,14 +100,18 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
           *matchExpr.getDiscriminant(), "typed match binding",
           !sun::types::isMutableRef(bindingType), false,
           arm.pattern->getLocation());
-      arm.matchedVariantTags = {0};
-      arm.pattern->setResolvedType(discType);
+      ctx_.expressionFacts().matchedTags(*arm.body) = {0};
+      ctx_.expressionFacts().set(*(arm.pattern), discType);
       auto& binding = arm.bindings.front();
-      binding.resolvedType = bindingType;
+
+      sema_.builder().constructTypedPattern(arm, discType, bindingType);
       ctx_.enterScope();
       if (!binding.isWildcard) {
-        ctx_.currentScope().declareVariable(binding.name, bindingType, false,
-                                            false, binding.declaration.id);
+        ctx_.currentScope().declareVariable(
+            binding.name, bindingType, false, false,
+            ctx_.declarationRegistry()
+                .getDeclarationIdentity(binding.declaration)
+                .id);
       }
       sema_.analyzeExpr(*arm.body, expectedType);
       ctx_.exitScope();
@@ -121,16 +131,19 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
   bool allArmsMatch = expectedType != nullptr;
   if (expectedType) {
     for (const auto& arm : matchExpr.getArms()) {
-      if (arm.body->getResolvedType() != expectedType) {
+      if (ctx_.expressionFacts().get(*(arm.body)) != expectedType) {
         allArmsMatch = false;
         break;
       }
     }
   }
-  matchExpr.setResolvedType(allArmsMatch ? expectedType
-                                         : preparedMatchType(matchExpr));
-  checkOwnedMatchCoverage(matchExpr, discType);
-  checkOwnedMatchArmTypes(matchExpr);
+  const auto resultType =
+      allArmsMatch ? expectedType
+                   : preparedMatchType(ctx_.expressionFacts(), matchExpr);
+  ctx_.expressionFacts().set(matchExpr, resultType);
+  sema_.builder().constructMatch(matchExpr, resultType);
+  checkOwnedMatchCoverage(ctx_.expressionFacts(), matchExpr, discType);
+  checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
 }
 
 void BodyAnalyzer::analyzeForLoop(sun::ast::ForExprAST& forExpr) {
@@ -141,14 +154,19 @@ void BodyAnalyzer::analyzeForLoop(sun::ast::ForExprAST& forExpr) {
   }
   if (forExpr.getCondition()) {
     sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getCondition()));
-    checkConditionType(*forExpr.getCondition());
+    checkConditionType(ctx_.expressionFacts(), *forExpr.getCondition());
   }
   if (forExpr.getIncrement()) {
     sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getIncrement()));
   }
+  sema_.builder().beginLoopConstruction();
   sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getBody()));
   ctx_.exitScope();
-  forExpr.setResolvedType(Types::Float64());  // for loops return 0.0
+  ctx_.expressionFacts().set(forExpr,
+                             Types::Float64());  // for loops return 0.0
+  sema_.builder().finishLoopConstruction(
+      forExpr, forExpr.getCondition(), *forExpr.getBody(),
+      forExpr.getIncrement(), forExpr.getInit());
 }
 
 void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
@@ -156,12 +174,11 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   sema_.analyzeExpr(const_cast<ExprAST&>(*forInExpr.getIterable()));
 
   // Get the type of the iterable
-  auto iterableType = forInExpr.getIterable()->getResolvedType();
+  auto iterableType = ctx_.expressionFacts().get(*(forInExpr.getIterable()));
 
   // Convert loop variable type annotation to type
   auto loopVarType =
       sema_.typeResolver().typeAnnotationToType(forInExpr.getLoopVarType());
-  forInExpr.setResolvedLoopVarType(loopVarType);
 
   // Verify the iterable type implements IIterator<T> or IIterable<T>
   auto classType = std::dynamic_pointer_cast<ClassType>(iterableType);
@@ -175,10 +192,12 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   bool implementsIterable = false;
   // The iteration protocols are recognized by their declarations' source names.
   for (auto interfaceId : classType->getImplementedInterfaces()) {
-    const auto& instance = ctx_.results().declarations.get(interfaceId);
+    const auto& instance =
+        ctx_.state().declarationRegistry.getDeclarationRecord(interfaceId);
     const auto& source =
         instance.specialization
-            ? ctx_.results().declarations.get(instance.specialization->source)
+            ? ctx_.state().declarationRegistry.getDeclarationRecord(
+                  instance.specialization->source)
             : instance;
     if (source.name == "IIterator") {
       implementsIterator = true;
@@ -198,11 +217,10 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   // Resolve the iterator class: the iterable itself, or what iter()
   // returns. Codegen relies on these shapes, so they are all errors here.
   std::shared_ptr<ClassType> iteratorType = classType;
+  const sun::types::ClassMethod* selectedFactory = nullptr;
   if (!implementsIterator) {
     const auto* iterMethod = classType->getMethod("iter");
-    if (iterMethod) {
-      forInExpr.forInAnalysis().iteratorFactory = iterMethod->declarationId;
-    }
+    selectedFactory = iterMethod;
     iteratorType = iterMethod
                        ? std::dynamic_pointer_cast<ClassType>(
                              sun::types::unwrapRef(iterMethod->returnType))
@@ -223,8 +241,6 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
                      forInExpr.getLocation());
   }
 
-  forInExpr.forInAnalysis().iteratorNext = nextMethod->declarationId;
-  forInExpr.forInAnalysis().iteratorResultType = nextMethod->returnType;
 
   // next() takes exactly the iterable by ref: codegen passes the
   // iterable's address, so any other parameter type would reinterpret it
@@ -270,7 +286,6 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
       !loopVarType->isReference() &&
       sun::types::unwrapRef(elementType)->equals(*loopVarType)) {
     loopVarType = elementType;
-    forInExpr.setResolvedLoopVarType(loopVarType);
   }
   if (loopVarType && !elementType->isTypeParameter() &&
       !loopVarType->isTypeParameter() && !elementType->equals(*loopVarType)) {
@@ -282,41 +297,62 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   }
 
   // Create scope for loop body with loop variable
+  sema_.builder().beginIterationConstruction(forInExpr, loopVarType);
   ctx_.enterScope();
-  ctx_.currentScope().declareVariable(forInExpr.getLoopVar(), loopVarType,
-                                      /*isParam=*/false, forInExpr.isConst(),
-                                      forInExpr.getDeclarationId());
+  ctx_.currentScope().declareVariable(
+      forInExpr.getLoopVar(), loopVarType,
+      /*isParam=*/false, forInExpr.isConst(),
+      ctx_.declarationRegistry().getDeclarationId(forInExpr));
   sema_.analyzeExpr(const_cast<ExprAST&>(*forInExpr.getBody()));
   ctx_.exitScope();
 
-  forInExpr.setResolvedType(Types::Float64());  // for-in loops return 0.0
+  ctx_.expressionFacts().set(forInExpr,
+                             Types::Float64());  // for-in loops return 0.0
+  sema_.builder().finishIterationConstruction(forInExpr, selectedFactory,
+                                              *nextMethod);
 }
 
 void BodyAnalyzer::analyzeUnsafeBlock(sun::ast::UnsafeBlockAST& unsafeBlock) {
   // Track that we're inside an unsafe block
   ctx_.enterUnsafeBlock();
 
-  // Analyze the body
+  // Unsafe blocks have the same lexical visibility as ordinary blocks.
+  ctx_.enterScope();
   sema_.bodies().analyzeBlock(unsafeBlock.getBody());
+  ctx_.exitScope();
 
   // Exit unsafe block tracking
   ctx_.exitUnsafeBlock();
 
+  sema_.builder().constructUnsafe(unsafeBlock);
   const auto& body = unsafeBlock.getBody();
-  unsafeBlock.setResolvedType(
-      body.isEmpty() ? Types::Void()
-                     : requireResolvedType(*body.getBody().back()));
+  ctx_.expressionFacts().set(unsafeBlock,
+                             body.isEmpty()
+                                 ? Types::Void()
+                                 : requireResolvedType(ctx_.expressionFacts(),
+                                                       *body.getBody().back()));
 }
 
 void BodyAnalyzer::analyzeReturnExpr(sun::ast::ReturnExprAST& returnExpr) {
+  TypePtr declaredReturn = ctx_.currentFunctionReturnType();
   if (returnExpr.hasValue()) {
     // Propagate the function's return type for return-position inference
     // (e.g. `return Option.None;`)
-    TypePtr declaredReturn = ctx_.currentFunctionReturnType();
-    returnExpr.setTargetType(declaredReturn);
+    ctx_.expressionFacts().setReturnTarget(returnExpr, declaredReturn);
     sema_.analyzeExpr(const_cast<ExprAST&>(*returnExpr.getValue()),
                       declaredReturn);
-    TypePtr valueType = requireResolvedType(*returnExpr.getValue());
+    TypePtr valueType =
+        requireResolvedType(ctx_.expressionFacts(), *returnExpr.getValue());
+    // Call results are final here. Legacy block expressions can still carry
+    // a void annotation even when their last branch produces a value.
+    const auto valueKind = returnExpr.getValue()->getType();
+    if ((valueKind == sun::ast::ASTNodeType::CALL ||
+         valueKind == sun::ast::ASTNodeType::GENERIC_CALL) &&
+        valueType->isVoid() && declaredReturn && !declaredReturn->isVoid()) {
+      logAndThrowError("Return requires a value of type '" +
+                           declaredReturn->toDisplayString() + "'",
+                       returnExpr.getLocation());
+    }
     const bool returnsPayloadEnum =
         valueType->isEnum() &&
         static_cast<const sun::types::EnumType&>(*valueType).hasPayload();
@@ -346,16 +382,16 @@ void BodyAnalyzer::analyzeReturnExpr(sun::ast::ReturnExprAST& returnExpr) {
       sema_.expressions().checkMoveSource(*returnExpr.getValue(),
                                           returnExpr.getLocation());
     }
-    returnExpr.setResolvedType(valueType);
+    ctx_.expressionFacts().set(returnExpr, valueType);
   } else {
-    TypePtr declaredReturn = ctx_.currentFunctionReturnType();
     if (declaredReturn && !declaredReturn->isVoid()) {
       logAndThrowError("Return requires a value of type '" +
                            declaredReturn->toDisplayString() + "'",
                        returnExpr.getLocation());
     }
-    returnExpr.setResolvedType(Types::Void());
+    ctx_.expressionFacts().set(returnExpr, Types::Void());
   }
+  sema_.builder().constructReturn(returnExpr, declaredReturn);
 }
 
 }  // namespace sun::semantic_analysis

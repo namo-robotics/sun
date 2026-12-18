@@ -31,6 +31,15 @@ class SemanticTree {
    */
   const SemanticNode& node(SemanticNodeId id) const;
 
+  /** Return operation IDs in their original allocation order. */
+  std::vector<SemanticNodeId> ids() const {
+    std::vector<SemanticNodeId> result;
+    for (size_t i = 0; i < records_.size(); ++i) {
+      result.emplace_back(programId_, i + 1);
+    }
+    return result;
+  }
+
   /** Report how many records this storage contains. */
   size_t size() const { return records_.size(); }
 

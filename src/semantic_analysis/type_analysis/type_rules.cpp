@@ -76,8 +76,8 @@ bool isComparisonOp(TokenKind op) {
 
 /** Coerces a fitting integer literal to the requested type without accepting
  * overflow. */
-bool tryCoerceIntegerLiteral(ExprAST* expr, TypePtr targetType,
-                             bool throwOnFail) {
+bool tryCoerceIntegerLiteral(ExpressionFacts& expressionFacts, ExprAST* expr,
+                             TypePtr targetType, bool throwOnFail) {
   if (!expr || !targetType || !targetType->isPrimitive()) {
     return false;
   }
@@ -99,7 +99,7 @@ bool tryCoerceIntegerLiteral(ExprAST* expr, TypePtr targetType,
 
   if (literalFitsInType(numLit.getMagnitude(), numLit.isNegative(),
                         targetType->getKind())) {
-    expr->setResolvedType(targetType);
+    expressionFacts.set(*(expr), targetType);
     return true;
   }
 
@@ -117,15 +117,16 @@ bool tryCoerceIntegerLiteral(ExprAST* expr, TypePtr targetType,
  * another char and does nothing else. Both are an i32 underneath, so without
  * this check `'a' + 1` and `c == 65` would quietly take the integer path.
  */
-void checkCharOperands(const sun::ast::BinaryExprAST& binExpr) {
+void checkCharOperands(const ExpressionFacts& expressionFacts,
+                       const sun::ast::BinaryExprAST& binExpr) {
   const ExprAST* lhs = binExpr.getLHS();
   const ExprAST* rhs = binExpr.getRHS();
   if (!lhs || !rhs) {
     return;
   }
 
-  auto lhsType = unwrapRef(lhs->getResolvedType());
-  auto rhsType = unwrapRef(rhs->getResolvedType());
+  auto lhsType = unwrapRef(expressionFacts.get(*(lhs)));
+  auto rhsType = unwrapRef(expressionFacts.get(*(rhs)));
   bool lhsIsChar = lhsType && lhsType->isChar();
   bool rhsIsChar = rhsType && rhsType->isChar();
   if (!lhsIsChar && !rhsIsChar) {
@@ -154,87 +155,6 @@ void checkCharOperands(const sun::ast::BinaryExprAST& binExpr) {
   }
 }
 
-/**
- * An untyped numeric literal takes its type from context: the type the
- * surrounding expression expects, or failing that the operand it is combined
- * with. Without this the literal keeps its default i32/f64 type and codegen
- * widens the other operand to match, so `u8_var + 32` would produce an i32
- * value where semantic analysis promised a u8.
- */
-void coerceBinaryLiteralOperands(const sun::ast::BinaryExprAST& binExpr,
-                                 const TypePtr& expectedType) {
-  // Returns true if the literal took the target type
-  auto coerceNumericLiteral = [](const ExprAST* literal,
-                                 const TypePtr& targetType) {
-    auto target = unwrapRef(targetType);
-    if (!literal || !target || !target->isPrimitive()) {
-      return false;
-    }
-    auto* expr = const_cast<ExprAST*>(literal);
-
-    const auto& num = static_cast<const NumberExprAST&>(*literal);
-    if (num.isInteger()) {
-      if (!target->isIntegral()) {
-        return false;
-      }
-      return tryCoerceIntegerLiteral(expr, target, /*throwOnFail=*/false);
-    }
-    if (!target->isFloatingPoint()) {
-      return false;
-    }
-    expr->setResolvedType(target);
-    return true;
-  };
-
-  const ExprAST* lhs = binExpr.getLHS();
-  const ExprAST* rhs = binExpr.getRHS();
-  if (!lhs || !rhs) {
-    return;
-  }
-
-  // A suffixed literal (21u8) is a typed operand, not a followable literal
-  auto isUntypedLiteral = [](const ExprAST* e) {
-    return e->getType() == ASTNodeType::NUMBER &&
-           !static_cast<const NumberExprAST&>(*e).hasSuffix();
-  };
-  bool lhsIsLiteral = isUntypedLiteral(lhs);
-  bool rhsIsLiteral = isUntypedLiteral(rhs);
-  if (!lhsIsLiteral && !rhsIsLiteral) {
-    return;
-  }
-
-  // A comparison's expected type describes its bool result, not its operands
-  TokenKind op = binExpr.getOp().kind;
-  auto expected = unwrapRef(expectedType);
-  if (!isComparisonOp(op) && expected && expected->isNumeric()) {
-    bool coerced = false;
-    if (lhsIsLiteral) {
-      coerced = coerceNumericLiteral(lhs, expected) || coerced;
-    }
-    if (rhsIsLiteral) {
-      coerced = coerceNumericLiteral(rhs, expected) || coerced;
-    }
-    // The context type wins; adapting to the other operand would undo it
-    if (coerced) {
-      return;
-    }
-  }
-
-  if (lhsIsLiteral && rhsIsLiteral) {
-    return;  // no typed operand to follow
-  }
-  if (rhsIsLiteral) {
-    coerceNumericLiteral(rhs, lhs->getResolvedType());
-    return;
-  }
-  // A shift produces the left operand's type, so the shift amount must not
-  // drag the result down to its own type.
-  if (op == TokenKind::LEFT_SHIFT || op == TokenKind::RIGHT_SHIFT) {
-    return;
-  }
-  coerceNumericLiteral(lhs, rhs->getResolvedType());
-}
-
 TypePtr unifyTernaryTypes(const TypePtr& thenType, const TypePtr& elseType,
                           std::optional<sun::support::Position> loc) {
   auto result = TypeInferer::branches(thenType, elseType,
@@ -253,12 +173,13 @@ TypePtr unifyTernaryTypes(const TypePtr& thenType, const TypePtr& elseType,
 }
 
 /** Infers the element type from the first element, widened by the hint. */
-void resolveArrayLiteralType(sun::ast::ArrayLiteralAST& arrLit,
-                             const TypePtr& expectedType) {
+TypePtr resolveArrayLiteralType(ExpressionFacts& expressionFacts,
+                                sun::ast::ArrayLiteralAST& arrLit,
+                                const TypePtr& expectedType) {
   TypePtr first = arrLit.getElements().empty()
                       ? nullptr
                       : sun::semantic_analysis::requireResolvedType(
-                            *arrLit.getElements().front());
+                            expressionFacts, *arrLit.getElements().front());
   TypePtr expectedElement;
   if (auto hint = unwrapRef(expectedType); hint && hint->isArray()) {
     expectedElement =
@@ -268,12 +189,14 @@ void resolveArrayLiteralType(sun::ast::ArrayLiteralAST& arrLit,
                ((expectedElement->isInt64() && first->isInt32()) ||
                 (expectedElement->isFloat64() && first->isFloat32()) ||
                 expectedElement->equals(*first));
-  arrLit.setResolvedType(requireInferredType(
+  auto selected = requireInferredType(
       TypeInferer::array(first, arrLit.getElements().size(), expectedElement,
                          widen),
       arrLit.getLocation(),
       arrLit.getElements().empty() ? "Cannot infer type of empty array literal"
-                                   : "Cannot infer array element type"));
+                                   : "Cannot infer array element type");
+  expressionFacts.set(arrLit, selected);
+  return selected;
 }
 
 /** Applies the payload allowlist, then rejects recursion by value. */

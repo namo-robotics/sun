@@ -4035,10 +4035,10 @@ std::unique_ptr<MoonScopeAST> Parser::collectMoonImport(
           }
           auto name = path.back();
           path.pop_back();
-          nsAST->setQualifiedName(QualifiedName(path, name));
+          nsAST->setImportedName(QualifiedName(path, name));
           if (auto key = moduleKeys.find(originalModule->second);
               key != moduleKeys.end()) {
-            nsAST->declarationIdentity().imported =
+            nsAST->sourceDeclaration().imported =
                 sun::semantic_analysis::LibraryDeclarationIdentity{key->second};
           }
         }
@@ -4117,7 +4117,7 @@ void Parser::createModuleStubs(
     if (ast) {
       if (auto* ifaceDef = dynamic_cast<InterfaceDefinitionAST*>(ast.get())) {
         ifaceDef->setPrecompiled(true);
-        ifaceDef->setQualifiedName(
+        ifaceDef->setImportedName(
             QualifiedName(scopePath, ifaceDef->getName()));
       }
       moduleAST.push_back(std::move(ast));
@@ -4137,7 +4137,7 @@ void Parser::createModuleStubs(
     if (ast) {
       if (auto* classDef = dynamic_cast<ClassDefinitionAST*>(ast.get())) {
         classDef->setPrecompiled(true);
-        classDef->setQualifiedName(
+        classDef->setImportedName(
             QualifiedName(scopePath, classDef->getName()));
       }
       moduleAST.push_back(std::move(ast));
@@ -4164,7 +4164,7 @@ void Parser::createModuleStubs(
     if (ast) {
       if (auto* varDef = dynamic_cast<VariableCreationAST*>(ast.get())) {
         varDef->setPrecompiled(true);
-        varDef->setQualifiedName(QualifiedName(scopePath, varDef->getName()));
+        varDef->setImportedName(QualifiedName(scopePath, varDef->getName()));
       }
       moduleAST.push_back(std::move(ast));
     }
@@ -4182,7 +4182,7 @@ void Parser::createModuleStubs(
 
     auto ast = deserializer.deserialize(node);
     if (ast) {
-      static_cast<EnumDefinitionAST&>(*ast).setQualifiedName(
+      static_cast<EnumDefinitionAST&>(*ast).setImportedName(
           QualifiedName(scopePath, metadata.enums(i).name()));
       moduleAST.push_back(std::move(ast));
     }
@@ -4201,7 +4201,7 @@ void Parser::createModuleStubs(
     if (ast) {
       if (auto* funcAST = dynamic_cast<FunctionAST*>(ast.get())) {
         funcAST->setPrecompiled(true);
-        funcAST->getProtoMut().setQualifiedName(
+        funcAST->getProtoMut().setImportedName(
             QualifiedName(scopePath, funcAST->getProto().getName()));
       }
       moduleAST.push_back(std::move(ast));

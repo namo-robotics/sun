@@ -51,11 +51,15 @@ struct TypeRecord {
   std::vector<TypeId> parameters;
   TypeId result;
   std::vector<DeclarationId> members;
-  /** Implemented interface types in semantic declaration order. */
+  /** Direct parent of an interface; class conformance belongs to its
+   * declaration. */
   std::vector<TypeId> interfaces;
   bool isMutable = false;
   bool canThrow = false;
   bool requiresUnsafe = false;
+  /** A foreign signature accepts promoted arguments after its fixed parameters.
+   */
+  bool isCVariadic = false;
   bool packed = false;
   std::optional<uint64_t> alignment;
 
@@ -63,14 +67,14 @@ struct TypeRecord {
   bool operator==(const TypeRecord& other) const {
     return std::tie(kind, bitWidth, isSigned, hasRefEnvironment, declaration,
                     element, dimensions, parameters, result, members,
-                    interfaces, isMutable, canThrow, requiresUnsafe, packed,
-                    alignment) ==
+                    interfaces, isMutable, canThrow, requiresUnsafe,
+                    isCVariadic, packed, alignment) ==
            std::tie(other.kind, other.bitWidth, other.isSigned,
                     other.hasRefEnvironment, other.declaration, other.element,
                     other.dimensions, other.parameters, other.result,
                     other.members, other.interfaces, other.isMutable,
-                    other.canThrow, other.requiresUnsafe, other.packed,
-                    other.alignment);
+                    other.canThrow, other.requiresUnsafe, other.isCVariadic,
+                    other.packed, other.alignment);
   }
 };
 

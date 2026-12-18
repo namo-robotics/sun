@@ -10,15 +10,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "codegen/llvm_type_resolver.h"
 #include "support/position.h"
-#include "types/types.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
-using sun::types::TypePtr;
 
 /** Builds source-level debug metadata for generated LLVM code. */
 class DebugInfoBuilder {
@@ -27,7 +26,21 @@ class DebugInfoBuilder {
   std::unique_ptr<llvm::DIBuilder> di_;
   llvm::DICompileUnit* cu_ = nullptr;
   std::map<std::string, llvm::DIFile*> fileCache_;
-  std::map<const sun::types::Type*, llvm::DIType*> typeCache_;
+
+  /** Hash local positions while equality retains the containing program
+   * identity. */
+  struct ProgramTypeHash {
+    /** Return the hash of a type's local table position. */
+    size_t operator()(semantic_analysis::program::TypeId id) const {
+      return std::hash<size_t>{}(id.index());
+    }
+  };
+
+  /** Completed debug types and forward declarations for recursive semantic
+   * types. */
+  std::unordered_map<semantic_analysis::program::TypeId, llvm::TrackingMDRef,
+                     ProgramTypeHash>
+      programTypeCache_;
   // Innermost-last stack of subprogram / lexical block scopes for the
   // function currently being emitted (mirrors CodegenVisitor's scopes).
   std::vector<llvm::DIScope*> scopeStack_;
@@ -88,23 +101,28 @@ class DebugInfoBuilder {
    */
   void clearLocation(llvm::IRBuilderBase& builder);
 
-  /** Emits debug metadata identifying a function parameter and its storage. */
-  void declareParameter(llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
-                        const std::string& name, const TypePtr& type,
-                        const sun::support::Position& loc, unsigned argNo,
-                        bool artificial = false);
-  /**
-   * 'this' receiver: a pointer to the class struct, marked artificial.
+  /** Describe storage using a published semantic type.
+   * For example, an unsigned parameter retains its name, width and encoding.
+   * @param builder Builder positioned at the declaration.
+   * @param alloca Storage allocated for the variable or parameter.
+   * @param name Source binding name.
+   * @param program Published type storage.
+   * @param type Published language type.
+   * @param loc Source declaration location.
+   * @param argument One-based parameter number, or zero for a local.
    */
-  void declareThisParameter(llvm::IRBuilderBase& builder,
-                            llvm::AllocaInst* alloca, const TypePtr& classType);
-  /** Emits debug metadata identifying a local variable and its storage. */
-  void declareLocal(llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
-                    const std::string& name, const TypePtr& type,
-                    const sun::support::Position& loc);
+  void declareSemanticVariable(
+      llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
+      const std::string& name,
+      const semantic_analysis::program::SemanticProgram& program,
+      semantic_analysis::program::TypeId type,
+      const sun::support::Position& loc, unsigned argument = 0);
 
-  /** Returns debug metadata describing the supplied semantic type. */
-  llvm::DIType* resolveType(const TypePtr& type);
+  /** Resolve debug metadata from immutable semantic types, including array
+   * elements. */
+  llvm::DIType* resolveSemanticType(
+      const semantic_analysis::program::SemanticProgram& program,
+      semantic_analysis::program::TypeId type);
 
   /** Completes debug metadata construction before the module is emitted. */
   void finalize();
@@ -126,8 +144,7 @@ class DebugInfoBuilder {
       const std::optional<std::string>& hint);
   /** Returns the debug scope active within the supplied function. */
   llvm::DILocalScope* currentLocalScope(llvm::Function* func) const;
-  /** Constructs debug metadata describing a semantic type. */
-  llvm::DIType* resolveTypeImpl(const sun::types::Type& type);
+
   /** Creates debug metadata for a pointer to the supplied type. */
   llvm::DIType* pointerTo(llvm::DIType* pointee);
   /** Creates debug metadata describing the fields of an LLVM structure. */

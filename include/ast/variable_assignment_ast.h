@@ -5,34 +5,16 @@
 #include <memory>
 #include <string>
 
-#include "ast/analysis.h"
 #include "ast/expr_ast.h"
 #include "semantic_analysis/qualified_name.h"
 
-/** Defines syntax-tree nodes and the annotations used to analyze them. */
+/** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
 
 /** An assignment that replaces the value stored in a target expression. */
 class VariableAssignmentAST : public ExprAST {
   std::string name;
   std::unique_ptr<ExprAST> value;
-
- protected:
-  /**
-   * Override to allocate VariableAnalysis instead of base ExprAnalysis
-   */
-  void ensureAnalysis() const override {
-    if (!analysis_) {
-      analysis_ = std::make_unique<VariableAnalysis>();
-    }
-  }
-
- private:
-  /** Accesses the variable assignment annotations used by later passes. */
-  VariableAnalysis& varAnalysis() const {
-    ensureAnalysis();
-    return static_cast<VariableAnalysis&>(*analysis_);
-  }
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -64,19 +46,6 @@ class VariableAssignmentAST : public ExprAST {
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override { return "VarAssign\n" + name; }
 
-  /**
-   * Qualified name (after semantic analysis qualifies it). A module-level
-   * global is emitted using its declaration ID, so codegen looks the symbol up
-   * by this rather than by the name written at the assignment.
-   */
-  const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return varAnalysis().qualifiedName;
-  }
-
-  /** Records the declaration name together with its enclosing scopes. */
-  void setQualifiedName(sun::semantic_analysis::QualifiedName qname) {
-    varAnalysis().qualifiedName = std::move(qname);
-  }
 };
 
 }  // namespace sun::ast

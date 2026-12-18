@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "abi/exception_layout.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/native_archive.h"
 
@@ -27,6 +28,11 @@ class BlockExprAST;
 /** Declares semantic analysis used to validate bundle exports. */
 namespace sun::semantic_analysis {
 class SemanticAnalyzer;
+}
+
+/** Declares immutable metadata consumed by library serialization. */
+namespace sun::semantic_analysis::program {
+class SemanticProgram;
 }
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
@@ -122,9 +128,8 @@ class MoonBuilder {
   static NativeSymbols prepareNativeSymbols(const LoadedInputs& inputs);
   /** Returns validated exports with bundle-local source identifiers. */
   static ExportMetadata collectMetadata(
-      const sun::ast::BlockExprAST& program,
-      sun::semantic_analysis::SemanticAnalyzer& analyzer,
-      const std::string& inputHash, uint32_t staticInitOrder);
+      const std::vector<sun::moon::ModuleMetadata>& prepared,
+      uint32_t staticInitOrder);
   /** Compiles prepared inputs and returns the driver and its export metadata.
    */
   static CompiledBundle compile(const LoadedInputs& inputs,
