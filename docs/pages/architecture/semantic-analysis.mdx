@@ -1,7 +1,7 @@
 # Semantic Analysis
 
 Semantic analysis resolves declarations, checks types and language rules, and
-constructs an owned `SemanticProgram` as it traverses source syntax. For example,
+constructs an owned `SemanticUnit` as it traverses source syntax. For example,
 `var x: i32 = 40` registers `x`, checks the literal against `i32`, and produces a
 semantic storage declaration and initialization operation using the same
 `DeclarationId` that name lookup assigned.
@@ -12,12 +12,12 @@ flowchart LR
     subgraph Analysis["SemanticAnalyzer"]
         Traverse["Traverse syntax with cooperating analyzers"]
         Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
-        Builder["SemanticProgramBuilder<br/>owned by SemanticAnalysisState.construction"]
+        Builder["SemanticUnitBuilder<br/>owned by SemanticAnalysisState.construction"]
         Traverse <-->|register and look up declarations| Registry
         Traverse -->|construct semantic records and operations| Builder
         Builder <-->|reserve IDs and read persistent keys| Registry
     end
-    Builder -->|validate and publish| Program["Immutable SemanticProgram"]
+    Builder -->|validate and publish| Program["Immutable SemanticUnit"]
     Program --> Borrow["Read-only borrow checking"]
     Program --> Codegen["LLVM code generation"]
     Program --> Editor["Editor queries"]
@@ -54,7 +54,7 @@ builder accepts resolved IDs, types, origins and metadata and assembles the
 operations during that same traversal.
 
 For lambdas, the adapter resolves capture sources and passes them to
-`SemanticProgramBuilder::beginLambda`. Its returned `LambdaConstruction` holds
+`SemanticUnitBuilder::beginLambda`. Its returned `LambdaConstruction` holds
 the captures and environment initialization while the analyzer checks the body.
 `finishLambda` then completes the declaration and produces the closure value.
 The analyzer retains the active function stack and associates the resulting
@@ -83,7 +83,7 @@ imported semantic contract. The first use of an imported type, callable or globa
 completes its semantic records and required dependencies. Active recursive requests
 reuse reserved identities; later uses reuse the completed records. For example,
 using `Item implements Named` completes `Named` and its method signatures while an
-unrelated imported interface remains absent from the semantic program.
+unrelated imported interface remains absent from the semantic unit.
 
 Generic signatures finish resolving before their contracts are completed. Deferred
 generic bodies from imports run only when their declarations are needed. Library
@@ -145,7 +145,7 @@ publication. Caller-owned descriptions are copied so later caller mutations cann
 change published data. Persistent keys are copied from the registry onto semantic
 declaration records when construction ends.
 
-`SemanticProgram` owns its operations, types, declarations, constants, source
+`SemanticUnit` owns its operations, types, declarations, constants, source
 ranges and initialization order. Its declaration table only stores immutable
 semantic records; it does not allocate identities or retain frontend source
 pointers. The program remains valid after the analyzer, registry and source AST
@@ -153,7 +153,7 @@ are destroyed.
 
 ## Borrow checking, tooling and Moon exports
 
-`BorrowChecker::check(const SemanticProgram&)` validates moves, initialization,
+`BorrowChecker::check(const SemanticUnit&)` validates moves, initialization,
 loans and lifetimes without modifying the program. Ownership-transfer and cleanup
 metadata are already present, and codegen consumes that metadata directly.
 
@@ -164,6 +164,6 @@ complete program or partial snapshot alongside source syntax for text ranges.
 
 Moon export combines source/template serialization with published semantic type
 and constant metadata. Concrete field types and signatures are exported from the
-semantic program; resolving a named array extent does not mutate its source
+semantic unit; resolving a named array extent does not mutate its source
 annotation. Artifact metadata contains persistent keys rather than session-local
 handles.

@@ -1,5 +1,16 @@
 /** @file Assign persistent IDs during construction, then expose stored IDs. */
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/program_id.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -15,7 +26,7 @@ bool local(Id id, ProgramId program, size_t size) {
 
 }  // namespace
 
-void SemanticProgramBuilder::trackPersistentIdDependencies(TypeId id) {
+void SemanticUnitBuilder::trackPersistentIdDependencies(TypeId id) {
   auto& p = active();
   const auto& type = p.types().get(id);
   PersistentIdTarget target{false, id.index() - 1};
@@ -41,7 +52,7 @@ void SemanticProgramBuilder::trackPersistentIdDependencies(TypeId id) {
   }
 }
 
-void SemanticProgramBuilder::trackPersistentIdDependencies(DeclarationId id) {
+void SemanticUnitBuilder::trackPersistentIdDependencies(DeclarationId id) {
   auto& p = active();
   const auto& declaration = getDeclarationIdentity(id);
   if (!declaration.specialization) {
@@ -67,7 +78,7 @@ void SemanticProgramBuilder::trackPersistentIdDependencies(DeclarationId id) {
 }
 
 std::optional<semantic_analysis::PersistentTypeId>
-SemanticProgramBuilder::readyPersistentId(TypeId id) const {
+SemanticUnitBuilder::readyPersistentId(TypeId id) const {
   const auto& p = active();
   if (state(id) != RecordState::Complete) {
     return {};
@@ -154,7 +165,7 @@ SemanticProgramBuilder::readyPersistentId(TypeId id) const {
   return {};
 }
 
-void SemanticProgramBuilder::registerIdentity(DeclarationId id) {
+void SemanticUnitBuilder::registerIdentity(DeclarationId id) {
   const auto& p = active();
   const auto& d = getDeclarationIdentity(id);
   if (!d.specialization || registry_->hasDerivation(id)) {
@@ -204,7 +215,7 @@ void SemanticProgramBuilder::registerIdentity(DeclarationId id) {
   }
 }
 
-void SemanticProgramBuilder::resolvePersistentIds(PersistentIdTarget target) {
+void SemanticUnitBuilder::resolvePersistentIds(PersistentIdTarget target) {
   auto& p = active();
   std::vector<PersistentIdTarget> pending{target};
   bool initial = true;
@@ -235,7 +246,7 @@ void SemanticProgramBuilder::resolvePersistentIds(PersistentIdTarget target) {
   }
 }
 
-void SemanticProgramBuilder::bindPersistentId(
+void SemanticUnitBuilder::bindPersistentId(
     DeclarationId id,
     const semantic_analysis::PersistentDeclarationId& persistentId) {
   auto& p = active();
@@ -248,12 +259,12 @@ void SemanticProgramBuilder::bindPersistentId(
   resolvePersistentIds({true, index});
 }
 
-semantic_analysis::PersistentTypeId SemanticProgramBuilder::persistentId(
+semantic_analysis::PersistentTypeId SemanticUnitBuilder::persistentId(
     TypeId id) const {
   return active().persistentId(id);
 }
 
-semantic_analysis::PersistentDeclarationId SemanticProgramBuilder::persistentId(
+semantic_analysis::PersistentDeclarationId SemanticUnitBuilder::persistentId(
     DeclarationId id) const {
   getDeclarationIdentity(id);
   return registry_->requirePersistentId(id);

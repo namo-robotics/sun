@@ -2,9 +2,14 @@
 #include "types/type_utils.h"
 
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
+#include "types/array_type.h"
 #include "types/class_type.h"
 #include "types/enum_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_factory.h"
 
 /** Implements shared type descriptions and queries. */

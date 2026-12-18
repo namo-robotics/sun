@@ -1,12 +1,41 @@
+#include "ast/array_literal_ast.h"
+#include "ast/ast_common.h"
+#include "ast/call_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/variable_reference_ast.h"
 #include "intrinsics/intrinsic.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/inference_result.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "semantic_analysis/type_analysis/type_checking.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/module_type.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
 #include "types/type_cast.h"
 // call_analyzer.cpp — Semantic analysis of calls. See call_analyzer.h.
 
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "codegen/intrinsics/intrinsics.h"
 #include "semantic_analysis/call_analysis/argument_conversion.h"
@@ -18,13 +47,13 @@
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::semantic_analysis::QualifiedName;
 using sun::types::ClassMethod;
 using sun::types::ClassType;
 using sun::types::LambdaType;
-using sun::types::RawPointerType;
-using sun::types::ReferenceType;
 using sun::types::TypePtr;
 using sun::types::Types;
 
@@ -42,7 +71,7 @@ namespace sun::semantic_analysis {
 using sun::types::FunctionType;
 using sun::types::Type;
 
-using sun::semantic_analysis::type_analysis::isAssignableTo;
+using sun::types::isAssignableTo;
 using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::formatTypeList;
 using sun::types::unwrapRef;

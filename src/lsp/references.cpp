@@ -7,17 +7,32 @@
 #include "lsp/references.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/struct_literal_ast.h"
+#include "ast/type_annotation.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
+#include "lsp/semantic_queries.h"
+#include "lsp/symbol_location.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;

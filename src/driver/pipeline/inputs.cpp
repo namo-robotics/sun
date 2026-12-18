@@ -1,31 +1,44 @@
 /** Parses and merges compiler inputs and provides compilation entrypoints. */
+#include <cstddef>
+#include <llvm/Support/raw_ostream.h>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
-#include "ast/manifest_ast.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/module_ast.h"
 #include "driver/c_bindings.h"
 #include "driver/driver.h"
 #include "driver/manifest_processor.h"
-#include "moon_bundling/library_cache.h"
+#include "driver/sun_value.h"
+#include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/doc_comments.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_analyzer.h"
+#include "support/display_path.h"
 #include "support/error.h"
 #include "support/source_manager.h"
-#include "support/sun_path.h"
+#include "support/terminal.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
 using sun::ast::ExprAST;
 using sun::ast::ModuleAST;
-using sun::codegen::CodegenVisitor;
-using sun::driver::ManifestProcessor;
 using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
 using sun::semantic_analysis::SemanticAnalysisState;
-using sun::semantic_analysis::SemanticAnalyzer;
 using sun::support::logAndThrowError;
 using sun::support::SourceManager;
 using sun::support::SunError;
@@ -61,7 +74,11 @@ SunValue Driver::executeString(const std::string& source, int argc, char** argv,
   }
 
   auto blockAst = parser.parseProgram();
-  return runPipeline(std::move(blockAst), parser, true, argc, argv);
+  auto output = compileAst(std::move(blockAst), parser, true);
+  if (!output.semanticUnit) {
+    return VoidValue{};
+  }
+  return executeJITModule(argc, argv);
 }
 
 SunValue Driver::executeFile(const std::string& filename, int argc,
@@ -146,33 +163,26 @@ Parser Driver::prepareStringParser(const std::string& source,
   return parser;
 }
 
-void Driver::compileString(const std::string& source,
-                           const std::string& filePath) {
+Driver::CompilationOutput Driver::compileString(const std::string& source,
+                                                const std::string& filePath) {
   auto parser = prepareStringParser(source, filePath);
   auto blockAst = parser.parseProgram();
-  runPipeline(std::move(blockAst), parser, false);
-}
-
-void Driver::startAnalysisSession() {
-  analyzedTree_.reset();
-  analysisState = std::make_shared<SemanticAnalysisState>();
-  analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
-  codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
+  return compileAst(std::move(blockAst), parser, false);
 }
 
 Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
                                               const std::string& filePath) {
-  startAnalysisSession();
   AnalyzedProgram result;
-  result.state = analysisState;
+  result.state = std::make_shared<SemanticAnalysisState>();
   try {
     auto parser = prepareStringParser(source, filePath);
     result.ast = parser.parseProgram();
     if (result.ast) {
       sun::parsing::attachDocComments(*result.ast, source);
-      prepareProgramForAnalysis(*result.ast, parser);
-      analyzePreparedProgram(*result.ast, &result.partial);
-      result.semantic = std::move(semanticProgram_);
+      result.ast = prepareProgramForAnalysis(std::move(result.ast), parser);
+      result.semantic =
+          runSemanticAnalysis(*result.ast, result.state, &result.partial)
+              .semanticUnit;
     }
   } catch (const SunError& error) {
     result.error = error;
@@ -185,16 +195,16 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     const std::vector<MoonImport>& moonImports,
     const std::vector<std::string>& protoFiles,
     const std::map<std::string, std::string>& sourceOverrides) {
-  startAnalysisSession();
   AnalyzedProgram result;
-  result.state = analysisState;
+  result.state = std::make_shared<SemanticAnalysisState>();
   moonImports_ = moonImports;
   try {
     result.ast = parseAndMergeFiles(sourceFiles, protoFiles, sourceOverrides);
     auto stubParser = Parser::createStringParser("");
-    prepareProgramForAnalysis(*result.ast, stubParser);
-    analyzePreparedProgram(*result.ast, &result.partial);
-    result.semantic = std::move(semanticProgram_);
+    result.ast = prepareProgramForAnalysis(std::move(result.ast), stubParser);
+    result.semantic =
+        runSemanticAnalysis(*result.ast, result.state, &result.partial)
+            .semanticUnit;
   } catch (const SunError& error) {
     result.error = error;
   }
@@ -445,7 +455,7 @@ std::unique_ptr<BlockExprAST> Driver::parseAndMergeFiles(
   return mergeASTs(parsedFiles);
 }
 
-void Driver::compileFiles(
+Driver::CompilationOutput Driver::compileFiles(
     const std::vector<std::string>& sourceFiles,
     const std::vector<MoonImport>& moonImports,
     const std::vector<std::string>& protoFiles,
@@ -456,7 +466,7 @@ void Driver::compileFiles(
                                       protoModules);
   auto stubParser = Parser::createStringParser("");
   moonImports_ = moonImports;
-  runPipeline(std::move(mergedAst), stubParser, false);
+  return compileAst(std::move(mergedAst), stubParser, false);
 }
 
 SunValue Driver::executeFiles(const std::vector<std::string>& sourceFiles,
@@ -466,7 +476,11 @@ SunValue Driver::executeFiles(const std::vector<std::string>& sourceFiles,
   auto mergedAst = parseAndMergeFiles(sourceFiles, protoFiles, {});
   auto stubParser = Parser::createStringParser("");
   moonImports_ = moonImports;
-  return runPipeline(std::move(mergedAst), stubParser, true, argc, argv);
+  auto output = compileAst(std::move(mergedAst), stubParser, true);
+  if (!output.semanticUnit) {
+    return VoidValue{};
+  }
+  return executeJITModule(argc, argv);
 }
 
 }  // namespace sun::driver

@@ -1,7 +1,9 @@
 #include "abi/boundary_requirements.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 #include "support/error.h"
 

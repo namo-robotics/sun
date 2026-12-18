@@ -1,5 +1,9 @@
 /** Dispatches parsed commands through their common execution interface. */
 #include "cli/sun_command.h"
+#include "cli/command_message.h"
+#include "cli/command_response.h"
+#include "cli/commands/base_command.h"
+#include <variant>
 
 /** Executes commands without interpreting their arguments or purpose. */
 namespace sun::cli {

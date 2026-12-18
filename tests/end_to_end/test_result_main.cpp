@@ -1,8 +1,10 @@
 /** Exercises throwing entrypoints and their process boundary behavior. */
+#include <gtest/gtest-death-test.h>
 #include <gtest/gtest.h>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
 
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;

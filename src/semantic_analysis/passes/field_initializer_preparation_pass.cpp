@@ -1,7 +1,11 @@
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 
 using sun::ast::ExprAST;

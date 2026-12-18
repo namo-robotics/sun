@@ -1,10 +1,19 @@
 /** @file Central declaration identity registration and artifact derivation. */
 #include "semantic_analysis/declaration_registry.h"
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
-/** Resolves declarations and constructs semantic programs. */
+/** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
 const std::optional<PersistentDeclarationId>&
 DeclarationRegistry::getPersistentId(DeclarationId id) const {
@@ -70,7 +79,8 @@ void DeclarationRegistry::assignPersistentId(
     support::logAndThrowError(
         "Declaration already has another persistent identity");
   }
-  if (auto existing = findDeclarationByPersistentId(key); existing && existing != id) {
+  if (auto existing = findDeclarationByPersistentId(key);
+      existing && existing != id) {
     support::logAndThrowError(
         "Persistent identity already belongs to another declaration");
   }
@@ -212,7 +222,8 @@ DeclarationId DeclarationRegistry::registerIdentityDerivation(
     return id;
   }
   if (key) {
-    if (auto existing = findDeclarationByPersistentId(*key); existing && existing != id) {
+    if (auto existing = findDeclarationByPersistentId(*key);
+        existing && existing != id) {
       return registerIdentityDerivation(existing, std::move(recipe));
     }
   }
@@ -287,7 +298,8 @@ DeclarationId DeclarationRegistry::registerGeneratedDeclaration(
                                     {false, origin, owner, {}, {}, role, slot});
 }
 
-/** Keeps import indexing and dependency ordering local to this translation unit. */
+/** Keeps import indexing and dependency ordering local to this translation
+ * unit. */
 namespace {
 /** Validate imported identities and kinds, and index their record positions.
  * For example, the first record's persistent ID maps to index zero.
@@ -311,7 +323,8 @@ std::unordered_map<std::string, size_t> indexImportRecords(
 }
 
 /** Order imported records so their owners and modules precede them.
- * For example, an input containing a method before its class visits the class first.
+ * For example, an input containing a method before its class visits the class
+ * first.
  * @param records Imported declarations whose dependencies must be ordered.
  * @param recordIndexByPersistentId Record positions indexed by persistent ID.
  * @param registry Existing declarations that may satisfy external dependencies.
@@ -337,7 +350,8 @@ std::vector<size_t> topologicalSortImportRecords(
         const auto dependencyDeclarationId =
             registry.findDeclarationByPersistentId(dependencyPersistentId);
         if (!dependencyDeclarationId) {
-          logAndThrowError("Imported declaration refers to a missing owner or module");
+          logAndThrowError(
+              "Imported declaration refers to a missing owner or module");
         }
       }
     }
@@ -437,9 +451,9 @@ void DeclarationRegistry::importLibraryDeclarationRecord(
     logAndThrowError("Imported declaration module has not been registered");
   }
   const auto declarationKind = static_cast<DeclarationKind>(record.kind);
-  importLibraryDeclaration(
-      persistentId, declarationKind, record.name, ownerDeclarationId,
-      moduleDeclarationId, record.bundleHash);
+  importLibraryDeclaration(persistentId, declarationKind, record.name,
+                           ownerDeclarationId, moduleDeclarationId,
+                           record.bundleHash);
 }
 
 void DeclarationRegistry::importLibraryDeclarationRecords(

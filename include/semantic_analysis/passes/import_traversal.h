@@ -10,8 +10,10 @@
 namespace sun::semantic_analysis::passes {
 
 /** Collect imported library scopes directly contained in a block.
- * @param block The block owning the imported scopes; nested blocks are not visited.
- * @return Borrowed pointers in source order, valid while the AST nodes remain alive.
+ * @param block The block owning the imported scopes; nested blocks are not
+ * visited.
+ * @return Borrowed pointers in source order, valid while the AST nodes remain
+ * alive.
  */
 inline std::vector<sun::ast::MoonScopeAST*> collectMoonScopeASTs(
     sun::ast::BlockExprAST& block) {

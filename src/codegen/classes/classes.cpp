@@ -1,16 +1,18 @@
+#include <llvm/IR/Constant.h>
 #include "codegen/storage_access.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
 #include "semantic_analysis/program/value_properties.h"
 // classes.cpp - Class-related codegen (class definitions, member access, etc.)
 
-#include <cmath>
-#include <cstdint>
+#include <cstddef>
+#include <utility>
+#include <vector>
 
 #include "abi/lowering_descriptors.h"
 #include "codegen/classes/class_generator.h"
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
-#include "codegen/intrinsics/intrinsics.h"
-#include "codegen/support/scalar_ops.h"
+#include "support/error.h"
 
 using sun::support::logAndThrowError;
 
@@ -19,7 +21,6 @@ using namespace llvm;
 /** Provides the generator for class storage and method operations. */
 namespace sun::codegen::classes {
 
-using sun::codegen::intrinsics::Intrinsic;
 
 // -------------------------------------------------------------------
 // Method prologue: unwrap the receiver from the closure arg
@@ -36,7 +37,7 @@ using sun::codegen::intrinsics::Intrinsic;
 // valued expressions.
 Value* ClassGenerator::codegen(
     const semantic_analysis::program::ConstructNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* layout = typeResolver.resolve(program, node.type);
   auto* storage = createEntryBlockAlloca(
       ctx.builder->GetInsertBlock()->getParent(), "class.value", layout);
@@ -49,7 +50,7 @@ Value* ClassGenerator::codegen(
       auto* value = gen_.codegen(argument);
       const auto type = program.tree().node(argument).type;
       if (semantic_analysis::program::isAggregateValue(program, type)) {
-        if (!state_.semanticProgram().transfersOwnership(argument)) {
+        if (!state_.semanticUnit().transfersOwnership(argument)) {
           logAndThrowError(
               "Constructor argument requires a semantic ownership transfer");
         }
@@ -85,8 +86,7 @@ Value* ClassGenerator::codegen(
                           typeResolver.resolveStorage(program, type), value);
     }
     if (semantic_analysis::program::isAggregateValue(program, type)) {
-      if (!state_.semanticProgram().transfersOwnership(
-              node.arguments[index])) {
+      if (!state_.semanticUnit().transfersOwnership(node.arguments[index])) {
         logAndThrowError(
             "Owned field construction requires a semantic transfer");
       }

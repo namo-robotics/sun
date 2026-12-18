@@ -2,6 +2,9 @@
 #include "support/timing/stage_definitions.h"
 
 #include <array>
+#include <cstddef>
+#include <span>
+#include <string_view>
 
 /** Defines the registered compiler operations and their report metadata. */
 namespace sun::support::timing_stages {

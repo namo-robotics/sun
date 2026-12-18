@@ -31,6 +31,12 @@ after editing compiler source. A compiler build and LLVM installation are not
 required. Source links use the checkout's full Git commit hash; uncommitted source
 changes appear locally but are not yet available at those GitHub links.
 
+Keep `pages/_app.mdx` as the application entry while using Nextra 2. It stores the
+navigation map once for all pages. A regular `_app.tsx` makes Nextra embed the
+complete map in every page, exhausting the CI build's heap as the reference grows.
+The typed application component lives in `components/docs-app.tsx`; shared styles
+are imported by the MDX entry, as required by Next.js.
+
 The generator requires the pinned Doxygen version and a Git checkout. Failed
 extraction, malformed XML, or rendering errors fail generation. Existing source
 comment warnings are recorded in `docs/generated/compiler-api/warnings.log`;

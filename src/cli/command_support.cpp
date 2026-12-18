@@ -1,20 +1,29 @@
 // command_support.cpp — small helpers that more than one `sun` command needs.
 
 #include "cli/command_support.h"
+#include <stdlib.h>
 
-#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <set>
+#include <string>
+#include <utility>
 
 #include "abi/exception_layout.h"
+#include "cli/command_message.h"
+#include "cli/options.h"
 #include "driver/build_graph.h"
 #include "driver/git_source.h"
 #include "driver/manifest_processor.h"
+#include "driver/sun_config.h"
 #include "llvm/Support/raw_ostream.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon_cache.h"
+#include "support/error.h"
 #include "support/sun_path.h"
+#include "support/terminal.h"
 
 using sun::driver::SunConfig;
 using sun::moon_bundling::LibraryCache;

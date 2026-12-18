@@ -1,17 +1,36 @@
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "semantic_analysis/call_analysis/call_analyzer.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
+#include "semantic_analysis/visibility.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
 /** Resolves interface contracts, default bodies, and class conformance. */
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/interface_analysis/interface_analyzer.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "types/type_factory.h"
 
 using sun::ast::MemberAccessAST;
 using sun::types::ClassType;
@@ -623,7 +642,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
             sema_.prepareGenerated(*function, classType->getDeclarationId(),
                                    original);
             ctx_.state().declarationRegistry.bindAstNode(method.declarationId,
-                                                  function.get());
+                                                         function.get());
             auto& proto =
                 const_cast<sun::ast::PrototypeAST&>(function->getProto());
             ctx_.expressionFacts().setName(

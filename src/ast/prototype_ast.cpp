@@ -1,7 +1,9 @@
 // prototype_ast.cpp — PrototypeAST clone implementation
 
 #include "ast/prototype_ast.h"
+#include <memory>
 
+#include "ast.pb.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 

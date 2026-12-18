@@ -1,6 +1,7 @@
 /** Checks native archive structure and declared runtime requirements. */
 // clang-format off
 // Parse LLVM declarations before Protobuf can introduce Apple Mach macros.
+#include <llvm/BinaryFormat/MachO.h>
 #include <llvm/Object/MachO.h>
 // clang-format on
 
@@ -11,9 +12,19 @@
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ELFObjectFile.h>
+#include <llvm/Object/ObjectFile.h>
+#include <llvm/Object/SymbolicFile.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/Error.h>
+#include <llvm/TargetParser/Triple.h>
 
+#include <memory>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "abi/compatibility.h"
 #include "abi/support_inventory.h"
 #include "support/error.h"
 

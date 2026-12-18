@@ -6,14 +6,26 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/module_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "parsing/parser.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::FunctionAST;

@@ -1,9 +1,14 @@
 // expr_ast.cpp — Implementation of ExprAST non-inline methods
 
 #include "ast/expr_ast.h"
+#include <memory>
+#include <string>
 
+#include "ast/ast_common.h"
+#include "ast/function_ast.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
+#include "support/source_file.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
 namespace sun::ast {

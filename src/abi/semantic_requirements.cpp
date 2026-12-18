@@ -2,14 +2,20 @@
 
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
+#include <llvm/IR/Module.h>
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include "moon.pb.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
@@ -175,7 +181,8 @@ std::string encode(const google::protobuf::Message& message, unsigned depth) {
 /** Uses the same builtin identities as a fresh semantic analysis session. */
 const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
   static const auto records = [] {
-    auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+    auto results =
+        std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
     sun::semantic_analysis::SemanticContext context(results);
     const auto& table = results->declarationRegistry;
     std::vector<moon::DeclarationRecord> records;

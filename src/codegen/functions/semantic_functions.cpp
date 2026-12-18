@@ -1,9 +1,23 @@
 /** @file Emits resolved functions through the existing function generator. */
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Type.h>
+#include <vector>
 #include "abi/lowering_descriptors.h"
+#include "codegen/abi/c_abi.h"
 #include "codegen/codegen_visitor.h"
+#include "codegen/functions/function_generator.h"
 #include "codegen/storage_access.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "support/error.h"
 
 /** Emits functions, closures and returns using shared backend state. */
 namespace sun::codegen::functions {
@@ -11,7 +25,7 @@ using namespace semantic_analysis::program;
 
 void FunctionGenerator::forwardDeclareFunction(
     semantic_analysis::program::DeclarationId id) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& declaration =
       program.declarations().get<CallableDeclarationRecord>(id);
   const auto& symbol = declaration.externalSymbol;
@@ -88,7 +102,7 @@ void FunctionGenerator::forwardDeclareFunction(
 llvm::Function* FunctionGenerator::semanticMethodThunk(
     semantic_analysis::program::DeclarationId method,
     semantic_analysis::program::TypeId type) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* target = functions().lookupFunctionById(method);
   const auto name = target->getName().str() + ".bound";
   if (auto* existing = module->getFunction(name)) {
@@ -117,7 +131,7 @@ llvm::Function* FunctionGenerator::semanticMethodThunk(
 
 void FunctionGenerator::codegenFunc(
     semantic_analysis::program::DeclarationId id) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& declaration =
       program.declarations().get<CallableDeclarationRecord>(id);
   auto* function = functions().lookupFunctionById(id);
@@ -158,7 +172,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
     return ctx.builder->CreateRetVoid();
   }
   auto* value = gen_.codegen(node.value);
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto type = program.tree().node(node.value).type;
   const auto& result = program.types().get(type);
   if (result.kind == TypeKind::Reference &&
@@ -168,7 +182,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
                         value, "interface.return");
   }
   if (isAggregateValue(program, type)) {
-    if (!state_.semanticProgram().transfersOwnership(node.value)) {
+    if (!state_.semanticUnit().transfersOwnership(node.value)) {
       sun::support::logAndThrowError(
           "Array return requires a semantic transfer");
     }

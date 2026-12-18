@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "driver/execution_utils.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 using sun::support::SunError;

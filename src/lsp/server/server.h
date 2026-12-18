@@ -30,7 +30,7 @@ struct AnalyzedDocument {
   std::unique_ptr<sun::ast::BlockExprAST> ast;
   /** Complete or interrupted semantic records owned by this document version.
    */
-  std::unique_ptr<const semantic_analysis::program::SemanticProgram> semantic;
+  std::unique_ptr<const semantic_analysis::program::SemanticUnit> semantic;
   std::unique_ptr<const semantic_analysis::program::SemanticSnapshot> partial;
 };
 

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "exception_allocation_support.h"
+#include "exception_fixture.h"
 
 /** Enables allocator denial before the first exception or stack walk. */
 int main(int argc, char** argv) {

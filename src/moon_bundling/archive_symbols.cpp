@@ -2,6 +2,8 @@
 
 #include "moon_bundling/archive_symbols.h"
 
+#include <llvm/ADT/STLFunctionalExtras.h>
+#include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/BinaryFormat/Magic.h>
 #include <llvm/ObjCopy/ConfigManager.h>
@@ -11,14 +13,21 @@
 #include <llvm/Object/Binary.h>
 #include <llvm/Object/SymbolicFile.h>
 #include <llvm/Support/Allocator.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/MemoryBufferRef.h>
 #include <llvm/Support/StringSaver.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
-#include "moon_bundling/moon.h"
 #include "support/content_hash.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */

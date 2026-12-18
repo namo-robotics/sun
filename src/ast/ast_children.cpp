@@ -2,7 +2,26 @@
 
 #include "ast/ast_children.h"
 
-#include "ast.h"
+#include "ast/array_index_ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/indexed_assignment_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/slice_expr_ast.h"
+#include "ast/ternary_expr_ast.h"
+#include "ast/while_expr_ast.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
 namespace sun::ast {

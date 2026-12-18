@@ -1,5 +1,19 @@
 /** @file Checks semantic storage headers independently of the test PCH. */
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include <cstddef>
+#include <utility>
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declaration_table.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
+#include "semantic_analysis/program/semantic_tree.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type_table.h"
 
 #ifdef LLVM_IR_TYPE_H
 #error "Semantic storage must not depend on LLVM IR types"
@@ -12,22 +26,22 @@ namespace program = sun::semantic_analysis::program;
 
 static_assert(!std::is_constructible_v<program::TypeId, size_t>);
 static_assert(!std::is_convertible_v<program::SemanticNodeId, program::TypeId>);
-static_assert(!std::is_copy_constructible_v<program::SemanticProgram>);
-static_assert(!std::is_copy_constructible_v<program::SemanticProgramBuilder>);
+static_assert(!std::is_copy_constructible_v<program::SemanticUnit>);
+static_assert(!std::is_copy_constructible_v<program::SemanticUnitBuilder>);
 
 static_assert(!std::is_copy_constructible_v<program::SemanticTree>);
 static_assert(!std::is_copy_constructible_v<program::TypeTable>);
 static_assert(!std::is_copy_constructible_v<program::DeclarationTable>);
 static_assert(std::is_same_v<
-              decltype(std::declval<const program::SemanticProgram&>().tree()),
+              decltype(std::declval<const program::SemanticUnit&>().tree()),
               const program::SemanticTree&>);
 static_assert(std::is_same_v<
-              decltype(std::declval<const program::SemanticProgram&>().types()),
+              decltype(std::declval<const program::SemanticUnit&>().types()),
               const program::TypeTable&>);
 static_assert(
-    std::is_same_v<decltype(std::declval<const program::SemanticProgram&>()
-                                .declarations()),
-                   const program::DeclarationTable&>);
+    std::is_same_v<
+        decltype(std::declval<const program::SemanticUnit&>().declarations()),
+        const program::DeclarationTable&>);
 
 static_assert(std::has_virtual_destructor_v<program::SemanticNode>);
 static_assert(std::is_abstract_v<program::SemanticNode>);

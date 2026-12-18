@@ -1,3 +1,18 @@
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <llvm/IR/Attributes.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <string>
+#include <vector>
 #include "semantic_analysis/program/value_properties.h"
 // src/codegen/intrinsics/generic.cpp - Generic intrinsic function codegen
 //
@@ -6,12 +21,9 @@
 // - _ptr_as_raw<T>, _address_of<T>, _to_ref<T>, _is<T>
 
 #include "codegen/codegen_visitor.h"
-#include "codegen/intrinsics/intrinsics.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
-#include "codegen/llvm_value_layouts.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/program/semantic_node.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "support/error.h"
 
 using sun::support::logAndThrowError;
@@ -56,7 +68,7 @@ Value* IntrinsicsGenerator::allocateAlignedBytes(Value* bytes,
 void IntrinsicsGenerator::codegenTargetAssertion(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto location = state_.position(expr.origin);
   if (expr.operation == sun::intrinsics::Intrinsic::AssertCTarget) {
     const auto& expected = static_cast<const ConstantNode&>(
@@ -115,7 +127,7 @@ void IntrinsicsGenerator::codegenTargetAssertion(
 Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& target = program.types().get(expr.typeArgument);
   const auto& enumeration =
       program.declarations().get<EnumDeclarationRecord>(target.declaration);

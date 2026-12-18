@@ -3,6 +3,9 @@
 
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "types/argument_compatibility.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using namespace sun::semantic_analysis;
 using namespace sun::types;

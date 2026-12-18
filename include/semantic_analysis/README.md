@@ -3,8 +3,8 @@
 `SemanticAnalyzer` resolves declarations and types, checks expressions and
 function bodies, and evaluates constants. It receives a `BlockExprAST` containing
 the source program and imported library declarations, then uses
-`SemanticProgramBuilder` to construct an immutable
-[`SemanticProgram`](program/README.md). The same analysis serves executable
+`SemanticUnitBuilder` to construct an immutable
+[`SemanticUnit`](program/README.md). The same analysis serves executable
 compilation, Moon exports, and editor queries.
 
 Temporary analysis facts and declaration identities live in
@@ -18,7 +18,7 @@ is interrupted, alongside the original syntax for source structure.
 ```mermaid
 flowchart LR
     Syntax["BlockExprAST"] --> Analyze["SemanticAnalyzer<br/>analyzeProgram()"]
-    Analyze --> Program["SemanticProgram"]
+    Analyze --> Program["SemanticUnit"]
     Analyze -.-> Error["SunError"]
 
     classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
@@ -55,16 +55,16 @@ flowchart TD
         Resolve --> Bodies["analyzeBodies()"]
         Bodies --> GlobalsReady["evaluateGlobalInitializers()"]
         ImportsReady & Resolve & Bodies -.-> Generated["prepareGenerated()"]
-        Resolve & Bodies --> Builder["SemanticProgramBuilder"]
+        Resolve & Bodies --> Builder["SemanticUnitBuilder"]
         Declare --> Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
         Registry -->|shared declaration IDs| Resolve
         Builder <-->|reserve IDs and read persistent keys| Registry
         GlobalsReady --> Publish
-        Builder --> Publish["SemanticProgramBuilder::publish()"]
+        Builder --> Publish["SemanticUnitBuilder::publish()"]
     end
 
     Syntax --> Analyze
-    subgraph Program["SemanticProgram"]
+    subgraph Program["SemanticUnit"]
         direction TB
         Tree["SemanticTree"]
         Declarations["DeclarationTable (immutable records)"]

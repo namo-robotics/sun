@@ -58,7 +58,6 @@ class ReferenceCreationAST : public ExprAST {
 
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override { return "RefCreate\n" + name; }
-
 };
 
 }  // namespace sun::ast

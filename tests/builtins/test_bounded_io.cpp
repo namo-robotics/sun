@@ -1,5 +1,6 @@
 /** Checks the compile-time safety contracts of bounded byte I/O. */
 #include <gtest/gtest.h>
+#include <string>
 
 #include "driver/execution_utils.h"
 

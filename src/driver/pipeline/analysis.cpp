@@ -1,19 +1,36 @@
 /** Loads imports and performs semantic analysis. */
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "moon_bundling/library_cache.h"
+#include "moon_bundling/moon_import.h"
 #include "parsing/lowering_pass.h"
-#include "semantic_analysis/semantic_analyzer.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 /** Short name for the centrally defined timing stages. */
@@ -321,8 +338,9 @@ static std::string computeOwnSourceHash(const BlockExprAST& blockAst) {
   return sun::support::blake3Hex(source);
 }
 
-void Driver::prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser) {
-  semanticProgram_.reset();
+std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
+    std::unique_ptr<BlockExprAST>&& parsedAst, Parser& parser) {
+  auto& blockAst = *parsedAst;
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
   {
@@ -359,22 +377,30 @@ void Driver::prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser) {
   if (!ownBundleHash_.empty()) {
     wrapOwnBundle(blockAst, "$" + ownBundleHash_ + "$");
   }
+  return std::move(parsedAst);
 }
 
-void Driver::analyzePreparedProgram(
-    BlockExprAST& blockAst,
+Driver::CompilationOutput Driver::runSemanticAnalysis(
+    BlockExprAST& blockAst, std::shared_ptr<SemanticAnalysisState> state,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
-  libraryMetadata_.clear();
-  if (ownBundleHash_.empty()) {
-    semanticProgram_ = analyzer->analyzeProgram(
-        blockAst, computeOwnSourceHash(blockAst), partial);
-  } else {
-    auto output = analyzer->analyzeLibraryProgram(blockAst, ownBundleHash_);
-    semanticProgram_ = std::move(output.program);
-    libraryMetadata_ = std::move(output.syntaxMetadata);
+  SemanticAnalyzer analyzer(state ? std::move(state)
+                                  : std::make_shared<SemanticAnalysisState>());
+  CompilationOutput result;
+  result.staticInitOrder = staticInitOrder_;
+  {
+    TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
+    if (ownBundleHash_.empty()) {
+      result.semanticUnit = analyzer.analyzeProgram(
+          blockAst, computeOwnSourceHash(blockAst), partial);
+    } else {
+      auto output = analyzer.analyzeLibrary(blockAst, ownBundleHash_);
+      result.libraryMetadata = std::move(output.syntaxMetadata);
+      result.semanticUnit = std::move(output.program);
+    }
   }
+  writeDebugScopes(analyzer);
+  return result;
 }
 
 }  // namespace sun::driver

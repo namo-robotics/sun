@@ -3,6 +3,7 @@
 #include <google/protobuf/text_format.h>
 #include <google/protobuf/unknown_field_set.h>
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
@@ -13,19 +14,27 @@
 #include <unistd.h>
 
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <string>
+#include <utility>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/abi_validation_scope.h"
-#include "abi/boundary_requirements.h"
 #include "abi/compatibility.h"
 #include "abi/producer_identity.h"
 #include "abi/support_inventory.h"
 #include "abi/support_manifest.h"
+#include "compatibility.pb.h"
 #include "driver/build_record.h"
 #include "driver/driver.h"
 #include "driver/input_hash.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/CallingConv.h"
+#include "moon.pb.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"

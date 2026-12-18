@@ -23,14 +23,23 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <ios>
 #include <string>
+#include <vector>
 
 #include "codegen/abi/aapcs64/aapcs64.h"
 #include "codegen/abi/c_abi.h"
 #include "driver/compiler.h"
 #include "driver/driver.h"
+#include "driver/exception_runtime.h"
+#include "llvm/IR/Attributes.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 #include "moon_bundling/library_cache.h"
-#include "support/error.h"
 
 using sun::codegen::abi::Extend;
 using sun::codegen::abi::SignednessInfo;

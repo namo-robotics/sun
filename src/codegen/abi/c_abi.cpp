@@ -1,6 +1,13 @@
 // abi/c_abi.cpp — C ABI target dispatch and shared lowering helpers.
 
 #include "codegen/abi/c_abi.h"
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Type.h>
+#include <llvm/TargetParser/Triple.h>
+#include <vector>
 
 #include "codegen/abi/aapcs64/aapcs64.h"
 #include "codegen/abi/sysv/sysv_x86_64.h"

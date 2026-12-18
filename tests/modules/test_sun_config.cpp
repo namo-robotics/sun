@@ -3,9 +3,13 @@
 
 #include <gtest/gtest.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"

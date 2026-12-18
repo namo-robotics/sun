@@ -1,14 +1,25 @@
+#include "ast/ast_common.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/indexed_assignment_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "semantic_analysis/body_analysis/body_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "types/class_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
 /** Checks analysis statements within the semantic session. */
-#include <algorithm>
-#include <functional>
 
 #include "semantic_analysis/expression_analysis/expression_properties.h"
-#include "semantic_analysis/globals.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/type_analysis/c_abi_types.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::types::ClassType;
 using sun::types::TypePtr;
@@ -21,7 +32,6 @@ using sun::support::logAndThrowError;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-using sun::semantic_analysis::isBorrowableLvalue;
 using sun::types::unwrapRef;
 
 void BodyAnalyzer::analyzeVariableAssignment(

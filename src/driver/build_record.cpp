@@ -5,14 +5,24 @@
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Error.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
+#include <cstddef>
+#include <exception>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
 
 #include "abi/abi_compatibility_checker.h"
 #include "moon_bundling/moon.h"
+#include "support/error.h"
 
 /** Coordinates compilation, dependency loading, linking, and program execution.
  */

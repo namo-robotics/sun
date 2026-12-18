@@ -1,10 +1,18 @@
 /** @file Coordinates semantic traversal and publishes the completed program. */
 
-#include "ast.h"
+#include <memory>
+#include <string>
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "support/error.h"
+#include "types/type.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis {
@@ -21,20 +29,19 @@ void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
   }
 }
 
-std::unique_ptr<const program::SemanticProgram>
-SemanticAnalyzer::analyzeProgram(
+std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
     ast::BlockExprAST& block, const std::string& artifactHash,
     std::unique_ptr<const program::SemanticSnapshot>* partial) {
   if (builder().constructionEnabled()) {
-    support::logAndThrowError("Cannot nest semantic program construction");
+    support::logAndThrowError("Cannot nest semantic unit construction");
   }
-  builder_ = std::make_unique<program::SemanticProgramBuilder>(ctx_);
+  builder_ = std::make_unique<program::SemanticUnitBuilder>(ctx_);
   builder().setConstructionEnabled(true);
   /** Release partial output after success or a diagnostic; do not retry
    * analysis. */
   auto reset = llvm::make_scope_exit([&] {
     generics_.discardPendingBodies();
-    builder_ = std::make_unique<program::SemanticProgramBuilder>(ctx_);
+    builder_ = std::make_unique<program::SemanticUnitBuilder>(ctx_);
   });
   if (partial) {
     partial->reset();
@@ -43,8 +50,8 @@ SemanticAnalyzer::analyzeProgram(
     prepareImports(block);
     analyzePreparedProgram(block, artifactHash);
     // Expanded interface defaults retain derived identities in exported syntax.
-    PersistentDeclarationId::assignOriginals(block, ctx_.state().declarationRegistry,
-                                             artifactHash);
+    PersistentDeclarationId::assignOriginals(
+        block, ctx_.state().declarationRegistry, artifactHash);
     return builder().finishProgramConstruction();
   } catch (...) {
     if (partial) {

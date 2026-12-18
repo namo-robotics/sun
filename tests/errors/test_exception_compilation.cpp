@@ -1,12 +1,19 @@
 /** Tests compiler packaging and native exception lowering through the command
  * line. */
+#include <gtest/gtest-param-test.h>
+#include <gtest/gtest.h>
+#include <gtest/internal/gtest-param-util.h>
 #include <llvm/Support/Program.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
 
 #include "exception_cli_fixture.h"
 #include "llvm/Object/ObjectFile.h"

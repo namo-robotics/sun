@@ -1,6 +1,7 @@
 #include "driver/git_source.h"
 
 #include <fcntl.h>
+#include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <sys/file.h>
@@ -11,13 +12,20 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"
-#include "moon_bundling/moon.h"
+#include "driver/sun_config.h"
+#include "moon_bundling/moon_builder.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;

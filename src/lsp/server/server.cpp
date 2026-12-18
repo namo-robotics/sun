@@ -1,7 +1,11 @@
 /** Initializes the language server and dispatches framed editor messages. */
 #include "server.h"
 
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include "llvm/Support/JSON.h"
 
 /** Implements the Sun language server. */
 namespace sun::lsp {

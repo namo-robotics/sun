@@ -1,7 +1,16 @@
 /** Tests pure type computations without constructing a semantic session. */
 #include <gtest/gtest.h>
+#include <cstddef>
+#include <cstdint>
+#include <gtest/internal/gtest-port.h>
+#include <variant>
+#include <vector>
 
+#include "ast/type_annotation.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "semantic_analysis/type_analysis/type_inferer.h"
+#include "types/lambda_type.h"
+#include "types/type_factory.h"
 
 using namespace sun::semantic_analysis::type_analysis;
 using namespace sun::semantic_analysis;

@@ -1,12 +1,25 @@
 #include "moon_bundling/module_linker.h"
 
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
 #include <llvm/Linker/Linker.h>
+#include <cstddef>
+#include <llvm/Support/Casting.h>
+#include <llvm/TargetParser/Triple.h>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "codegen/llvm_struct_names.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon.h"
+#include "moon_bundling/moon_import.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {

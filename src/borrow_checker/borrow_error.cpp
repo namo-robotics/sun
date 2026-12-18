@@ -2,7 +2,10 @@
 #include "borrow_checker/borrow_error.h"
 
 #include <cassert>
+#include <cstddef>
+#include <vector>
 
+#include "support/error.h"
 #include "support/source_manager.h"
 
 /** Checks ownership without changing semantic input. */

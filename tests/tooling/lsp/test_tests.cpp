@@ -7,10 +7,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
-#include "ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/tests.h"

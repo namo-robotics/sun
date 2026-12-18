@@ -1,17 +1,44 @@
 #include "abi/exception_layout.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/constants/constant_value.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/passes/import_traversal.h"
 // declaration_collection_pass.cpp — The declaration pre-pass (see
 // declaration_collection_pass.h)
 
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/passes/declaration_collection_pass.h"
+#include "semantic_analysis/prototype_facts.h"
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/config.h"
 #include "support/error.h"
 #include "types/array_type.h"
+#include "types/class_type.h"
 #include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;

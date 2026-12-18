@@ -15,9 +15,14 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 
-#include <string>
+#include <initializer_list>
+#include <vector>
 
+#include "codegen/abi/c_abi.h"
 #include "codegen/abi/sysv/sysv_x86_64.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/Casting.h"
 
 /** Keeps test fixtures and helpers local to this source file. */
 namespace {

@@ -1,5 +1,7 @@
 /** Captures bounded traces starting at the requested caller. */
 #include "runtime/exception_trace.h"
+#include "runtime/exceptions.h"
+#include <cstdint>
 
 /** Keeps the native unwinder callback private to trace capture. */
 namespace {

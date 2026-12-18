@@ -1,13 +1,55 @@
 /** @file Tests ownership and publication boundaries of semantic storage. */
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <future>
+#include <memory>
+#include <optional>
 #include <set>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "ast.pb.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/specialization.h"
+#include "semantic_analysis/program/declarations/template_record.h"
+#include "semantic_analysis/program/declarations/typed_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/initialization.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/iterate_node.h"
+#include "semantic_analysis/program/nodes/match_arm.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/program_id.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
+#include "types/lambda_type.h"
+#include "types/type.h"
 #include "types/type_factory.h"
 
 /** Keeps program fixtures independent of frontend analysis. */
@@ -18,7 +60,7 @@ using sun::support::SunError;
 /** Supplies a source origin and completed primitive types for storage tests. */
 class Tooling_Frontend_SemanticStorage : public testing::Test {
  protected:
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   SyntaxId source = builder.addSyntax({"test.sun", 0, 20});
   TypeId integer = builder.reserveType();
   TypeId voidType = builder.reserveType();
@@ -126,7 +168,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, snapshot_preserves_completed_records) {
 /** Snapshot queries reject identities allocated by another analysis session. */
 TEST_F(Tooling_Frontend_SemanticStorage, snapshot_rejects_foreign_ids) {
   auto snapshot = builder.takeSnapshot();
-  SemanticProgramBuilder foreign;
+  SemanticUnitBuilder foreign;
   EXPECT_THROW(snapshot->type(foreign.reserveType()), SunError);
   EXPECT_THROW(snapshot->node(foreign.reserveNode()), SunError);
   EXPECT_THROW(snapshot->declaration(foreign.reserveDeclaration()), SunError);
@@ -152,7 +194,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsMismatchedIntegerOperands) {
 
 /** Equal numeric indices in different programs must not compare equal. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignProgramIdentity) {
-  SemanticProgramBuilder other;
+  SemanticUnitBuilder other;
   auto foreign = other.reserveType();
   EXPECT_EQ(integer.index(), foreign.index());
   EXPECT_NE(integer, foreign);
@@ -164,7 +206,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignProgramIdentity) {
 
 /** Publication validates foreign references nested inside completed records. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignReferenceOnPublication) {
-  SemanticProgramBuilder other;
+  SemanticUnitBuilder other;
   auto node = builder.reserveNode();
   builder.complete(
       node,
@@ -681,7 +723,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateSpecialization) {
 TEST_F(Tooling_Frontend_SemanticStorage, DestroyedProgramIdsCannotBeReused) {
   TypeId stale;
   {
-    SemanticProgramBuilder previous;
+    SemanticUnitBuilder previous;
     stale = previous.internType(TypeRecord{});
     auto published = previous.publish();
   }
@@ -705,7 +747,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, TreePreservesChildOrder) {
 
 /** Tree lookup and traversal reject IDs from another program. */
 TEST_F(Tooling_Frontend_SemanticStorage, TreeRejectsForeignNodes) {
-  SemanticProgramBuilder other;
+  SemanticUnitBuilder other;
   auto foreign = other.reserveNode();
   auto local = constant();
   EXPECT_EQ(foreign.index(), local.index());
@@ -1030,7 +1072,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservationsDistinguishEmptyPacks) {
 
 /** A reservation validates nested IDs before allocating any instance. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignReservationArgument) {
-  SemanticProgramBuilder other;
+  SemanticUnitBuilder other;
   Specialization key{
       genericFunction(), {}, {other.reserveType()}, std::nullopt};
   EXPECT_THROW(builder.reserveSpecialization(key), SunError);

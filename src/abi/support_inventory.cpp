@@ -2,6 +2,9 @@
 
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
+#include <map>
+#include <string>
+#include <utility>
 
 #include "abi/compatibility.h"
 #include "abi/producer_identity.h"

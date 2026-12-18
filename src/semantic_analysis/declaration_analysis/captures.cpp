@@ -1,11 +1,21 @@
 /** Discovers and validates function and lambda captures. */
+#include <algorithm>
 #include <set>
+#include <vector>
 
+#include "ast/expr_ast.h"
 #include "ast/free_variables.h"
+#include "ast/lambda_ast.h"
+#include "ast/prototype_ast.h"
+#include "semantic_analysis/capture.h"
+#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "support/error.h"
+#include "types/type_utils.h"
 
-using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;
 using sun::semantic_analysis::CaptureKind;
 using sun::support::logAndThrowError;

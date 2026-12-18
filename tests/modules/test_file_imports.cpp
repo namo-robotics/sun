@@ -2,20 +2,40 @@
 #include <llvm/ADT/ScopeExit.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "ast.pb.h"
+#include "ast/type_annotation.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
+#include "llvm/IR/LLVMContext.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
+#include "moon_bundling/moon_import.h"
+#include "semantic_analysis/persistent_id.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "serialization/metadata_references.h"
 #include "support/error.h"
+#include "types/type.h"
 
 using sun::moon_bundling::MoonBuilder;
 using sun::moon_bundling::MoonImport;
@@ -806,6 +826,30 @@ TEST_F(MoonExactTypes, old_format_is_rejected) {
                                 "Unsupported moon bundle format version");
 }
 
+/** Compilation returns library export records that outlive the driver. */
+TEST(MoonMetadata, compilation_returns_owned_library_metadata) {
+  initTestEnvironment();
+  const auto sources = writeImportSources({R"(
+    /** Exposes a constant answer to importers. */
+    public module exports {
+      /** Returns the exported answer. */
+      public function answer() i32 { return 42; }
+    }
+  )"});
+  auto driver = Driver::createForAOT("returned_metadata");
+  driver->setOwnBundleHash(std::string(64, 'f'));
+  auto output = driver->compileFiles(sources);
+  driver.reset();
+
+  EXPECT_EQ(output.staticInitOrder, 0u);
+  const auto exported = std::find_if(
+      output.libraryMetadata.begin(), output.libraryMetadata.end(),
+      /** Select the module declared by this compilation. */
+      [](const auto& metadata) { return metadata.module_name() == "exports"; });
+  ASSERT_NE(exported, output.libraryMetadata.end());
+  EXPECT_EQ(exported->functions_size(), 1);
+}
+
 TEST(MoonMetadata,
      canonical_type_round_trip_preserves_spelling_and_qualifiers) {
   /** Identify a nominal type without recursively expanding its fields. */
@@ -1568,7 +1612,8 @@ TEST(Modules_FileImports, imported_compound_exception_uses_semantic_pipeline) {
             42);
 }
 
-/** An unused imported signature does not emit its dependency's generic bodies. */
+/** An unused imported signature does not emit its dependency's generic bodies.
+ */
 TEST_F(MoonExactTypes, unused_imported_specialization_stays_unconstructed) {
   auto templates = bundle("lazy_templates", R"(
     public module lazy_templates {
@@ -1584,7 +1629,8 @@ TEST_F(MoonExactTypes, unused_imported_specialization_stays_unconstructed) {
         return value.answer();
       }
     }
-  )", {MoonImport(templates)});
+  )",
+                         {MoonImport(templates)});
   auto driver = Driver::createForJIT("unused_imported_specialization");
   driver->setMoonImports({MoonImport(consumer), MoonImport(templates)});
   auto output = driver->analyzeString("function main() i32 { return 0; }");

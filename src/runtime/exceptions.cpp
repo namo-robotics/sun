@@ -1,8 +1,10 @@
 /** Implements bounded exception transport without C++ exception allocation. */
 #include "runtime/exceptions.h"
 
+#include <cstdint>
 #include <cstring>
 
+#include "abi/exception_layout.h"
 #include "runtime/exception_trace.h"
 #include "runtime/panic.h"
 

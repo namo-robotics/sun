@@ -1,24 +1,15 @@
 /** @file Coordinate whole-program and on-demand semantic analysis. */
-#include <algorithm>
-#include <map>
-#include <optional>
-#include <set>
+#include "semantic_analysis/semantic_analyzer.h"
 
-#include "ast.h"
-#include "ast/ast_children.h"
-#include "ast/binary_expr_ast.h"
-#include "ast/call_expr_ast.h"
-#include "ast/compound_assignment_ast.h"
+#include <string>
+#include <vector>
+
+#include "ast/block_expr_ast.h"
 #include "ast/function_ast.h"
-#include "ast/generic_call_ast.h"
-#include "ast/number_expr_ast.h"
-#include "ast/return_expr_ast.h"
-#include "ast/unary_expr_ast.h"
-#include "ast/variable_assignment_ast.h"
 #include "ast/variable_creation_ast.h"
-#include "ast/variable_reference_ast.h"
-#include "intrinsics/intrinsic.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/passes/body_analysis_pass.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
@@ -30,11 +21,8 @@
 #include "semantic_analysis/passes/import_library_declarations_pass.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
-#include "support/error.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -64,7 +52,8 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::ImportLibraryDeclarationsPass(registry).run(imports);
   passes::ImportDependencyValidationPass(ctx_).run(imports);
   passes::FieldInitializerPreparationPass().run(imports);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes).run(imports);
+  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
+      .run(imports);
   for (const auto* moon : imports) {
     builder().addImportedRoot(registry.getDeclarationId(*moon));
   }

@@ -5,24 +5,36 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cstdint>
+#include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "ast/enum_definition_ast.h"
 #include "intrinsics/declarations.h"
+#include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
-#include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/module_path.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/qualified_name.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
-#include "semantic_analysis/type_registry.h"
-#include "semantic_analysis/visibility.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
 
 using sun::semantic_analysis::DeclarationId;
-using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::QualifiedName;
 using sun::types::ClassType;
 using sun::types::InterfaceType;
@@ -33,12 +45,10 @@ using sun::support::Position;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::Type;
 
 using sun::semantic_analysis::fieldRef;
 using sun::semantic_analysis::methodRef;
 using sun::semantic_analysis::moduleRef;
-using sun::types::unwrapRef;
 
 // isLibraryScope() is provided by semantic_scope.h
 

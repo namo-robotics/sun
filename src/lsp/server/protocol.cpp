@@ -5,9 +5,12 @@
 #include <cctype>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
+#include "llvm/Support/JSON.h"
 #include "server.h"
 
 /** Implements the Sun language server. */

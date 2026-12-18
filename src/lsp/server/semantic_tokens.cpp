@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include "parsing/lexer.h"
 #include "server.h"

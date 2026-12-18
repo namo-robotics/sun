@@ -7,13 +7,12 @@
 // The building blocks of table-driven float conversion (Ryu, Eisel-Lemire),
 // multi-limb integer arithmetic, and binary wire formats.
 
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/Value.h>
 
-#include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
-#include "support/error.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

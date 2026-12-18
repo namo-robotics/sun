@@ -45,7 +45,6 @@ class VariableAssignmentAST : public ExprAST {
 
   /** Returns the node label used in syntax-tree graph visualizations. */
   std::string dotLabel() const override { return "VarAssign\n" + name; }
-
 };
 
 }  // namespace sun::ast

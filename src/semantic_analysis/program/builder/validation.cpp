@@ -1,9 +1,76 @@
 /** @file Validates completed semantic storage before publication. */
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast.pb.h"
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "google/protobuf/message.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_use.h"
+#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
+#include "semantic_analysis/program/declarations/typed_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/assign_node.h"
+#include "semantic_analysis/program/nodes/block_node.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/closure_node.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/constant_node.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/evaluate_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/floating_node.h"
+#include "semantic_analysis/program/nodes/function_value_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/intrinsic_node.h"
+#include "semantic_analysis/program/nodes/iterate_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/loop_exit_node.h"
+#include "semantic_analysis/program/nodes/loop_node.h"
+#include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/nodes/materialize_node.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/raw_memory_node.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/static_pointer_query_node.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/nodes/throw_node.h"
+#include "semantic_analysis/program/nodes/try_node.h"
+#include "semantic_analysis/program/nodes/type_query_node.h"
+#include "semantic_analysis/program/nodes/type_test_node.h"
+#include "semantic_analysis/program/nodes/unsafe_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "serialization/ast_deserializer.h"
 #include "support/error.h"
@@ -16,14 +83,13 @@ using builder_detail::require;
 namespace {
 /** Check the selected type of one outer array element, retaining nested
  * dimensions. */
-bool arraySlotType(const SemanticProgram& program, const TypeRecord& array,
+bool arraySlotType(const SemanticUnit& program, const TypeRecord& array,
                    TypeId slot) {
   if (array.dimensions.size() <= 1) {
     return slot == array.element;
   }
   const auto& nested = program.types().get(slot);
-  return nested.kind == TypeKind::Array &&
-         nested.element == array.element &&
+  return nested.kind == TypeKind::Array && nested.element == array.element &&
          nested.dimensions ==
              std::vector<uint64_t>(array.dimensions.begin() + 1,
                                    array.dimensions.end());
@@ -36,8 +102,8 @@ bool callable(DeclarationKind kind) {
 
 /** Check lifetime references without treating names as part of type identity.
  */
-void validateLifetime(const SemanticProgram& p,
-                      const LifetimeContract& contract, DeclarationId context) {
+void validateLifetime(const SemanticUnit& p, const LifetimeContract& contract,
+                      DeclarationId context) {
   const auto use = [&](const LifetimeUse& value) {
     require(bool(value.parameter) == (value.kind == LifetimeKind::Parameter),
             "Lifetime parameter and kind disagree");
@@ -92,7 +158,7 @@ void validateLifetime(const SemanticProgram& p,
  * @param active Types on the current inline-layout path, used to reject cycles.
  * @return Whether zero initialization has a complete resource-free layout.
  */
-bool zeroInitializable(const SemanticProgram& program, TypeId id,
+bool zeroInitializable(const SemanticUnit& program, TypeId id,
                        std::set<size_t>& active) {
   const auto& type = program.types().get(id);
   switch (type.kind) {
@@ -147,7 +213,7 @@ bool zeroInitializable(const SemanticProgram& program, TypeId id,
 
 /** Validate exact constant bits and recursively check array shape and element
  * types. */
-void validateConstantEvalResult(const SemanticProgram& p,
+void validateConstantEvalResult(const SemanticUnit& p,
                                 const ConstantEvalResult& result,
                                 TypeId expected) {
   require(result.type == expected, "Constant value type mismatch");
@@ -308,7 +374,7 @@ void validateTemplate(const DeclarationRecord& declaration) {
 
 }  // namespace
 
-void SemanticProgramBuilder::validate() const {
+void SemanticUnitBuilder::validate() const {
   const auto& p = active();
   for (const auto* states : {&nodes_, &types_, &declarations_}) {
     for (auto state : *states) {
@@ -581,10 +647,12 @@ void SemanticProgramBuilder::validate() const {
     }
     require(!d.origins.empty() || d.definition == DefinitionKind::Imported,
             "Source declaration has no source origin");
-    const auto& persistentId = registry_->getPersistentId(p.declarations_.ids_[i]);
+    const auto& persistentId =
+        registry_->getPersistentId(p.declarations_.ids_[i]);
     if (persistentId) {
-      require(!persistentId->empty() && persistentIds.insert(*persistentId).second,
-              "Duplicate or empty persistent declaration identity");
+      require(
+          !persistentId->empty() && persistentIds.insert(*persistentId).second,
+          "Duplicate or empty persistent declaration identity");
     }
     if (callable(d.getKind()) && d.definition != DefinitionKind::Template) {
       require(p.types().get(d.getType()).kind == TypeKind::Function ||

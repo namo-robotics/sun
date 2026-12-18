@@ -1,14 +1,25 @@
 /** @file Context-local lowering of published semantic scalar types. */
+#include <algorithm>
+#include <cstddef>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Type.h>
+#include <utility>
+#include <vector>
 #include "abi/lowering_descriptors.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 
 /** Translates resolved semantic records into LLVM representations. */
 namespace sun::codegen {
 llvm::Type* LLVMTypeResolver::resolveStorage(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId type) {
   return semantic_analysis::program::isInterfaceReference(program, type)
              ? static_cast<llvm::Type*>(
@@ -17,7 +28,7 @@ llvm::Type* LLVMTypeResolver::resolveStorage(
 }
 
 llvm::Type* LLVMTypeResolver::resolve(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
   const auto& type = program.types().get(id);
   if (auto found = programTypeCache.find(id); found != programTypeCache.end()) {
@@ -117,7 +128,7 @@ llvm::Type* LLVMTypeResolver::resolve(
 }
 
 unsigned LLVMTypeResolver::semanticFieldIndex(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::DeclarationId field) {
   const auto& declaration = program.declarations().get(field);
   const auto& owner = program.declarations().get(declaration.owner);
@@ -132,7 +143,7 @@ unsigned LLVMTypeResolver::semanticFieldIndex(
 }
 
 llvm::StructType* LLVMTypeResolver::getEnumVariantStruct(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::DeclarationId variant) {
   const auto& declaration =
       program.declarations()
@@ -148,7 +159,7 @@ llvm::StructType* LLVMTypeResolver::getEnumVariantStruct(
 }
 
 unsigned LLVMTypeResolver::enumPayloadFieldIndex(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::DeclarationId variant, size_t index) {
   const auto& declaration =
       program.declarations()
@@ -158,7 +169,7 @@ unsigned LLVMTypeResolver::enumPayloadFieldIndex(
 }
 
 llvm::FunctionType* LLVMTypeResolver::resolveDirectFunctionSignature(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
   const auto& signature = program.types().get(id);
   if (signature.kind != semantic_analysis::program::TypeKind::Function &&

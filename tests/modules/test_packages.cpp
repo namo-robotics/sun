@@ -2,10 +2,16 @@
 #include <archive_entry.h>
 #include <gtest/gtest.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <string>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"

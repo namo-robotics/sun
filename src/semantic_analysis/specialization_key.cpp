@@ -1,5 +1,6 @@
 /** Compares the semantic inputs to nominal specializations. */
 #include "semantic_analysis/type_registry.h"
+#include "types/type_identity.h"
 
 /** Registers declarations and their nominal types during semantic analysis. */
 namespace sun::semantic_analysis {

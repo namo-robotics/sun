@@ -4,16 +4,20 @@
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <map>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
+#include "llvm/ADT/StringRef.h"
 
 /** Keeps binding fixtures isolated from other tooling tests. */
 namespace {

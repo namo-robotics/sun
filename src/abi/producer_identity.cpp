@@ -1,5 +1,6 @@
 #include "abi/producer_identity.h"
 
+#include "abi/compatibility.h"
 #include "generated/sun_version.h"
 
 /** Provides diagnostic provenance independently of compatibility decisions. */

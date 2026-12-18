@@ -1,28 +1,56 @@
 /** @file Checks the first production path from syntax through checked LLVM. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
-#include <type_traits>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
-#include "ast/ast_children.h"
-#include "ast/function_ast.h"
+#include "ast/block_expr_ast.h"
 #include "borrow_checker/borrow_checker.h"
+#include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_type_resolver.h"
 #include "driver/driver.h"
+#include "driver/sun_value.h"
+#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/raw_ostream.h"
 #include "parsing/lowering_pass.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "serialization/ast_serializer.h"
 #include "support/content_hash.h"
+#include "support/error.h"
 
 /** Keeps migration fixtures local to this translation unit. */
 namespace {
 using namespace sun::semantic_analysis::program;
 
 /** Validate a fixture while leaving ownership with its test caller. */
-std::unique_ptr<const SemanticProgram> checkProgram(
-    std::unique_ptr<const SemanticProgram> program) {
+std::unique_ptr<const SemanticUnit> checkProgram(
+    std::unique_ptr<const SemanticUnit> program) {
   sun::borrow_checker::BorrowChecker().check(*program);
   return program;
 }
@@ -30,9 +58,10 @@ std::unique_ptr<const SemanticProgram> checkProgram(
 using sun::driver::Driver;
 
 /** Exercise the existing analyzer with semantic output enabled. */
-std::unique_ptr<const SemanticProgram> analyzeWithSemanticOutput(
+std::unique_ptr<const SemanticUnit> analyzeWithSemanticOutput(
     sun::ast::BlockExprAST& syntax, const std::string& hash) {
-  auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  auto results =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   return analyzer.analyzeProgram(syntax, hash);
 }
@@ -556,7 +585,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUnboundLoopExits) {
 
 /** A published exit cannot jump into an unrelated loop's control-flow scope. */
 TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignLoopTarget) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   auto unit = builder.internType(TypeRecord{});
   SourceOrigin origin{builder.addSyntax({"loop.sun", 0, 1}), {}, {}};
   auto first = builder.reserveNode(), second = builder.reserveNode();
@@ -616,7 +645,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesBooleanShortCircuit) {
 /** A published loop cannot claim a scalar value that codegen does not produce.
  */
 TEST(Tooling_Frontend_ScalarPipeline, RejectsLoopValueBeforeCodegen) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   TypeRecord integer;
   integer.kind = TypeKind::Integer;
   integer.bitWidth = 32;
@@ -722,15 +751,15 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesSymbolsAndScalarABI) {
   auto baseline = Driver::createForAOT("old", "", false, false, 0);
   /** Supply identical artifact identity inputs to the driver and direct
    * stage invocation. */
-  baseline->setSemanticMetadataCallback([&](const auto& program, const auto&) {
-    for (auto id : program.declarations().ids()) {
-      const auto& declaration = program.declarations().get(id);
-      if (declaration.name == "first") {
-        artifactHash = declaration.bundleHash;
-      }
+  auto analysis = baseline->compileString(source, "scalar-symbols.sun");
+  ASSERT_NE(analysis.semanticUnit, nullptr);
+  const auto& program = *analysis.semanticUnit;
+  for (auto id : program.declarations().ids()) {
+    const auto& declaration = program.declarations().get(id);
+    if (declaration.name == "first") {
+      artifactHash = declaration.bundleHash;
     }
-  });
-  baseline->compileString(source, "scalar-symbols.sun");
+  }
   auto syntax = prepared(source);
   auto checked = checkProgram(analyzeWithSemanticOutput(*syntax, artifactHash));
   sun::codegen::CodegenContext context("new", nullptr);
@@ -817,7 +846,7 @@ TEST(Tooling_Frontend_ScalarPipeline, CompilesMutualRecursion) {
 /** Checking rejects an initialized-storage violation even in published storage.
  */
 TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   TypeRecord integer;
   integer.kind = TypeKind::Integer;
   integer.bitWidth = 32;
@@ -866,10 +895,10 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
  * @param narrowing Whether the conversion narrows while claiming to widen.
  * @return Published storage to validate before granting access to codegen.
  */
-std::unique_ptr<const SemanticProgram> conversionFixture(
+std::unique_ptr<const SemanticUnit> conversionFixture(
     std::optional<IntegerConversion> operation, bool exactConstant = true,
     bool narrowing = false) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   TypeRecord integer;
   integer.kind = TypeKind::Integer;
   integer.bitWidth = 32;
@@ -1235,7 +1264,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesScalarAssignments) {
 
 /** A producer cannot bypass constant protection by publishing a replacement. */
 TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   TypeRecord integer;
   integer.kind = TypeKind::Integer;
   integer.bitWidth = 32;
@@ -1648,7 +1677,7 @@ TEST(Tooling_Frontend_ScalarPipeline, ResolverRetainsOnlyProgramIds) {
   sun::codegen::LLVMTypeResolver resolver(context);
   TypeId previous;
   for (unsigned width : {32u, 64u, 8u, 16u}) {
-    SemanticProgramBuilder builder;
+    SemanticUnitBuilder builder;
     TypeRecord integer;
     integer.kind = TypeKind::Integer;
     integer.bitWidth = width;
@@ -1749,7 +1778,7 @@ TEST(Tooling_Frontend_ScalarPipeline, ExecutesUnsafeValues) {
 /** Borrow checking rejects a foreign call missing its boundary.
  */
 TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
-  SemanticProgramBuilder builder;
+  SemanticUnitBuilder builder;
   const auto unit = builder.internType(TypeRecord{});
   const SourceOrigin origin{builder.addSyntax({"unsafe.sun", 0, 1}), {}, {}};
   TypeRecord signature;
@@ -3058,7 +3087,6 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesBooleanArithmetic) {
     const auto source = "function main() i32 { " + body + " }";
     auto baseline = Driver::createForJIT();
     /** Establish the preserved result using the existing scalar consumer. */
-    baseline->setSemanticMetadataCallback([](const auto&, const auto&) {});
     const auto expected = std::get<int32_t>(baseline->executeString(source));
     for (bool optimize : {false, true}) {
       auto migrated =
@@ -3097,7 +3125,6 @@ TEST(Tooling_Frontend_ScalarPipeline, ExecutesScalarEntrypoints) {
         "function main() char { return 'x'; }"}) {
     auto baseline = Driver::createForJIT();
     /** Compare result representation with the established JIT dispatch. */
-    baseline->setSemanticMetadataCallback([](const auto&, const auto&) {});
     const auto expected = baseline->executeString(source);
     auto driver = Driver::createForJIT();
     EXPECT_TRUE(std::operator==(driver->executeString(source), expected))
@@ -3124,7 +3151,6 @@ TEST(Tooling_Frontend_ScalarPipeline, ExecutesNumericLogicalOperands) {
     const auto source = "function main() i32 { " + body + " }";
     auto baseline = Driver::createForJIT();
     /** Compare numeric truth tests with the existing consumer. */
-    baseline->setSemanticMetadataCallback([](const auto&, const auto&) {});
     const auto expected = std::get<int32_t>(baseline->executeString(source));
     for (bool optimize : {false, true}) {
       auto driver = Driver::createForJIT("numeric-logic", false, optimize);

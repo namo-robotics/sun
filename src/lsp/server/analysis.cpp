@@ -4,12 +4,18 @@
 #include <cctype>
 #include <cstdio>
 #include <exception>
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
 
+#include "driver/driver.h"
+#include "llvm/Support/JSON.h"
 #include "lsp/declarations.h"
 #include "server.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/position.h"
 #include "support/source_manager.h"
 
 using sun::driver::Driver;

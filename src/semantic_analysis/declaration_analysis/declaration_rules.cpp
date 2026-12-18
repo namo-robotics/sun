@@ -1,9 +1,22 @@
 /** Checks a declaration on its own, without looking anything up in scope. */
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/function_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
+#include "support/error.h"
+#include "support/position.h"
+#include "types/function_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
 
 using sun::ast::FunctionAST;

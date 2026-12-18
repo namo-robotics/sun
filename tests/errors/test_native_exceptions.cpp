@@ -1,9 +1,15 @@
 /** Verifies native and JIT propagation without the C++ exception runtime. */
+#include <gtest/gtest-death-test.h>
+#include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
+#include <cstdint>
+#include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -11,6 +17,7 @@
 #include "exception_fixture.h"
 #include "exception_jit_fixture.h"
 #include "exception_test_storage.h"
+#include "llvm/Support/Error.h"
 #include "runtime/exceptions.h"
 
 /** Keeps JIT setup helpers local to these transport tests. */

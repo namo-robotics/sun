@@ -1,13 +1,16 @@
 /** Enforces allocation-free JIT transport after eager unwind registration. */
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 
+#include "driver/sun_jit.h"
 #include "exception_allocation_support.h"
+#include "exception_fixture.h"
 #include "exception_jit_fixture.h"
-#include "runtime/exceptions.h"
+#include "llvm/ExecutionEngine/Orc/Core.h"
+#include "llvm/Support/Error.h"
 
 /** Keeps JIT fixture ownership local to this probe. */
 namespace {

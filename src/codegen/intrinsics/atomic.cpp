@@ -4,12 +4,14 @@
 // operating-system wait-on-address synchronization. The futex intrinsics use
 // Linux system calls.
 
-#include "codegen/codegen_visitor.h"
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/AtomicOrdering.h>
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/thread_utils.h"
-#include "support/error.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

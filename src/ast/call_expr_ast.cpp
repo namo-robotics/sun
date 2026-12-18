@@ -1,7 +1,9 @@
 // call_expr_ast.cpp — CallExprAST dotLabel implementation
 
 #include "ast/call_expr_ast.h"
+#include <string>
 
+#include "ast/ast_common.h"
 #include "ast/member_access_ast.h"
 #include "ast/variable_reference_ast.h"
 

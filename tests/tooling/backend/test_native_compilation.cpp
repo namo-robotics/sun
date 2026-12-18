@@ -1,4 +1,5 @@
 /** Checks ownership and native behavior of experimental compilation units. */
+#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/AsmParser/Parser.h>
@@ -7,8 +8,19 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SourceMgr.h>
-#include <sys/wait.h>
+#include <stdlib.h>
 #include <unistd.h>
+#include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/Casting.h"
+#include "llvm/Support/raw_ostream.h"
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <string>
 #ifdef __linux__
 #include <sched.h>
 #endif

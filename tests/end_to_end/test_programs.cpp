@@ -1,12 +1,15 @@
 // tests/end_to_end/test_programs.cpp
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
-#include <memory>
-#include <sstream>
+#include <cstdint>
 #include <string>
+#include <variant>
 
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;

@@ -1,7 +1,9 @@
 #include "semantic_analysis/passes/import_completion_pass.h"
+#include <vector>
 
-#include "ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace sun::semantic_analysis::passes {

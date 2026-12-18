@@ -1,14 +1,40 @@
 /** @file Emits resolved storage operations through the variable generator. */
+#include <cstddef>
+#include <iterator>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Instruction.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <vector>
 #include "codegen/codegen_visitor.h"
 #include "codegen/storage_access.h"
+#include "codegen/variables/variable_generator.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/nodes/assign_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "support/error.h"
 
 /** Generates storage and access operations for Sun variables. */
 namespace sun::codegen::variables {
 using namespace semantic_analysis::program;
 
 void VariableGenerator::declareSemanticGlobals() {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   semanticGlobals_.clear();
   for (auto id : program.declarations().ids()) {
     const auto& declaration = program.declarations().get(id);
@@ -55,7 +81,7 @@ void VariableGenerator::declareSemanticGlobals() {
 
 void VariableGenerator::createFunctionStorage(
     semantic_analysis::program::DeclarationId id, llvm::Function& function) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& declaration =
       program.declarations().get<CallableDeclarationRecord>(id);
   semanticStorage_.clear();
@@ -151,7 +177,7 @@ void VariableGenerator::bindSemanticPayload(
 
 void VariableGenerator::initializeSemanticBinding(
     semantic_analysis::program::DeclarationId binding, llvm::Value* value) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& record = program.declarations().get(binding);
   auto* storage =
       llvm::cast<llvm::AllocaInst>(semanticStorage_.at(binding.index()));
@@ -163,7 +189,7 @@ void VariableGenerator::initializeSemanticBinding(
 }
 
 llvm::Value* VariableGenerator::codegen(const FieldNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* base = gen_.codegen(node.base);
   auto* layout =
       typeResolver.resolve(program, program.tree().node(node.base).type);
@@ -181,7 +207,7 @@ llvm::Value* VariableGenerator::codegen(const FieldNode& node) {
 }
 
 llvm::Value* VariableGenerator::codegen(const StorageNode& node) {
-  state_.semanticProgram().declarations().get(node.declaration);
+  state_.semanticUnit().declarations().get(node.declaration);
   if (auto global = semanticGlobals_.find(node.declaration.index());
       global != semanticGlobals_.end()) {
     return global->second;
@@ -190,7 +216,7 @@ llvm::Value* VariableGenerator::codegen(const StorageNode& node) {
 }
 
 llvm::Value* VariableGenerator::codegen(const LoadNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   if (const auto* storage = dynamic_cast<const StorageNode*>(
           &program.tree().node(node.storage))) {
     const auto& binding = program.declarations().get(storage->declaration);
@@ -199,12 +225,12 @@ llvm::Value* VariableGenerator::codegen(const LoadNode& node) {
       return semanticReceiver_;
     }
   }
-  if (isAggregateValue(state_.semanticProgram(), node.type) ||
-      isInterfaceReference(state_.semanticProgram(), node.type)) {
+  if (isAggregateValue(state_.semanticUnit(), node.type) ||
+      isInterfaceReference(state_.semanticUnit(), node.type)) {
     return gen_.codegen(node.storage);
   }
   return loadStorage(*ctx.builder,
-                     typeResolver.resolve(state_.semanticProgram(), node.type),
+                     typeResolver.resolve(state_.semanticUnit(), node.type),
                      gen_.codegen(node.storage));
 }
 
@@ -218,14 +244,14 @@ llvm::Value* VariableGenerator::codegen(const AssignNode& node) {
       result ? gen_.codegenWithBinding(node.value, node.resultValue, result)
              : gen_.codegenWithBinding(node.value, node.storage, destination);
   llvm::Value* store = nullptr;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto valueType = program.tree().node(node.value).type;
   if (isInterfaceReference(program, valueType)) {
     value = loadStorage(*ctx.builder,
                         typeResolver.resolveStorage(program, valueType), value);
   }
   if (isAggregateValue(program, valueType)) {
-    if (!state_.semanticProgram().transfersOwnership(node.value)) {
+    if (!state_.semanticUnit().transfersOwnership(node.value)) {
       sun::support::logAndThrowError(
           "Array assignment requires a semantic ownership transfer");
     }
@@ -274,7 +300,7 @@ llvm::Value* VariableGenerator::codegen(const AssignNode& node) {
   if (node.initializes &&
       program.tree().node(node.storage).kind() == SemanticNodeKind::Storage) {
     if (auto* local = llvm::dyn_cast<llvm::AllocaInst>(destination)) {
-      const auto& program = state_.semanticProgram();
+      const auto& program = state_.semanticUnit();
       const auto& storage =
           static_cast<const StorageNode&>(program.tree().node(node.storage));
       const auto& declaration = program.declarations().get(storage.declaration);

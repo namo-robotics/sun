@@ -2,11 +2,12 @@
 #include "semantic_analysis/declaration_id.h"
 
 #include <atomic>
+#include <cstdint>
 #include <limits>
 
 #include "support/error.h"
 
-/** Resolves declarations and constructs semantic programs. */
+/** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
 DeclarationId createDeclarationId() {
   static std::atomic<uint64_t> next{1};

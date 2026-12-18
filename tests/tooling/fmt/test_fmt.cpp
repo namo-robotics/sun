@@ -2,15 +2,22 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <sstream>
 #include <string>
 
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
 #include "cli/commands/fmt_command.h"
 #include "parsing/config_formatter.h"
 #include "parsing/formatter.h"
 #include "support/error.h"
+#include "support/source_file.h"
 
 /** Formats fixture source for comparison with the expected output. */
 static std::string fmt(const std::string& src) {

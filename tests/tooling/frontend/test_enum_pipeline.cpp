@@ -1,10 +1,11 @@
 /** @file Checks nested enum ownership through the semantic compiler pipeline.
  */
 #include <gtest/gtest.h>
+#include <cstdint>
+#include <exception>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
-#include "support/error.h"
 
 /** Keep compiler test names local to this translation unit. */
 namespace {

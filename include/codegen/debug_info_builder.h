@@ -114,14 +114,14 @@ class DebugInfoBuilder {
   void declareSemanticVariable(
       llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
       const std::string& name,
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::TypeId type,
       const sun::support::Position& loc, unsigned argument = 0);
 
   /** Resolve debug metadata from immutable semantic types, including array
    * elements. */
   llvm::DIType* resolveSemanticType(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::TypeId type);
 
   /** Completes debug metadata construction before the module is emitted. */

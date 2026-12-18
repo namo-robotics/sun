@@ -1,13 +1,21 @@
 #include "codegen/storage_access.h"
 // Enum definitions, variant construction, access, and matching.
 
-#include <set>
+#include <cstddef>
+#include <utility>
+#include <vector>
 
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/enums/enum_generator.h"
-#include "codegen/support/scalar_ops.h"
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "support/error.h"
 
 using sun::support::logAndThrowError;
 
@@ -26,7 +34,7 @@ sun::codegen::scopes::ScopeManager& EnumGenerator::scopes() {
 
 Value* EnumGenerator::codegenVariantConstruction(
     const semantic_analysis::program::ConstructNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& variant =
       program.declarations()
           .get<semantic_analysis::program::VariantDeclarationRecord>(
@@ -52,8 +60,7 @@ Value* EnumGenerator::codegenVariantConstruction(
     }
     if (semantic_analysis::program::isAggregateValue(
             program, variant.payloadTypes[index])) {
-      if (!state_.semanticProgram().transfersOwnership(
-              node.arguments[index])) {
+      if (!state_.semanticUnit().transfersOwnership(node.arguments[index])) {
         logAndThrowError(
             "Enum payload construction requires a semantic ownership transfer");
       }

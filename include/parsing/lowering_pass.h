@@ -2,7 +2,7 @@
 //
 // Desugars lossless parse-tree nodes into the core AST that semantic
 // analysis, borrow checking, and codegen consume. Runs once per program in
-// Driver::runPipeline, before moon-import stubs are injected.
+// Driver::compileAst, before moon-import stubs are injected.
 
 #pragma once
 

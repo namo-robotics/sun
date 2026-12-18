@@ -5,15 +5,18 @@
 // The runner's i32 result is the exit code: 0 when every test passed.
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
+#include <cstdlib>
 #include <filesystem>
+#include <string>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 
 using sun::driver::executeTestsWithStdlib;
 
-/** Runs passing tests in both modes through the published semantic program. */
+/** Runs passing tests in both modes through the published semantic unit. */
 TEST(EndToEnd_Testing, all_passing_tests_exit_zero) {
   const std::string program = R"(
     using std;

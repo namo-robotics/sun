@@ -14,7 +14,7 @@ class SemanticContext;
 #include <vector>
 
 #include "moon.pb.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
@@ -24,7 +24,7 @@ namespace sun::moon_bundling {
 std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
     const sun::ast::BlockExprAST& program,
     sun::semantic_analysis::SemanticContext& context,
-    const sun::semantic_analysis::program::SemanticProgram& semantic,
+    const sun::semantic_analysis::program::SemanticUnit& semantic,
     const std::string& bundleHash);
 
 }  // namespace sun::moon_bundling

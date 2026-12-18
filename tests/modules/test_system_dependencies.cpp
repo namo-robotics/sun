@@ -1,18 +1,23 @@
+#include "driver/sun_config.h"
 #include "support/content_hash.h"
 // Exercise dependency installation through isolated package-manager
 // substitutes.
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
 
 #include "cli/commands/build_command.h"
 #include "cli/commands/dependency_install_command.h"
 #include "driver/package.h"
 #include "driver/system_dependencies.h"
-#include "moon_bundling/moon.h"
 #include "support/error.h"
 
 /** Keeps process-environment fixtures private to these tests. */

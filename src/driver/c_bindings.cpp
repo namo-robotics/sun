@@ -2,11 +2,14 @@
 
 #include <filesystem>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "driver/manifest_processor.h"
 #include "support/error.h"
 #include "support/target_os.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;

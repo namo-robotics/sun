@@ -1,12 +1,23 @@
 #include "moon_bundling/library_cache.h"
 
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
-#include <algorithm>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
+#include "moon.pb.h"
 #include "support/content_hash.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */

@@ -5,23 +5,31 @@
 #include <archive_entry.h>
 #include <fcntl.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
+#include <stdlib.h>
 #include <sys/file.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/git_source.h"
 #include "driver/manifest_processor.h"
+#include "driver/sun_config.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_cache.h"
 #include "support/content_hash.h"

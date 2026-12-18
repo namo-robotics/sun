@@ -1,12 +1,16 @@
 /** Native Linux fault tests for identity-bound standard-library process
  * handles. */
 #include <gtest/gtest.h>
+#include <stdlib.h>
 
 #ifdef __linux__
+#include <linux/bpf_common.h>
 #include <linux/filter.h>
+#include <linux/prctl.h>
+#include <sched.h>
 #include <linux/seccomp.h>
 #include <sys/prctl.h>
-#include <sys/syscall.h>
+#include <sys/syscall.h> // IWYU pragma: keep
 #include <sys/wait.h>
 #include <unistd.h>
 

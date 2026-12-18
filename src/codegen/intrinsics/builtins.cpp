@@ -1,6 +1,9 @@
 /** @file Emits target predicates selected during semantic analysis. */
 
-#include "codegen/codegen_visitor.h"
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <string>
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "support/target_os.h"
 

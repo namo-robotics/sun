@@ -1,14 +1,32 @@
 #include <gtest/gtest.h>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "types/types.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/type_registry.h"
+#include "support/error.h"
+#include "types/function_type.h"
+#include "types/lambda_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
-using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
+using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::TypeRegistry;
 using sun::types::TypePtr;
 using sun::types::Types;
@@ -133,11 +151,9 @@ TEST(Tooling_Frontend_PersistentIdentity,
     auto nominal = registry.getClass(argument);
     nominal->addField("recursive", Types::RawPointer(nominal));
     if (reverse) {
-      registry.specialize(
-          {source, {}, {Types::Bool()}, std::nullopt});
+      registry.specialize({source, {}, {Types::Bool()}, std::nullopt});
     }
-    auto instance =
-        registry.specialize({source, {}, {nominal}, std::nullopt});
+    auto instance = registry.specialize({source, {}, {nominal}, std::nullopt});
     return PersistentDeclarationId::fromDeclaration(instance, table);
   };
   EXPECT_EQ(make(false), make(true));
@@ -153,10 +169,8 @@ TEST(Tooling_Frontend_PersistentIdentity,
   table.bindPersistentId(source, PersistentDeclarationId::original(bundle, 1));
   table.bindPersistentId(owner, PersistentDeclarationId::original(bundle, 2));
   auto absent = registry.specialize({source, {}, {}, std::nullopt});
-  auto empty =
-      registry.specialize({source, {}, {}, std::vector<TypePtr>{}});
-  auto enclosed =
-      registry.specialize({source, owner, {}, std::nullopt});
+  auto empty = registry.specialize({source, {}, {}, std::vector<TypePtr>{}});
+  auto enclosed = registry.specialize({source, owner, {}, std::nullopt});
   auto key = [&](sun::semantic_analysis::DeclarationId id) {
     return PersistentDeclarationId::fromDeclaration(id, table).symbol(
         "function");
@@ -281,15 +295,12 @@ TEST(Tooling_Frontend_PersistentIdentity,
       DeclarationKind::Class, "Box");
   auto raw = Types::Array(Types::RawPointer(Types::Int32()), {2});
   auto immortal = Types::Array(Types::StaticPointer(Types::Int32()), {2});
-  auto first =
-      registry.specialize({source, {}, {raw}, std::nullopt});
-  auto second =
-      registry.specialize({source, {}, {immortal}, std::nullopt});
+  auto first = registry.specialize({source, {}, {raw}, std::nullopt});
+  auto second = registry.specialize({source, {}, {immortal}, std::nullopt});
   EXPECT_NE(first, second);
-  EXPECT_EQ(first,
-            registry.specialize({source, {}, {raw}, std::nullopt}));
-  EXPECT_EQ(second, registry.specialize(
-                        {source, {}, {immortal}, std::nullopt}));
+  EXPECT_EQ(first, registry.specialize({source, {}, {raw}, std::nullopt}));
+  EXPECT_EQ(second,
+            registry.specialize({source, {}, {immortal}, std::nullopt}));
 }
 
 /** Identifier spelling does not encode declaration semantics. */
@@ -312,10 +323,10 @@ TEST(Tooling_Frontend_PersistentIdentity, imported_ownership_is_interned_once) {
   second.registerDeclaration(DeclarationKind::Variable, "unrelated");
   first.importLibraryDeclarationRecords(records);
   second.importLibraryDeclarationRecords(records);
-  auto firstId =
-      first.findDeclarationByPersistentId(PersistentDeclarationId::fromString(child));
-  auto secondId =
-      second.findDeclarationByPersistentId(PersistentDeclarationId::fromString(child));
+  auto firstId = first.findDeclarationByPersistentId(
+      PersistentDeclarationId::fromString(child));
+  auto secondId = second.findDeclarationByPersistentId(
+      PersistentDeclarationId::fromString(child));
   EXPECT_NE(firstId, secondId);
   EXPECT_EQ(PersistentDeclarationId::fromDeclaration(firstId, first),
             PersistentDeclarationId::fromDeclaration(secondId, second));
@@ -353,10 +364,10 @@ TEST(Tooling_Frontend_PersistentIdentity, opaque_records_restore_ownership) {
       {"last", module, "lib", {}, {}, "artifact"}};
   DeclarationRegistry table;
   table.importLibraryDeclarationRecords(records);
-  const auto child =
-      table.findDeclarationByPersistentId(PersistentDeclarationId::fromString("first"));
-  const auto owner =
-      table.findDeclarationByPersistentId(PersistentDeclarationId::fromString("last"));
+  const auto child = table.findDeclarationByPersistentId(
+      PersistentDeclarationId::fromString("first"));
+  const auto owner = table.findDeclarationByPersistentId(
+      PersistentDeclarationId::fromString("last"));
   EXPECT_EQ(table.getDeclarationRecord(child).owner, owner);
   EXPECT_EQ(table.getDeclarationRecord(child).module, owner);
   EXPECT_EQ(table.getDeclarationRecord(child).bundleHash, "artifact");
@@ -389,23 +400,24 @@ TEST(Tooling_Frontend_PersistentIdentity,
      cyclic_batch_does_not_register_independent_records) {
   const auto kind = static_cast<uint32_t>(DeclarationKind::Module);
   DeclarationRegistry registry;
-  EXPECT_THROW(registry.importLibraryDeclarationRecords(
-                   {{"root", kind, "root", {}, {}},
-                    {"a", kind, "a", "b", {}},
-                    {"b", kind, "b", "a", {}}}),
-               sun::support::SunError);
+  EXPECT_THROW(
+      registry.importLibraryDeclarationRecords({{"root", kind, "root", {}, {}},
+                                                {"a", kind, "a", "b", {}},
+                                                {"b", kind, "b", "a", {}}}),
+      sun::support::SunError);
   EXPECT_EQ(registry.getDeclarationCount(), 0u);
 }
 
-/** Required identities are validated before any records in a batch are stored. */
+/** Required identities are validated before any records in a batch are stored.
+ */
 TEST(Tooling_Frontend_PersistentIdentity,
      empty_identity_does_not_register_earlier_records) {
   const auto kind = static_cast<uint32_t>(DeclarationKind::Module);
   DeclarationRegistry registry;
-  EXPECT_THROW(registry.importLibraryDeclarationRecords(
-                   {{"root", kind, "root", {}, {}},
-                    {"", kind, "invalid", {}, {}}}),
-               sun::support::SunError);
+  EXPECT_THROW(
+      registry.importLibraryDeclarationRecords(
+          {{"root", kind, "root", {}, {}}, {"", kind, "invalid", {}, {}}}),
+      sun::support::SunError);
   EXPECT_EQ(registry.getDeclarationCount(), 0u);
 }
 
@@ -530,7 +542,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   namespace program = sun::semantic_analysis::program;
   DeclarationRegistry registry;
   auto id = registry.getOrCreateModule("example");
-  program::SemanticProgramBuilder builder(registry);
+  program::SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
   program::ModuleDeclarationRecord record;
   record.name = "example";
@@ -553,7 +565,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, EditorSnapshotOwnsDeclarationKeys) {
     DeclarationRegistry registry;
     id = registry.getOrCreateModule("example");
     registry.bindPersistentId(id, key);
-    program::SemanticProgramBuilder builder(registry);
+    program::SemanticUnitBuilder builder(registry);
     builder.reserveDeclaration(id);
     program::ModuleDeclarationRecord record;
     record.definition = program::DefinitionKind::Imported;
@@ -593,12 +605,12 @@ TEST(Tooling_Frontend_DeclarationRegistry, ResolvesNestedNominalArgument) {
  */
 TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
   namespace program = sun::semantic_analysis::program;
-  std::unique_ptr<const program::SemanticProgram> published;
+  std::unique_ptr<const program::SemanticUnit> published;
   sun::semantic_analysis::DeclarationId id;
   {
     SemanticAnalysisState results;
     id = results.declarationRegistry.getOrCreateModule("example");
-    program::SemanticProgramBuilder builder(results.declarationRegistry);
+    program::SemanticUnitBuilder builder(results.declarationRegistry);
     EXPECT_EQ(builder.reserveDeclaration(id), id);
     program::ModuleDeclarationRecord record;
     record.name = "example";
@@ -636,7 +648,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   SemanticAnalysisState results;
   auto id = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Person");
-  program::SemanticProgramBuilder builder(results.declarationRegistry);
+  program::SemanticUnitBuilder builder(results.declarationRegistry);
   builder.reserveDeclaration(id);
   program::TypeRecord nominal;
   nominal.kind = program::TypeKind::Nominal;
@@ -667,7 +679,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, PublicationUsesRegistryKey) {
   DeclarationRegistry registry;
   auto id = registry.getOrCreateModule("example");
   registry.bindSourceIdentity(id, bundle, 2);
-  program::SemanticProgramBuilder builder(registry);
+  program::SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
   program::ModuleDeclarationRecord record;
   record.definition = program::DefinitionKind::Imported;
@@ -683,7 +695,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, RebindingPreservesBundleOwnership) {
   DeclarationRegistry registry;
   auto id = registry.getOrCreateModule("example");
   registry.bindSourceIdentity(id, bundle, 2);
-  sun::semantic_analysis::program::SemanticProgramBuilder builder(registry);
+  sun::semantic_analysis::program::SemanticUnitBuilder builder(registry);
   EXPECT_NO_THROW(
       builder.reserveDeclaration(id, registry.requirePersistentId(id)));
   EXPECT_EQ(registry.getDeclarationRecord(id).bundleHash, bundle);

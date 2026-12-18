@@ -1,10 +1,37 @@
 /** Checks analysis expressions within the semantic session. */
+#include "ast/array_literal_ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/qualified_name_ast.h"
+#include "ast/unary_expr_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "parsing/lexer.h"
+#include <algorithm>
+#include <utility>
+#include <variant>
 #include "semantic_analysis/constants/constant_evaluator.h"
+#include "semantic_analysis/constants/constant_value.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_analysis/expression_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/inference_result.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/type_analysis/type_checking.h"
+#include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/function_type.h"
+#include "types/module_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::types::TypePtr;
 using sun::types::Types;
@@ -15,7 +42,6 @@ using sun::support::logAndThrowError;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::ArrayType;
 using sun::types::ClassType;
 
 using sun::semantic_analysis::type_analysis::checkCharOperands;

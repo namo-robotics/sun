@@ -1,6 +1,6 @@
 /** @file Resolved inputs supplied to semantic builder operations. */
 #pragma once
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

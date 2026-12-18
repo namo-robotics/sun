@@ -1,17 +1,28 @@
 /** Checks explicit scheduling of prepared generic specialization bodies. */
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
+#include "types/type_factory.h"
 
 /** Keeps the preparation-only fixture local to these tests. */
 namespace {
@@ -38,7 +49,8 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     tree = parser.parseString(source);
     sun::parsing::LoweringPass().run(*tree);
     passes::FieldInitializerPreparationPass().run(*tree);
-    passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
+    passes::DeclarationIdentityPass(results->declarationRegistry,
+                                    results->prototypes)
         .run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
@@ -182,9 +194,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, AnalysisFailureDiscardsPendingJobs) {
   )");
   function("queued");
   EXPECT_TRUE(analyzer.generics().hasPendingBodies());
-  EXPECT_THROW(
-      analyzer.analyzeProgram(*tree, std::string(64, 'f')),
-      sun::support::SunError);
+  EXPECT_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+               sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 

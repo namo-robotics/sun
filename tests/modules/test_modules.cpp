@@ -2,26 +2,38 @@
 // Tests for the module system
 
 #include <gtest/gtest.h>
+#include <stdlib.h>
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
 #include <memory>
-#include <sstream>
-#include <stdexcept>
+#include <set>
 #include <string>
 
-#include "codegen/codegen.h"
-#include "codegen/codegen_visitor.h"
+#include "ast/ast_common.h"
+#include "ast/module_ast.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
-#include "driver/package.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Casting.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
-#include "parsing/lexer.h"
+#include "moon_bundling/moon_import.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/content_hash.h"
+#include "support/error.h"
 
 using sun::moon_bundling::MoonImport;
 
@@ -2493,7 +2505,8 @@ TEST(Modules, moon_keeps_enum_named_array_sizes) {
   EXPECT_EQ(driver->executeString("function main() i32 { return 42; }"), 42);
 }
 
-/** First use completes an imported interface while unrelated contracts stay absent. */
+/** First use completes an imported interface while unrelated contracts stay
+ * absent. */
 TEST(Modules, imported_interface_contract_is_completed_on_first_use) {
   auto moonPath = writeMoonLib("lazy_interface_contract", R"(
     public module lazy_contract {
@@ -2522,7 +2535,8 @@ TEST(Modules, imported_interface_contract_is_completed_on_first_use) {
   EXPECT_TRUE(method);
 }
 
-/** Mutually referring imported contracts complete without repeated construction. */
+/** Mutually referring imported contracts complete without repeated
+ * construction. */
 TEST(Modules, imported_interface_contracts_resolve_recursive_references) {
   auto moonPath = writeMoonLib("lazy_recursive_contract", R"(
     public module lazy_recursive {
@@ -2547,7 +2561,8 @@ TEST(Modules, imported_interface_contracts_resolve_recursive_references) {
   EXPECT_EQ(right, 1u);
 }
 
-/** A used class pulls in its inherited interface contract but no unrelated type. */
+/** A used class pulls in its inherited interface contract but no unrelated
+ * type. */
 TEST(Modules, imported_class_completes_inherited_contract_dependencies) {
   auto moonPath = writeMoonLib("lazy_class_contract", R"(
     public module lazy_class_contract {
@@ -2578,7 +2593,8 @@ TEST(Modules, imported_class_completes_inherited_contract_dependencies) {
   EXPECT_FALSE(names.contains("Unused"));
 }
 
-/** Using one generic interface leaves unrelated imported templates unconstructed. */
+/** Using one generic interface leaves unrelated imported templates
+ * unconstructed. */
 TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
   auto moonPath = writeMoonLib("lazy_generic_contract", R"(
     public module lazy_generic_contract {
@@ -2600,9 +2616,10 @@ TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
     const auto& record = output.semantic->declarations().get(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "unused");
-    specialized |= record.getKind() ==
-                       sun::semantic_analysis::program::DeclarationKind::Interface &&
-                   record.specialization.has_value();
+    specialized |=
+        record.getKind() ==
+            sun::semantic_analysis::program::DeclarationKind::Interface &&
+        record.specialization.has_value();
   }
   EXPECT_TRUE(specialized);
 }

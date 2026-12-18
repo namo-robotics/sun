@@ -1,6 +1,7 @@
 /** Checks cold unwinder lookup independently of Sun exception propagation. */
 #include <unwind.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <utility>

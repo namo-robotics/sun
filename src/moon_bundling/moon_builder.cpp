@@ -1,12 +1,28 @@
+#include "ast.pb.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
+#include "moon.pb.h"
+#include "moon_bundling/native_archive.h"
+#include "support/source_file.h"
 #include "support/timing/scoped_timing_job.h"
 // moon_builder.cpp — see moon_builder.h
 
+#include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBufferRef.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/abi_validation_scope.h"
@@ -19,7 +35,6 @@
 #include "driver/manifest_processor.h"
 #include "moon_bundling/archive_symbols.h"
 #include "moon_bundling/library_cache.h"
-#include "moon_bundling/metadata_extractor.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
 #include "moon_bundling/proto_importer.h"
@@ -29,6 +44,9 @@
 #include "support/error.h"
 #include "support/source_path.h"
 #include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_session.h"
+#include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;
 /** Short name for the centrally defined timing stages. */
@@ -343,23 +361,17 @@ MoonBuilder::CompiledBundle MoonBuilder::compile(
   driver->setDumpProtoSun(options.dumpProtoSun);
   driver->setOwnBundleHash(inputs.inputHash);
   driver->setExternSymbolRenames(symbols.renames);
-  /** Captures validated export metadata after semantic analysis. */
-  driver->setSemanticMetadataCallback(
-      [&](const sun::semantic_analysis::program::SemanticProgram&,
-          const std::vector<sun::moon::ModuleMetadata>& prepared) {
-        result.metadata =
-            collectMetadata(prepared, driver->getStaticInitOrder());
-        if (!options.debugInfo) {
-          const auto root = fs::canonical(entrypoint).parent_path().string();
-          for (auto& metadata : result.metadata.records) {
-            relativizeMetadataPaths(metadata, root);
-          }
-        }
-      });
-  driver->compileFiles(inputs.report.sunFiles, inputs.report.moonImports, {},
-                       {}, inputs.protoModules);
-  // The returned driver must not retain references to this function's locals.
-  driver->setSemanticMetadataCallback({});
+  auto output =
+      driver->compileFiles(inputs.report.sunFiles, inputs.report.moonImports,
+                           {}, {}, inputs.protoModules);
+  result.metadata =
+      collectMetadata(output.libraryMetadata, output.staticInitOrder);
+  if (!options.debugInfo) {
+    const auto root = fs::canonical(entrypoint).parent_path().string();
+    for (auto& metadata : result.metadata.records) {
+      relativizeMetadataPaths(metadata, root);
+    }
+  }
   return result;
 }
 

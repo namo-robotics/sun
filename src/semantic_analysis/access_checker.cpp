@@ -1,6 +1,15 @@
 #include "semantic_analysis/access_checker.h"
+#include <cstddef>
 
+#include "ast/function_ast.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/module_path.h"
+#include "semantic_analysis/visibility.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

@@ -1,6 +1,10 @@
 /** Emits diagnostics and process termination for unrecoverable failures. */
 
 #include "codegen/support/panic.h"
+#include <llvm/ADT/StringRef.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Value.h>
 
 #include "codegen/intrinsics/libc.h"
 #include "llvm/TargetParser/Host.h"

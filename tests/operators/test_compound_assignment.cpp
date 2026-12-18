@@ -7,8 +7,11 @@
 #include <sstream>
 #include <string>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/expr_ast.h"
 #include "driver/execution_utils.h"
+#include "parsing/lexer.h"
 #include "parsing/parser.h"
 
 using sun::ast::ASTNodeType;

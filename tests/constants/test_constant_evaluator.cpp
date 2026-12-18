@@ -10,13 +10,19 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/global_init.h"
-#include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
+#include "types/type_factory.h"
 
 using sun::driver::Driver;
 using sun::semantic_analysis::constants::ConstantValue;
@@ -39,7 +45,7 @@ struct Operand {
  * render them. Numeric values retain precision and signedness explicitly.
  */
 ConstantValue comparisonValue(
-    const sun::semantic_analysis::program::SemanticProgram& program,
+    const sun::semantic_analysis::program::SemanticUnit& program,
     const sun::semantic_analysis::program::ConstantEvalResult& value) {
   using namespace sun::semantic_analysis::program;
   const auto* type = &program.types().get(value.type);
@@ -72,9 +78,6 @@ ConstantValue comparisonValue(
   return {nullptr, std::move(elements)};
 }
 
-/** Thrown to end a compilation once analysis has produced its decisions. */
-struct AnalysisFinished {};
-
 /**
  * Analyzes a program and returns what was decided about one of its
  * file-scope variables. Fails the test when the variable has no decision.
@@ -86,29 +89,28 @@ GlobalInitRecord decideGlobal(const std::string& source,
   GlobalInitRecord decision;
   bool found = false;
   auto driver = Driver::createForJIT("constant_evaluator_test");
-  driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
-    for (const auto& initializer : program.initializationOrder()) {
-      if (program.declarations().get(initializer.declaration).name != name) {
-        continue;
-      }
-      decision.isConst = initializer.isConst;
-      if (initializer.constantEvalResult) {
-        decision.kind = GlobalInitKind::Image;
-        decision.value =
-            comparisonValue(program, *initializer.constantEvalResult);
-      } else {
-        decision.kind = GlobalInitKind::Startup;
-        decision.reason = sun::semantic_analysis::constants::StartupReason{
-            initializer.startupReason, {}};
-      }
-      found = true;
-      break;
+  auto analysis =
+      driver->analyzeString(source + "\nfunction main() i32 { return 0; }\n");
+  if (analysis.error) {
+    throw *analysis.error;
+  }
+  const auto& program = *analysis.semantic;
+  for (const auto& initializer : program.initializationOrder()) {
+    if (program.declarations().get(initializer.declaration).name != name) {
+      continue;
     }
-    throw AnalysisFinished{};
-  });
-  try {
-    driver->executeString(source + "\nfunction main() i32 { return 0; }\n");
-  } catch (const AnalysisFinished&) {
+    decision.isConst = initializer.isConst;
+    if (initializer.constantEvalResult) {
+      decision.kind = GlobalInitKind::Image;
+      decision.value =
+          comparisonValue(program, *initializer.constantEvalResult);
+    } else {
+      decision.kind = GlobalInitKind::Startup;
+      decision.reason = sun::semantic_analysis::constants::StartupReason{
+          initializer.startupReason, {}};
+    }
+    found = true;
+    break;
   }
   EXPECT_TRUE(found) << "no decision recorded for '" << name << "'";
   return decision;

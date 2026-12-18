@@ -3,8 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include <memory>
-#include <sstream>
+#include <cstdint>
 #include <string>
 
 #include "driver/execution_utils.h"

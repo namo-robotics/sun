@@ -3,18 +3,31 @@
 // message classes with encode/decode.
 
 #include <gtest/gtest.h>
+#include <stdlib.h>
 
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/manifest_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "driver/manifest_processor.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
+#include "moon_bundling/moon_import.h"
+#include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
 #include "proto_test_utils.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
+#include "support/error.h"
 
 using sun::driver::ManifestProcessor;
 using sun::moon_bundling::MoonImport;

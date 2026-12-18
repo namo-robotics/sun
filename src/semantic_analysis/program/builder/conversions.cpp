@@ -1,15 +1,22 @@
 /** @file Assembles resolved representation conversions and borrow
  * compatibility. */
+#include <utility>
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/expression_inputs.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 using builder_detail::require;
 
-void SemanticProgramBuilder::authorizeNominalBorrow(TypeId source,
-                                                    TypeId target) {
+void SemanticUnitBuilder::authorizeNominalBorrow(TypeId source, TypeId target) {
   const auto& from = type(source);
   const auto& to = type(target);
   require(from.kind == TypeKind::Nominal && to.kind == TypeKind::Nominal &&
@@ -20,10 +27,12 @@ void SemanticProgramBuilder::authorizeNominalBorrow(TypeId source,
   }
 }
 
-SemanticNodeId SemanticProgramBuilder::buildConvert(
-    TypeId type, ValueCategory category, SourceOrigin origin,
-    SemanticNodeId value, ConversionKind conversionKind,
-    ConvertOptions options) {
+SemanticNodeId SemanticUnitBuilder::buildConvert(TypeId type,
+                                                 ValueCategory category,
+                                                 SourceOrigin origin,
+                                                 SemanticNodeId value,
+                                                 ConversionKind conversionKind,
+                                                 ConvertOptions options) {
   ConvertNode node(type, category, origin, value, conversionKind);
   node.method = std::move(options.method);
   node.integerConversion = std::move(options.integerConversion);
@@ -32,16 +41,15 @@ SemanticNodeId SemanticProgramBuilder::buildConvert(
   return add(node);
 }
 
-bool SemanticProgramBuilder::booleanSign(SemanticNodeId value) const {
+bool SemanticUnitBuilder::booleanSign(SemanticNodeId value) const {
   state(value);
   const auto selected = logicalSignedness_.find(value.index());
   return selected == logicalSignedness_.end() || selected->second;
 }
 
-SemanticNodeId SemanticProgramBuilder::convert(SemanticNodeId value,
-                                               TypeId target,
-                                               SourceOrigin source,
-                                               bool signedReturn) {
+SemanticNodeId SemanticUnitBuilder::convert(SemanticNodeId value, TypeId target,
+                                            SourceOrigin source,
+                                            bool signedReturn) {
   const auto from = this->getNode(value)->type;
   if (from == target) {
     return value;
@@ -136,7 +144,7 @@ SemanticNodeId SemanticProgramBuilder::convert(SemanticNodeId value,
   return add(converted);
 }
 
-void SemanticProgramBuilder::setBooleanSign(SemanticNodeId id, bool isSigned) {
+void SemanticUnitBuilder::setBooleanSign(SemanticNodeId id, bool isSigned) {
   state(id);
   logicalSignedness_.insert_or_assign(id.index(), isSigned);
 }

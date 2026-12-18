@@ -7,11 +7,18 @@
 #include "lsp/rename.h"
 
 #include <cctype>
+#include <cstddef>
+#include <exception>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <utility>
 
-#include "ast.h"
+#include "ast/block_expr_ast.h"
 #include "lsp/declarations.h"
 #include "lsp/references.h"
+#include "lsp/semantic_queries.h"
+#include "lsp/symbol_location.h"
 #include "parsing/lexer.h"
 
 /** Provides compiler-backed editor features through the language server

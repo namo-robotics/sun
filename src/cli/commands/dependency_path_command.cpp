@@ -3,10 +3,15 @@
 
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/raw_ostream.h>
+#include <exception>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "cli/command_support.h"
 #include "cli/sun_command.h"
 #include "driver/build_graph.h"
+#include "support/error.h"
 
 /** Executes parsed Sun commands. */
 namespace sun::cli::commands {

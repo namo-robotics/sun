@@ -3,7 +3,10 @@
 #include <gtest/gtest.h>
 
 #include "abi/nominal_identity.h"
+#include "ast.pb.h"
+#include "ast/manifest_ast.h"
 #include "driver/manifest_processor.h"
+#include "driver/sun_config.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/persistent_id.h"
 #include "serialization/ast_deserializer.h"

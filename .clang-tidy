@@ -1,0 +1,4 @@
+# These implementation fragments must be accessed through their public headers.
+# Directly including glibc internals or LLVM macro tables can break compilation.
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: '(^|/)bits/.*|(^|/)llvm/.*[.](def|inc)$'

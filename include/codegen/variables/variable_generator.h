@@ -14,7 +14,7 @@ class ClassGenerator;
 namespace sun::codegen::functions {
 class FunctionGenerator;
 class FunctionRegistry;
-}
+}  // namespace sun::codegen::functions
 
 /** Provides the scope manager responsible for variable storage and cleanup. */
 namespace sun::codegen::scopes {
@@ -123,7 +123,7 @@ class VariableGenerator {
   llvm::Value* semanticReceiver_ = nullptr;
   /** LLVM addresses for locals of the active semantic function only. */
   std::map<size_t, llvm::Value*> semanticStorage_;
-  /** Global storage in the active semantic program. */
+  /** Global storage in the active semantic unit. */
   std::map<size_t, llvm::GlobalVariable*> semanticGlobals_;
 
   sun::codegen::CodegenState& state_;

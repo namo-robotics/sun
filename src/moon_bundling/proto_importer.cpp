@@ -41,6 +41,8 @@
 #include <functional>
 #include <set>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include "support/content_hash.h"
 #include "support/error.h"

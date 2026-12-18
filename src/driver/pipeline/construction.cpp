@@ -1,24 +1,36 @@
 /** Constructs compiler drivers and manages JIT exit handlers. */
 #include <dlfcn.h>
+#include <llvm/ExecutionEngine/Orc/AbsoluteSymbols.h>
+#include <llvm/ExecutionEngine/Orc/CoreContainers.h>
+#include <llvm/ExecutionEngine/Orc/Shared/ExecutorAddress.h>
+#include <llvm/Support/Error.h>
 
 #include <cstdlib>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/exception_layout.h"
+#include "codegen/codegen.h"
+#include "codegen/codegen_visitor.h"
 #include "driver/driver.h"
 #include "driver/exception_runtime.h"
+#include "driver/exception_sources.h"
+#include "driver/sun_jit.h"
 #include "jit_runtime.h"
 #include "moon_bundling/library_cache.h"
+#include "parsing/parser.h"
 #include "runtime/exception_sources.h"
 #include "runtime/exceptions.h"
 #include "runtime/panic.h"
+#include "support/error.h"
+#include "support/terminal.h"
 
 using sun::codegen::CodegenVisitor;
 using sun::moon_bundling::LibraryCache;
-using sun::semantic_analysis::SemanticAnalysisState;
-using sun::semantic_analysis::SemanticAnalyzer;
 
 /** Constructs drivers and manages the lifetime of JIT exit handlers. */
 namespace sun::driver {
@@ -182,13 +194,10 @@ std::unique_ptr<Driver> Driver::createForJIT(const std::string& moduleName,
   provide("pthread_atfork", reinterpret_cast<void*>(&jitAtFork));
   cantFail(mainDylib.define(llvm::orc::absoluteSymbols(runtimeSymbols)));
 
-  auto analysisState = std::make_shared<SemanticAnalysisState>();
   auto codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
-  auto analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
 
   auto driver = std::unique_ptr<Driver>(
-      new Driver(std::move(ctx), analysisState, std::move(codegenVisitor),
-                 std::move(analyzer)));
+      new Driver(std::move(ctx), std::move(codegenVisitor)));
   driver->exceptionRuntime_ = std::move(exceptionRuntime);
   return driver;
 }
@@ -230,13 +239,10 @@ std::unique_ptr<Driver> Driver::createForAOT(const std::string& moduleName,
       moduleName, nullptr,
       /*existingContext=*/nullptr, targetTriple, debugInfo, optimize);
   ctx->exceptionTraceDepth = exceptionTraceDepth;
-  auto analysisState = std::make_shared<SemanticAnalysisState>();
   auto codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
-  auto analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
 
-  return std::unique_ptr<Driver>(new Driver(std::move(ctx), analysisState,
-                                            std::move(codegenVisitor),
-                                            std::move(analyzer)));
+  return std::unique_ptr<Driver>(
+      new Driver(std::move(ctx), std::move(codegenVisitor)));
 }
 
 }  // namespace sun::driver

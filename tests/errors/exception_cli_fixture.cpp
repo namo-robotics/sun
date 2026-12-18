@@ -3,16 +3,25 @@
 #include "exception_cli_fixture.h"
 
 #include <fcntl.h>
+#include <gtest/gtest-printers.h>
+#include <gtest/gtest.h>
+#include <sched.h>
 #include <spawn.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 extern char** environ;
 

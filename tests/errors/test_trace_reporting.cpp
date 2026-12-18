@@ -1,10 +1,18 @@
 /** Exercises readable reports through the compiler's public native and JIT
  * paths. */
+#include <gtest/gtest-param-test.h>
+#include <gtest/gtest.h>
+#include <gtest/internal/gtest-param-util.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <array>
+#include <cstddef>
+#include <filesystem>
+#include <ostream>
 #include <regex>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include "exception_cli_fixture.h"
 

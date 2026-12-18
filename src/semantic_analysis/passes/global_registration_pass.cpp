@@ -1,5 +1,7 @@
 #include "semantic_analysis/passes/global_registration_pass.h"
 
+#include "ast/block_expr_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"

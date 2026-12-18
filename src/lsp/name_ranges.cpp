@@ -3,10 +3,19 @@
 #include "lsp/name_ranges.h"
 
 #include <cctype>
+#include <cstddef>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <string>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/prototype_ast.h"
+#include "lsp/declarations.h"
+#include "lsp/symbol_location.h"
+#include "lsp/text_positions.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;

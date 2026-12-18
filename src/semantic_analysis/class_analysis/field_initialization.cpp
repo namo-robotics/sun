@@ -30,18 +30,45 @@
 
 #include "semantic_analysis/class_analysis/field_initialization.h"
 
+#include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/class_definition_ast.h"
 #include "ast/control_flow.h"
+#include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/ternary_expr_ast.h"
+#include "ast/this_expr_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/while_expr_ast.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/visibility.h"
 #include "support/error.h"
-
+#include "support/position.h"
+#include "types/class_type.h"
+#include "types/type_utils.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::CallExprAST;
@@ -164,6 +191,7 @@ class ClassInitInfo {
  public:
   const ExpressionFacts& expressionFacts;
   const PrototypeFacts& prototypes;
+
   /** Collects class fields and methods needed to check constructor
    * initialization. */
   ClassInitInfo(const ExpressionFacts& types, const PrototypeFacts& signatures,

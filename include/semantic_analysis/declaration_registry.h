@@ -126,7 +126,8 @@ class DeclarationRegistry {
     bool specialization = false;
     /** Source declaration whose persistent identity starts the derivation. */
     DeclarationId origin;
-    /** Enclosing instance, if the identity depends on a containing declaration. */
+    /** Enclosing instance, if the identity depends on a containing declaration.
+     */
     DeclarationId enclosing;
     /** Ordered type arguments used to identify a specialization. */
     std::vector<IdentityType> arguments;
@@ -161,7 +162,8 @@ class DeclarationRegistry {
   std::map<PersistentDeclarationId, DeclarationId> byPersistentId_;
   /** Recipes for deriving declaration identities from other identities. */
   std::map<DeclarationId, Derivation> derivations_;
-  /** Declarations to revisit when an input declaration receives its identity. */
+  /** Declarations to revisit when an input declaration receives its identity.
+   */
   std::map<DeclarationId, std::set<DeclarationId>> dependents_;
   /** Reuses generated handles with matching origin, owner, role, and slot. */
   std::map<GeneratedIdentity, DeclarationId> generatedDeclarations_;
@@ -446,7 +448,8 @@ class DeclarationRegistry {
   /** Retain an existing handle without allocating a replacement identity. */
   void reserveDeclarationId(DeclarationId id);
   /** Find the canonical handle for an artifact identity, or an absent ID. */
-  DeclarationId findDeclarationByPersistentId(const PersistentDeclarationId& key) const;
+  DeclarationId findDeclarationByPersistentId(
+      const PersistentDeclarationId& key) const;
   /** Intern an imported identity so repeated imports share one handle. */
   DeclarationId importPersistentIdentity(const PersistentDeclarationId& key);
   /** Bind an original key or verify a derived key, then complete waiting keys.

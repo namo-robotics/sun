@@ -1,18 +1,24 @@
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/TargetParser/Host.h>
 
-#include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 
-#include "cli/command_support.h"
 #include "cli/commands/build_command.h"
-#include "cli/commands/compile_command.h"
 #include "cli/commands/config_build_command.h"
+#include "cli/options.h"
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"
 #include "driver/package.h"
+#include "driver/sun_config.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/JSON.h"
 #include "support/error.h"
 
 /** Keeps composed-config fixtures independent of installed packages. */

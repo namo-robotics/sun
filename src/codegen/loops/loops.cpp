@@ -1,11 +1,14 @@
 // loops.cpp - Loop codegen (for loops, while loops, break, continue)
 
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Value.h>
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/loops/loop_generator.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/program/nodes/loop_exit_node.h"
+#include "semantic_analysis/program/nodes/loop_node.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

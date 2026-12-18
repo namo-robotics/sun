@@ -1,15 +1,21 @@
 // fmt_command.cpp — `sun fmt`, the source formatter command.
 
 #include "cli/commands/fmt_command.h"
+#include <llvm/Support/Error.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <map>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
-#include "cli/command_support.h"
-#include "cli/option_parser.h"
 #include "cli/sun_command.h"
 #include "driver/sun_config.h"
 #include "llvm/Support/GlobPattern.h"

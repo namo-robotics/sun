@@ -1,14 +1,34 @@
 /** @file Builds storage projections, loads, stores and memory operations. */
+#include <memory>
+#include <utility>
+#include <vector>
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/assign_node.h"
+#include "semantic_analysis/program/nodes/block_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/materialize_node.h"
+#include "semantic_analysis/program/nodes/raw_memory_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/static_pointer_query_node.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/nodes/unsafe_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 using builder_detail::require;
 
-void SemanticProgramBuilder::resolveFieldInitialization(SemanticNodeId id,
-                                                        bool startsLife) {
+void SemanticUnitBuilder::resolveFieldInitialization(SemanticNodeId id,
+                                                     bool startsLife) {
   auto& program = active();
   const auto index = id.checkedIndex(program.programId_, nodes_.size());
   require(nodes_[index] == RecordState::Complete,
@@ -23,14 +43,15 @@ void SemanticProgramBuilder::resolveFieldInitialization(SemanticNodeId id,
   program.tree_.records_[index] = std::move(resolved);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildArrayQuery(
-    TypeId type, SourceOrigin origin, SemanticNodeId array,
-    SemanticNodeId dimension) {
+SemanticNodeId SemanticUnitBuilder::buildArrayQuery(TypeId type,
+                                                    SourceOrigin origin,
+                                                    SemanticNodeId array,
+                                                    SemanticNodeId dimension) {
   ArrayQueryNode node(type, origin, array, dimension);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildAssign(
+SemanticNodeId SemanticUnitBuilder::buildAssign(
     TypeId type, ValueCategory category, SourceOrigin origin,
     SemanticNodeId storage, SemanticNodeId value, bool initializes,
     SemanticNodeId resultValue) {
@@ -39,22 +60,23 @@ SemanticNodeId SemanticProgramBuilder::buildAssign(
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildDereference(
-    TypeId type, SourceOrigin origin, SemanticNodeId reference) {
+SemanticNodeId SemanticUnitBuilder::buildDereference(TypeId type,
+                                                     SourceOrigin origin,
+                                                     SemanticNodeId reference) {
   DereferenceNode node(type, origin, reference);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildField(TypeId type,
-                                                  ValueCategory category,
-                                                  SourceOrigin origin,
-                                                  SemanticNodeId base,
-                                                  DeclarationId field) {
+SemanticNodeId SemanticUnitBuilder::buildField(TypeId type,
+                                               ValueCategory category,
+                                               SourceOrigin origin,
+                                               SemanticNodeId base,
+                                               DeclarationId field) {
   FieldNode node(type, category, origin, base, field);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildIndex(
+SemanticNodeId SemanticUnitBuilder::buildIndex(
     TypeId type, ValueCategory category, SourceOrigin origin,
     SemanticNodeId base, SemanticNodeId index,
     std::vector<SemanticNodeId> additionalIndices) {
@@ -63,22 +85,22 @@ SemanticNodeId SemanticProgramBuilder::buildIndex(
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildLoad(TypeId type,
-                                                 ValueCategory category,
-                                                 SourceOrigin origin,
-                                                 SemanticNodeId storage) {
+SemanticNodeId SemanticUnitBuilder::buildLoad(TypeId type,
+                                              ValueCategory category,
+                                              SourceOrigin origin,
+                                              SemanticNodeId storage) {
   LoadNode node(type, category, origin, storage);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildMaterialize(TypeId type,
-                                                        SourceOrigin origin,
-                                                        SemanticNodeId value) {
+SemanticNodeId SemanticUnitBuilder::buildMaterialize(TypeId type,
+                                                     SourceOrigin origin,
+                                                     SemanticNodeId value) {
   MaterializeNode node(type, origin, value);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildRawMemory(
+SemanticNodeId SemanticUnitBuilder::buildRawMemory(
     TypeId type, SourceOrigin origin, TypeId elementType,
     SemanticNodeId pointer, SemanticNodeId index, SemanticNodeId storedValue,
     bool destroysValue) {
@@ -90,21 +112,21 @@ SemanticNodeId SemanticProgramBuilder::buildRawMemory(
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildStaticPointerQuery(
+SemanticNodeId SemanticUnitBuilder::buildStaticPointerQuery(
     TypeId type, SourceOrigin origin, SemanticNodeId pointer, bool raw) {
   StaticPointerQueryNode node(type, origin, pointer, raw);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildStorage(TypeId type,
-                                                    ValueCategory category,
-                                                    SourceOrigin origin,
-                                                    DeclarationId declaration) {
+SemanticNodeId SemanticUnitBuilder::buildStorage(TypeId type,
+                                                 ValueCategory category,
+                                                 SourceOrigin origin,
+                                                 DeclarationId declaration) {
   StorageNode node(type, category, origin, declaration);
   return add(node);
 }
 
-bool SemanticProgramBuilder::referenceResult(SemanticNodeId id) const {
+bool SemanticUnitBuilder::referenceResult(SemanticNodeId id) const {
   const auto node = this->getNode(id);
   if (const auto* block = dynamic_cast<const BlockNode*>(node.get())) {
     return !block->operations.empty() &&
@@ -116,14 +138,13 @@ bool SemanticProgramBuilder::referenceResult(SemanticNodeId id) const {
   return node->kind() == SemanticNodeKind::Dereference;
 }
 
-SemanticNodeId SemanticProgramBuilder::storage(DeclarationId declaration,
-                                               TypeId type,
-                                               SourceOrigin source) {
+SemanticNodeId SemanticUnitBuilder::storage(DeclarationId declaration,
+                                            TypeId type, SourceOrigin source) {
   return buildStorage(type, ValueCategory::Storage, source, declaration);
 }
 
-SemanticNodeId SemanticProgramBuilder::place(SemanticNodeId storage,
-                                             SourceOrigin source) {
+SemanticNodeId SemanticUnitBuilder::place(SemanticNodeId storage,
+                                          SourceOrigin source) {
   const auto id = getNode(storage)->type;
   const auto selected = type(id);
   if (selected.kind != TypeKind::Reference) {

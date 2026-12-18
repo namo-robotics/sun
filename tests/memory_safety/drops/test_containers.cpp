@@ -3,6 +3,8 @@
 // drop elements whose ownership was moved out (pop/remove).
 
 #include <gtest/gtest.h>
+#include <exception>
+#include <string>
 
 #include "driver/execution_utils.h"
 

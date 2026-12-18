@@ -4,6 +4,23 @@
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/semantic_queries.h"
+#include "support/position.h"
+
+/** Editor analysis retains its syntax when preparation fails after lowering. */
+TEST(Tooling_Lsp_SemanticQueries, preserves_syntax_after_preparation_error) {
+  sun::driver::initTestEnvironment();
+  auto driver = sun::driver::Driver::createForAOT("semantic_queries");
+  auto output = driver->analyzeString(
+      "/** Requires interpolation support from the standard library. */\n"
+      "function main() void { var message = `Value: ${1}`; }");
+  ASSERT_TRUE(output.error);
+  EXPECT_NE(output.error->getMessage().find(
+                "String interpolation requires the standard library"),
+            std::string::npos);
+  ASSERT_NE(output.ast, nullptr);
+  EXPECT_FALSE(output.ast->getBody().empty());
+  EXPECT_EQ(output.semantic, nullptr);
+}
 
 /** Queries retain a completed expression after the frontend session is
  * destroyed. */

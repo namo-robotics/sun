@@ -5,25 +5,38 @@
 #include <llvm/ADT/ScopeExit.h>
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
-#include <fstream>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/abi_validation_scope.h"
 #include "abi/bundle_validation_cache.h"
 #include "cli/command_support.h"
+#include "cli/options.h"
 #include "driver/build_record.h"
 #include "driver/c_bindings.h"
+#include "driver/compiler.h"
 #include "driver/driver.h"
+#include "driver/exception_runtime.h"
 #include "driver/git_source.h"
 #include "driver/input_hash.h"
 #include "driver/manifest_processor.h"
 #include "driver/parallel_compilation/native_compilation.h"
 #include "llvm/Support/raw_ostream.h"
+#include "moon_bundling/native_archive.h"
 #include "moon_bundling/proto_importer.h"
 #include "support/display_path.h"
+#include "support/error.h"
 #include "support/terminal.h"
 #include "support/timing/scoped_timing_job.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_session.h"
+#include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;
 /** Short name for the centrally defined timing stages. */

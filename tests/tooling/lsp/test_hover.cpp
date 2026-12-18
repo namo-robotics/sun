@@ -6,20 +6,25 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "intrinsics/declarations.h"
 #include "lsp/hover.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 
 using sun::driver::Driver;

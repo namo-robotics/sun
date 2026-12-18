@@ -8,14 +8,22 @@
 // All socket operations call libc (see include/codegen/intrinsics/libc.h),
 // which keeps the emitted IR target-neutral.
 
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/TargetParser/Triple.h>
 
-#include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
-#include "support/error.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

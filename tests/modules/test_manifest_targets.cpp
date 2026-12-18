@@ -7,6 +7,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 #include "driver/manifest_processor.h"
 #include "parsing/parser.h"

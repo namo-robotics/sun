@@ -1,7 +1,15 @@
+#include "cli/command_options.h"
+#include "cli/command_response.h"
+#include "cli/options.h"
+#include "driver/compiler.h"
+#include "support/error.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 /** Implements the parsed build compile command. */
 #include <llvm/Support/JSON.h>
-#include <llvm/Support/raw_ostream.h>
+#include <exception>
+#include <string>
+#include <vector>
 
 #include "abi/bundle_validation_cache.h"
 #include "cli/command_support.h"

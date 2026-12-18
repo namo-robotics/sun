@@ -2,9 +2,8 @@
 // not)
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
-#include <memory>
-#include <sstream>
 #include <string>
 
 #include "driver/execution_utils.h"

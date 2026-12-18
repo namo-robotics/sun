@@ -1,11 +1,18 @@
 // tests.cpp — Listing the test functions declared in one document.
 
 #include "lsp/tests.h"
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/module_ast.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
+#include "lsp/symbol_location.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "driver/execution_utils.h"
+#include "support/error.h"
 
 /** Keeps test fixtures and helpers local to this source file. */
 namespace {

@@ -1,5 +1,11 @@
 /** Implements reusable file links and tree layouts for terminal diagnostics. */
 #include "support/terminal_format.h"
+#include "support/terminal.h"
+#include <cstddef>
+#include <filesystem>
+#include <llvm/Support/raw_ostream.h>
+#include <string>
+#include <system_error>
 
 /** Renders structured compiler diagnostics for the destination terminal. */
 namespace sun::support {

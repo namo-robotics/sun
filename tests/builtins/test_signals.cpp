@@ -5,6 +5,9 @@
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/Support/Alignment.h"
+#include "llvm/Support/Casting.h"
 
 /** Keep native signal fixtures private to this translation unit. */
 namespace {

@@ -17,8 +17,8 @@ class SemanticContext;
 
 #include "semantic_analysis/program/builder/call_inputs.h"
 #include "semantic_analysis/program/builder/expression_inputs.h"
-#include "semantic_analysis/program/semantic_program.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -28,7 +28,7 @@ namespace sun::semantic_analysis::program {
  * either. Source operations borrow checked frontend facts and copy them into
  * owned records; published programs retain no mutable frontend objects.
  */
-class SemanticProgramBuilder {
+class SemanticUnitBuilder {
   /** Source syntax used only while constructing checked operations. */
   using ExprAST = sun::ast::ExprAST;
   /** Borrow checked facts; the analysis context must outlive this builder. */
@@ -255,18 +255,18 @@ class SemanticProgramBuilder {
    */
   std::map<size_t, bool> logicalSignedness_;
   std::unique_ptr<DeclarationRegistry> ownedRegistry_;
-  DeclarationRegistry* registry_;
+  DeclarationRegistry *registry_;
   std::set<DeclarationId> resolvedDeclarations_;
-  std::unique_ptr<SemanticProgram> program_{new SemanticProgram};
+  std::unique_ptr<SemanticUnit> program_{new SemanticUnit};
   std::vector<RecordState> nodes_, types_, declarations_;
   /** Identity inputs for reservations that do not yet have concrete records. */
   std::vector<DeclarationIdentity> reservedDeclarationIdentities_;
   /** Access identity metadata before or after a concrete record is completed.
    */
-  const DeclarationIdentity& getDeclarationIdentity(DeclarationId id) const;
+  const DeclarationIdentity &getDeclarationIdentity(DeclarationId id) const;
   /** Update identity metadata during construction without exposing mutable
    * storage. */
-  DeclarationIdentity& getDeclarationIdentity(DeclarationId id);
+  DeclarationIdentity &getDeclarationIdentity(DeclarationId id);
   /** A dependent record: declaration/type discriminator and zero-based index.
    */
   using PersistentIdTarget = std::pair<bool, size_t>;
@@ -286,7 +286,7 @@ class SemanticProgramBuilder {
    * resolve. */
   void registerIdentity(DeclarationId id);
   /** Reject access after successful publication. */
-  SemanticProgram& active() const;
+  SemanticUnit &active() const;
   /** Complete ownership effects from resolved operations before publication.
    * For example, an aggregate call argument moves into its parameter.
    */
@@ -302,7 +302,7 @@ class SemanticProgramBuilder {
    * For example, analysis enables construction after preparing declarations.
    * @param context Checked facts and scopes that outlive this builder.
    */
-  explicit SemanticProgramBuilder(SemanticContext &context);
+  explicit SemanticUnitBuilder(SemanticContext &context);
   /** Enable or suspend source construction; return the previous setting.
    * Template checks suspend output while retaining the surrounding program.
    * @param enabled Whether checked source operations should be constructed.
@@ -319,7 +319,7 @@ class SemanticProgramBuilder {
    * For example, templates retain their resolved declaration environment.
    * @return Validated program owning its records and source mappings.
    */
-  std::unique_ptr<const SemanticProgram> finishProgramConstruction();
+  std::unique_ptr<const SemanticUnit> finishProgramConstruction();
   /** Preserve completed source mappings after an interrupted analysis.
    * @return Owned partial program and completion states for editor queries.
    */
@@ -760,9 +760,9 @@ class SemanticProgramBuilder {
                                   SemanticNodeId initializer, bool global);
 
   /** Assemble an aggregate from its selected fields, constructor or variant. */
-  SemanticNodeId buildConstruct(const ResolvedConstruction& input);
+  SemanticNodeId buildConstruct(const ResolvedConstruction &input);
   /** Assemble a compiler operation from its resolved types and declarations. */
-  SemanticNodeId buildIntrinsic(const ResolvedIntrinsic& input);
+  SemanticNodeId buildIntrinsic(const ResolvedIntrinsic &input);
   /** Assemble captures and an environment before checking a lambda body.
    * For example, a borrowed capture retains the original place and its
    * mutability.
@@ -770,12 +770,12 @@ class SemanticProgramBuilder {
    * @param record Resolved callable metadata receiving capture descriptions.
    * @param captures Captures selected by analysis in environment order.
    * @param environment Reserved environment identity, absent without captures.
-   * @return Construction state to pass to finishLambdaConstruction after body analysis.
+   * @return Construction state to pass to finishLambdaConstruction after body
+   * analysis.
    */
-  LambdaConstruction beginLambdaConstruction(DeclarationId id,
-                                 FunctionDeclarationRecord& record,
-                                 const std::vector<ResolvedCapture>& captures,
-                                 DeclarationId environment);
+  LambdaConstruction beginLambdaConstruction(
+      DeclarationId id, FunctionDeclarationRecord &record,
+      const std::vector<ResolvedCapture> &captures, DeclarationId environment);
   /** Complete a lambda declaration and produce its closure expression.
    * For example, a captured lambda evaluates its environment initialization
    * first.
@@ -784,17 +784,18 @@ class SemanticProgramBuilder {
    * @param body Completed body operation.
    * @return Closure value, including any required environment initialization.
    */
-  SemanticNodeId finishLambdaConstruction(const LambdaConstruction& construction,
-                              FunctionDeclarationRecord& record,
-                              SemanticNodeId body);
+  SemanticNodeId finishLambdaConstruction(
+      const LambdaConstruction &construction, FunctionDeclarationRecord &record,
+      SemanticNodeId body);
   /** Complete a resolved function after its body has been analyzed. */
-  void finishFunctionConstruction(DeclarationId id, FunctionDeclarationRecord& record,
-                      SemanticNodeId body);
+  void finishFunctionConstruction(DeclarationId id,
+                                  FunctionDeclarationRecord &record,
+                                  SemanticNodeId body);
   /** Complete a reserved loop with its resolved condition, body and optional
    * step. */
-  void finishLoopConstruction(SemanticNodeId id, TypeId type, SourceOrigin source,
-                  SemanticNodeId condition, SemanticNodeId body,
-                  SemanticNodeId step = {});
+  void finishLoopConstruction(SemanticNodeId id, TypeId type,
+                              SourceOrigin source, SemanticNodeId condition,
+                              SemanticNodeId body, SemanticNodeId step = {});
   /** Read an array dimension using resolved array and dimension operands. */
   SemanticNodeId buildArrayQuery(TypeId type, SourceOrigin origin,
                                  SemanticNodeId array,
@@ -949,7 +950,7 @@ class SemanticProgramBuilder {
   SemanticNodeId buildUnsafe(TypeId type, ValueCategory category,
                              SourceOrigin origin, SemanticNodeId body = {});
   /** Append one complete operation, excluding mutable aliases. */
-  SemanticNodeId add(const SemanticNode& node);
+  SemanticNodeId add(const SemanticNode &node);
   /** Store exact bits selected by analysis rather than source text for codegen.
    * For example, a negative integer retains its two's-complement bits.
    * @param type Resolved scalar type.
@@ -1006,9 +1007,9 @@ class SemanticProgramBuilder {
    */
   void authorizeNominalBorrow(TypeId source, TypeId target);
 
-  /** Begin an independent semantic program with its own declaration registry.
+  /** Begin an independent semantic unit with its own declaration registry.
    */
-  SemanticProgramBuilder()
+  SemanticUnitBuilder()
       : ownedRegistry_(std::make_unique<DeclarationRegistry>()),
         registry_(ownedRegistry_.get()) {}
 
@@ -1016,28 +1017,28 @@ class SemanticProgramBuilder {
    * For example, a variable retains the handle assigned during name lookup.
    * @param registry Declaration storage that must outlive this builder.
    */
-  explicit SemanticProgramBuilder(DeclarationRegistry& registry)
+  explicit SemanticUnitBuilder(DeclarationRegistry &registry)
       : registry_(&registry) {}
 
   /** Read the declaration registry used by this construction session. */
-  const DeclarationRegistry& declarationRegistry() const { return *registry_; }
+  const DeclarationRegistry &declarationRegistry() const { return *registry_; }
 
   /** Prevent duplicate builders retaining the same program identity. */
-  SemanticProgramBuilder(const SemanticProgramBuilder&) = delete;
+  SemanticUnitBuilder(const SemanticUnitBuilder &) = delete;
   /** Prevent duplicate builder ownership. */
-  SemanticProgramBuilder& operator=(const SemanticProgramBuilder&) = delete;
+  SemanticUnitBuilder &operator=(const SemanticUnitBuilder &) = delete;
   /** Register a prepared source node without taking a mutable AST pointer. */
-  SyntaxId addSyntax(const SourceSpan& source);
+  SyntaxId addSyntax(const SourceSpan &source);
   /** Retain an analyzed expression's type and selected declaration for queries.
    */
-  void addSourceValue(const SourceValue& value);
+  void addSourceValue(const SourceValue &value);
   /** Allocate a local node ID for an operation with structured back edges. */
   SemanticNodeId reserveNode();
   /** Allocate a local type ID before recursive members are resolved. */
   TypeId reserveType();
   /** Reuse an equal completed type; recursive nominal types use reservations.
    */
-  TypeId internType(const TypeRecord& record);
+  TypeId internType(const TypeRecord &record);
   /** Return an independent copy of a completed operation for further analysis.
    */
   std::unique_ptr<SemanticNode> getNode(SemanticNodeId id) const;
@@ -1051,10 +1052,10 @@ class SemanticProgramBuilder {
   /** Find an instance by its local declaration ID without allocating another
    * record.
    */
-  DeclarationId findSpecialization(const Specialization& key) const;
+  DeclarationId findSpecialization(const Specialization &key) const;
   /** Reserve or reuse an instance before resolving its recursive body. Failed
    * instances retain their identity and cannot be retried as new records. */
-  DeclarationId reserveSpecialization(const Specialization& key,
+  DeclarationId reserveSpecialization(const Specialization &key,
                                       DeclarationId id = {});
   /** Allocate a local declaration ID before resolving mutually recursive
    * bodies. */
@@ -1075,7 +1076,7 @@ class SemanticProgramBuilder {
    */
   void bindPersistentId(
       DeclarationId id,
-      const semantic_analysis::PersistentDeclarationId& persistentId);
+      const semantic_analysis::PersistentDeclarationId &persistentId);
   /** Read an assigned persistent type ID using its local type ID.
    */
   semantic_analysis::PersistentTypeId persistentId(TypeId id) const;
@@ -1084,7 +1085,7 @@ class SemanticProgramBuilder {
   semantic_analysis::PersistentDeclarationId persistentId(
       DeclarationId id) const;
   /** Complete a node once, cloning it to exclude retained mutable aliases. */
-  void complete(SemanticNodeId id, const SemanticNode& node);
+  void complete(SemanticNodeId id, const SemanticNode &node);
   /** Refine a field store after constructor initialization analysis completes.
    * For example, a constructor's first field write must not drop old storage.
    * This changes only the initialization decision before publication.
@@ -1093,9 +1094,9 @@ class SemanticProgramBuilder {
    */
   void resolveFieldInitialization(SemanticNodeId id, bool startsLife);
   /** Complete a type once, copying its value-owned description. */
-  void complete(TypeId id, const TypeRecord& record);
+  void complete(TypeId id, const TypeRecord &record);
   /** Complete a declaration once, preserving existing persistent identities. */
-  void complete(DeclarationId id, const DeclarationRecord& record);
+  void complete(DeclarationId id, const DeclarationRecord &record);
   /** Mark a reserved operation as failed; it can never be published. */
   void fail(SemanticNodeId id);
   /** Mark a reserved type as failed. */
@@ -1109,15 +1110,15 @@ class SemanticProgramBuilder {
   /** Read an operation's construction state. */
   RecordState state(SemanticNodeId id) const;
   /** Reuse one logical module while retaining distinct source fragments. */
-  DeclarationId module(const std::string& name, DeclarationId owner,
-                       const SourceOrigin& fragment);
+  DeclarationId module(const std::string &name, DeclarationId owner,
+                       const SourceOrigin &fragment);
   /** Append a global initializer in analysis-selected execution order. */
-  void addInitialization(const Initialization& initialization);
+  void addInitialization(const Initialization &initialization);
   /** Retain a target assertion as a module-level semantic root. */
   void addTargetAssertion(SemanticNodeId assertion);
   /** Validate and consume the builder; failures leave it available for
    * diagnostics. */
-  std::unique_ptr<const SemanticProgram> publish();
+  std::unique_ptr<const SemanticUnit> publish();
   /** Consume interrupted construction for editor queries without publication.
    * For example, preserve locals resolved before a diagnostic. Incomplete
    * records remain inaccessible and the result cannot be compiled.

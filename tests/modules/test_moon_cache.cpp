@@ -4,9 +4,17 @@
 
 #include <gtest/gtest.h>
 #include <llvm/Support/SHA256.h>
+#include <stdlib.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <string>
 
 #include "moon_bundling/moon_cache.h"
 #include "support/error.h"

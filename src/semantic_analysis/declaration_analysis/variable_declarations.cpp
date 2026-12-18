@@ -1,16 +1,31 @@
 /** Checks bindings and resolves global initializer dependencies. */
 #include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
 
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/globals.h"
+#include "semantic_analysis/inference_result.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
+#include "semantic_analysis/type_analysis/type_inferer.h"
 #include "support/error.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
 using sun::types::ClassType;
 using sun::types::TypePtr;
-using sun::types::Types;
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;
@@ -21,7 +36,7 @@ namespace sun::semantic_analysis {
 
 using sun::semantic_analysis::containsCall;
 using sun::semantic_analysis::isBorrowableLvalue;
-using sun::semantic_analysis::type_analysis::isAssignableTo;
+using sun::types::isAssignableTo;
 using sun::types::unwrapRef;
 
 void DeclarationAnalyzer::analyzeVariableCreation(

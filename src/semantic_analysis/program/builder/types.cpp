@@ -1,7 +1,13 @@
 /** @file Builds and queries resolved type descriptions and representations. */
+#include <cstddef>
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/type_query_node.h"
+#include "semantic_analysis/program/nodes/type_test_node.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -9,7 +15,7 @@ using builder_detail::finish;
 using builder_detail::markFailed;
 using builder_detail::require;
 
-TypeId SemanticProgramBuilder::reserveType() {
+TypeId SemanticUnitBuilder::reserveType() {
   auto& p = active();
   p.types_.records_.emplace_back();
   types_.push_back(RecordState::Reserved);
@@ -17,7 +23,7 @@ TypeId SemanticProgramBuilder::reserveType() {
   return TypeId(p.programId_, p.types_.records_.size());
 }
 
-TypeId SemanticProgramBuilder::internType(const TypeRecord& record) {
+TypeId SemanticUnitBuilder::internType(const TypeRecord& record) {
   auto& p = active();
   for (size_t i = 0; i < p.types_.records_.size(); ++i) {
     if (types_[i] == RecordState::Complete && p.types_.records_[i] == record) {
@@ -29,12 +35,12 @@ TypeId SemanticProgramBuilder::internType(const TypeRecord& record) {
   return id;
 }
 
-TypeRecord SemanticProgramBuilder::type(TypeId id) const {
+TypeRecord SemanticUnitBuilder::type(TypeId id) const {
   require(state(id) == RecordState::Complete, "Semantic type is incomplete");
   return active().types().get(id);
 }
 
-void SemanticProgramBuilder::complete(TypeId id, const TypeRecord& record) {
+void SemanticUnitBuilder::complete(TypeId id, const TypeRecord& record) {
   auto& p = active();
   auto description = record;
   description.persistentId.reset();
@@ -44,31 +50,31 @@ void SemanticProgramBuilder::complete(TypeId id, const TypeRecord& record) {
   resolvePersistentIds({false, id.index() - 1});
 }
 
-void SemanticProgramBuilder::fail(TypeId id) {
+void SemanticUnitBuilder::fail(TypeId id) {
   markFailed(types_, id.checkedIndex(active().programId_, types_.size()));
 }
 
-RecordState SemanticProgramBuilder::state(TypeId id) const {
+RecordState SemanticUnitBuilder::state(TypeId id) const {
   return types_[id.checkedIndex(active().programId_, types_.size())];
 }
 
-SemanticNodeId SemanticProgramBuilder::buildTypeQuery(TypeId type,
-                                                      SourceOrigin origin,
-                                                      TypeId queriedType,
-                                                      bool alignment) {
+SemanticNodeId SemanticUnitBuilder::buildTypeQuery(TypeId type,
+                                                   SourceOrigin origin,
+                                                   TypeId queriedType,
+                                                   bool alignment) {
   TypeQueryNode node(type, origin, queriedType, alignment);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildTypeTest(TypeId type,
-                                                     SourceOrigin origin,
-                                                     SemanticNodeId operand,
-                                                     bool matches) {
+SemanticNodeId SemanticUnitBuilder::buildTypeTest(TypeId type,
+                                                  SourceOrigin origin,
+                                                  SemanticNodeId operand,
+                                                  bool matches) {
   TypeTestNode node(type, origin, operand, matches);
   return add(node);
 }
 
-TypeId SemanticProgramBuilder::arraySlot(TypeId id) {
+TypeId SemanticUnitBuilder::arraySlot(TypeId id) {
   auto type = this->type(id);
   if (type.dimensions.size() == 1) {
     return type.element;
@@ -77,7 +83,7 @@ TypeId SemanticProgramBuilder::arraySlot(TypeId id) {
   return this->internType(type);
 }
 
-unsigned SemanticProgramBuilder::scalarWidth(TypeId id) const {
+unsigned SemanticUnitBuilder::scalarWidth(TypeId id) const {
   if (const auto representation = enumRepresentation(id)) {
     id = representation;
   }
@@ -87,8 +93,8 @@ unsigned SemanticProgramBuilder::scalarWidth(TypeId id) const {
                                        : type.bitWidth;
 }
 
-void SemanticProgramBuilder::setEnumRepresentation(TypeId id,
-                                                   TypeId representation) {
+void SemanticUnitBuilder::setEnumRepresentation(TypeId id,
+                                                TypeId representation) {
   state(id);
   if (representation) {
     state(representation);
@@ -98,7 +104,7 @@ void SemanticProgramBuilder::setEnumRepresentation(TypeId id,
   }
 }
 
-TypeId SemanticProgramBuilder::enumRepresentation(TypeId id) const {
+TypeId SemanticUnitBuilder::enumRepresentation(TypeId id) const {
   state(id);
   const auto found = enumRepresentations_.find(id.index());
   return found == enumRepresentations_.end() ? TypeId{} : found->second;

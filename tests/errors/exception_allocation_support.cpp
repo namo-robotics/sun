@@ -3,11 +3,14 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <thread>
 
 #include "allocation_audit.h"
+#include "exception_fixture.h"
 #include "exception_source_fixture.h"
 #include "exception_test_storage.h"
+#include "runtime/exceptions.h"
 
 /** Runs the same scenarios with native entrypoints or already-materialized JIT
  * entrypoints. */

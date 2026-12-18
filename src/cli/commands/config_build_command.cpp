@@ -1,6 +1,14 @@
+#include "cli/command_response.h"
+#include "cli/options.h"
+#include "driver/compiler.h"
+#include "driver/sun_config.h"
+#include "support/error.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 // config_build_command.cpp — `sun -c sun-config.json`, building a project.
 
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/Support/Allocator.h>
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/JSON.h>
@@ -9,24 +17,27 @@
 #include <llvm/Support/StringSaver.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <set>
+#include <map>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "abi/bundle_validation_cache.h"
 #include "abi/exception_layout.h"
 #include "cli/command_support.h"
-#include "cli/commands/bundle_command.h"
 #include "cli/commands/compile_command.h"
 #include "cli/commands/config_build_command.h"
 #include "cli/option_parser.h"
-#include "cli/sun_command.h"
 #include "config_command_support.h"
 #include "driver/build_graph.h"
-#include "driver/build_record.h"
 #include "driver/env_script.h"
 #include "driver/git_source.h"
 #include "driver/manifest_processor.h"

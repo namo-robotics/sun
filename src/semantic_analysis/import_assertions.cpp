@@ -1,6 +1,10 @@
 /** @file Checks imported assertions before constructing their retained output.
  */
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
 /** Checks library assertions in their already prepared definition scopes. */

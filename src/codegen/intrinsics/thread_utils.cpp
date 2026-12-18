@@ -8,7 +8,17 @@
 
 #include "codegen/intrinsics/thread_utils.h"
 
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #include "codegen/intrinsics/libc.h"
 #include "llvm/IR/Constants.h"

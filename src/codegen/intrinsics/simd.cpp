@@ -1,14 +1,25 @@
 /** Lowers fixed-width float operations while keeping vectors internal to LLVM.
  */
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/IR/Attributes.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InlineAsm.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Metadata.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Alignment.h>
 #include <llvm/TargetParser/Triple.h>
+#include <string>
+#include <vector>
 
 #include "abi/cpu_requirements.h"
-#include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
-#include "support/error.h"
 
 /** Implements compiler-provided operations. */
 namespace sun::codegen::intrinsics {

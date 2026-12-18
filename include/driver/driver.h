@@ -19,8 +19,8 @@
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/program/semantic_program.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -39,18 +39,22 @@ using sun::semantic_analysis::SemanticAnalyzer;
  */
 class Driver {
  public:
-  /** Receive syntax and checked semantic metadata before library code
-   * generation. */
-  void setSemanticMetadataCallback(
-      std::function<void(const semantic_analysis::program::SemanticProgram&,
-                         const std::vector<sun::moon::ModuleMetadata>&)>
-          callback) {
-    semanticMetadataCallback_ = std::move(callback);
-  }
+  /** Owns semantic results and library metadata produced during compilation.
+   * For example, the moon builder packages these records with generated code.
+   */
+  struct CompilationOutput {
+    /** Immutable semantic result, independent of syntax and the analyzer. */
+    std::unique_ptr<const semantic_analysis::program::SemanticUnit>
+        semanticUnit;
+    /** Export records for a library; empty for an executable compilation. */
+    std::vector<sun::moon::ModuleMetadata> libraryMetadata;
+    /** Startup priority assigned after imported libraries. */
+    uint32_t staticInitOrder = 0;
+  };
 
   /**
    * How a compilation treats test_function declarations. Editor analysis
-   * (analyzeFiles/analyzeString) never goes through runPipeline, so it
+   * (analyzeFiles/analyzeString) never goes through compileAst, so it
    * always sees tests and needs no mode.
    */
   enum class TestHandling {
@@ -63,15 +67,7 @@ class Driver {
   std::shared_ptr<void> exceptionRuntime_;
   // Owned components
   std::unique_ptr<sun::codegen::CodegenContext> ctx;
-  std::shared_ptr<SemanticAnalysisState> analysisState;
-  // The tree the pipeline analyzed. Declaration records in `analysisState`
-  // point at its nodes, so it is kept for as long as they are.
-  std::unique_ptr<BlockExprAST> analyzedTree_;
-  /** Complete output of the selected semantic producer, awaiting checking. */
-  std::unique_ptr<const sun::semantic_analysis::program::SemanticProgram>
-      semanticProgram_;
   std::unique_ptr<sun::codegen::CodegenVisitor> codegenVisitor;
-  std::unique_ptr<SemanticAnalyzer> analyzer;
 
   // Base directory for resolving relative imports
   std::string baseDir;
@@ -103,15 +99,6 @@ class Driver {
   // Link names of the program's own C externs that no rename applied to,
   // i.e. the symbols it expects the final link to provide unprefixed.
   std::vector<std::string> unmappedExternLinkNames_;
-  /** Export consumers receive independent outputs after successful borrow
-   * checking. */
-  std::function<void(const semantic_analysis::program::SemanticProgram&,
-                     const std::vector<sun::moon::ModuleMetadata>&)>
-      semanticMetadataCallback_;
-  /** Retained syntax and declaration metadata prepared in the library's scopes.
-   */
-  std::vector<sun::moon::ModuleMetadata> libraryMetadata_;
-
   // Whether the last compilation saw any test functions or test_files
   bool hasTests_ = false;
 
@@ -148,52 +135,114 @@ class Driver {
    * Private constructor - use factory methods
    */
   Driver(std::unique_ptr<sun::codegen::CodegenContext> ctx,
-         std::shared_ptr<SemanticAnalysisState> analysisState,
-         std::unique_ptr<sun::codegen::CodegenVisitor> codegenVisitor,
-         std::unique_ptr<SemanticAnalyzer> analyzer)
-      : ctx(std::move(ctx)),
-        analysisState(std::move(analysisState)),
-        codegenVisitor(std::move(codegenVisitor)),
-        analyzer(std::move(analyzer)) {}
+         std::unique_ptr<sun::codegen::CodegenVisitor> codegenVisitor)
+      : ctx(std::move(ctx)), codegenVisitor(std::move(codegenVisitor)) {}
 
-  /**
-   * Internal helper: run full pipeline on parsed AST
+  /** Compile parsed syntax into verified LLVM IR without executing it.
+   * For example, a native build adapts main to return a process exit status.
+   * @param program Parsed syntax consumed by compilation.
+   * @param parser Parser supplying source features and precompiled imports.
+   * @param forJIT Whether to prepare IR and an entrypoint for JIT execution.
+   * @return Owned semantic results and library metadata, or empty output if
+   * parsing failed.
    */
-  sun::driver::SunValue runPipeline(std::unique_ptr<BlockExprAST> program,
-                                    Parser& parser, bool execute, int argc = 0,
-                                    char** argv = nullptr);
+  CompilationOutput compileAst(std::unique_ptr<BlockExprAST> program,
+                               Parser& parser, bool forJIT);
+
+  /** Write the parsed syntax graph when debug output is enabled.
+   * @param blockAst Syntax after test handling and before lowering.
+   */
+  void writeDebugAst(BlockExprAST& blockAst);
+
+  /** Write the analyzed scope tree when debug output is enabled.
+   * @param analyzer Analysis session whose scopes are written.
+   */
+  void writeDebugScopes(const SemanticAnalyzer& analyzer);
+
+  /** Run borrow checking before code generation or returning library metadata.
+   * For example, an invalid borrow stops compilation here.
+   * @param program Semantic result to check without taking ownership.
+   */
+  void runBorrowChecking(
+      const semantic_analysis::program::SemanticUnit& program);
+
+  /** Generate LLVM IR, link imported definitions, and collect native archives.
+   * For example, executable builds link only reachable imported symbols.
+   * @param program Semantic result to compile without taking ownership.
+   * @param parser Parser supplying precompiled imports for this compilation.
+   */
+  void generateAndLinkIR(
+      const semantic_analysis::program::SemanticUnit& program, Parser& parser);
+
+  /** Finish exception storage and debug information before LLVM passes.
+   * For example, builds without full debug information retain only line tables
+   * when exception traces require them.
+   */
+  void finalizeGeneratedIR();
+
+  /** Prune executable code and run the applicable LLVM optimization passes.
+   * For example, native executable builds defer optimization to native
+   * emission.
+   * @param execute Whether this compilation will execute through the JIT.
+   */
+  void optimizeGeneratedIR(bool execute);
+
+  /** Write user-defined IR to the debug folder when debug output is enabled. */
+  void writeDebugIR();
+
+  /** Adapt main to the native exit-status convention or reject its result type.
+   * For example, a void main receives a wrapper that returns zero.
+   */
+  void prepareNativeMain();
+
+  /** Print reachable or user-defined IR according to the requested dump mode.
+   */
+  void printRequestedIR();
+
+  /** Load generated code, run static initializers and main, and release it.
+   * For example, string results are copied before removing the JIT module.
+   * @param argc Number of command-line arguments passed to main.
+   * @param argv Command-line argument strings passed to main.
+   * @return The result of main, or VoidValue if main is missing or returns
+   * void.
+   */
+  SunValue executeJITModule(int argc, char** argv);
 
   /**
    * Strip test functions (production builds) or collect them, make them
    * public and splice in the synthesized runner main (test builds). Runs
-   * first in runPipeline, before any analysis.
+   * first in compileAst, before any analysis.
    */
   void applyTestHandling(BlockExprAST& blockAst);
 
-  /** Start independent declaration and type storage for editor analysis. */
-  void startAnalysisSession();
-
-  /** Lower syntax and check shared prerequisites before choosing an analyzer.
-   * For example, interpolation must have the standard library available.
-   * @param blockAst Parsed syntax to prepare in place.
+  /** Lower parsed syntax and prepare its imports for semantic analysis.
+   * For example, interpolation is rewritten before imported declarations are
+   * inserted. The caller retains the tree if preparation throws.
+   * @param parsedAst Tree to transform in place and transfer on success.
    * @param parser Parser supplying source feature information.
+   * @return The owned lowered tree, without copying its nodes.
    */
-  void prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser);
+  std::unique_ptr<BlockExprAST> prepareProgramForAnalysis(
+      std::unique_ptr<BlockExprAST>&& parsedAst, Parser& parser);
 
-  /** Analyze prepared syntax and publish an owned semantic program.
+  /** Analyze prepared syntax and return an owned semantic unit.
    * For example, a function produces declarations and immutable operations.
    * @param blockAst Prepared syntax for the entire compilation request.
+   * @param state Optional working state retained by editor callers; otherwise
+   * a new state is created for this analysis.
    * @param partial Optional destination for completed records after an error.
+   * @return Owned semantic result, library metadata, and startup priority.
    */
-  void analyzePreparedProgram(
+  CompilationOutput runSemanticAnalysis(
       BlockExprAST& blockAst,
+      std::shared_ptr<SemanticAnalysisState> state = nullptr,
       std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
           partial = nullptr);
 
   /** Validate a published entrypoint against native or JIT result requirements.
    */
-  void prepareMainEntry(
-      const semantic_analysis::program::SemanticProgram& program, bool execute);
+  void prepareMainEntry(const semantic_analysis::program::SemanticUnit& program,
+                        bool execute);
 
   /**
    * Register a source string for error reporting and create its parser
@@ -289,9 +338,10 @@ class Driver {
   /**
    * Compile a source string to IR without executing
    * filePath is used for error messages (optional)
+   * @return Owned semantic results and library metadata.
    */
-  void compileString(const std::string& source,
-                     const std::string& filePath = "");
+  CompilationOutput compileString(const std::string& source,
+                                  const std::string& filePath = "");
 
   /**
    * Compile a file to IR without executing
@@ -306,13 +356,13 @@ class Driver {
    */
   struct AnalyzedProgram {
     /**
-     * Retains frontend working data for callers inspecting the analysis session.
-     * Semantic output and editor queries do not depend on this state.
+     * Retains frontend working data for callers inspecting the analysis
+     * session. Semantic output and editor queries do not depend on this state.
      */
     std::shared_ptr<SemanticAnalysisState> state;
     /** Complete semantic output when analysis succeeds; absent after an error.
      */
-    std::unique_ptr<const semantic_analysis::program::SemanticProgram> semantic;
+    std::unique_ptr<const semantic_analysis::program::SemanticUnit> semantic;
     /** Completed records retained when semantic analysis reports an error. */
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot> partial;
     std::unique_ptr<BlockExprAST> ast;
@@ -404,8 +454,10 @@ class Driver {
    * @param sourceOverrides Editor buffers keyed by normalized source paths
    * @param protoModules Already synthesized modules, avoiding schema
    * regeneration; omit their schemas from protoFiles
+   * @return Owned semantic results, library metadata, and startup priority
+   * after compilation succeeds.
    */
-  void compileFiles(
+  CompilationOutput compileFiles(
       const std::vector<std::string>& sourceFiles,
       const std::vector<MoonImport>& moonImports = {},
       const std::vector<std::string>& protoFiles = {},

@@ -10,7 +10,12 @@
 #include <sstream>
 #include <string>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "serialization/ast_serializer.h"

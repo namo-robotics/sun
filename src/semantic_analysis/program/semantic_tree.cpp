@@ -1,6 +1,9 @@
 /** @file Checked structural traversal of the semantic tree. */
 #include "semantic_analysis/program/semantic_tree.h"
+#include <vector>
 
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */

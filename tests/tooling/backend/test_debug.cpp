@@ -7,13 +7,16 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/raw_ostream.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
-#include "support/error.h"
 
 // ============================================================================
 // Debug Mode Tests

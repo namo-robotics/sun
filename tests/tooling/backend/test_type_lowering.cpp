@@ -4,11 +4,19 @@
 #include <barrier>
 #include <future>
 #include <memory>
+#include <string>
 
 #include "codegen/llvm_type_resolver.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Casting.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "support/error.h"
 
 /** Keeps published semantic fixtures local to the type-lowering tests. */
 namespace {
@@ -20,7 +28,7 @@ using namespace sun::semantic_analysis::program;
  * @param source Complete source declarations for the fixture.
  * @return Immutable semantic storage independent of its syntax and analyzer.
  */
-std::unique_ptr<const SemanticProgram> analyzeTypes(const std::string& source) {
+std::unique_ptr<const SemanticUnit> analyzeTypes(const std::string& source) {
   auto parser = sun::parsing::Parser::createStringParser(source);
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
@@ -31,7 +39,7 @@ std::unique_ptr<const SemanticProgram> analyzeTypes(const std::string& source) {
 
 /** Find a fixture declaration by its unique name, reporting missing fixtures.
  */
-DeclarationId named(const SemanticProgram& program, const std::string& name) {
+DeclarationId named(const SemanticUnit& program, const std::string& name) {
   for (auto id : program.declarations().ids()) {
     if (program.declarations().get(id).name == name) {
       return id;
@@ -42,7 +50,7 @@ DeclarationId named(const SemanticProgram& program, const std::string& name) {
 
 /** Builds nested storage once for lowering in independent LLVM contexts. */
 struct SharedTypes {
-  std::unique_ptr<const SemanticProgram> program;
+  std::unique_ptr<const SemanticUnit> program;
   TypeId choice, record, array, text;
   DeclarationId pointerVariant;
 

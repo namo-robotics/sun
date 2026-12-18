@@ -1,8 +1,25 @@
 /** Routes statements and control flow to body checking. */
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/indexed_assignment_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/unsafe_block_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/while_expr_ast.h"
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;

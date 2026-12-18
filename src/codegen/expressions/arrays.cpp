@@ -1,3 +1,16 @@
+#include <cstddef>
+#include <cstdint>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <string>
+#include <utility>
+#include <vector>
 #include "codegen/storage_access.h"
 // src/codegen/arrays.cpp - Array type codegen
 //
@@ -17,6 +30,9 @@
 
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 
@@ -29,7 +45,7 @@ namespace sun::codegen {
 
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::ConstructNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   if (node.variant) {
     return enums.codegenVariantConstruction(node);
   }
@@ -47,8 +63,7 @@ llvm::Value* CodegenVisitor::codegen(
         type, storage, {ctx.builder->getInt64(0), ctx.builder->getInt64(i)});
     const auto elementType = program.tree().node(node.arguments[i]).type;
     if (semantic_analysis::program::isAggregateValue(program, elementType)) {
-      if (!state_.semanticProgram().transfersOwnership(
-              node.arguments[i])) {
+      if (!state_.semanticUnit().transfersOwnership(node.arguments[i])) {
         logAndThrowError(
             "Nested array construction requires a semantic transfer");
       }
@@ -69,7 +84,7 @@ llvm::Value* CodegenVisitor::codegen(
 
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::IndexNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* base = codegen(node.base);
   auto* index = codegen(node.index);
   const auto& array = program.types().get(program.tree().node(node.base).type);
@@ -166,7 +181,7 @@ Value* CodegenVisitor::emitArrayViewIndex(
 
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::ArrayQueryNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& array = program.types().get(program.tree().node(node.array).type);
   const std::vector<size_t> dims(array.dimensions.begin(),
                                  array.dimensions.end());

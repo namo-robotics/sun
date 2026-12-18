@@ -7,11 +7,20 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <vector>
 
+#include "abi/nominal_identity.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/manifest_ast.h"
 #include "driver/build_graph.h"
 #include "driver/c_bindings.h"
 #include "driver/package.h"
+#include "driver/sun_config.h"
 #include "parsing/parser.h"
 #include "support/error.h"
 #include "support/sun_path.h"

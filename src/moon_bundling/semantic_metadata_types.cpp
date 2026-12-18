@@ -1,7 +1,19 @@
-/** @file Exports language metadata from the published semantic program. */
+/** @file Exports language metadata from the published semantic unit. */
 #include "moon_bundling/semantic_metadata_types.h"
+#include <cstddef>
+#include <string>
 
+#include "ast.pb.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_use.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
+#include "types.pb.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
@@ -12,7 +24,7 @@ using namespace semantic_analysis::program;
  */
 namespace {
 /** Return the source spelling of a resolved lifetime use. */
-std::string lifetimeName(const SemanticProgram& program, LifetimeUse lifetime) {
+std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
   switch (lifetime.kind) {
     case LifetimeKind::Elided:
       return "";
@@ -29,8 +41,7 @@ std::string lifetimeName(const SemanticProgram& program, LifetimeUse lifetime) {
 }
 }  // namespace
 
-pbc::TypeAnnotation exportSemanticType(const SemanticProgram& program,
-                                       TypeId id,
+pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
                                        const LifetimeContract& lifetimes) {
   const auto& type = program.types().get(id);
   pbc::TypeAnnotation output;
@@ -114,7 +125,7 @@ pbc::TypeAnnotation exportSemanticType(const SemanticProgram& program,
   return output;
 }
 
-void exportSemanticConstant(const SemanticProgram& program,
+void exportSemanticConstant(const SemanticUnit& program,
                             const ConstantEvalResult& value,
                             pbc::ConstantValue& output) {
   const auto& type = program.types().get(value.type);

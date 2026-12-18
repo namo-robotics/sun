@@ -1,28 +1,62 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/module_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "borrow_checker/borrow_checker.h"
+#include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "driver/driver.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
+#include "semantic_analysis/type_registry.h"
+#include "semantic_analysis/visibility.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
+#include "types/pointer_types.h"
+#include "types/type_factory.h"
+#include "types/type_parameter_type.h"
 
-using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::CallableSignature;
 using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
 using sun::semantic_analysis::PersistentDeclarationId;
+using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SpecializationKey;
 using sun::semantic_analysis::TypeRegistry;
 using sun::semantic_analysis::passes::DeclarationIdentityPass;
@@ -245,7 +279,8 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_precede_names) {
   )");
   SemanticAnalysisState results;
   TypeRegistry& types = *results.types;
-  DeclarationIdentityPass(results.declarationRegistry, results.prototypes).run(*ast);
+  DeclarationIdentityPass(results.declarationRegistry, results.prototypes)
+      .run(*ast);
   auto& first = static_cast<FunctionAST&>(*ast->getBody()[0]);
   auto& second = static_cast<FunctionAST&>(*ast->getBody()[1]);
   auto a = results.declarationRegistry.getDeclarationId(
@@ -937,7 +972,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   }
   SemanticAnalysisState foreignResults;
   TypeRegistry& foreign = *foreignResults.types;
-  EXPECT_ANY_THROW(borrowed->sourceDeclaration(foreignResults.declarationRegistry));
+  EXPECT_ANY_THROW(
+      borrowed->sourceDeclaration(foreignResults.declarationRegistry));
   EXPECT_ANY_THROW(
       abstractInterface->sourceDeclaration(foreignResults.declarationRegistry));
 }

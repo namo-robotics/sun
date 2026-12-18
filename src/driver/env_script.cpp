@@ -4,8 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <string>
 
 #include "driver/build_graph.h"
+#include "driver/sun_config.h"
 #include "support/error.h"
 
 /** Generates shell environments for configured build products. */

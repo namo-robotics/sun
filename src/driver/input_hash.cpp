@@ -8,11 +8,18 @@
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "generated/sun_version.h"
 #include "moon_bundling/moon.h"
+#include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "support/content_hash.h"
 #include "support/error.h"

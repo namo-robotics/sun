@@ -4,6 +4,8 @@
 // out of bindings and out of matched discriminants.
 
 #include <gtest/gtest.h>
+#include <exception>
+#include <string>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"

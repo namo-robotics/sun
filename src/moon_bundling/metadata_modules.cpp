@@ -1,7 +1,15 @@
 #include <set>
+#include <string>
+#include <vector>
 
 #include "ast.pb.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
 #include "moon_bundling/metadata_types.h"
+#include "semantic_analysis/qualified_name.h"
+#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "types.pb.h"
 
 using sun::semantic_analysis::ModuleScope;
 using sun::semantic_analysis::SemanticContext;

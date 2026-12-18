@@ -19,13 +19,13 @@ using SemanticBindings = std::vector<std::pair<std::string, semantic::TypeId>>;
  * Every lookup may be absent when analysis has not reached that source yet.
  */
 class SemanticQueries {
-  const semantic::SemanticProgram* program_;
+  const semantic::SemanticUnit* program_;
   const semantic::SemanticSnapshot* partial_;
 
  public:
   /** Select complete output, interrupted output, or neither after a parse
    * error. */
-  SemanticQueries(const semantic::SemanticProgram* program,
+  SemanticQueries(const semantic::SemanticUnit* program,
                   const semantic::SemanticSnapshot* partial)
       : program_(program), partial_(partial) {}
 

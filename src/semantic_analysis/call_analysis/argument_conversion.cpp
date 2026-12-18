@@ -3,8 +3,16 @@
 // include/semantic_analysis/call_analysis/argument_conversion.h.
 
 #include "semantic_analysis/call_analysis/argument_conversion.h"
-#include "semantic_analysis/generic_analysis/generic_type_arguments.h"
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
 #include "support/error.h"
+#include "support/position.h"
+#include "types/array_type.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

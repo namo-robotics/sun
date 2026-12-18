@@ -1,5 +1,12 @@
 /** @file Materializes callable environments and aggregate call results. */
 
+#include <llvm/ADT/StringRef.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_struct_names.h"
 

@@ -4,6 +4,7 @@
 // what counts as a condition, and returning a class out of a branch.
 // Conditions built from && / || live in Operators_Logical.
 
+#include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 
 #include <string>

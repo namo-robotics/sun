@@ -5,16 +5,37 @@
  */
 
 #include "semantic_analysis/type_analysis/type_resolver.h"
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/type_annotation.h"
+#include "ast/type_constraint.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
+#include "types/type_factory.h"
+#include "types/type_parameter_type.h"
 
-using sun::semantic_analysis::DeclarationKind;
 using sun::types::InterfaceType;
 using sun::types::LambdaType;
 using sun::types::ReferenceType;
@@ -27,7 +48,6 @@ using sun::support::logAndThrowError;
 namespace sun::semantic_analysis::type_analysis {
 using sun::types::Type;
 
-using sun::types::unwrapRef;
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */

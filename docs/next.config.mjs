@@ -18,9 +18,9 @@ export default withNextra({
   // Nextra shares navigation data between server and client compilation in memory.
   // Separate webpack workers leave the client sidebar with an empty page map.
   experimental: { webpackBuildWorker: false, cpus: 2 },
-  /** Disables production build caching to limit memory used by generated navigation. */
+  /** Disables production build caching to limit memory used by generated API pages. */
   webpack(config, { dev }) {
-    // Nextra embeds generated navigation in every page.
+    // Avoid retaining cached compilations of the generated API pages.
     if (!dev) config.cache = false
     return config
   },

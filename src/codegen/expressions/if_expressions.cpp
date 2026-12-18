@@ -1,11 +1,17 @@
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
 #include "codegen/storage_access.h"
 // if_expressions.cpp - If expression codegen
 
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 
@@ -43,7 +49,7 @@ llvm::Value* CodegenVisitor::codegen(
     auto* value = selected ? codegen(selected) : nullptr;
     return branch.category == ValueCategory::Statement ? nullptr : value;
   }
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* function = ctx.builder->GetInsertBlock()->getParent();
   auto* ownedResult =
       branch.category == ValueCategory::Value &&

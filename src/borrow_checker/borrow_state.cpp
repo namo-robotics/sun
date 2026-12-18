@@ -4,6 +4,11 @@
 #include "borrow_checker/borrow_state.h"
 
 #include <algorithm>
+#include "borrow_checker/loan.h"
+#include "support/position.h"
+#include <cstddef>
+#include <string>
+#include <vector>
 
 /** Checks ownership and lifetimes so references cannot outlive their values. */
 namespace sun::borrow_checker {

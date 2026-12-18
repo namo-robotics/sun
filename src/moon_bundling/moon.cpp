@@ -6,27 +6,33 @@
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
-#include <limits>
-#include <map>
-#include <mutex>
+#include <ios>
+#include <memory>
 #include <set>
-#include <sstream>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
+#include "abi/compatibility.h"
 #include "abi/library_abi_snapshot.h"
 #include "abi/native_requirements.h"
 #include "abi/nominal_identity.h"
 #include "abi/semantic_requirements.h"
 #include "abi/support_inventory.h"
+#include "moon.pb.h"
 #include "support/error.h"
-#include "support/terminal.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {

@@ -2,11 +2,19 @@
 
 #include <exception>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
+#include "driver/driver.h"
+#include "llvm/Support/JSON.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
+#include "lsp/symbol_location.h"
 #include "lsp/tests.h"
 #include "server.h"
 

@@ -1,9 +1,15 @@
 /** Collects native archives for linking and JIT execution. */
+#include <llvm/Support/Error.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <unistd.h>
 
 #include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <map>
+#include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "driver/driver.h"
 #include "moon_bundling/archive_symbols.h"

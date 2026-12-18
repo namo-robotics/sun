@@ -25,8 +25,8 @@ struct Position;
 #include <vector>
 
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/declaration_state.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_registry.h"
 
@@ -162,7 +162,8 @@ class SemanticContext : public AccessContext {
     return state_->types;
   }
 
-  /** Mutable frontend facts and construction data shared by analysis helpers. */
+  /** Mutable frontend facts and construction data shared by analysis helpers.
+   */
   SemanticAnalysisState &state() { return *state_; }
 
   /** Read-only view of the program-wide analysis state. */
@@ -172,9 +173,7 @@ class SemanticContext : public AccessContext {
   ExpressionFacts &expressionFacts() { return state_->expressions; }
 
   /** Read inferred types without modifying syntax or analysis state. */
-  const ExpressionFacts &expressionFacts() const {
-    return state_->expressions;
-  }
+  const ExpressionFacts &expressionFacts() const { return state_->expressions; }
 
   /** The scope currently being analyzed. */
   SemanticScope *scope() const { return currentScope_; }
@@ -636,7 +635,8 @@ class SemanticContext : public AccessContext {
   /** Register built-in functions (print, println, file I/O, etc.). */
   void registerBuiltinFunctions();
 
-  /** Keep frontend facts and construction data alive for cooperating analyzers. */
+  /** Keep frontend facts and construction data alive for cooperating analyzers.
+   */
   std::shared_ptr<SemanticAnalysisState> state_;
 
   // Scope tree — rootScope_ is the global scope, currentScope_ walks the tree

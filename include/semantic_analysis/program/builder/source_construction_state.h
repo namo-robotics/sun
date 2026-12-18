@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "ast/ast_fwd.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of published syntax. */
 namespace sun::semantic_analysis::program {

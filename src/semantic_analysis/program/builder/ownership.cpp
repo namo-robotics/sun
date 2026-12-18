@@ -1,8 +1,26 @@
-/** @file Completes ownership effects while constructing semantic programs. */
+/** @file Completes ownership effects while constructing semantic units. */
+#include <cstddef>
 #include <map>
 #include <set>
 
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/intrinsic_node.h"
+#include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/nodes/raw_memory_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -15,7 +33,7 @@ namespace {
  * the responsibility of borrow checking.
  */
 class OwnershipEffects {
-  const SemanticProgram& program_;
+  const SemanticUnit& program_;
   std::set<size_t>& transfers_;
   std::set<size_t>& cleanup_;
   std::map<size_t, SemanticNodeId> payloadInputs_;
@@ -151,7 +169,7 @@ class OwnershipEffects {
 
  public:
   /** Bind construction output to its complete operation and type tables. */
-  OwnershipEffects(const SemanticProgram& program, std::set<size_t>& transfers,
+  OwnershipEffects(const SemanticUnit& program, std::set<size_t>& transfers,
                    std::set<size_t>& cleanup)
       : program_(program), transfers_(transfers), cleanup_(cleanup) {}
 
@@ -288,7 +306,7 @@ class OwnershipEffects {
 };
 }  // namespace
 
-void SemanticProgramBuilder::completeOwnershipEffects() {
+void SemanticUnitBuilder::completeOwnershipEffects() {
   auto& program = active();
   OwnershipEffects(program, program.ownershipTransfers_,
                    program.cleanupSuppressions_)

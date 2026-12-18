@@ -153,19 +153,19 @@ class CodegenVisitor {
   // What the driver calls
   // ---------------------------------------------------------------
 
-  /** Emit an immutable semantic program through the existing generator
+  /** Emit an immutable semantic unit through the existing generator
    * components. For example, declare all function signatures before walking
    * their bodies.
    * @param program Immutable semantic operations and their ownership effects.
    * @param initOrder Startup priority after imported libraries.
    * @param bundleHash Identity used to guard a bundle's initialization.
    */
-  void codegen(const semantic_analysis::program::SemanticProgram& program,
+  void codegen(const semantic_analysis::program::SemanticUnit& program,
                uint32_t initOrder = 0, const std::string& bundleHash = {});
 
-  /** Walk one resolved operation in the active semantic program.
+  /** Walk one resolved operation in the active semantic unit.
    * For example, a call recursively emits its ordered argument operands.
-   * @param id Operation belonging to the current semantic program.
+   * @param id Operation belonging to the current semantic unit.
    * @return Emitted value, or null for a block with no result value.
    */
   llvm::Value* codegen(semantic_analysis::program::SemanticNodeId id);
@@ -192,7 +192,7 @@ class CodegenVisitor {
 
   /** Emit a checked structured conditional using the existing LLVM builder.
    * For example, value arms join through a phi; returning arms do not join.
-   * @param branch Resolved branch in the active semantic program.
+   * @param branch Resolved branch in the active semantic unit.
    * @return Joined value for a value branch, otherwise null.
    */
   llvm::Value* codegen(const semantic_analysis::program::BranchNode& branch);

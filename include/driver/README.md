@@ -10,8 +10,8 @@ LLVM module and native archive paths to produce the executable.
 
 Compiler and editor requests use the same `SemanticAnalyzer` and its normal
 handlers to produce owned semantic records. Executable and Moon compilation pass
-the published program through `BorrowChecker::check(const SemanticProgram&)`
-before `CodegenVisitor::codegen(const SemanticProgram&)`. The driver retains
+the published program through `BorrowChecker::check(const SemanticUnit&)`
+before `CodegenVisitor::codegen(const SemanticUnit&)`. The driver retains
 ownership throughout. Borrow checking validates the program without modifying it
 or producing codegen input. Ownership transfers and explicit destructor cleanup
 are resolved during semantic construction and belong to the immutable program.
@@ -21,7 +21,7 @@ linking, object emission, and JIT execution use the existing driver pipeline.
 The AST backend, AST borrow checker, and compilation router have been removed.
 Frontend handlers retain temporary facts in their owning analysis session.
 Editor queries read semantic records and original syntax. Editor results retain a
-complete semantic program on success and completed semantic records after an analysis
+complete semantic unit on success and completed semantic records after an analysis
 error; incomplete output cannot enter code generation.
 
 ## Architecture

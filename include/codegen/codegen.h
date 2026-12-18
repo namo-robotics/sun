@@ -1,10 +1,9 @@
 #pragma once
 
-#include "abi/exception_layout.h"
-
 #include <map>
 #include <stdexcept>
 
+#include "abi/exception_layout.h"
 #include "driver/sun_jit.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/STLExtras.h"

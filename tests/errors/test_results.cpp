@@ -3,16 +3,20 @@
 #include <gtest/gtest.h>
 #include <llvm/IR/Instructions.h>
 
+#include <cstddef>
 #include <functional>
 #include <sstream>
 
+#include "ast.pb.h"
 #include "ast/ast_children.h"
 #include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/match_expr_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
-#include "parsing/formatter.h"
+#include "parsing/parser.h"
 #include "serialization/ast_deserializer.h"
-#include "serialization/ast_serializer.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 

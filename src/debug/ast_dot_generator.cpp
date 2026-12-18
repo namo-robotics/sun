@@ -2,7 +2,40 @@
 
 #include "debug/ast_dot_generator.h"
 
+#include <cstddef>
 #include <sstream>
+#include "ast/array_literal_ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/indexed_assignment_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/paren_expr_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/ternary_expr_ast.h"
+#include "ast/unary_expr_ast.h"
+#include "ast/unsafe_block_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/while_expr_ast.h"
+#include <string>
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;

@@ -1,4 +1,4 @@
-/** @file Read-only TypeTable storage owned by a semantic program. */
+/** @file Read-only TypeTable storage owned by a semantic unit. */
 #pragma once
 
 #include <vector>
@@ -11,8 +11,8 @@ namespace sun::semantic_analysis::program {
 
 /** Owns completed type records under one program identity. */
 class TypeTable {
-  friend class SemanticProgram;
-  friend class SemanticProgramBuilder;
+  friend class SemanticUnit;
+  friend class SemanticUnitBuilder;
   ProgramId programId_;
   std::vector<TypeRecord> records_;
 

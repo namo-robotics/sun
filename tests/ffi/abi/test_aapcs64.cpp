@@ -13,22 +13,32 @@
 //
 //   echo '<decls>' | clang --target=aarch64-linux-gnu -S -emit-llvm -o - -x c -
 
+#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
-#include <sys/wait.h>
+#include <stdlib.h>
 
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
+#include <ios>
 #include <string>
+#include <vector>
 
 #include "codegen/abi/aapcs64/aapcs64.h"
 #include "codegen/abi/c_abi.h"
-#include "codegen/abi/sysv/sysv_x86_64.h"
 #include "driver/compiler.h"
 #include "driver/driver.h"
+#include "driver/exception_runtime.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
+#include "moon_bundling/moon_import.h"
 #include "support/error.h"
 
 using sun::driver::LinkOptions;

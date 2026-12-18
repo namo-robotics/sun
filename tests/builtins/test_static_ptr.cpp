@@ -5,6 +5,8 @@
 // _static_ptr_data<T> intrinsics.
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
+#include <string>
 
 #include "driver/execution_utils.h"
 

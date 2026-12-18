@@ -29,7 +29,7 @@
 #include "codegen/codegen.h"
 #include "codegen/debug_info_builder.h"
 #include "codegen/llvm_type_resolver.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -63,11 +63,11 @@ class CodegenState {
 
   /** Active semantic input while walking semantic nodes; never an AST adapter.
    */
-  const semantic_analysis::program::SemanticProgram* activeProgram = nullptr;
+  const semantic_analysis::program::SemanticUnit* activeProgram = nullptr;
 
   /** Read the active immutable program, rejecting emission without a program.
    */
-  const semantic_analysis::program::SemanticProgram& semanticProgram() const {
+  const semantic_analysis::program::SemanticUnit& semanticUnit() const {
     if (!activeProgram) {
       sun::support::logAndThrowError(
           "Semantic codegen requires an active program");
@@ -75,10 +75,10 @@ class CodegenState {
     return *activeProgram;
   }
 
-  /** Recover source coordinates from the active semantic program. */
+  /** Recover source coordinates from the active semantic unit. */
   sun::support::Position position(
       const semantic_analysis::program::SourceOrigin& origin) const {
-    const auto& span = semanticProgram().source(origin.syntax);
+    const auto& span = semanticUnit().source(origin.syntax);
     return {static_cast<int>(span.line), static_cast<int>(span.column),
             static_cast<int>(span.begin), span.file};
   }

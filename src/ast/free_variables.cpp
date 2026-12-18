@@ -1,9 +1,18 @@
 // free_variables.cpp — Names an expression uses but does not declare
 
 #include "ast/free_variables.h"
+#include <set>
+#include <string>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/variable_reference_ast.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
 namespace sun::ast {

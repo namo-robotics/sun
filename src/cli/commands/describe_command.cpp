@@ -1,5 +1,7 @@
 /** Implements the parsed describe command. */
 #include "cli/commands/describe_command.h"
+#include <string>
+#include <vector>
 
 #include "cli/sun_command.h"
 #include "config_command_support.h"

@@ -1,14 +1,32 @@
 /** Implements storage and control-flow queries on analyzed expressions. */
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 
+#include <cstdint>
+#include <optional>
 #include <set>
+#include <string>
+#include <vector>
 
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
 #include "ast/control_flow.h"
+#include "ast/exception_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/ternary_expr_ast.h"
 #include "codegen/intrinsics/intrinsics.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/class_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
+#include "types/type_factory.h"
 #include "types/type_utils.h"
 
 /** Checks expression properties during semantic analysis. */

@@ -1,5 +1,11 @@
+#include <clang-c/CXDiagnostic.h>
+#include <clang-c/CXErrorCode.h>
+#include <clang-c/CXFile.h>
+#include <clang-c/CXSourceLocation.h>
+#include <clang-c/CXString.h>
 #include <clang-c/Index.h>
 #include <llvm/ADT/ScopeExit.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
@@ -9,12 +15,16 @@
 #include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "driver/c_bindings.h"
 #include "parsing/lexer.h"

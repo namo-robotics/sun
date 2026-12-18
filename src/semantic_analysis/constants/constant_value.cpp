@@ -4,8 +4,16 @@
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "types/array_type.h"
 #include "types/enum_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using SunType = sun::types::Type;
 

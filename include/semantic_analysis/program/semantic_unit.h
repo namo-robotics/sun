@@ -1,4 +1,4 @@
-/** @file Published semantic program and its source and initialization mappings.
+/** @file Published semantic unit and its source and initialization mappings.
  */
 #pragma once
 
@@ -14,9 +14,12 @@
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-/** Owns the read-only semantic tree, tables and whole-program metadata. */
-class SemanticProgram {
-  friend class SemanticProgramBuilder;
+/** Owns the immutable semantic representation of one compilation unit.
+ * For example, a library and an executable each have their own declarations,
+ * types, operation tree, source mappings, and initialization order.
+ */
+class SemanticUnit {
+  friend class SemanticUnitBuilder;
   friend class SemanticSnapshot;
   ProgramId programId_ = createProgramId();
   SemanticTree tree_{programId_};
@@ -36,13 +39,13 @@ class SemanticProgram {
   /** Explicit destructor calls that finish the receiver's cleanup. */
   std::set<size_t> cleanupSuppressions_;
   /** Create storage privately for one builder. */
-  SemanticProgram() = default;
+  SemanticUnit() = default;
 
  public:
-  /** Prevent copying the identity of a published program. */
-  SemanticProgram(const SemanticProgram&) = delete;
+  /** Prevent copying the identity of a published unit. */
+  SemanticUnit(const SemanticUnit&) = delete;
   /** Prevent replacing published storage. */
-  SemanticProgram& operator=(const SemanticProgram&) = delete;
+  SemanticUnit& operator=(const SemanticUnit&) = delete;
 
   /** Report an explicitly authorized borrow between distinct library revisions.
    */
@@ -52,7 +55,7 @@ class SemanticProgram {
   }
 
   /** Report whether this result moves into its consumer.
-   * @param id Operation belonging to this program.
+   * @param id Operation belonging to this unit.
    * @return Whether the semantic use transfers ownership of its aggregate.
    */
   bool transfersOwnership(SemanticNodeId id) const {
@@ -61,7 +64,7 @@ class SemanticProgram {
   }
 
   /** Report whether a call explicitly completes its receiver's cleanup.
-   * @param id Operation belonging to this program.
+   * @param id Operation belonging to this unit.
    * @return Whether automatic receiver cleanup must be suppressed afterward.
    */
   bool suppressesCleanup(SemanticNodeId id) const {
@@ -72,10 +75,10 @@ class SemanticProgram {
   /** Read the operation tree; function declarations retain its body roots. */
   const SemanticTree& tree() const { return tree_; }
 
-  /** Read the program's language type table. */
+  /** Read the unit's language type table. */
   const TypeTable& types() const { return types_; }
 
-  /** Read the program's resolved declaration table. */
+  /** Read the unit's resolved declaration table. */
   const DeclarationTable& declarations() const { return declarations_; }
 
   /** Read a declaration's immutable artifact identity for ABI metadata. */

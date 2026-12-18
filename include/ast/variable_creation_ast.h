@@ -150,7 +150,6 @@ class VariableCreationAST : public ExprAST {
     }
     return label;
   }
-
 };
 
 }  // namespace sun::ast

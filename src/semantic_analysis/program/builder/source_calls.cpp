@@ -1,20 +1,43 @@
 /** @file Constructs resolved calls, intrinsic operations and unsafe memory
  * accesses. */
 
-#include "ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+#include "ast/ast_common.h"
+#include "ast/call_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/member_access_ast.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/builder/call_inputs.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/type_analysis/generic_type_arguments.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
-#include "types/argument_compatibility.h"
+#include "support/error.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-void SemanticProgramBuilder::constructResult(const ExprAST& expression,
-                                             program::SemanticNodeId result,
-                                             program::TypeId resultType) {
+void SemanticUnitBuilder::constructResult(const ExprAST& expression,
+                                          program::SemanticNodeId result,
+                                          program::TypeId resultType) {
   const auto type = this->type(resultType);
   if (type.kind == program::TypeKind::Reference) {
     construction_.places.insert_or_assign(
@@ -25,7 +48,7 @@ void SemanticProgramBuilder::constructResult(const ExprAST& expression,
   }
 }
 
-void SemanticProgramBuilder::constructStaticPointerQuery(
+void SemanticUnitBuilder::constructStaticPointerQuery(
     const ast::CallExprAST& call, const ast::MemberAccessAST& member,
     sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
@@ -38,7 +61,7 @@ void SemanticProgramBuilder::constructStaticPointerQuery(
                                     member.getMemberName() == "raw"));
 }
 
-void SemanticProgramBuilder::constructRawReference(
+void SemanticUnitBuilder::constructRawReference(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
@@ -77,9 +100,9 @@ void SemanticProgramBuilder::constructRawReference(
       this->buildDereference(this->type(type).element, source, converted));
 }
 
-void SemanticProgramBuilder::constructRawMemory(
-    const ast::GenericCallAST& call, sun::types::TypePtr resultType,
-    sun::types::TypePtr elementType) {
+void SemanticUnitBuilder::constructRawMemory(const ast::GenericCallAST& call,
+                                             sun::types::TypePtr resultType,
+                                             sun::types::TypePtr elementType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -99,7 +122,7 @@ void SemanticProgramBuilder::constructRawMemory(
                                   pointer, index, value));
 }
 
-void SemanticProgramBuilder::constructScalarLifetime(
+void SemanticUnitBuilder::constructScalarLifetime(
     const ast::GenericCallAST& call, sun::types::TypePtr storageType,
     DeclarationId constructor) {
   if (!constructionEnabled()) {
@@ -160,7 +183,7 @@ void SemanticProgramBuilder::constructScalarLifetime(
           value));
 }
 
-void SemanticProgramBuilder::constructAlignedAllocation(
+void SemanticUnitBuilder::constructAlignedAllocation(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType,
     sun::types::TypePtr storageType) {
   if (!constructionEnabled()) {
@@ -179,7 +202,7 @@ void SemanticProgramBuilder::constructAlignedAllocation(
                  sun::intrinsics::Intrinsic::AlignedAlloc, {bytes, alignment}));
 }
 
-void SemanticProgramBuilder::constructRuntimeOperation(
+void SemanticUnitBuilder::constructRuntimeOperation(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType,
     sun::types::TypePtr selectedType) {
   if (!constructionEnabled()) {
@@ -235,8 +258,8 @@ void SemanticProgramBuilder::constructRuntimeOperation(
   constructResult(call, result, node.type);
 }
 
-void SemanticProgramBuilder::constructIntrinsic(const ast::ExprAST& call,
-                                                sun::types::TypePtr signature) {
+void SemanticUnitBuilder::constructIntrinsic(const ast::ExprAST& call,
+                                             sun::types::TypePtr signature) {
   if (!constructionEnabled()) {
     return;
   }
@@ -282,7 +305,7 @@ void SemanticProgramBuilder::constructIntrinsic(const ast::ExprAST& call,
   constructResult(call, result, node.type);
 }
 
-void SemanticProgramBuilder::constructDivisionOverflow(
+void SemanticUnitBuilder::constructDivisionOverflow(
     const ast::CallExprAST& call, sun::types::TypePtr operandType) {
   if (!constructionEnabled()) {
     return;
@@ -315,8 +338,8 @@ void SemanticProgramBuilder::constructDivisionOverflow(
   construction_.nodes.insert_or_assign(&call, result);
 }
 
-void SemanticProgramBuilder::constructTypeTest(const ast::GenericCallAST& call,
-                                               bool matches) {
+void SemanticUnitBuilder::constructTypeTest(const ast::GenericCallAST& call,
+                                            bool matches) {
   if (!constructionEnabled()) {
     return;
   }
@@ -326,9 +349,9 @@ void SemanticProgramBuilder::constructTypeTest(const ast::GenericCallAST& call,
                                  this->node(*call.getArgs().front()), matches));
 }
 
-void SemanticProgramBuilder::constructTypeQuery(
-    const ast::GenericCallAST& call, sun::types::TypePtr resultType,
-    sun::types::TypePtr queriedType) {
+void SemanticUnitBuilder::constructTypeQuery(const ast::GenericCallAST& call,
+                                             sun::types::TypePtr resultType,
+                                             sun::types::TypePtr queriedType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -338,8 +361,8 @@ void SemanticProgramBuilder::constructTypeQuery(
                                   call.getFunctionName() == "_alignof"));
 }
 
-void SemanticProgramBuilder::constructValue(const ast::GenericCallAST& call,
-                                            sun::types::TypePtr resultType) {
+void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
+                                         sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -362,9 +385,9 @@ void SemanticProgramBuilder::constructValue(const ast::GenericCallAST& call,
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
-void SemanticProgramBuilder::constructValue(const ast::CallExprAST& call,
-                                            DeclarationId target,
-                                            sun::types::TypePtr resultType) {
+void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
+                                         DeclarationId target,
+                                         sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -460,8 +483,8 @@ void SemanticProgramBuilder::constructValue(const ast::CallExprAST& call,
   constructResult(expression, result, selectedResult);
 }
 
-void SemanticProgramBuilder::constructValue(const ast::GenericCallAST& call,
-                                            DeclarationId target) {
+void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
+                                         DeclarationId target) {
   if (!constructionEnabled()) {
     return;
   }
@@ -483,8 +506,8 @@ void SemanticProgramBuilder::constructValue(const ast::GenericCallAST& call,
   constructResult(call, result, signature.result);
 }
 
-void SemanticProgramBuilder::constructIndirectCall(
-    const ast::CallExprAST& call, sun::types::TypePtr resolved) {
+void SemanticUnitBuilder::constructIndirectCall(const ast::CallExprAST& call,
+                                                sun::types::TypePtr resolved) {
   if (!constructionEnabled()) {
     return;
   }

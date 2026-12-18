@@ -1,7 +1,11 @@
 /** Language server documents implementation. */
 
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
 
+#include "llvm/Support/JSON.h"
 #include "lsp/declarations.h"
 #include "server.h"
 

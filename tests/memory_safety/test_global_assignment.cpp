@@ -4,6 +4,7 @@
 // tests for issues #70 and #71 (globals of heap-owning types).
 
 #include <gtest/gtest.h>
+#include <string>
 
 #include "driver/execution_utils.h"
 #include "support/error.h"

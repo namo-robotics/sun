@@ -1,6 +1,7 @@
 #include "semantic_analysis/passes/import_library_declarations_pass.h"
+#include <vector>
 
-#include "ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/declaration_registry.h"
 
 /** Provides the ordered preparation and registration passes for analysis. */

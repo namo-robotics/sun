@@ -1,10 +1,15 @@
 // bundle_command.cpp — `sun --emit-moon`, which builds a .moon library.
 
 #include "cli/commands/bundle_command.h"
+#include <exception>
+#include <filesystem>
+#include <string>
 
 #include "cli/command_support.h"
+#include "cli/options.h"
 #include "driver/git_source.h"
 #include "llvm/Support/raw_ostream.h"
+#include "moon_bundling/moon_builder.h"
 #include "support/display_path.h"
 #include "support/error.h"
 #include "support/terminal.h"

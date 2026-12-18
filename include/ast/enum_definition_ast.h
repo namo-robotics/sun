@@ -51,7 +51,6 @@ class EnumDefinitionAST : public ExprAST {
   std::string doc_;                           // Comment written above the enum
 
  public:
-
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
   EnumDefinitionAST(std::string name, std::vector<EnumVariantDecl> variants,

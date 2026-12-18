@@ -1,17 +1,18 @@
 /** @file Retains source ranges and semantic results for editor queries. */
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/source.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 using builder_detail::require;
 
-SourceSpan SemanticProgramBuilder::source(SyntaxId id) const {
+SourceSpan SemanticUnitBuilder::source(SyntaxId id) const {
   return active().source(id);
 }
 
-void SemanticProgramBuilder::addSourceValue(const SourceValue& value) {
+void SemanticUnitBuilder::addSourceValue(const SourceValue& value) {
   auto& program = active();
   program.source(value.origin.syntax);
   if (value.type) {
@@ -26,7 +27,7 @@ void SemanticProgramBuilder::addSourceValue(const SourceValue& value) {
   program.sourceValues_.push_back(value);
 }
 
-SyntaxId SemanticProgramBuilder::addSyntax(const SourceSpan& source) {
+SyntaxId SemanticUnitBuilder::addSyntax(const SourceSpan& source) {
   auto& p = active();
   require((!source.file || !source.file->empty()) && source.begin <= source.end,
           "Invalid semantic source range");

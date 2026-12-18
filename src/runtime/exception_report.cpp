@@ -5,9 +5,12 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
+#include "abi/exception_layout.h"
 #include "runtime/exception_sources.h"
 #include "runtime/exception_trace.h"
 #include "runtime/exceptions.h"

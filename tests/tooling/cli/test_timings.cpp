@@ -1,16 +1,24 @@
 /** Exercises timing reports through actual compiler processes and artifacts. */
+#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
-#include <sys/wait.h>
+#include <stdlib.h>
 #include <unistd.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <regex>
 #include <set>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "driver/compiler.h"
+#include "llvm/Support/Error.h"
 #include "llvm/Support/JSON.h"
 
 /** Owns source and report files for one compiler invocation scenario. */

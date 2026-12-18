@@ -1,13 +1,27 @@
 /** Exercises source exception lowering through the ordinary compiler and JIT.
  */
+#include <gtest/gtest-death-test.h>
+#include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 
+#include "codegen/codegen.h"
+#include "codegen/codegen_visitor.h"
+#include "driver/driver.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalValue.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/Support/Casting.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
+#include "moon_bundling/moon_import.h"
 #include "source_exception_test.h"
 #include "support/error.h"
 

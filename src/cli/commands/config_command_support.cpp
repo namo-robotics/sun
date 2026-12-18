@@ -4,17 +4,27 @@
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <exception>
 #include <filesystem>
+#include <utility>
+#include <vector>
 
+#include "cli/command_options.h"
+#include "cli/command_response.h"
 #include "cli/command_support.h"
 #include "cli/commands/bundle_command.h"
+#include "cli/commands/compile_command.h"
 #include "cli/commands/config_build_command.h"
 #include "cli/option_parser.h"
+#include "cli/options.h"
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/manifest_processor.h"
 #include "driver/package.h"
+#include "driver/sun_config.h"
 #include "driver/system_dependencies.h"
+#include "moon_bundling/moon_builder.h"
+#include "support/error.h"
 
 /** Implements common config operations without interpreting CLI arguments. */
 namespace sun::cli::commands::detail {

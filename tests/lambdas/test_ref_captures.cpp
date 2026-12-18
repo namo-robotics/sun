@@ -7,9 +7,11 @@
 #include <sstream>
 #include <string>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/lambda_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 

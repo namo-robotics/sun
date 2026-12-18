@@ -1,8 +1,26 @@
 /** Checks analysis utils within the semantic session. */
-#include "codegen/intrinsics/intrinsics.h"
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/ternary_expr_ast.h"
+#include "ast/variable_reference_ast.h"
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+#include "semantic_analysis/call_analysis/call_analyzer.h"
+#include "semantic_analysis/capture.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_analysis/expression_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
+#include "types/module_type.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
 using sun::types::TypePtr;
 
@@ -16,7 +34,6 @@ using sun::support::Position;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-using sun::types::unwrapRef;
 
 void ExpressionAnalyzer::checkCaptureWrite(const VariableInfo& variable,
                                            const std::string& name,

@@ -3,6 +3,8 @@
 #include <llvm/Support/ConvertUTF.h>
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "support/content_hash.h"
 #include "support/error.h"

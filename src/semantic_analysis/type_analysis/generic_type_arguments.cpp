@@ -7,7 +7,22 @@
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <vector>
 
+#include "ast/type_annotation.h"
+#include "semantic_analysis/type_analysis/type_inferer.h"
+#include "types/array_type.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
+#include "types/type_parameter_type.h"
 #include "types/type_utils.h"
 
 /** Deduces type arguments from supplied parameter and argument shapes. */

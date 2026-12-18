@@ -1,4 +1,4 @@
-# Semantic program storage
+# Semantic unit storage
 
 `sun::semantic_analysis::program` holds the resolved data produced by semantic
 analysis and read by later compiler phases. The diagram shows the
@@ -14,14 +14,14 @@ flowchart TD
 
     subgraph Analysis["Semantic analysis"]
         Analyze["Resolve declarations and types"]
-        Builder["SemanticProgramBuilder"]
+        Builder["SemanticUnitBuilder"]
         Publish["Validate and publish"]
         Analyze -->|Build records| Builder
         Builder --> Publish
     end
 
     Publish --> Program
-    subgraph Program["SemanticProgram"]
+    subgraph Program["SemanticUnit"]
         Tree["SemanticTree"]
         Declarations["DeclarationTable"]
         Types["TypeTable"]
@@ -44,7 +44,7 @@ flowchart TD
     style Program fill:#eff6ff,stroke:#2563eb,color:#172554;
 ```
 
-`SemanticAnalyzer` creates and owns the [builder](builder/semantic_program_builder.h)
+`SemanticAnalyzer` creates and owns the [builder](builder/semantic_unit_builder.h)
 when analysis starts. Handlers resolve names, types, lifetime contracts and
 operands during traversal, then call its `construct...()` or paired
 `begin...Construction()` / `finish...Construction()` operations. Source-facing
@@ -64,7 +64,7 @@ The builder preserves declaration IDs assigned by the frontend and allocates
 identities only for declarations created directly through its own API. Assigning a local ID before
 filling its record allows recursive declarations to refer to each other. Publication
 checks that construction is complete, consumes the builder and exposes a
-read-only [program](semantic_program.h). It does not perform borrow checking.
+read-only [program](semantic_unit.h). It does not perform borrow checking.
 
 Builder headers live in `program/builder/`; implementations live in
 `src/semantic_analysis/program/builder/`, grouped by operation:
@@ -156,7 +156,7 @@ semantic records; it does not allocate IDs or assign keys. Programs and interrup
 editor snapshots remain independent of the registry's lifetime. There is no
 separate identity registry or identity table.
 
-`SyntaxId`, `SemanticNodeId` and `TypeId` address records in one semantic program.
+`SyntaxId`, `SemanticNodeId` and `TypeId` address records in one semantic unit.
 `DeclarationId` stays the same across frontend lookup, semantic construction,
 borrow checking and code generation. It is not serialized into Moon artifacts.
 `PersistentTypeId` and `PersistentDeclarationId` are **persistent IDs**: they
@@ -212,7 +212,7 @@ The producer representation API includes:
   and typed nested array elements. A [global initialization](initialization.h)
   has either a constant evaluation result or a runtime operation. Startup refusal reasons retain
   their source origins. Results do not encode target layout or contain LLVM data.
-- `SemanticProgram` exposes immutable declaration identity metadata through its
+- `SemanticUnit` exposes immutable declaration identity metadata through its
   declaration records. Codegen requests `linkerSymbol(id, role)`,
   `instanceSymbol(origin, instance, role)`, or `artifactIdentity(id)` directly on
   the program, with the same declaration handles used by analysis.
@@ -478,16 +478,16 @@ record their indexing protocol so returned borrows follow the receiver rather
 than the temporary buffer of index values.
 
 Library compilation returns a `LibraryAnalysisOutput` with separate ownership of
-the semantic program and prepared syntax metadata. Definition-scope binding finishes
+the semantic unit and prepared syntax metadata. Definition-scope binding finishes
 inside analysis. The library writer receives neither the analyzer nor an annotated
 AST. Concrete signatures and constants are serialized from semantic records; retained
 templates use the existing Moon syntax format. Throwing template declarations record
 their exception effect even before any concrete function signature exists.
 
 Ownership transfers and explicit destructor cleanup are completed by
-`SemanticProgramBuilder` before publication. These effects describe execution,
+`SemanticUnitBuilder` before publication. These effects describe execution,
 including whether moving an enum payload consumes its match input. They are
 available before borrow checking and remain unchanged afterward.
-`BorrowChecker::check(const SemanticProgram&)` validates moves, loans and
+`BorrowChecker::check(const SemanticUnit&)` validates moves, loans and
 lifetimes. The driver requires successful checking before calling codegen, which
-consumes only `const SemanticProgram&` and owns its LLVM state separately.
+consumes only `const SemanticUnit&` and owns its LLVM state separately.

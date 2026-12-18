@@ -1,9 +1,30 @@
 // Declaration registration and validation within a semantic scope.
 
-#include "ast.h"
+#include <cassert>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include "ast/class_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/prototype_ast.h"
+#include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/visibility.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
 using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;
@@ -13,7 +34,6 @@ using sun::support::Position;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::Type;
 
 /**
  * Returns the scope of a conflicting global or module variable, or null when
@@ -23,7 +43,8 @@ static const SemanticScopeBase* shadowsGlobalVariable(
     const SemanticScopeBase& scope, const std::string& name,
     DeclarationId declarationId) {
   const auto* context = scope.accessCtx();
-  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
+  const auto* declarations =
+      context ? &context->declarationRegistry() : nullptr;
   // Include globals whose initializers have not been analyzed yet, while
   // allowing a global to register its own declaration.
   for (auto* current = &scope; current; current = current->lookupParent()) {
@@ -53,7 +74,8 @@ void SemanticScopeBase::declareVariable(
         "' is invalid: names starting with '_' are reserved for builtins");
   }
   const auto* context = accessCtx();
-  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
+  const auto* declarations =
+      context ? &context->declarationRegistry() : nullptr;
   std::optional<Position> location;
   for (auto id = declarationId; declarations && id && !location;) {
     const auto& record = declarations->getDeclarationRecord(id);
