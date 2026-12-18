@@ -4,7 +4,7 @@
 #include <memory>
 #include <vector>
 
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -19,12 +19,12 @@ enum class RecordState { Reserved, Complete, Failed };
  * This object cannot transfer its storage to the borrow checker or backend.
  */
 class SemanticSnapshot {
-  friend class SemanticProgramBuilder;
-  std::unique_ptr<const SemanticProgram> program_;
+  friend class SemanticUnitBuilder;
+  std::unique_ptr<const SemanticUnit> program_;
   std::vector<RecordState> nodes_, types_, declarations_;
 
   /** Take ownership of interrupted construction without publishing it. */
-  SemanticSnapshot(std::unique_ptr<const SemanticProgram> program,
+  SemanticSnapshot(std::unique_ptr<const SemanticUnit> program,
                    std::vector<RecordState> nodes,
                    std::vector<RecordState> types,
                    std::vector<RecordState> declarations)

@@ -68,6 +68,7 @@ class ClassGenerator {
   llvm::GlobalVariable* getOrCreateInterfaceVtable(
       semantic_analysis::program::TypeId source,
       semantic_analysis::program::TypeId target);
+
   /** Binds class generation to shared compiler state and the expression
    * visitor. */
   ClassGenerator(sun::codegen::CodegenState& state,

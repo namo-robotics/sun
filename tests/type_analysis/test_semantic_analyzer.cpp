@@ -141,8 +141,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
     auto session = std::make_shared<SemanticAnalysisState>();
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.context();
-    ASSERT_NO_THROW(isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
-    EXPECT_TRUE(session->declarationRegistry.findDeclarationByPersistentId(key('b')));
+    ASSERT_NO_THROW(
+        isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
+    EXPECT_TRUE(
+        session->declarationRegistry.findDeclarationByPersistentId(key('b')));
     EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
@@ -157,7 +159,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
         session->declarationRegistry.findDeclarationByPersistentId(key('a')));
     EXPECT_EQ(importerType->getField("value")->type,
               session->types->getClass(
-                  session->declarationRegistry.findDeclarationByPersistentId(key('b'))));
+                  session->declarationRegistry.findDeclarationByPersistentId(
+                      key('b'))));
   }
 }
 
@@ -223,7 +226,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
   EXPECT_TRUE(context.expressionFacts().get(*sourceType));
   EXPECT_TRUE(context.expressionFacts().get(*ownType));
-  EXPECT_FALSE(results->declarationRegistry.findDeclarationByPersistentId(key('b')));
+  EXPECT_FALSE(
+      results->declarationRegistry.findDeclarationByPersistentId(key('b')));
 }
 
 /** Import preparation attaches template identities without specializing them.
@@ -232,7 +236,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
   auto& moon = add(bundle('a', true));
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
-  const auto expected = results->declarationRegistry.findDeclarationByPersistentId(key('a'));
+  const auto expected =
+      results->declarationRegistry.findDeclarationByPersistentId(key('a'));
   const auto count = results->declarationRegistry.getDeclarationCount();
   const auto& type =
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
@@ -370,7 +375,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   ASSERT_NE(variable, nullptr);
   EXPECT_EQ(variable->type,
             results->types->getClass(
-                results->declarationRegistry.findDeclarationByPersistentId(key('a'))));
+                results->declarationRegistry.findDeclarationByPersistentId(
+                    key('a'))));
   EXPECT_EQ(variable->declarationId,
             results->declarationRegistry.getDeclarationId(*(importedGlobal)));
   EXPECT_FALSE(importedGlobal->getValue());
@@ -381,7 +387,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
        FailedResolutionRestoresPreparationState) {
   add(bundle('a', false, key('b')));
   auto* originalScope = context.scope();
-  EXPECT_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')), sun::support::SunError);
+  EXPECT_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')),
+               sun::support::SunError);
   EXPECT_EQ(context.scope(), originalScope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }

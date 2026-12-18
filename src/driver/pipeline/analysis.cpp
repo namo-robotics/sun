@@ -321,8 +321,9 @@ static std::string computeOwnSourceHash(const BlockExprAST& blockAst) {
   return sun::support::blake3Hex(source);
 }
 
-void Driver::prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser) {
-  semanticProgram_.reset();
+std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
+    std::unique_ptr<BlockExprAST>&& parsedAst, Parser& parser) {
+  auto& blockAst = *parsedAst;
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
   {
@@ -359,22 +360,30 @@ void Driver::prepareProgramForAnalysis(BlockExprAST& blockAst, Parser& parser) {
   if (!ownBundleHash_.empty()) {
     wrapOwnBundle(blockAst, "$" + ownBundleHash_ + "$");
   }
+  return std::move(parsedAst);
 }
 
-void Driver::analyzePreparedProgram(
-    BlockExprAST& blockAst,
+Driver::CompilationOutput Driver::runSemanticAnalysis(
+    BlockExprAST& blockAst, std::shared_ptr<SemanticAnalysisState> state,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
-  libraryMetadata_.clear();
-  if (ownBundleHash_.empty()) {
-    semanticProgram_ = analyzer->analyzeProgram(
-        blockAst, computeOwnSourceHash(blockAst), partial);
-  } else {
-    auto output = analyzer->analyzeLibraryProgram(blockAst, ownBundleHash_);
-    semanticProgram_ = std::move(output.program);
-    libraryMetadata_ = std::move(output.syntaxMetadata);
+  SemanticAnalyzer analyzer(state ? std::move(state)
+                                  : std::make_shared<SemanticAnalysisState>());
+  CompilationOutput result;
+  result.staticInitOrder = staticInitOrder_;
+  {
+    TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
+    if (ownBundleHash_.empty()) {
+      result.semanticUnit = analyzer.analyzeProgram(
+          blockAst, computeOwnSourceHash(blockAst), partial);
+    } else {
+      auto output = analyzer.analyzeLibrary(blockAst, ownBundleHash_);
+      result.libraryMetadata = std::move(output.syntaxMetadata);
+      result.semanticUnit = std::move(output.program);
+    }
   }
+  writeDebugScopes(analyzer);
+  return result;
 }
 
 }  // namespace sun::driver

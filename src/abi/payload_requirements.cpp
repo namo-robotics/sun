@@ -48,6 +48,7 @@ llvm::Type* primitiveStorage(llvm::LLVMContext& context,
   }
   return nullptr;
 }
+
 /** Keeps generic arguments symbolic until their storage is needed. */
 using Bindings = std::map<std::string, sun::proto::ast::TypeAnnotation>;
 

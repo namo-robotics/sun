@@ -11,7 +11,7 @@ using namespace semantic_analysis::program;
 
 void FunctionGenerator::forwardDeclareFunction(
     semantic_analysis::program::DeclarationId id) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& declaration =
       program.declarations().get<CallableDeclarationRecord>(id);
   const auto& symbol = declaration.externalSymbol;
@@ -88,7 +88,7 @@ void FunctionGenerator::forwardDeclareFunction(
 llvm::Function* FunctionGenerator::semanticMethodThunk(
     semantic_analysis::program::DeclarationId method,
     semantic_analysis::program::TypeId type) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* target = functions().lookupFunctionById(method);
   const auto name = target->getName().str() + ".bound";
   if (auto* existing = module->getFunction(name)) {
@@ -117,7 +117,7 @@ llvm::Function* FunctionGenerator::semanticMethodThunk(
 
 void FunctionGenerator::codegenFunc(
     semantic_analysis::program::DeclarationId id) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& declaration =
       program.declarations().get<CallableDeclarationRecord>(id);
   auto* function = functions().lookupFunctionById(id);
@@ -158,7 +158,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
     return ctx.builder->CreateRetVoid();
   }
   auto* value = gen_.codegen(node.value);
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto type = program.tree().node(node.value).type;
   const auto& result = program.types().get(type);
   if (result.kind == TypeKind::Reference &&
@@ -168,7 +168,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
                         value, "interface.return");
   }
   if (isAggregateValue(program, type)) {
-    if (!state_.semanticProgram().transfersOwnership(node.value)) {
+    if (!state_.semanticUnit().transfersOwnership(node.value)) {
       sun::support::logAndThrowError(
           "Array return requires a semantic transfer");
     }

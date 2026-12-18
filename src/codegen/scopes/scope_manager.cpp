@@ -91,7 +91,7 @@ bool knownReleased(const ClassAllocation& allocation, BasicBlock* block) {
          DominatorTree(*block->getParent())
              .dominates(release->getParent(), block);
 }
-}
+}  // namespace
 
 void ScopeManager::setOwnership(ClassAllocation& alloc, bool owned) {
   alloc.moved = !owned;
@@ -217,7 +217,7 @@ ClassAllocation* ScopeManager::findSemanticAllocation(
 
 void ScopeManager::markSemanticMoved(
     Value* storage, sun::semantic_analysis::program::TypeId type) {
-  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticUnit(),
                                                   type)) {
     return;
   }
@@ -258,7 +258,7 @@ void ScopeManager::trackSemanticAllocation(
     Value* storage, const std::string& name,
     sun::semantic_analysis::program::TypeId type, bool unwindOnly) {
   if (scopes_.empty() || !sun::semantic_analysis::program::needsDrop(
-                             state_.semanticProgram(), type)) {
+                             state_.semanticUnit(), type)) {
     return;
   }
   if (auto* existing = findSemanticAllocation(storage, type)) {
@@ -281,7 +281,7 @@ Value* ScopeManager::trackSemanticCapture(
     Value* storage, const std::string& name,
     sun::semantic_analysis::program::TypeId type, Value* flags) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   std::vector<Value*> sharedFlags;
   /** Register one owned storage path and recursively register its class fields.
    */
@@ -345,7 +345,7 @@ Value* ScopeManager::trackSemanticCapture(
 
 void ScopeManager::markSemanticInitialized(
     Value* storage, sun::semantic_analysis::program::TypeId type) {
-  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticUnit(),
                                                   type)) {
     return;
   }
@@ -372,7 +372,7 @@ void ScopeManager::markSemanticInitialized(
 void ScopeManager::emitSemanticDropInPlace(
     sun::semantic_analysis::program::TypeId type, Value* storage,
     const std::string& name) {
-  if (!sun::semantic_analysis::program::needsDrop(state_.semanticProgram(),
+  if (!sun::semantic_analysis::program::needsDrop(state_.semanticUnit(),
                                                   type)) {
     return;
   }
@@ -394,7 +394,7 @@ void ScopeManager::emitSemanticDrop(
     sun::semantic_analysis::program::TypeId type, Value* storage,
     const std::string& name) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   if (!needsDrop(program, type)) {
     return;
   }
@@ -523,7 +523,6 @@ void ScopeManager::emitCleanupForScope(CodegenScope& scope, bool unwinding) {
       }
     }
   }
-
 }
 
 }  // namespace sun::codegen::scopes

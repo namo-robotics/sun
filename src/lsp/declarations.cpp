@@ -12,7 +12,6 @@
 #include "support/source_manager.h"
 #include "support/sun_path.h"
 
-
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
 using sun::ast::ClassDefinitionAST;

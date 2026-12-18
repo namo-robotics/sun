@@ -3,7 +3,7 @@
 #include <bit>
 
 #include "ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -13,8 +13,7 @@
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-program::SourceOrigin SemanticProgramBuilder::origin(
-    const ExprAST& expression) {
+program::SourceOrigin SemanticUnitBuilder::origin(const ExprAST& expression) {
   auto [entry, inserted] = construction_.origins.try_emplace(&expression);
   if (inserted) {
     entry->second =
@@ -24,7 +23,7 @@ program::SourceOrigin SemanticProgramBuilder::origin(
   return entry->second;
 }
 
-program::SourceOrigin SemanticProgramBuilder::origin(
+program::SourceOrigin SemanticUnitBuilder::origin(
     const sun::support::Position& p, bool shared) {
   const program::SourceSpan span{
       p.filePath, static_cast<size_t>(p.offset),
@@ -43,7 +42,7 @@ program::SourceOrigin SemanticProgramBuilder::origin(
   return {this->addSyntax(span), {}, {}};
 }
 
-std::vector<program::SemanticNodeId> SemanticProgramBuilder::indexArguments(
+std::vector<program::SemanticNodeId> SemanticUnitBuilder::indexArguments(
     const SourceConstructionState::ClassIndex& index, DeclarationId method,
     program::SourceOrigin source) {
   using namespace program;
@@ -69,7 +68,7 @@ std::vector<program::SemanticNodeId> SemanticProgramBuilder::indexArguments(
                          index.indicesStorage, ConversionKind::ArrayToView)};
 }
 
-void SemanticProgramBuilder::completeClassIndex(const ExprAST& expression) {
+void SemanticUnitBuilder::completeClassIndex(const ExprAST& expression) {
   const auto found = construction_.classIndices.find(&expression);
   if (found == construction_.classIndices.end() ||
       construction_.nodes.contains(&expression) ||
@@ -101,8 +100,7 @@ void SemanticProgramBuilder::completeClassIndex(const ExprAST& expression) {
   }
 }
 
-program::SemanticNodeId SemanticProgramBuilder::node(
-    const ExprAST& expression) {
+program::SemanticNodeId SemanticUnitBuilder::node(const ExprAST& expression) {
   completeClassIndex(expression);
   if (auto found = construction_.nodes.find(&expression);
       found != construction_.nodes.end()) {
@@ -148,7 +146,7 @@ program::SemanticNodeId SemanticProgramBuilder::node(
   return id;
 }
 
-program::SemanticNodeId SemanticProgramBuilder::convertCheckedValue(
+program::SemanticNodeId SemanticUnitBuilder::convertCheckedValue(
     program::SemanticNodeId value, program::TypeId target,
     program::SourceOrigin source, bool signedReturn) {
   const auto input = this->type(this->getNode(value)->type);
@@ -163,7 +161,7 @@ program::SemanticNodeId SemanticProgramBuilder::convertCheckedValue(
   return this->convert(value, target, source, signedReturn);
 }
 
-program::SemanticNodeId SemanticProgramBuilder::argument(
+program::SemanticNodeId SemanticUnitBuilder::argument(
     const ExprAST& expression, program::TypeId target,
     program::SourceOrigin source) {
   completeClassIndex(expression);
@@ -262,7 +260,7 @@ program::SemanticNodeId SemanticProgramBuilder::argument(
                             storage, conversion);
 }
 
-program::IntegerBinaryOperation SemanticProgramBuilder::operation(
+program::IntegerBinaryOperation SemanticUnitBuilder::operation(
     parsing::TokenKind token, bool isUnsigned) {
   using parsing::TokenKind;
   using program::IntegerBinaryOperation;
@@ -295,7 +293,7 @@ program::IntegerBinaryOperation SemanticProgramBuilder::operation(
   }
 }
 
-program::SemanticNodeId SemanticProgramBuilder::arithmetic(
+program::SemanticNodeId SemanticUnitBuilder::arithmetic(
     program::TypeId type, program::SourceOrigin source,
     parsing::TokenKind token, bool isUnsigned, program::SemanticNodeId left,
     program::SemanticNodeId right) {
@@ -325,26 +323,26 @@ program::SemanticNodeId SemanticProgramBuilder::arithmetic(
   return this->buildFloating(type, source, selected, left, right);
 }
 
-program::SemanticNodeId SemanticProgramBuilder::storage(
+program::SemanticNodeId SemanticUnitBuilder::storage(
     DeclarationId target, program::SourceOrigin source) {
   ensureImportedDeclaration(target);
   return this->storage(reserveSemanticDeclaration(target),
                        construction_.declarationTypes.at(target), source);
 }
 
-program::TypeId SemanticProgramBuilder::referentType(DeclarationId target) {
+program::TypeId SemanticUnitBuilder::referentType(DeclarationId target) {
   const auto id = construction_.declarationTypes.at(target);
   const auto record = this->type(id);
   return record.kind == program::TypeKind::Reference ? record.element : id;
 }
 
-program::SemanticNodeId SemanticProgramBuilder::place(
+program::SemanticNodeId SemanticUnitBuilder::place(
     DeclarationId target, program::SourceOrigin source) {
   return this->place(storage(target, source), source);
 }
 
-void SemanticProgramBuilder::constructValue(const ast::ArrayLiteralAST& array,
-                                            sun::types::TypePtr resolved) {
+void SemanticUnitBuilder::constructValue(const ast::ArrayLiteralAST& array,
+                                         sun::types::TypePtr resolved) {
   if (!constructionEnabled()) {
     return;
   }
@@ -361,7 +359,7 @@ void SemanticProgramBuilder::constructValue(const ast::ArrayLiteralAST& array,
                                    this->origin(array), {}, values));
 }
 
-void SemanticProgramBuilder::constructClassIndex(
+void SemanticUnitBuilder::constructClassIndex(
     const ast::IndexAST& index, const sun::types::ClassMethod& getter,
     sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
@@ -464,8 +462,8 @@ void SemanticProgramBuilder::constructClassIndex(
           getter.declarationId, this->type(resultType), receiver, storage});
 }
 
-void SemanticProgramBuilder::constructIndex(const ast::IndexAST& index,
-                                            sun::types::TypePtr resolved) {
+void SemanticUnitBuilder::constructIndex(const ast::IndexAST& index,
+                                         sun::types::TypePtr resolved) {
   if (!constructionEnabled()) {
     return;
   }
@@ -514,7 +512,7 @@ void SemanticProgramBuilder::constructIndex(const ast::IndexAST& index,
   construction_.places.insert_or_assign(&index, place);
 }
 
-void SemanticProgramBuilder::constructIndexedAssignment(
+void SemanticUnitBuilder::constructIndexedAssignment(
     const ast::IndexedAssignmentAST& assignment, DeclarationId setter) {
   if (!constructionEnabled()) {
     return;
@@ -555,7 +553,7 @@ void SemanticProgramBuilder::constructIndexedAssignment(
           this->convertCheckedValue(value, type, source), false, value));
 }
 
-void SemanticProgramBuilder::constructArrayQuery(
+void SemanticUnitBuilder::constructArrayQuery(
     const ast::CallExprAST& call, const ast::MemberAccessAST& member,
     sun::types::TypePtr arrayType) {
   if (!constructionEnabled()) {
@@ -577,8 +575,7 @@ void SemanticProgramBuilder::constructArrayQuery(
       &call, this->buildArrayQuery(integer, source, array, dimension));
 }
 
-void SemanticProgramBuilder::constructValue(
-    const ast::BoolLiteralAST& literal) {
+void SemanticUnitBuilder::constructValue(const ast::BoolLiteralAST& literal) {
   if (!constructionEnabled()) {
     return;
   }
@@ -590,8 +587,7 @@ void SemanticProgramBuilder::constructValue(
                                this->origin(literal), literal.getValue()));
 }
 
-void SemanticProgramBuilder::constructValue(
-    const ast::NullLiteralAST& literal) {
+void SemanticUnitBuilder::constructValue(const ast::NullLiteralAST& literal) {
   if (!constructionEnabled()) {
     return;
   }
@@ -607,8 +603,7 @@ void SemanticProgramBuilder::constructValue(
               type, program::ConstantEvalResultKind::NullPointer, 0, {}, {}}));
 }
 
-void SemanticProgramBuilder::constructValue(
-    const ast::StringLiteralAST& literal) {
+void SemanticUnitBuilder::constructValue(const ast::StringLiteralAST& literal) {
   if (!constructionEnabled()) {
     return;
   }
@@ -627,8 +622,7 @@ void SemanticProgramBuilder::constructValue(
                                       {}}));
 }
 
-void SemanticProgramBuilder::constructValue(
-    const ast::CharLiteralAST& literal) {
+void SemanticUnitBuilder::constructValue(const ast::CharLiteralAST& literal) {
   if (!constructionEnabled()) {
     return;
   }
@@ -642,8 +636,8 @@ void SemanticProgramBuilder::constructValue(
       this->constant(type, this->origin(literal), literal.getValue()));
 }
 
-void SemanticProgramBuilder::constructLiteral(
-    const ast::NumberExprAST& literal, sun::types::TypePtr resolvedType) {
+void SemanticUnitBuilder::constructLiteral(const ast::NumberExprAST& literal,
+                                           sun::types::TypePtr resolvedType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -681,9 +675,9 @@ void SemanticProgramBuilder::constructLiteral(
                     {}});
 }
 
-void SemanticProgramBuilder::constructEnumValue(const ast::ExprAST& expression,
-                                                sun::types::TypePtr type,
-                                                uint64_t bits) {
+void SemanticUnitBuilder::constructEnumValue(const ast::ExprAST& expression,
+                                             sun::types::TypePtr type,
+                                             uint64_t bits) {
   if (!constructionEnabled()) {
     return;
   }
@@ -708,9 +702,9 @@ void SemanticProgramBuilder::constructEnumValue(const ast::ExprAST& expression,
   }
 }
 
-void SemanticProgramBuilder::constructField(
-    const ast::ExprAST& expression, const ast::ExprAST& object,
-    const sun::types::ClassField& field) {
+void SemanticUnitBuilder::constructField(const ast::ExprAST& expression,
+                                         const ast::ExprAST& object,
+                                         const sun::types::ClassField& field) {
   if (!constructionEnabled()) {
     return;
   }
@@ -756,7 +750,7 @@ void SemanticProgramBuilder::constructField(
   construction_.places.insert_or_assign(&expression, selected);
 }
 
-void SemanticProgramBuilder::constructFieldInitialization(
+void SemanticUnitBuilder::constructFieldInitialization(
     const ast::MemberAssignmentAST& assignment, bool startsLife) {
   if (!constructionEnabled()) {
     return;
@@ -765,7 +759,7 @@ void SemanticProgramBuilder::constructFieldInitialization(
                                    startsLife);
 }
 
-void SemanticProgramBuilder::constructFieldStore(
+void SemanticUnitBuilder::constructFieldStore(
     const ast::MemberAssignmentAST& assignment,
     const sun::types::ClassField& field) {
   if (!constructionEnabled()) {
@@ -783,7 +777,7 @@ void SemanticProgramBuilder::constructFieldStore(
   construction_.places.erase(&assignment);
 }
 
-void SemanticProgramBuilder::constructStructLiteral(
+void SemanticUnitBuilder::constructStructLiteral(
     const ast::StructLiteralAST& literal, sun::types::TypePtr type,
     const std::vector<const sun::types::ClassField*>& fields) {
   if (!constructionEnabled()) {
@@ -800,7 +794,7 @@ void SemanticProgramBuilder::constructStructLiteral(
   construction_.nodes.insert_or_assign(&literal, this->buildConstruct(value));
 }
 
-void SemanticProgramBuilder::constructClass(
+void SemanticUnitBuilder::constructClass(
     const ast::ExprAST& call,
     const std::vector<std::unique_ptr<ast::ExprAST>>& arguments,
     sun::types::TypePtr type, DeclarationId constructor) {
@@ -843,7 +837,7 @@ void SemanticProgramBuilder::constructClass(
   construction_.nodes.insert_or_assign(&call, this->buildConstruct(value));
 }
 
-void SemanticProgramBuilder::constructEnum(
+void SemanticUnitBuilder::constructEnum(
     const ast::CallExprAST& call, sun::types::TypePtr type,
     const sun::types::EnumVariant& variant) {
   if (!constructionEnabled()) {
@@ -863,8 +857,8 @@ void SemanticProgramBuilder::constructEnum(
   construction_.nodes.insert_or_assign(&call, this->buildConstruct(value));
 }
 
-void SemanticProgramBuilder::constructRead(const ExprAST& expression,
-                                           DeclarationId target) {
+void SemanticUnitBuilder::constructRead(const ExprAST& expression,
+                                        DeclarationId target) {
   if (!constructionEnabled()) {
     return;
   }
@@ -881,9 +875,9 @@ void SemanticProgramBuilder::constructRead(const ExprAST& expression,
   }
 }
 
-void SemanticProgramBuilder::constructValue(const ast::BinaryExprAST& binary,
-                                            sun::types::TypePtr resultType,
-                                            bool unsignedOperation) {
+void SemanticUnitBuilder::constructValue(const ast::BinaryExprAST& binary,
+                                         sun::types::TypePtr resultType,
+                                         bool unsignedOperation) {
   if (!constructionEnabled()) {
     return;
   }
@@ -998,7 +992,7 @@ void SemanticProgramBuilder::constructValue(const ast::BinaryExprAST& binary,
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
-void SemanticProgramBuilder::constructValue(const ast::UnaryExprAST& unary) {
+void SemanticUnitBuilder::constructValue(const ast::UnaryExprAST& unary) {
   if (!constructionEnabled()) {
     return;
   }
@@ -1033,7 +1027,7 @@ void SemanticProgramBuilder::constructValue(const ast::UnaryExprAST& unary) {
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
-void SemanticProgramBuilder::constructVariable(
+void SemanticUnitBuilder::constructVariable(
     const ast::VariableCreationAST& variable,
     sun::types::TypePtr resolvedType) {
   if (!constructionEnabled()) {
@@ -1065,7 +1059,7 @@ void SemanticProgramBuilder::constructVariable(
   construction_.nodes.insert_or_assign(&variable, result);
 }
 
-bool SemanticProgramBuilder::isGlobalVariable(DeclarationId id) const {
+bool SemanticUnitBuilder::isGlobalVariable(DeclarationId id) const {
   const auto owner =
       sourceContext().declarationRegistry().getDeclarationRecord(id).owner;
   return !owner || sourceContext()
@@ -1074,8 +1068,7 @@ bool SemanticProgramBuilder::isGlobalVariable(DeclarationId id) const {
                            .kind == DeclarationKind::Module;
 }
 
-program::VariableDeclarationRecord
-SemanticProgramBuilder::resolveSemanticVariable(
+program::VariableDeclarationRecord SemanticUnitBuilder::resolveSemanticVariable(
     const ast::VariableCreationAST& variable,
     sun::types::TypePtr resolvedType) {
   using namespace program;
@@ -1128,7 +1121,7 @@ SemanticProgramBuilder::resolveSemanticVariable(
   return record;
 }
 
-void SemanticProgramBuilder::constructReference(
+void SemanticUnitBuilder::constructReference(
     const ast::ReferenceCreationAST& reference, sun::types::TypePtr type) {
   if (!constructionEnabled()) {
     return;
@@ -1158,7 +1151,7 @@ void SemanticProgramBuilder::constructReference(
   construction_.nodes.insert_or_assign(&reference, result);
 }
 
-void SemanticProgramBuilder::constructGlobalInitialization(
+void SemanticUnitBuilder::constructGlobalInitialization(
     const ast::VariableCreationAST& variable,
     const constants::GlobalInitRecord& decision) {
   if (!constructionEnabled() || variable.isPrecompiled() ||
@@ -1181,7 +1174,7 @@ void SemanticProgramBuilder::constructGlobalInitialization(
   this->addInitialization(initialization);
 }
 
-void SemanticProgramBuilder::constructAssignment(
+void SemanticUnitBuilder::constructAssignment(
     const ast::VariableAssignmentAST& assignment, DeclarationId target) {
   if (!constructionEnabled()) {
     return;
@@ -1193,9 +1186,9 @@ void SemanticProgramBuilder::constructAssignment(
   constructStore(assignment, *assignment.getValue(), target);
 }
 
-void SemanticProgramBuilder::constructStore(const ExprAST& assignment,
-                                            const ExprAST& value,
-                                            DeclarationId target) {
+void SemanticUnitBuilder::constructStore(const ExprAST& assignment,
+                                         const ExprAST& value,
+                                         DeclarationId target) {
   if (!constructionEnabled()) {
     return;
   }
@@ -1210,7 +1203,7 @@ void SemanticProgramBuilder::constructStore(const ExprAST& assignment,
   construction_.nodes.insert_or_assign(&assignment, result);
 }
 
-void SemanticProgramBuilder::constructAssignment(
+void SemanticUnitBuilder::constructAssignment(
     const ast::CompoundAssignmentAST& compound, DeclarationId target,
     DeclarationId setter) {
   if (!constructionEnabled()) {

@@ -45,12 +45,12 @@ namespace semantic = sun::semantic_analysis::program;
  */
 class ExportRecords {
  public:
-  const semantic::SemanticProgram& program;
+  const semantic::SemanticUnit& program;
   const sun::semantic_analysis::DeclarationRegistry& syntaxDeclarations;
 
   /** Retain the frontend records used by syntax export; identities are shared.
    */
-  ExportRecords(const semantic::SemanticProgram& program,
+  ExportRecords(const semantic::SemanticUnit& program,
                 const sun::semantic_analysis::DeclarationRegistry& declarations)
       : program(program), syntaxDeclarations(declarations) {}
 
@@ -338,10 +338,9 @@ void extractEnum(const EnumDefinitionAST& enumDef,
 /** Exports library declaration metadata from an analyzed program. */
 std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
     const BlockExprAST& program, sun::semantic_analysis::SemanticContext& ctx,
-    const semantic::SemanticProgram& semanticProgram,
-    const std::string& bundleHash) {
+    const semantic::SemanticUnit& semanticUnit, const std::string& bundleHash) {
   auto& declarations = ctx.state().declarationRegistry;
-  const ExportRecords records(semanticProgram, declarations);
+  const ExportRecords records(semanticUnit, declarations);
   ASTSerializer serializer(
       {.declarations = &declarations, .include_location = true});
   std::vector<moon::ModuleMetadata> result;

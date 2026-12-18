@@ -33,7 +33,6 @@ class VariableReferenceAST : public ExprAST {
 
   /** Returns the declared name used to identify this object. */
   const std::string& getName() const { return Name; }
-
 };
 
 }  // namespace sun::ast

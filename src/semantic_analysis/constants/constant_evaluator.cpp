@@ -161,13 +161,13 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
   }
 
   // A library's globals and C globals are ready before any of these run.
-  auto initializedAtStartup = [this](
-                                  const sun::ast::VariableCreationAST& global) {
-    const GlobalInitRecord* decision =
-        expressionFacts_.globalInitializer(global);
-    return decision && decision->kind == GlobalInitKind::Startup &&
-           !global.isPrecompiled() && !global.isCExtern();
-  };
+  auto initializedAtStartup =
+      [this](const sun::ast::VariableCreationAST& global) {
+        const GlobalInitRecord* decision =
+            expressionFacts_.globalInitializer(global);
+        return decision && decision->kind == GlobalInitKind::Startup &&
+               !global.isPrecompiled() && !global.isCExtern();
+      };
 
   // Only reads the initializer performs itself: a lambda's body runs
   // whenever the lambda is called, which may be much later.

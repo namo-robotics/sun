@@ -1,4 +1,6 @@
 /** @file Coordinate whole-program and on-demand semantic analysis. */
+#include "semantic_analysis/semantic_analyzer.h"
+
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -30,8 +32,7 @@
 #include "semantic_analysis/passes/import_library_declarations_pass.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
-#include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
@@ -64,7 +65,8 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::ImportLibraryDeclarationsPass(registry).run(imports);
   passes::ImportDependencyValidationPass(ctx_).run(imports);
   passes::FieldInitializerPreparationPass().run(imports);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes).run(imports);
+  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
+      .run(imports);
   for (const auto* moon : imports) {
     builder().addImportedRoot(registry.getDeclarationId(*moon));
   }

@@ -43,7 +43,7 @@ llvm::Value* CodegenVisitor::codegen(
     auto* value = selected ? codegen(selected) : nullptr;
     return branch.category == ValueCategory::Statement ? nullptr : value;
   }
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* function = ctx.builder->GetInsertBlock()->getParent();
   auto* ownedResult =
       branch.category == ValueCategory::Value &&

@@ -11,7 +11,7 @@
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 
-/** Checks ownership without modifying the published semantic program. */
+/** Checks ownership without modifying the published semantic unit. */
 namespace sun::borrow_checker {
 /** Internal storage and loan validation for the public borrow checker. */
 namespace {
@@ -19,7 +19,7 @@ using namespace semantic_analysis::program;
 using support::logAndThrowError;
 
 /** Recognize the resource-free integer types in this increment. */
-bool integer(const SemanticProgram& program, TypeId id) {
+bool integer(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   return type.kind == TypeKind::Integer &&
          (type.bitWidth == 8 || type.bitWidth == 16 || type.bitWidth == 32 ||
@@ -27,7 +27,7 @@ bool integer(const SemanticProgram& program, TypeId id) {
 }
 
 /** Recognize the supported floating-point precisions. */
-bool floating(const SemanticProgram& program, TypeId id) {
+bool floating(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   return type.kind == TypeKind::Float &&
          (type.bitWidth == 32 || type.bitWidth == 64);
@@ -35,7 +35,7 @@ bool floating(const SemanticProgram& program, TypeId id) {
 
 /** Recognize resource-free values accepted by the current semantic consumers.
  */
-bool scalar(const SemanticProgram& program, TypeId id) {
+bool scalar(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   if (type.kind == TypeKind::Nominal &&
       program.declarations().get(type.declaration).getKind() ==
@@ -58,7 +58,7 @@ bool scalar(const SemanticProgram& program, TypeId id) {
 }
 
 /** Recognize inline aggregates with supported ownership and cleanup rules. */
-bool ownedAggregate(const SemanticProgram& program, TypeId id) {
+bool ownedAggregate(const SemanticUnit& program, TypeId id) {
   if (isInterfaceValue(program, id)) {
     return true;
   }
@@ -102,7 +102,7 @@ bool ownedAggregate(const SemanticProgram& program, TypeId id) {
  * @param id Selected value type.
  * @return Whether the value requires reference provenance tracking.
  */
-bool containsReferences(const SemanticProgram& program, TypeId id) {
+bool containsReferences(const SemanticUnit& program, TypeId id) {
   std::set<size_t> visited;
   std::vector<TypeId> pending{id};
   while (!pending.empty()) {
@@ -145,7 +145,7 @@ bool containsReferences(const SemanticProgram& program, TypeId id) {
 }
 
 /** Recognize scalar storage and fixed or unsized arrays of scalar elements. */
-bool borrowable(const SemanticProgram& program, TypeId id) {
+bool borrowable(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   return scalar(program, id) || ownedAggregate(program, id) ||
          isInterfaceValue(program, id) ||
@@ -156,7 +156,7 @@ bool borrowable(const SemanticProgram& program, TypeId id) {
 
 /** Return the selected scalar representation width for conversion validation.
  */
-unsigned scalarWidth(const SemanticProgram& program, TypeId id) {
+unsigned scalarWidth(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   return type.kind == TypeKind::Bool   ? 1
          : type.kind == TypeKind::Char ? 32
@@ -165,7 +165,7 @@ unsigned scalarWidth(const SemanticProgram& program, TypeId id) {
 
 /** Recognize storage whose lifetime spans the program rather than a function.
  */
-bool globalVariable(const SemanticProgram& program, DeclarationId id) {
+bool globalVariable(const SemanticUnit& program, DeclarationId id) {
   const auto& declaration = program.declarations().get(id);
   return declaration.getKind() == DeclarationKind::Variable &&
          (!declaration.owner ||
@@ -177,8 +177,8 @@ bool globalVariable(const SemanticProgram& program, DeclarationId id) {
  * For example, reject a local read before initialization. Each callable has
  * independent loan state; calls do not traverse callees.
  */
-class SemanticProgramChecker {
-  const SemanticProgram& program;
+class SemanticUnitChecker {
+  const SemanticUnit& program;
   DeclarationId function;
   TypeId result;
   unsigned unsafeDepth = 0;
@@ -1297,9 +1297,9 @@ class SemanticProgramChecker {
 
  public:
   /** Start with initialized parameters and no initialized local variables. */
-  SemanticProgramChecker(const SemanticProgram& program, DeclarationId function,
-                         std::set<size_t>& visited,
-                         DeclarationId initializing = {})
+  SemanticUnitChecker(const SemanticUnit& program, DeclarationId function,
+                      std::set<size_t>& visited,
+                      DeclarationId initializing = {})
       : program(program), function(function), visited(visited) {
     for (auto id : program.declarations().ids()) {
       nextFieldKey = std::max(nextFieldKey, static_cast<size_t>(id.index()));
@@ -2811,11 +2811,11 @@ class SemanticProgramChecker {
 }  // namespace
 
 void BorrowChecker::check(
-    const semantic_analysis::program::SemanticProgram& input) const {
+    const semantic_analysis::program::SemanticUnit& input) const {
   const auto* program = &input;
   std::set<size_t> visited, initializedGlobals;
   for (auto assertion : program->targetAssertions()) {
-    SemanticProgramChecker(*program, {}, visited).check(assertion);
+    SemanticUnitChecker(*program, {}, visited).check(assertion);
   }
   for (const auto& initialization : program->initializationOrder()) {
     const auto& record = program->declarations().get<VariableDeclarationRecord>(
@@ -2828,7 +2828,7 @@ void BorrowChecker::check(
           "Global initialization must retain its checked source operation");
     }
     initializedGlobals.insert(initialization.declaration.index());
-    SemanticProgramChecker(*program, {}, visited, initialization.declaration)
+    SemanticUnitChecker(*program, {}, visited, initialization.declaration)
         .check(record.initializer);
   }
   for (auto id : program->declarations().ids()) {
@@ -2873,7 +2873,7 @@ void BorrowChecker::check(
         continue;
       }
       const bool returns =
-          SemanticProgramChecker(*program, id, visited).check(function.body);
+          SemanticUnitChecker(*program, id, visited).check(function.body);
       if (!returns &&
           program->types().get(signature.result).kind != TypeKind::Void) {
         logAndThrowError(
@@ -2968,7 +2968,7 @@ void BorrowChecker::check(
         const auto& node = program->tree().node(id);
         const auto& span = program->source(node.origin.syntax);
         logAndThrowError(
-            "Semantic program contains an operation outside checked function "
+            "Semantic unit contains an operation outside checked function "
             "bodies: " +
                 std::to_string(static_cast<unsigned>(node.kind())),
             support::Position(span.line, span.column, span.begin, span.file));

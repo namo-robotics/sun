@@ -343,23 +343,17 @@ MoonBuilder::CompiledBundle MoonBuilder::compile(
   driver->setDumpProtoSun(options.dumpProtoSun);
   driver->setOwnBundleHash(inputs.inputHash);
   driver->setExternSymbolRenames(symbols.renames);
-  /** Captures validated export metadata after semantic analysis. */
-  driver->setSemanticMetadataCallback(
-      [&](const sun::semantic_analysis::program::SemanticProgram&,
-          const std::vector<sun::moon::ModuleMetadata>& prepared) {
-        result.metadata =
-            collectMetadata(prepared, driver->getStaticInitOrder());
-        if (!options.debugInfo) {
-          const auto root = fs::canonical(entrypoint).parent_path().string();
-          for (auto& metadata : result.metadata.records) {
-            relativizeMetadataPaths(metadata, root);
-          }
-        }
-      });
-  driver->compileFiles(inputs.report.sunFiles, inputs.report.moonImports, {},
-                       {}, inputs.protoModules);
-  // The returned driver must not retain references to this function's locals.
-  driver->setSemanticMetadataCallback({});
+  auto output =
+      driver->compileFiles(inputs.report.sunFiles, inputs.report.moonImports,
+                           {}, {}, inputs.protoModules);
+  result.metadata =
+      collectMetadata(output.libraryMetadata, output.staticInitOrder);
+  if (!options.debugInfo) {
+    const auto root = fs::canonical(entrypoint).parent_path().string();
+    for (auto& metadata : result.metadata.records) {
+      relativizeMetadataPaths(metadata, root);
+    }
+  }
   return result;
 }
 

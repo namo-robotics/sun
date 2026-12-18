@@ -1,4 +1,4 @@
-/** @file Exports language metadata from the published semantic program. */
+/** @file Exports language metadata from the published semantic unit. */
 #include "moon_bundling/semantic_metadata_types.h"
 
 #include "support/error.h"
@@ -12,7 +12,7 @@ using namespace semantic_analysis::program;
  */
 namespace {
 /** Return the source spelling of a resolved lifetime use. */
-std::string lifetimeName(const SemanticProgram& program, LifetimeUse lifetime) {
+std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
   switch (lifetime.kind) {
     case LifetimeKind::Elided:
       return "";
@@ -29,8 +29,7 @@ std::string lifetimeName(const SemanticProgram& program, LifetimeUse lifetime) {
 }
 }  // namespace
 
-pbc::TypeAnnotation exportSemanticType(const SemanticProgram& program,
-                                       TypeId id,
+pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
                                        const LifetimeContract& lifetimes) {
   const auto& type = program.types().get(id);
   pbc::TypeAnnotation output;
@@ -114,7 +113,7 @@ pbc::TypeAnnotation exportSemanticType(const SemanticProgram& program,
   return output;
 }
 
-void exportSemanticConstant(const SemanticProgram& program,
+void exportSemanticConstant(const SemanticUnit& program,
                             const ConstantEvalResult& value,
                             pbc::ConstantValue& output) {
   const auto& type = program.types().get(value.type);

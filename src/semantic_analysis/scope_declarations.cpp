@@ -23,7 +23,8 @@ static const SemanticScopeBase* shadowsGlobalVariable(
     const SemanticScopeBase& scope, const std::string& name,
     DeclarationId declarationId) {
   const auto* context = scope.accessCtx();
-  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
+  const auto* declarations =
+      context ? &context->declarationRegistry() : nullptr;
   // Include globals whose initializers have not been analyzed yet, while
   // allowing a global to register its own declaration.
   for (auto* current = &scope; current; current = current->lookupParent()) {
@@ -53,7 +54,8 @@ void SemanticScopeBase::declareVariable(
         "' is invalid: names starting with '_' are reserved for builtins");
   }
   const auto* context = accessCtx();
-  const auto* declarations = context ? &context->declarationRegistry() : nullptr;
+  const auto* declarations =
+      context ? &context->declarationRegistry() : nullptr;
   std::optional<Position> location;
   for (auto id = declarationId; declarations && id && !location;) {
     const auto& record = declarations->getDeclarationRecord(id);

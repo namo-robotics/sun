@@ -11,7 +11,7 @@ namespace sun::codegen::functions {
 
 void FunctionRegistry::registerFunction(
     semantic_analysis::program::DeclarationId declaration, Function* function) {
-  const auto& record = state_.semanticProgram().declarations().get(declaration);
+  const auto& record = state_.semanticUnit().declarations().get(declaration);
   if ((record.getKind() !=
            semantic_analysis::program::DeclarationKind::Function &&
        record.getKind() !=

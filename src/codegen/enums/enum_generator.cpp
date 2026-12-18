@@ -26,7 +26,7 @@ sun::codegen::scopes::ScopeManager& EnumGenerator::scopes() {
 
 Value* EnumGenerator::codegenVariantConstruction(
     const semantic_analysis::program::ConstructNode& node) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& variant =
       program.declarations()
           .get<semantic_analysis::program::VariantDeclarationRecord>(
@@ -52,8 +52,7 @@ Value* EnumGenerator::codegenVariantConstruction(
     }
     if (semantic_analysis::program::isAggregateValue(
             program, variant.payloadTypes[index])) {
-      if (!state_.semanticProgram().transfersOwnership(
-              node.arguments[index])) {
+      if (!state_.semanticUnit().transfersOwnership(node.arguments[index])) {
         logAndThrowError(
             "Enum payload construction requires a semantic ownership transfer");
       }

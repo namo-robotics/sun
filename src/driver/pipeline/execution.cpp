@@ -134,28 +134,207 @@ static bool wrapStaticCtorsForJIT(llvm::Module& module) {
   return true;
 }
 
-SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
-                             Parser& parser, bool execute, int argc,
-                             char** argv) {
-  SunValue result = VoidValue{};
-  // Declaration records will point at this tree's nodes; keep it with them.
-  analyzedTree_ = std::move(program);
-  std::unique_ptr<BlockExprAST>& blockAst = analyzedTree_;
+/** Reject invalid generated IR before emitting or executing it.
+ * For example, an invalid instruction produces a compilation error.
+ * @param module Generated module to verify without modifying it.
+ */
+static void verifyGeneratedModule(const llvm::Module& module) {
+  TimingStage verifyTiming(TimingStages::Verify);
+  if (llvm::verifyModule(module, &llvm::errs())) {
+    throw SunError(SunError::Kind::Compile, "Module verification failed");
+  }
+}
 
-  if (!blockAst) {
-    sun::support::messageStream("error") << "Failed to parse program.\n";
-    return result;
+/** Reject main results that the JIT cannot convert to a SunValue.
+ * For example, a floating-point result is supported, but an arbitrary struct
+ * produces an error before execution.
+ * @param returnType LLVM result type of the generated main function.
+ */
+static void validateJITReturnType(llvm::Type& returnType) {
+  auto* returnStruct = llvm::dyn_cast<llvm::StructType>(&returnType);
+  const bool stringReturn = returnStruct &&
+                            returnStruct->getNumElements() == 2 &&
+                            returnStruct->getElementType(0)->isPointerTy() &&
+                            returnStruct->getElementType(1)->isIntegerTy(64);
+  if (!returnType.isVoidTy() && !returnType.isPointerTy() &&
+      !returnType.isFloatTy() && !returnType.isDoubleTy() &&
+      !(returnType.isIntegerTy() && returnType.getIntegerBitWidth() <= 64) &&
+      !stringReturn) {
+    sun::support::logAndThrowError("Unsupported JIT return type for 'main'");
+  }
+}
+
+/** Invoke a JIT entrypoint and copy its result into driver-owned storage.
+ * For example, a returned string is copied before the JIT module is removed.
+ * @param address Resolved address of the generated main function.
+ * @param returnType Validated LLVM result type of main.
+ * @param mainHasArgs Whether main accepts argc and argv.
+ * @param argc Number of command-line arguments.
+ * @param argv Command-line argument strings.
+ * @return The converted result, or VoidValue for a void entrypoint.
+ */
+static SunValue invokeJITMain(llvm::orc::ExecutorAddr address,
+                              llvm::Type* returnType, bool mainHasArgs,
+                              int argc, char** argv) {
+  SunValue result = VoidValue{};
+  // Handle all primitive return types
+  if (returnType->isVoidTy()) {
+    if (mainHasArgs) {
+      void (*FP)(int, char**) = address.toPtr<void (*)(int, char**)>();
+      FP(argc, argv);
+    } else {
+      void (*FP)() = address.toPtr<void (*)()>();
+      FP();
+    }
+    result = VoidValue{};
+  } else if (returnType->isIntegerTy()) {
+    unsigned bitWidth = returnType->getIntegerBitWidth();
+    if (bitWidth == 1) {
+      // bool (i1)
+      bool boolResult;
+      if (mainHasArgs) {
+        bool (*FP)(int, char**) = address.toPtr<bool (*)(int, char**)>();
+        boolResult = FP(argc, argv);
+      } else {
+        bool (*FP)() = address.toPtr<bool (*)()>();
+        boolResult = FP();
+      }
+      result = boolResult;
+    } else if (bitWidth == 8) {
+      int8_t intResult;
+      if (mainHasArgs) {
+        int8_t (*FP)(int, char**) = address.toPtr<int8_t (*)(int, char**)>();
+        intResult = FP(argc, argv);
+      } else {
+        int8_t (*FP)() = address.toPtr<int8_t (*)()>();
+        intResult = FP();
+      }
+      result = intResult;
+    } else if (bitWidth == 16) {
+      int16_t intResult;
+      if (mainHasArgs) {
+        int16_t (*FP)(int, char**) = address.toPtr<int16_t (*)(int, char**)>();
+        intResult = FP(argc, argv);
+      } else {
+        int16_t (*FP)() = address.toPtr<int16_t (*)()>();
+        intResult = FP();
+      }
+      result = intResult;
+    } else if (bitWidth <= 32) {
+      int32_t intResult;
+      if (mainHasArgs) {
+        int32_t (*FP)(int, char**) = address.toPtr<int32_t (*)(int, char**)>();
+        intResult = FP(argc, argv);
+      } else {
+        int32_t (*FP)() = address.toPtr<int32_t (*)()>();
+        intResult = FP();
+      }
+      result = intResult;
+    } else {
+      int64_t intResult;
+      if (mainHasArgs) {
+        int64_t (*FP)(int, char**) = address.toPtr<int64_t (*)(int, char**)>();
+        intResult = FP(argc, argv);
+      } else {
+        int64_t (*FP)() = address.toPtr<int64_t (*)()>();
+        intResult = FP();
+      }
+      result = intResult;
+    }
+  } else if (returnType->isFloatTy()) {
+    float floatResult;
+    if (mainHasArgs) {
+      float (*FP)(int, char**) = address.toPtr<float (*)(int, char**)>();
+      floatResult = FP(argc, argv);
+    } else {
+      float (*FP)() = address.toPtr<float (*)()>();
+      floatResult = FP();
+    }
+    result = floatResult;
+  } else if (returnType->isDoubleTy()) {
+    double doubleResult;
+    if (mainHasArgs) {
+      double (*FP)(int, char**) = address.toPtr<double (*)(int, char**)>();
+      doubleResult = FP(argc, argv);
+    } else {
+      double (*FP)() = address.toPtr<double (*)()>();
+      doubleResult = FP();
+    }
+    result = doubleResult;
+  } else if (returnType->isPointerTy()) {
+    // Assume string (i8*) for pointer types
+    const char* strResult;
+    if (mainHasArgs) {
+      const char* (*FP)(int, char**) =
+          address.toPtr<const char* (*)(int, char**)>();
+      strResult = FP(argc, argv);
+    } else {
+      const char* (*FP)() = address.toPtr<const char* (*)()>();
+      strResult = FP();
+    }
+    result = std::string(strResult ? strResult : "");
+  } else if (returnType->isStructTy()) {
+    // static_ptr<u8> is struct { ptr, i64 } - extract the pointer as a string
+    auto* structType = llvm::cast<llvm::StructType>(returnType);
+    if (structType->getNumElements() == 2 &&
+        structType->getElementType(0)->isPointerTy() &&
+        structType->getElementType(1)->isIntegerTy(64)) {
+      /** The pointer-and-length result returned by a JIT-compiled entrypoint.
+       */
+      struct StaticPtr {
+        const char* data;
+        int64_t len;
+      };
+
+      StaticPtr spResult;
+      if (mainHasArgs) {
+        StaticPtr (*FP)(int, char**) =
+            address.toPtr<StaticPtr (*)(int, char**)>();
+        spResult = FP(argc, argv);
+      } else {
+        StaticPtr (*FP)() = address.toPtr<StaticPtr (*)()>();
+        spResult = FP();
+      }
+      result =
+          std::string(spResult.data ? spResult.data : "",
+                      spResult.data ? static_cast<size_t>(spResult.len) : 0);
+    }
   }
 
-  // Strip or compile test functions before any analysis, so a production
-  // build never even sema-analyzes a test (whose helpers may live in
-  // test_files this build did not load).
-  applyTestHandling(*blockAst);
+  return result;
+}
 
+Driver::CompilationOutput Driver::compileAst(
+    std::unique_ptr<BlockExprAST> program, Parser& parser, bool forJIT) {
+  if (!program) {
+    sun::support::messageStream("error") << "Failed to parse program.\n";
+    return {};
+  }
+
+  applyTestHandling(*program);
+  writeDebugAst(*program);
+  auto loweredAst = prepareProgramForAnalysis(std::move(program), parser);
+  auto output = runSemanticAnalysis(*loweredAst);
+  prepareMainEntry(*output.semanticUnit, forJIT);
+  runBorrowChecking(*output.semanticUnit);
+
+  generateAndLinkIR(*output.semanticUnit, parser);
+  finalizeGeneratedIR();
+  optimizeGeneratedIR(forJIT);
+  writeDebugIR();
+
+  if (!forJIT) {
+    prepareNativeMain();
+  }
+  verifyGeneratedModule(*ctx->mainModule);
+  return output;
+}
+
+void Driver::writeDebugAst(BlockExprAST& blockAst) {
   // Debug mode: generate AST DOT graph (pre-lowering, lossless parse tree)
   if (debugMode_ && !debugFolder_.empty()) {
     sun::debug::AstDotGenerator dotGen;
-    std::string dot = dotGen.generate(blockAst.get());
+    std::string dot = dotGen.generate(&blockAst);
     std::string dotPath = debugFolder_ + "/ast.dot";
     std::ofstream dotFile(dotPath);
     if (dotFile) {
@@ -166,13 +345,13 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
           << "Could not write " << sun::support::displayPath(dotPath) << "\n";
     }
   }
+}
 
-  prepareProgramForAnalysis(*blockAst, parser);
-  analyzePreparedProgram(*blockAst);
+void Driver::writeDebugScopes(const SemanticAnalyzer& analyzer) {
   // Debug mode: generate scope tree HTML after semantic analysis
   if (debugMode_ && !debugFolder_.empty()) {
     sun::debug::ScopeTreeGenerator scopeGen;
-    std::string html = scopeGen.generateHtml(analyzer->getRootScope());
+    std::string html = scopeGen.generateHtml(analyzer.getRootScope());
     std::string scopePath = debugFolder_ + "/scope_tree.html";
     std::ofstream scopeFile(scopePath);
     if (scopeFile) {
@@ -183,17 +362,16 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
           << "Could not write " << sun::support::displayPath(scopePath) << "\n";
     }
   }
+}
 
-  prepareMainEntry(*semanticProgram_, execute);
-  // Validate ownership before metadata callbacks or executable code generation.
-  {
-    TimingStage borrowCheckTiming(TimingStages::BorrowCheck);
-    sun::borrow_checker::BorrowChecker().check(*semanticProgram_);
-  }
-  if (semanticMetadataCallback_) {
-    semanticMetadataCallback_(*semanticProgram_, libraryMetadata_);
-  }
+void Driver::runBorrowChecking(
+    const semantic_analysis::program::SemanticUnit& program) {
+  TimingStage borrowCheckTiming(TimingStages::BorrowCheck);
+  sun::borrow_checker::BorrowChecker().check(program);
+}
 
+void Driver::generateAndLinkIR(
+    const semantic_analysis::program::SemanticUnit& program, Parser& parser) {
   // Register precompiled modules for lazy linking
   // This builds the symbol-to-module map without loading bitcode yet
   const auto& precompiledImports = parser.getPrecompiledImports();
@@ -223,8 +401,7 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     ctx->mainModule->addModuleFlag(llvm::Module::Error,
                                    "sun.exceptions.trace_depth",
                                    ctx->exceptionTraceDepth);
-    codegenVisitor->codegen(*semanticProgram_, staticInitOrder_,
-                            ownBundleHash_);
+    codegenVisitor->codegen(program, staticInitOrder_, ownBundleHash_);
   }
 
   // Bundles retain complete dependencies for future generic specialization.
@@ -249,7 +426,9 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
   // use them).
   collectNativeArchives(hasMoonImports ? linker.getLinkedModules()
                                        : std::set<std::string>{});
+}
 
+void Driver::finalizeGeneratedIR() {
   codegenVisitor->exceptionGenerator().omitInfallibleDestructorStorage();
 
   // All codegen is done (including static init); emit the DI finalization
@@ -267,7 +446,9 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     sun::codegen::DebugInfoBuilder::relativizeSourcePaths(*ctx->mainModule,
                                                           sourceDirectory);
   }
+}
 
+void Driver::optimizeGeneratedIR(bool execute) {
   // Discard unused library definitions before running expensive LLVM passes.
   // Library and object compilation must retain their externally visible API.
   if ((execute || executable_) && ctx->mainModule->getFunction("main")) {
@@ -282,7 +463,9 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     // Run the standard pipeline after linking so it can optimize library calls.
     ctx->mpm->run(*ctx->mainModule, *ctx->mam);
   }
+}
 
+void Driver::writeDebugIR() {
   // Debug mode: dump only user-defined IR after codegen (filters out stdlib /
   // moon imports)
   if (debugMode_ && !debugFolder_.empty()) {
@@ -290,65 +473,57 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
     writeUserDefinedIR(irPath);
     sun::support::logPathMessage("debug", "  Generated: ", irPath);
   }
+}
 
-  // If not executing, handle AOT compilation specifics
-  if (!execute) {
-    // Handle main function return type for compiled programs
-    if (auto* mainFunc = ctx->mainModule->getFunction("main")) {
-      llvm::Type* retType = mainFunc->getReturnType();
-      if (retType->isVoidTy()) {
-        // Wrap void main() to return i32 0
-        mainFunc->setName("__sun_main_void");
-        // The user-defined set is keyed by name, so the program's own body
-        // would drop out of an IR dump under its new name — leaving the dump
-        // showing only the wrapper, calling a function that isn't there.
-        codegenVisitor->noteUserDefinedFunction("__sun_main_void");
-        llvm::FunctionType* wrapperType = llvm::FunctionType::get(
-            llvm::Type::getInt32Ty(ctx->mainModule->getContext()),
-            mainFunc->getFunctionType()->params(), false);
-        llvm::Function* wrapper =
-            llvm::Function::Create(wrapperType, llvm::Function::ExternalLinkage,
-                                   "main", ctx->mainModule.get());
-        llvm::BasicBlock* bb = llvm::BasicBlock::Create(
-            ctx->mainModule->getContext(), "entry", wrapper);
-        llvm::IRBuilder<> builder(bb);
-        std::vector<llvm::Value*> args;
-        for (auto& arg : wrapper->args()) {
-          args.push_back(&arg);
-        }
-        builder.CreateCall(mainFunc, args);
-        builder.CreateRet(llvm::ConstantInt::get(
-            llvm::Type::getInt32Ty(ctx->mainModule->getContext()), 0));
-      } else if (!retType->isIntegerTy(32)) {
-        std::string typeName;
-        if (retType->isIntegerTy()) {
-          typeName = "i" + std::to_string(retType->getIntegerBitWidth());
-        } else if (retType->isFloatTy()) {
-          typeName = "f32";
-        } else if (retType->isDoubleTy()) {
-          typeName = "f64";
-        } else if (retType->isPointerTy()) {
-          typeName = "pointer (string)";
-        } else {
-          typeName = "unknown";
-        }
-        throw SunError(SunError::Kind::Type,
-                       "For compiled programs, 'main' must return i32 or void, "
-                       "but found return type '" +
-                           typeName + "'");
+void Driver::prepareNativeMain() {
+  // Handle main function return type for compiled programs
+  if (auto* mainFunc = ctx->mainModule->getFunction("main")) {
+    llvm::Type* retType = mainFunc->getReturnType();
+    if (retType->isVoidTy()) {
+      // Wrap void main() to return i32 0
+      mainFunc->setName("__sun_main_void");
+      // The user-defined set is keyed by name, so the program's own body
+      // would drop out of an IR dump under its new name — leaving the dump
+      // showing only the wrapper, calling a function that isn't there.
+      codegenVisitor->noteUserDefinedFunction("__sun_main_void");
+      llvm::FunctionType* wrapperType = llvm::FunctionType::get(
+          llvm::Type::getInt32Ty(ctx->mainModule->getContext()),
+          mainFunc->getFunctionType()->params(), false);
+      llvm::Function* wrapper =
+          llvm::Function::Create(wrapperType, llvm::Function::ExternalLinkage,
+                                 "main", ctx->mainModule.get());
+      llvm::BasicBlock* bb = llvm::BasicBlock::Create(
+          ctx->mainModule->getContext(), "entry", wrapper);
+      llvm::IRBuilder<> builder(bb);
+      std::vector<llvm::Value*> args;
+      for (auto& arg : wrapper->args()) {
+        args.push_back(&arg);
       }
-    }
-
-    // Verify the module - invalid IR is a hard compile failure
-    {
-      TimingStage verifyTiming(TimingStages::Verify);
-      if (llvm::verifyModule(*ctx->mainModule, &llvm::errs())) {
-        throw SunError(SunError::Kind::Compile, "Module verification failed");
+      builder.CreateCall(mainFunc, args);
+      builder.CreateRet(llvm::ConstantInt::get(
+          llvm::Type::getInt32Ty(ctx->mainModule->getContext()), 0));
+    } else if (!retType->isIntegerTy(32)) {
+      std::string typeName;
+      if (retType->isIntegerTy()) {
+        typeName = "i" + std::to_string(retType->getIntegerBitWidth());
+      } else if (retType->isFloatTy()) {
+        typeName = "f32";
+      } else if (retType->isDoubleTy()) {
+        typeName = "f64";
+      } else if (retType->isPointerTy()) {
+        typeName = "pointer (string)";
+      } else {
+        typeName = "unknown";
       }
+      throw SunError(SunError::Kind::Type,
+                     "For compiled programs, 'main' must return i32 or void, "
+                     "but found return type '" +
+                         typeName + "'");
     }
-    return result;
   }
+}
 
+void Driver::printRequestedIR() {
   // JIT execution mode - print IR if requested
   if (dumpIR) {
     if (dumpReachable) {
@@ -357,37 +532,22 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
       printUserDefinedIR();
     }
   }
+}
 
-  // Verify before executing - never run invalid IR
-  {
-    TimingStage verifyTiming(TimingStages::Verify);
-    if (llvm::verifyModule(*ctx->mainModule, &llvm::errs())) {
-      throw SunError(SunError::Kind::Compile, "Module verification failed");
-    }
-  }
-
+SunValue Driver::executeJITModule(int argc, char** argv) {
+  printRequestedIR();
   llvm::Function* func = ctx->mainModule->getFunction("main");
   if (!func) {
     sun::support::messageStream("error")
         << "Could not find 'main' function in module.\n";
-    return result;
+    return VoidValue{};
   }
 
   // Get the return type and argument count before we clone the module
   llvm::Type* returnType = func->getReturnType();
   size_t mainArgCount = func->arg_size();
 
-  auto* returnStruct = llvm::dyn_cast<llvm::StructType>(returnType);
-  const bool stringReturn = returnStruct &&
-                            returnStruct->getNumElements() == 2 &&
-                            returnStruct->getElementType(0)->isPointerTy() &&
-                            returnStruct->getElementType(1)->isIntegerTy(64);
-  if (!returnType->isVoidTy() && !returnType->isPointerTy() &&
-      !returnType->isFloatTy() && !returnType->isDoubleTy() &&
-      !(returnType->isIntegerTy() && returnType->getIntegerBitWidth() <= 64) &&
-      !stringReturn) {
-    sun::support::logAndThrowError("Unsupported JIT return type for 'main'");
-  }
+  validateJITReturnType(*returnType);
 
   // Create a NEW context for the JIT module
   auto jitCompileTiming =
@@ -421,144 +581,11 @@ SunValue Driver::runPipeline(std::unique_ptr<BlockExprAST> program,
 
   jitCompileTiming.reset();
 
-  // Check if main takes arguments (argc, argv)
-  bool mainHasArgs = (mainArgCount == 2);
+  SunValue result = invokeJITMain(ExprSymbol.getAddress(), returnType,
+                                  mainArgCount == 2, argc, argv);
 
-  // Handle all primitive return types
-  if (returnType->isVoidTy()) {
-    if (mainHasArgs) {
-      void (*FP)(int, char**) =
-          ExprSymbol.getAddress().toPtr<void (*)(int, char**)>();
-      FP(argc, argv);
-    } else {
-      void (*FP)() = ExprSymbol.getAddress().toPtr<void (*)()>();
-      FP();
-    }
-    result = VoidValue{};
-  } else if (returnType->isIntegerTy()) {
-    unsigned bitWidth = returnType->getIntegerBitWidth();
-    if (bitWidth == 1) {
-      // bool (i1)
-      bool boolResult;
-      if (mainHasArgs) {
-        bool (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<bool (*)(int, char**)>();
-        boolResult = FP(argc, argv);
-      } else {
-        bool (*FP)() = ExprSymbol.getAddress().toPtr<bool (*)()>();
-        boolResult = FP();
-      }
-      result = boolResult;
-    } else if (bitWidth == 8) {
-      int8_t intResult;
-      if (mainHasArgs) {
-        int8_t (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<int8_t (*)(int, char**)>();
-        intResult = FP(argc, argv);
-      } else {
-        int8_t (*FP)() = ExprSymbol.getAddress().toPtr<int8_t (*)()>();
-        intResult = FP();
-      }
-      result = intResult;
-    } else if (bitWidth == 16) {
-      int16_t intResult;
-      if (mainHasArgs) {
-        int16_t (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<int16_t (*)(int, char**)>();
-        intResult = FP(argc, argv);
-      } else {
-        int16_t (*FP)() = ExprSymbol.getAddress().toPtr<int16_t (*)()>();
-        intResult = FP();
-      }
-      result = intResult;
-    } else if (bitWidth <= 32) {
-      int32_t intResult;
-      if (mainHasArgs) {
-        int32_t (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<int32_t (*)(int, char**)>();
-        intResult = FP(argc, argv);
-      } else {
-        int32_t (*FP)() = ExprSymbol.getAddress().toPtr<int32_t (*)()>();
-        intResult = FP();
-      }
-      result = intResult;
-    } else {
-      int64_t intResult;
-      if (mainHasArgs) {
-        int64_t (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<int64_t (*)(int, char**)>();
-        intResult = FP(argc, argv);
-      } else {
-        int64_t (*FP)() = ExprSymbol.getAddress().toPtr<int64_t (*)()>();
-        intResult = FP();
-      }
-      result = intResult;
-    }
-  } else if (returnType->isFloatTy()) {
-    float floatResult;
-    if (mainHasArgs) {
-      float (*FP)(int, char**) =
-          ExprSymbol.getAddress().toPtr<float (*)(int, char**)>();
-      floatResult = FP(argc, argv);
-    } else {
-      float (*FP)() = ExprSymbol.getAddress().toPtr<float (*)()>();
-      floatResult = FP();
-    }
-    result = floatResult;
-  } else if (returnType->isDoubleTy()) {
-    double doubleResult;
-    if (mainHasArgs) {
-      double (*FP)(int, char**) =
-          ExprSymbol.getAddress().toPtr<double (*)(int, char**)>();
-      doubleResult = FP(argc, argv);
-    } else {
-      double (*FP)() = ExprSymbol.getAddress().toPtr<double (*)()>();
-      doubleResult = FP();
-    }
-    result = doubleResult;
-  } else if (returnType->isPointerTy()) {
-    // Assume string (i8*) for pointer types
-    const char* strResult;
-    if (mainHasArgs) {
-      const char* (*FP)(int, char**) =
-          ExprSymbol.getAddress().toPtr<const char* (*)(int, char**)>();
-      strResult = FP(argc, argv);
-    } else {
-      const char* (*FP)() = ExprSymbol.getAddress().toPtr<const char* (*)()>();
-      strResult = FP();
-    }
-    result = std::string(strResult ? strResult : "");
-  } else if (returnType->isStructTy()) {
-    // static_ptr<u8> is struct { ptr, i64 } - extract the pointer as a string
-    auto* structType = llvm::cast<llvm::StructType>(returnType);
-    if (structType->getNumElements() == 2 &&
-        structType->getElementType(0)->isPointerTy() &&
-        structType->getElementType(1)->isIntegerTy(64)) {
-      /** The pointer-and-length result returned by a JIT-compiled entrypoint.
-       */
-      struct StaticPtr {
-        const char* data;
-        int64_t len;
-      };
-
-      StaticPtr spResult;
-      if (mainHasArgs) {
-        StaticPtr (*FP)(int, char**) =
-            ExprSymbol.getAddress().toPtr<StaticPtr (*)(int, char**)>();
-        spResult = FP(argc, argv);
-      } else {
-        StaticPtr (*FP)() = ExprSymbol.getAddress().toPtr<StaticPtr (*)()>();
-        spResult = FP();
-      }
-      result =
-          std::string(spResult.data ? spResult.data : "",
-                      spResult.data ? static_cast<size_t>(spResult.len) : 0);
-    }
-  }
-
-  // Remove the anonymous module
+  // Remove the anonymous module after copying its result.
   ExitOnErr(RT->remove());
-
   return result;
 }
 

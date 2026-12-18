@@ -13,7 +13,7 @@ namespace sun::codegen::classes {
 llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
     semantic_analysis::program::TypeId source,
     semantic_analysis::program::TypeId target) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& concrete = program.types().get(source);
   const auto& contract = program.types().get(target);
   const auto& definition =
@@ -61,7 +61,7 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
 llvm::Value* ClassGenerator::createSemanticInterfaceView(
     llvm::Value* address, semantic_analysis::program::TypeId source,
     semantic_analysis::program::TypeId target) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* layout = LLVMValueLayouts::getBorrowedInterfaceType(ctx.getContext());
   llvm::Value* view = nullptr;
   if (semantic_analysis::program::isInterfaceValue(program, source)) {

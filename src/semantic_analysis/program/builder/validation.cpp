@@ -3,7 +3,7 @@
 #include <set>
 
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "serialization/ast_deserializer.h"
 #include "support/error.h"
@@ -16,14 +16,13 @@ using builder_detail::require;
 namespace {
 /** Check the selected type of one outer array element, retaining nested
  * dimensions. */
-bool arraySlotType(const SemanticProgram& program, const TypeRecord& array,
+bool arraySlotType(const SemanticUnit& program, const TypeRecord& array,
                    TypeId slot) {
   if (array.dimensions.size() <= 1) {
     return slot == array.element;
   }
   const auto& nested = program.types().get(slot);
-  return nested.kind == TypeKind::Array &&
-         nested.element == array.element &&
+  return nested.kind == TypeKind::Array && nested.element == array.element &&
          nested.dimensions ==
              std::vector<uint64_t>(array.dimensions.begin() + 1,
                                    array.dimensions.end());
@@ -36,8 +35,8 @@ bool callable(DeclarationKind kind) {
 
 /** Check lifetime references without treating names as part of type identity.
  */
-void validateLifetime(const SemanticProgram& p,
-                      const LifetimeContract& contract, DeclarationId context) {
+void validateLifetime(const SemanticUnit& p, const LifetimeContract& contract,
+                      DeclarationId context) {
   const auto use = [&](const LifetimeUse& value) {
     require(bool(value.parameter) == (value.kind == LifetimeKind::Parameter),
             "Lifetime parameter and kind disagree");
@@ -92,7 +91,7 @@ void validateLifetime(const SemanticProgram& p,
  * @param active Types on the current inline-layout path, used to reject cycles.
  * @return Whether zero initialization has a complete resource-free layout.
  */
-bool zeroInitializable(const SemanticProgram& program, TypeId id,
+bool zeroInitializable(const SemanticUnit& program, TypeId id,
                        std::set<size_t>& active) {
   const auto& type = program.types().get(id);
   switch (type.kind) {
@@ -147,7 +146,7 @@ bool zeroInitializable(const SemanticProgram& program, TypeId id,
 
 /** Validate exact constant bits and recursively check array shape and element
  * types. */
-void validateConstantEvalResult(const SemanticProgram& p,
+void validateConstantEvalResult(const SemanticUnit& p,
                                 const ConstantEvalResult& result,
                                 TypeId expected) {
   require(result.type == expected, "Constant value type mismatch");
@@ -308,7 +307,7 @@ void validateTemplate(const DeclarationRecord& declaration) {
 
 }  // namespace
 
-void SemanticProgramBuilder::validate() const {
+void SemanticUnitBuilder::validate() const {
   const auto& p = active();
   for (const auto* states : {&nodes_, &types_, &declarations_}) {
     for (auto state : *states) {
@@ -581,10 +580,12 @@ void SemanticProgramBuilder::validate() const {
     }
     require(!d.origins.empty() || d.definition == DefinitionKind::Imported,
             "Source declaration has no source origin");
-    const auto& persistentId = registry_->getPersistentId(p.declarations_.ids_[i]);
+    const auto& persistentId =
+        registry_->getPersistentId(p.declarations_.ids_[i]);
     if (persistentId) {
-      require(!persistentId->empty() && persistentIds.insert(*persistentId).second,
-              "Duplicate or empty persistent declaration identity");
+      require(
+          !persistentId->empty() && persistentIds.insert(*persistentId).second,
+          "Duplicate or empty persistent declaration identity");
     }
     if (callable(d.getKind()) && d.definition != DefinitionKind::Template) {
       require(p.types().get(d.getType()).kind == TypeKind::Function ||

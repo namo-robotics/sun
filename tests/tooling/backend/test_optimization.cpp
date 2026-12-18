@@ -11,21 +11,22 @@ TEST(Tooling_Backend_Optimization, buffer_accessor_inlines_after_moon_linking) {
         sun::driver::Driver::createForAOT("buffer_inline", "", false, optimize);
     driver->setMoonImports(sun::driver::getStdlibMoonImports());
     std::string readerSymbol;
-    driver->setSemanticMetadataCallback([&](const auto& program, const auto&) {
-      for (auto id : program.declarations().ids()) {
-        const auto& declaration = program.declarations().get(id);
-        if (declaration.name == "read_byte") {
-          readerSymbol = declaration.externalSymbol;
-        }
-      }
-    });
-    driver->compileString(R"(
+    const std::string source = R"(
       using std;
       function read_byte(buf: const ref ContiguousBuffer<u8>, index: i64) u8 {
         return unsafe { buf.get_unchecked(index); };
       }
       function main() i32 { return 0; }
-    )");
+    )";
+    auto analysis = driver->compileString(source);
+    ASSERT_NE(analysis.semanticUnit, nullptr);
+    const auto& program = *analysis.semanticUnit;
+    for (auto id : program.declarations().ids()) {
+      const auto& declaration = program.declarations().get(id);
+      if (declaration.name == "read_byte") {
+        readerSymbol = declaration.externalSymbol;
+      }
+    }
     ASSERT_FALSE(readerSymbol.empty());
     llvm::Function* reader = driver->getModule().getFunction(readerSymbol);
     ASSERT_NE(reader, nullptr);

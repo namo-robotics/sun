@@ -42,7 +42,6 @@
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "support/error.h"
 
-
 using sun::ast::ASTNodeType;
 using sun::ast::CallExprAST;
 using sun::ast::ClassMethodDecl;
@@ -164,6 +163,7 @@ class ClassInitInfo {
  public:
   const ExpressionFacts& expressionFacts;
   const PrototypeFacts& prototypes;
+
   /** Collects class fields and methods needed to check constructor
    * initialization. */
   ClassInitInfo(const ExpressionFacts& types, const PrototypeFacts& signatures,

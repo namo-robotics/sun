@@ -1,6 +1,6 @@
 /** @file Reserves and completes declarations, modules and specializations. */
 #include "construction_checks.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -8,7 +8,7 @@ namespace sun::semantic_analysis::program {
 using builder_detail::markFailed;
 using builder_detail::require;
 
-SemanticNodeId SemanticProgramBuilder::completeVariable(
+SemanticNodeId SemanticUnitBuilder::completeVariable(
     DeclarationId id, VariableDeclarationRecord record,
     SemanticNodeId initializer, bool global) {
   const auto source = record.origins.front();
@@ -24,7 +24,7 @@ SemanticNodeId SemanticProgramBuilder::completeVariable(
   return operation;
 }
 
-const DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
+const DeclarationIdentity& SemanticUnitBuilder::getDeclarationIdentity(
     DeclarationId id) const {
   auto& p = active();
   auto index = p.declarations_.position(id);
@@ -34,7 +34,7 @@ const DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
   return reservedDeclarationIdentities_[index];
 }
 
-DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
+DeclarationIdentity& SemanticUnitBuilder::getDeclarationIdentity(
     DeclarationId id) {
   auto& p = active();
   auto index = p.declarations_.position(id);
@@ -44,14 +44,14 @@ DeclarationIdentity& SemanticProgramBuilder::getDeclarationIdentity(
   return reservedDeclarationIdentities_[index];
 }
 
-std::unique_ptr<DeclarationRecord> SemanticProgramBuilder::getDeclaration(
+std::unique_ptr<DeclarationRecord> SemanticUnitBuilder::getDeclaration(
     DeclarationId id) const {
   require(state(id) == RecordState::Complete,
           "Semantic declaration is incomplete");
   return active().declarations().get(id).clone();
 }
 
-DeclarationId SemanticProgramBuilder::findSpecialization(
+DeclarationId SemanticUnitBuilder::findSpecialization(
     const Specialization& key) const {
   const auto& p = active();
   state(key.origin);
@@ -76,7 +76,7 @@ DeclarationId SemanticProgramBuilder::findSpecialization(
   return {};
 }
 
-DeclarationId SemanticProgramBuilder::reserveSpecialization(
+DeclarationId SemanticUnitBuilder::reserveSpecialization(
     const Specialization& key, DeclarationId identity) {
   if (auto existing = findSpecialization(key)) {
     require(!identity || identity == existing,
@@ -90,14 +90,14 @@ DeclarationId SemanticProgramBuilder::reserveSpecialization(
   return id;
 }
 
-DeclarationId SemanticProgramBuilder::reserveDeclaration(
+DeclarationId SemanticUnitBuilder::reserveDeclaration(
     std::optional<semantic_analysis::PersistentDeclarationId> persistentId) {
   return reserveDeclaration(
       persistentId ? registry_->importPersistentIdentity(*persistentId)
                    : registry_->allocateDeclarationId());
 }
 
-DeclarationId SemanticProgramBuilder::reserveDeclaration(
+DeclarationId SemanticUnitBuilder::reserveDeclaration(
     DeclarationId id,
     std::optional<semantic_analysis::PersistentDeclarationId> persistentId) {
   auto& p = active();
@@ -121,8 +121,8 @@ DeclarationId SemanticProgramBuilder::reserveDeclaration(
   return id;
 }
 
-void SemanticProgramBuilder::complete(DeclarationId id,
-                                      const DeclarationRecord& record) {
+void SemanticUnitBuilder::complete(DeclarationId id,
+                                   const DeclarationRecord& record) {
   auto& p = active();
   auto index = p.declarations_.position(id);
   require(declarations_[index] == RecordState::Reserved,
@@ -142,17 +142,17 @@ void SemanticProgramBuilder::complete(DeclarationId id,
   resolvePersistentIds({true, index});
 }
 
-void SemanticProgramBuilder::fail(DeclarationId id) {
+void SemanticUnitBuilder::fail(DeclarationId id) {
   markFailed(declarations_, active().declarations_.position(id));
 }
 
-RecordState SemanticProgramBuilder::state(DeclarationId id) const {
+RecordState SemanticUnitBuilder::state(DeclarationId id) const {
   return declarations_[active().declarations_.position(id)];
 }
 
-DeclarationId SemanticProgramBuilder::module(const std::string& name,
-                                             DeclarationId owner,
-                                             const SourceOrigin& fragment) {
+DeclarationId SemanticUnitBuilder::module(const std::string& name,
+                                          DeclarationId owner,
+                                          const SourceOrigin& fragment) {
   auto& p = active();
   p.source(fragment.syntax);
   if (owner) {

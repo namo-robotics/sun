@@ -38,7 +38,8 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     tree = parser.parseString(source);
     sun::parsing::LoweringPass().run(*tree);
     passes::FieldInitializerPreparationPass().run(*tree);
-    passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
+    passes::DeclarationIdentityPass(results->declarationRegistry,
+                                    results->prototypes)
         .run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
@@ -182,9 +183,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, AnalysisFailureDiscardsPendingJobs) {
   )");
   function("queued");
   EXPECT_TRUE(analyzer.generics().hasPendingBodies());
-  EXPECT_THROW(
-      analyzer.analyzeProgram(*tree, std::string(64, 'f')),
-      sun::support::SunError);
+  EXPECT_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+               sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 

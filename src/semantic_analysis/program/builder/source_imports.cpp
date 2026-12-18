@@ -2,19 +2,19 @@
  */
 #include "ast.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Resolves source and imported declarations into owned semantic records. */
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-bool SemanticProgramBuilder::needsSemanticBody(DeclarationId id) const {
+bool SemanticUnitBuilder::needsSemanticBody(DeclarationId id) const {
   return !constructionEnabled() || !isImportedDeclaration(id) ||
          construction_.declarations.contains(id);
 }
 
-bool SemanticProgramBuilder::isImportedDeclaration(DeclarationId id) const {
+bool SemanticUnitBuilder::isImportedDeclaration(DeclarationId id) const {
   while (id) {
     if (construction_.importedRoots.contains(id)) {
       return true;
@@ -26,7 +26,7 @@ bool SemanticProgramBuilder::isImportedDeclaration(DeclarationId id) const {
   return false;
 }
 
-program::FunctionDeclarationRecord& SemanticProgramBuilder::semanticFunction(
+program::FunctionDeclarationRecord& SemanticUnitBuilder::semanticFunction(
     DeclarationId id) {
   if (!construction_.functions.contains(id)) {
     ensureImportedDeclaration(id);
@@ -34,7 +34,7 @@ program::FunctionDeclarationRecord& SemanticProgramBuilder::semanticFunction(
   return construction_.functions.at(id);
 }
 
-void SemanticProgramBuilder::ensureImportedDeclaration(DeclarationId id) {
+void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   if (!constructionEnabled() || !id || !isImportedDeclaration(id) ||
       sourceContext().state().resolvingSpecializations.contains(id) ||
       construction_.completedImports.contains(id) ||
@@ -150,7 +150,7 @@ void SemanticProgramBuilder::ensureImportedDeclaration(DeclarationId id) {
   construction_.completedImports.insert(id);
 }
 
-void SemanticProgramBuilder::completeClassContracts(DeclarationId id) {
+void SemanticUnitBuilder::completeClassContracts(DeclarationId id) {
   if (!constructionEnabled() || !construction_.classDefinitions.contains(id) ||
       sourceContext().state().resolvingSpecializations.contains(id)) {
     return;

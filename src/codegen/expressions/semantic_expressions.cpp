@@ -13,10 +13,10 @@ namespace sun::codegen {
 using namespace semantic_analysis::program;
 
 void CodegenVisitor::codegen(
-    const semantic_analysis::program::SemanticProgram& program,
-    uint32_t initOrder, const std::string& bundleHash) {
+    const semantic_analysis::program::SemanticUnit& program, uint32_t initOrder,
+    const std::string& bundleHash) {
   if (state_.activeProgram) {
-    sun::support::logAndThrowError("Cannot nest semantic program emission");
+    sun::support::logAndThrowError("Cannot nest semantic unit emission");
   }
   state_.activeProgram = &program;
   /** Release the borrowed program even when generation fails. */
@@ -94,7 +94,7 @@ void CodegenVisitor::codegen(
 
 llvm::Constant* CodegenVisitor::codegenConstant(
     const ConstantEvalResult& value) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   if (value.kind == ConstantEvalResultKind::Array) {
     std::vector<llvm::Constant*> elements;
     for (const auto& element : value.elements) {
@@ -131,7 +131,7 @@ llvm::Constant* CodegenVisitor::codegenConstant(
 llvm::Value* CodegenVisitor::codegenWithBinding(SemanticNodeId operation,
                                                 SemanticNodeId binding,
                                                 llvm::Value* value) {
-  state_.semanticProgram().tree().node(binding);
+  state_.semanticUnit().tree().node(binding);
   const auto previous = semanticValues_.find(binding);
   auto* saved = previous == semanticValues_.end() ? nullptr : previous->second;
   semanticValues_[binding] = value;
@@ -147,7 +147,7 @@ llvm::Value* CodegenVisitor::codegenWithBinding(SemanticNodeId operation,
 }
 
 llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& node = program.tree().node(id);
   if (const auto found = semanticValues_.find(id);
       found != semanticValues_.end()) {
@@ -189,7 +189,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         if (isAggregateValue(program, access.elementType)) {
           auto* source = stored;
           stored = loadStorage(*ctx.builder, element, source, "raw.aggregate");
-          if (state_.semanticProgram().transfersOwnership(access.storedValue)) {
+          if (state_.semanticUnit().transfersOwnership(access.storedValue)) {
             scopes.markSemanticMoved(source, access.elementType);
             if (hasEnumPayload(program, access.elementType)) {
               storeStorage(*ctx.builder,
@@ -272,7 +272,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
             auto* value = codegen(operand);
             const auto type = program.tree().node(operand).type;
             if (isAggregateValue(program, type)) {
-              if (!state_.semanticProgram().transfersOwnership(operand)) {
+              if (!state_.semanticUnit().transfersOwnership(operand)) {
                 sun::support::logAndThrowError(
                     "Spawn argument requires a semantic transfer");
               }
@@ -686,7 +686,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
       if (conversion.conversionKind == ConversionKind::UpcastInterface) {
         auto source = program.tree().node(conversion.value).type;
         auto* address = codegen(conversion.value);
-        if (!state_.semanticProgram().transfersOwnership(conversion.value)) {
+        if (!state_.semanticUnit().transfersOwnership(conversion.value)) {
           sun::support::logAndThrowError(
               "Interface upcast requires a semantic transfer");
         }
@@ -889,7 +889,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
           const auto type = program.tree().node(capture.value).type;
           if (capture.mode == CaptureMode::Move &&
               isAggregateValue(program, type)) {
-            if (!state_.semanticProgram().transfersOwnership(capture.value)) {
+            if (!state_.semanticUnit().transfersOwnership(capture.value)) {
               sun::support::logAndThrowError(
                   "Owned capture requires a semantic transfer");
             }
@@ -990,7 +990,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         auto* value = codegen(argument);
         const auto type = program.tree().node(argument).type;
         if (isAggregateValue(program, type)) {
-          if (!state_.semanticProgram().transfersOwnership(argument)) {
+          if (!state_.semanticUnit().transfersOwnership(argument)) {
             sun::support::logAndThrowError(
                 "Array argument requires a semantic transfer");
           }
@@ -1052,7 +1052,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         return value;
       }
       auto* target = functions.lookupFunctionById(call.callee);
-      if (state_.semanticProgram().declarations().get(call.callee).definition ==
+      if (state_.semanticUnit().declarations().get(call.callee).definition ==
           DefinitionKind::Foreign) {
         std::vector<abi::PreparedArg> prepared;
         for (auto* argument : arguments) {
@@ -1087,7 +1087,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
       auto* result = exceptions.emitPossiblyThrowingCall(
           target->getFunctionType(), target, arguments,
           program.types().get(call.signature).canThrow, "");
-      if (state_.semanticProgram().suppressesCleanup(id)) {
+      if (state_.semanticUnit().suppressesCleanup(id)) {
         scopes.markSemanticMoved(
             receiver,
             program.types()

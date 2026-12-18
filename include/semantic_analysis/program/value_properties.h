@@ -3,7 +3,7 @@
 
 #include <algorithm>
 
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -15,7 +15,7 @@ namespace sun::semantic_analysis::program {
  * @return Class fields, enum variants, or interface method slots in order.
  */
 inline const std::vector<DeclarationId>& nominalMembers(
-    const SemanticProgram& program, const TypeRecord& type) {
+    const SemanticUnit& program, const TypeRecord& type) {
   if (type.kind == TypeKind::Nominal &&
       program.declarations().get(type.declaration).getKind() ==
           DeclarationKind::Class) {
@@ -32,7 +32,7 @@ inline const std::vector<DeclarationId>& nominalMembers(
  * @param type Selected value type.
  * @return Whether at least one enum variant carries a payload.
  */
-inline bool hasEnumPayload(const SemanticProgram& program, TypeId type) {
+inline bool hasEnumPayload(const SemanticUnit& program, TypeId type) {
   const auto& record = program.types().get(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations().get(record.declaration).getKind() ==
@@ -50,7 +50,7 @@ inline bool hasEnumPayload(const SemanticProgram& program, TypeId type) {
  * @param type Selected value type.
  * @return Whether the value is a class instance.
  */
-inline bool isClassValue(const SemanticProgram& program, TypeId type) {
+inline bool isClassValue(const SemanticUnit& program, TypeId type) {
   const auto& record = program.types().get(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations().get(record.declaration).getKind() ==
@@ -58,7 +58,7 @@ inline bool isClassValue(const SemanticProgram& program, TypeId type) {
 }
 
 /** Report whether a nominal type denotes an interface contract. */
-inline bool isInterfaceValue(const SemanticProgram& program, TypeId type) {
+inline bool isInterfaceValue(const SemanticUnit& program, TypeId type) {
   const auto& record = program.types().get(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations().get(record.declaration).getKind() ==
@@ -66,7 +66,7 @@ inline bool isInterfaceValue(const SemanticProgram& program, TypeId type) {
 }
 
 /** Report whether a reference stores a complete borrowed interface view. */
-inline bool isInterfaceReference(const SemanticProgram& program, TypeId type) {
+inline bool isInterfaceReference(const SemanticUnit& program, TypeId type) {
   const auto& record = program.types().get(type);
   return record.kind == TypeKind::Reference &&
          isInterfaceValue(program, record.element);
@@ -74,7 +74,7 @@ inline bool isInterfaceReference(const SemanticProgram& program, TypeId type) {
 
 /** Report whether a class or interface declares the requested interface
  * ancestry. */
-inline bool implementsInterface(const SemanticProgram& program, TypeId source,
+inline bool implementsInterface(const SemanticUnit& program, TypeId source,
                                 TypeId target) {
   std::vector<TypeId> pending{source};
   std::vector<TypeId> visited;
@@ -108,7 +108,7 @@ inline bool implementsInterface(const SemanticProgram& program, TypeId source,
  * @return Whether aggregate operations apply, with array views handled
  * separately.
  */
-inline bool isAggregateValue(const SemanticProgram& program, TypeId type) {
+inline bool isAggregateValue(const SemanticUnit& program, TypeId type) {
   const auto& record = program.types().get(type);
   return record.kind == TypeKind::Array || isClassValue(program, type) ||
          isInterfaceValue(program, type) || hasEnumPayload(program, type);
@@ -120,7 +120,7 @@ inline bool isAggregateValue(const SemanticProgram& program, TypeId type) {
  * @param type Owned value type; references never own their referents.
  * @return Whether the value needs runtime cleanup.
  */
-inline bool needsDrop(const SemanticProgram& program, TypeId type) {
+inline bool needsDrop(const SemanticUnit& program, TypeId type) {
   if (isInterfaceValue(program, type)) {
     return true;
   }
@@ -162,7 +162,7 @@ inline bool needsDrop(const SemanticProgram& program, TypeId type) {
  * @param target Read-only view selected by semantic analysis.
  * @return Whether both types preserve representation and nominal origin.
  */
-inline bool isReadOnlyView(const SemanticProgram& program, TypeId source,
+inline bool isReadOnlyView(const SemanticUnit& program, TypeId source,
                            TypeId target) {
   if (source == target) {
     return true;

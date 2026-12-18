@@ -12,11 +12,11 @@ flowchart TD
 
     Syntax --> Analyze["Semantic analysis"]
     Imports --> Analyze
-    Analyze --> Builder["Semantic program (mutable)"]
+    Analyze --> Builder["Semantic unit (mutable)"]
     Builder --> Publish["Validate and publish"]
     Publish --> Program
 
-    subgraph Program["Semantic program (read-only)"]
+    subgraph Program["Semantic unit (read-only)"]
         direction TB
         subgraph ProgramCore[" "]
             direction LR
@@ -60,16 +60,16 @@ flowchart TD
     style ProgramMetadata fill:transparent,stroke:none;
 ```
 
-The semantic program owns resolved operations, declarations, types, source
+The semantic unit owns resolved operations, declarations, types, source
 mappings, initialization order, and ownership effects. Generic declarations
 retain template syntax; concrete instances use the same semantic representation.
 Publication makes the program read-only. `BorrowChecker` validates moves, loans,
 and lifetimes without modifying the program. The driver requires checking to
 succeed before passing the same program to codegen, which owns LLVM state.
 
-[`SemanticProgram`](semantic_analysis/program/semantic_program.h) owns its
+[`SemanticUnit`](semantic_analysis/program/semantic_unit.h) owns its
 [`SemanticTree`](semantic_analysis/program/semantic_tree.h), declaration and type
-tables, and source mappings. The [builder](semantic_analysis/program/builder/semantic_program_builder.h)
+tables, and source mappings. The [builder](semantic_analysis/program/builder/semantic_unit_builder.h)
 completes ownership effects and publishes validated records through read-only
 interfaces. Syntax retains source spelling and persistent import metadata;
 frontend analysis facts belong to the analysis session.

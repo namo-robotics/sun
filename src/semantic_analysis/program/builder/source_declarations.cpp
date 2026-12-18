@@ -3,7 +3,7 @@
 
 #include "ast.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -14,7 +14,7 @@
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-DeclarationId SemanticProgramBuilder::reserveSemanticDeclaration(
+DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     DeclarationId id) {
   const bool inserted = construction_.declarations.insert(id).second;
   if (inserted) {
@@ -65,7 +65,7 @@ DeclarationId SemanticProgramBuilder::reserveSemanticDeclaration(
   return id;
 }
 
-void SemanticProgramBuilder::lifetimeParameters(
+void SemanticUnitBuilder::lifetimeParameters(
     const ast::PrototypeAST& proto, program::FunctionDeclarationRecord& record,
     DeclarationId owner) {
   for (size_t i = 0; i < proto.getLifetimeParameters().size(); ++i) {
@@ -85,7 +85,7 @@ void SemanticProgramBuilder::lifetimeParameters(
 }
 
 template <typename Syntax>
-void SemanticProgramBuilder::classLifetimes(
+void SemanticUnitBuilder::classLifetimes(
     const Syntax& syntax, program::ScopedDeclarationRecord& record,
     DeclarationId owner) {
   if (auto found = construction_.classLifetimeScopes.find(owner.index());
@@ -112,7 +112,7 @@ void SemanticProgramBuilder::classLifetimes(
                                             record.lifetimeParameters);
 }
 
-void SemanticProgramBuilder::beginDeclarationsConstruction(
+void SemanticUnitBuilder::beginDeclarationsConstruction(
     const ast::BlockExprAST& block, bool imported) {
   if (!constructionEnabled()) {
     return;
@@ -122,8 +122,8 @@ void SemanticProgramBuilder::beginDeclarationsConstruction(
   }
 }
 
-void SemanticProgramBuilder::beginDeclarationConstruction(const ExprAST& syntax,
-                                                          bool imported) {
+void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
+                                                       bool imported) {
   using namespace program;
   const auto* expression = &syntax;
   if (const auto* moon = dynamic_cast<const ast::MoonScopeAST*>(expression);
@@ -389,7 +389,7 @@ void SemanticProgramBuilder::beginDeclarationConstruction(const ExprAST& syntax,
   beginFunctionDeclarationConstruction(function, *resolved);
 }
 
-void SemanticProgramBuilder::beginFunctionDeclarationConstruction(
+void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     const ast::FunctionAST& function, const FunctionInfo& resolved) {
   if (!constructionEnabled() ||
       construction_.functions.contains(
@@ -595,7 +595,7 @@ void SemanticProgramBuilder::beginFunctionDeclarationConstruction(
   }
 }
 
-program::LambdaConstruction SemanticProgramBuilder::beginLambdaConstruction(
+program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
     const ast::LambdaAST& lambda, const FunctionInfo& signature,
     sun::types::TypePtr type) {
   if (!constructionEnabled()) {
@@ -670,7 +670,7 @@ program::LambdaConstruction SemanticProgramBuilder::beginLambdaConstruction(
   return pending;
 }
 
-void SemanticProgramBuilder::finishLambdaConstruction(
+void SemanticUnitBuilder::finishLambdaConstruction(
     const ast::LambdaAST& lambda, const program::LambdaConstruction& pending) {
   if (!constructionEnabled()) {
     return;
@@ -682,7 +682,7 @@ void SemanticProgramBuilder::finishLambdaConstruction(
   construction_.nodes.insert_or_assign(&lambda, value);
 }
 
-void SemanticProgramBuilder::constructBoundMethod(
+void SemanticUnitBuilder::constructBoundMethod(
     const ast::MemberAccessAST& member, const sun::types::ClassMethod& method,
     sun::types::TypePtr type) {
   if (!constructionEnabled()) {
@@ -706,7 +706,7 @@ void SemanticProgramBuilder::constructBoundMethod(
   construction_.nodes.insert_or_assign(&member, closure);
 }
 
-DeclarationId SemanticProgramBuilder::semanticReceiver(
+DeclarationId SemanticUnitBuilder::semanticReceiver(
     const ast::FunctionAST& function) const {
   if (!constructionEnabled()) {
     return {};
@@ -717,7 +717,7 @@ DeclarationId SemanticProgramBuilder::semanticReceiver(
                                                 : found->second;
 }
 
-void SemanticProgramBuilder::beginFunctionConstruction(
+void SemanticUnitBuilder::beginFunctionConstruction(
     const ast::FunctionAST& function) {
   if (constructionEnabled() && !function.isPrecompiled() &&
       !function.isExtern()) {
@@ -744,7 +744,7 @@ void SemanticProgramBuilder::beginFunctionConstruction(
   }
 }
 
-void SemanticProgramBuilder::constructInterfaceDefinition(
+void SemanticUnitBuilder::constructInterfaceDefinition(
     sun::types::TypePtr type, const ast::InterfaceDefinitionAST& definition) {
   if (!constructionEnabled() || type_analysis::mentionsTypeParameter(type)) {
     return;
@@ -850,7 +850,7 @@ void SemanticProgramBuilder::constructInterfaceDefinition(
   }
 }
 
-void SemanticProgramBuilder::constructClassDefinition(
+void SemanticUnitBuilder::constructClassDefinition(
     sun::types::TypePtr type, const ast::ClassDefinitionAST* definition) {
   if (!constructionEnabled()) {
     return;
@@ -969,7 +969,7 @@ void SemanticProgramBuilder::constructClassDefinition(
   prepareImportedMethods();
 }
 
-void SemanticProgramBuilder::constructTypeDeclaration(
+void SemanticUnitBuilder::constructTypeDeclaration(
     const ast::DeclareTypeAST& declaration, sun::types::TypePtr type) {
   if (!constructionEnabled()) {
     return;
@@ -1000,13 +1000,13 @@ void SemanticProgramBuilder::constructTypeDeclaration(
   this->complete(id, record);
 }
 
-void SemanticProgramBuilder::constructEnumDefinition(sun::types::TypePtr type) {
+void SemanticUnitBuilder::constructEnumDefinition(sun::types::TypePtr type) {
   if (constructionEnabled()) {
     completeEnum(type);
   }
 }
 
-void SemanticProgramBuilder::finishFunctionConstruction(
+void SemanticUnitBuilder::finishFunctionConstruction(
     const ast::FunctionAST& function) {
   if (!constructionEnabled() || function.isPrecompiled() ||
       (function.isExtern() && !function.isCExtern())) {

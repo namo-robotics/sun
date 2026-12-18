@@ -32,7 +32,7 @@ constexpr uint32_t kMaxStaticInitOrder = 255;
  */
 constexpr uint32_t kStaticInitBasePriority = 65535 - kMaxStaticInitOrder;
 
-}
+}  // namespace
 
 void VariableGenerator::emitStaticInitFunction(uint32_t initOrder,
                                                const std::string& bundleHash) {

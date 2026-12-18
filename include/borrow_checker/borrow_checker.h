@@ -1,9 +1,9 @@
-/** @file Validates ownership and lifetimes in immutable semantic programs. */
+/** @file Validates ownership and lifetimes in immutable semantic units. */
 #pragma once
 
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
-/** Checks ownership without modifying the published semantic program. */
+/** Checks ownership without modifying the published semantic unit. */
 namespace sun::borrow_checker {
 /** Validates moves, borrows, initialization and lifetime rules.
  * For example, checking rejects a read of storage after its owner moves.
@@ -15,6 +15,6 @@ class BorrowChecker {
    * @param program Published semantic operations and their ownership effects.
    * Throws a compiler diagnostic when an ownership or lifetime rule fails.
    */
-  void check(const semantic_analysis::program::SemanticProgram& program) const;
+  void check(const semantic_analysis::program::SemanticUnit& program) const;
 };
 }  // namespace sun::borrow_checker

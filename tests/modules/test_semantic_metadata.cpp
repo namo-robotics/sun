@@ -13,12 +13,12 @@ using namespace sun::semantic_analysis::program;
 
 /** Analyze fixture source and destroy syntax before testing metadata consumers.
  */
-std::unique_ptr<const SemanticProgram> analyzeMetadata(
-    const std::string& source) {
+std::unique_ptr<const SemanticUnit> analyzeMetadata(const std::string& source) {
   auto parser = sun::parsing::Parser::createStringParser(source);
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
-  auto results = std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  auto results =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
 }

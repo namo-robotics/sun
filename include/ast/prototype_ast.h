@@ -63,6 +63,7 @@ class PrototypeAST {
 
   /** Identify this syntax instance independently of its storage address. */
   SyntaxIdentity syntaxIdentity() const { return syntaxIdentity_; }
+
   /** Creates this syntax node and takes ownership of any supplied child
    * expressions. */
   PrototypeAST(std::string Name,
@@ -286,8 +287,6 @@ class PrototypeAST {
   const std::string& getLinkName() const {
     return linkName_.has_value() ? *linkName_ : Name;
   }
-
-
 
   /**
    * Check if this function can throw (declared with "throws")

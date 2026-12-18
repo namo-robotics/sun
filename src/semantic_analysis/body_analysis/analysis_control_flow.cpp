@@ -241,7 +241,6 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
                      forInExpr.getLocation());
   }
 
-
   // next() takes exactly the iterable by ref: codegen passes the
   // iterable's address, so any other parameter type would reinterpret it
   bool containerOk = nextMethod->paramTypes.size() == 1 &&

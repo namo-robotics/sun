@@ -6,9 +6,9 @@
 #include "ast/ast_children.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 
@@ -330,8 +330,9 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Item { var value: i32; }
   )");
   SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeProgram(*program, std::string(64, 'f')),
-                                "Redefinition of class 'Item'");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      "Redefinition of class 'Item'");
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -461,8 +462,9 @@ TEST(Tooling_Frontend_DeclarationNames,
     module library { class Local {} }
   )");
   SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeProgram(*program, std::string(64, 'f')),
-                                "Redefinition of class 'Local'");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      "Redefinition of class 'Local'");
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -521,6 +523,7 @@ TEST(Tooling_Frontend_DeclarationNames,
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
     SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-    EXPECT_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')), sun::support::SunError);
+    EXPECT_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')),
+                 sun::support::SunError);
   }
 }

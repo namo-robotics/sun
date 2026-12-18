@@ -55,7 +55,7 @@ AllocaInst* ExceptionGenerator::exceptionStorage(Type* type,
 Constant* ExceptionGenerator::exceptionDescriptor(
     sun::semantic_analysis::program::TypeId type) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& nominal = program.types().get(type);
   const auto& declaration =
       program.declarations().get<ClassDeclarationRecord>(nominal.declaration);
@@ -380,7 +380,7 @@ Value* ExceptionGenerator::codegen(
       logAndThrowError("No active exception to rethrow",
                        state_.position(statement.origin));
     }
-    const auto& program = state_.semanticProgram();
+    const auto& program = state_.semanticUnit();
     const auto type = program.tree().node(statement.value).type;
     auto* descriptor = exceptionDescriptor(type);
     auto* source = gen_.codegen(statement.value);
@@ -404,7 +404,7 @@ Value* ExceptionGenerator::codegen(
 
 Value* ExceptionGenerator::codegen(
     const sun::semantic_analysis::program::TryNode& statement) {
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto& builder = *ctx.builder;
   auto* function = builder.GetInsertBlock()->getParent();
   auto* continuation =

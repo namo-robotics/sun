@@ -12,7 +12,8 @@ TEST(Support_TopologicalSort, EmptyGraph) {
   EXPECT_TRUE(order->empty());
 }
 
-/** Shared prerequisites precede their users with deterministic queue ordering. */
+/** Shared prerequisites precede their users with deterministic queue ordering.
+ */
 TEST(Support_TopologicalSort, OrdersSharedDependencies) {
   const auto order = sun::support::topologicalSort({{1, 2}, {3}, {3}, {}, {}});
   ASSERT_TRUE(order);

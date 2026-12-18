@@ -228,7 +228,6 @@ class ScopeManager {
   void emitCleanupForScope(CodegenScope& scope, bool unwinding = false);
 
  private:
-
   /** Update static ownership and an existing runtime flag together. */
   void setOwnership(ClassAllocation& alloc, bool owned);
 

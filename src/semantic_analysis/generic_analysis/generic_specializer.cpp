@@ -1455,7 +1455,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             ctx_.state().declarationRegistry.getSessionIdentity();
         sema_.prepareGenerated(*function, instanceId, &original);
         ctx_.state().declarationRegistry.bindAstNode(member->declarationId,
-                                              function.get());
+                                                     function.get());
         auto& proto = const_cast<PrototypeAST&>(function->getProto());
         ctx_.expressionFacts().setName(
             proto, ctx_.expressionFacts().name(original.getProto()));

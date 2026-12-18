@@ -9,7 +9,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Type.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -66,33 +66,32 @@ class LLVMTypeResolver {
    * @param type Program-owned scalar type identifier.
    * @return The LLVM representation; unsupported type forms throw.
    */
-  llvm::Type* resolve(
-      const semantic_analysis::program::SemanticProgram& program,
-      semantic_analysis::program::TypeId type);
+  llvm::Type* resolve(const semantic_analysis::program::SemanticUnit& program,
+                      semantic_analysis::program::TypeId type);
 
   /** Return a published class field's position in its target storage. */
   unsigned semanticFieldIndex(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::DeclarationId field);
 
   /** Resolve the target layout of one published enum variant. */
   llvm::StructType* getEnumVariantStruct(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::DeclarationId variant);
   /** Return a payload field's position in the selected variant view. */
   unsigned enumPayloadFieldIndex(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::DeclarationId variant, size_t index);
 
   /** Lower a published direct scalar signature without mutable semantic types.
    */
   llvm::FunctionType* resolveDirectFunctionSignature(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::TypeId signature);
 
   /** Resolve inline storage, including complete borrowed interface views. */
   llvm::Type* resolveStorage(
-      const semantic_analysis::program::SemanticProgram& program,
+      const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::TypeId type);
 
   /** Return the context-owned function and environment pointer pair. */

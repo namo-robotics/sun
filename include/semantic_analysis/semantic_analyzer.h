@@ -35,7 +35,7 @@ struct Position;
 #include "semantic_analysis/interface_analysis/interface_analyzer.h"
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/passes/declaration_collection_pass.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
@@ -60,8 +60,8 @@ using QualifiedName = sun::semantic_analysis::QualifiedName;
 class SemanticAnalyzer {
   SemanticContext ctx_;
   /** Own construction independently of the checking helpers. */
-  std::unique_ptr<program::SemanticProgramBuilder> builder_ =
-      std::make_unique<program::SemanticProgramBuilder>(ctx_);
+  std::unique_ptr<program::SemanticUnitBuilder> builder_ =
+      std::make_unique<program::SemanticUnitBuilder>(ctx_);
   /** Visit import-level ABI assertions without constructing unrelated
    * declarations. */
   void prepareImportedAssertions(const ast::BlockExprAST &block);
@@ -128,7 +128,7 @@ class SemanticAnalyzer {
   /** Scopes, symbol tables and the type registry of this analysis run. */
   SemanticContext &context() { return ctx_; }
 
-  /** Analyze prepared syntax and publish its owned semantic program.
+  /** Analyze prepared syntax and publish its owned semantic unit.
    * For example, a scalar function produces owned declarations and operations.
    * Frontend facts remain private to the analysis session.
    * @param block Prepared syntax analyzed by the existing handlers.
@@ -136,7 +136,7 @@ class SemanticAnalyzer {
    * @param partial Optional destination for completed records after an error.
    * @return Validated semantic output with no references to syntax or analysis.
    */
-  std::unique_ptr<const program::SemanticProgram> analyzeProgram(
+  std::unique_ptr<const program::SemanticUnit> analyzeProgram(
       sun::ast::BlockExprAST &block, const std::string &artifactHash,
       std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
 
@@ -147,15 +147,15 @@ class SemanticAnalyzer {
    * @param artifactHash Identity of the library being compiled.
    * @return Independent semantic records and owned export metadata.
    */
-  LibraryAnalysisOutput analyzeLibraryProgram(sun::ast::BlockExprAST &block,
-                                              const std::string &artifactHash);
+  LibraryAnalysisOutput analyzeLibrary(sun::ast::BlockExprAST &block,
+                                       const std::string &artifactHash);
 
   /** Analyze a template using existing checks without publishing abstract
    * operations. */
   void analyzeTemplateBody(ast::FunctionAST &function);
 
   /** Construct owned semantic output from facts selected by analysis. */
-  program::SemanticProgramBuilder &builder() { return *builder_; }
+  program::SemanticUnitBuilder &builder() { return *builder_; }
 
   /** Assign identities to newly generated syntax before resolving it. */
   void prepareGenerated(const ExprAST &expression, DeclarationId owner = {},

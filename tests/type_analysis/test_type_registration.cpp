@@ -37,7 +37,8 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   )");
   auto results = std::make_shared<SemanticAnalysisState>();
   SemanticContext context(results);
-  passes::DeclarationIdentityPass(results->declarationRegistry, results->prototypes)
+  passes::DeclarationIdentityPass(results->declarationRegistry,
+                                  results->prototypes)
       .run(*tree);
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass registration(context);

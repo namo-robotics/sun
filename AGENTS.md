@@ -44,8 +44,9 @@ A file for guiding coding agents.
 
 ## Commit messages
 
-- Subject: `<scope>: <description>` (scope = subsystem/package/area; imperative; no `feat`/`fix` types).
-- Body: blank line, then one concise bullet per key change if not already captured in the subject.
+- Use `<scope>: <imperative description>`.
+- Scopes make history searchable by subsystem. Use a specific, established area such as `driver`, not a work type such as `fix` or `refactor`; supporting edits need not broaden it.
+- Use a short subject accurately describing the main staged change. For large commits, add a blank line and concise bullets for key changes; otherwise, add a body only for essential context.
 - Do not add AI attribution to commits or PRs (no Co-Authored-By, Generated-with, tool names, or session links).
 
 ## Testing

@@ -20,7 +20,7 @@ using namespace sun::semantic_analysis::program;
  * @param source Complete source declarations for the fixture.
  * @return Immutable semantic storage independent of its syntax and analyzer.
  */
-std::unique_ptr<const SemanticProgram> analyzeTypes(const std::string& source) {
+std::unique_ptr<const SemanticUnit> analyzeTypes(const std::string& source) {
   auto parser = sun::parsing::Parser::createStringParser(source);
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
@@ -31,7 +31,7 @@ std::unique_ptr<const SemanticProgram> analyzeTypes(const std::string& source) {
 
 /** Find a fixture declaration by its unique name, reporting missing fixtures.
  */
-DeclarationId named(const SemanticProgram& program, const std::string& name) {
+DeclarationId named(const SemanticUnit& program, const std::string& name) {
   for (auto id : program.declarations().ids()) {
     if (program.declarations().get(id).name == name) {
       return id;
@@ -42,7 +42,7 @@ DeclarationId named(const SemanticProgram& program, const std::string& name) {
 
 /** Builds nested storage once for lowering in independent LLVM contexts. */
 struct SharedTypes {
-  std::unique_ptr<const SemanticProgram> program;
+  std::unique_ptr<const SemanticUnit> program;
   TypeId choice, record, array, text;
   DeclarationId pointerVariant;
 

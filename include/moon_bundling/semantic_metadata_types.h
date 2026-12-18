@@ -2,7 +2,7 @@
 #pragma once
 
 #include "ast.pb.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "types.pb.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
@@ -16,7 +16,7 @@ namespace sun::moon_bundling {
  * @return The existing Moon type annotation representation.
  */
 sun::proto::ast::TypeAnnotation exportSemanticType(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId type,
     const semantic_analysis::program::LifetimeContract& lifetimes = {});
 
@@ -26,7 +26,7 @@ sun::proto::ast::TypeAnnotation exportSemanticType(
  * @param output Destination constant metadata.
  */
 void exportSemanticConstant(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     const semantic_analysis::program::ConstantEvalResult& value,
     sun::proto::ast::ConstantValue& output);
 

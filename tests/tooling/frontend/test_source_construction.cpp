@@ -2,21 +2,21 @@
 #include <gtest/gtest.h>
 
 #include "ast/bool_literal_ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Keeps source construction tests independent of the analyzer orchestrator. */
 namespace {
 using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SemanticContext;
-using sun::semantic_analysis::program::SemanticProgramBuilder;
+using sun::semantic_analysis::program::SemanticUnitBuilder;
 
 /** Builders sharing checked facts retain separate source mappings. */
 TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
   auto state = std::make_shared<SemanticAnalysisState>();
   SemanticContext context(state);
-  SemanticProgramBuilder first(context);
-  SemanticProgramBuilder second(context);
+  SemanticUnitBuilder first(context);
+  SemanticUnitBuilder second(context);
   first.setConstructionEnabled(true);
   second.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST literal(true);
@@ -35,7 +35,7 @@ TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
 TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
   auto state = std::make_shared<SemanticAnalysisState>();
   SemanticContext context(state);
-  SemanticProgramBuilder builder(context);
+  SemanticUnitBuilder builder(context);
   builder.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST concrete(true);
   builder.constructValue(concrete);

@@ -1,4 +1,4 @@
-/** @file Read-only SemanticTree storage owned by a semantic program. */
+/** @file Read-only SemanticTree storage owned by a semantic unit. */
 #pragma once
 
 #include <memory>
@@ -13,8 +13,8 @@ namespace sun::semantic_analysis::program {
 /** Owns resolved operation nodes and their tree edges under one program
  * identity. */
 class SemanticTree {
-  friend class SemanticProgram;
-  friend class SemanticProgramBuilder;
+  friend class SemanticUnit;
+  friend class SemanticUnitBuilder;
   ProgramId programId_;
   std::vector<std::unique_ptr<const SemanticNode>> records_;
 

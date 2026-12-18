@@ -1,12 +1,12 @@
 /** @file Builds calls, compiler operations and callable closure environments.
  */
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-SemanticNodeId SemanticProgramBuilder::buildCall(
+SemanticNodeId SemanticUnitBuilder::buildCall(
     TypeId type, ValueCategory category, SourceOrigin origin,
     DeclarationId callee, TypeId signature,
     std::vector<SemanticNodeId> arguments, std::optional<size_t> interfaceSlot,
@@ -19,23 +19,26 @@ SemanticNodeId SemanticProgramBuilder::buildCall(
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildClosure(
-    TypeId type, ValueCategory category, SourceOrigin origin,
-    DeclarationId function, std::vector<Capture> captures,
-    ClosureOptions options) {
+SemanticNodeId SemanticUnitBuilder::buildClosure(TypeId type,
+                                                 ValueCategory category,
+                                                 SourceOrigin origin,
+                                                 DeclarationId function,
+                                                 std::vector<Capture> captures,
+                                                 ClosureOptions options) {
   ClosureNode node(type, category, origin, function, captures);
   node.environment = std::move(options.environment);
   node.boundMethod = std::move(options.boundMethod);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildFunctionValue(
-    TypeId type, SourceOrigin origin, DeclarationId function) {
+SemanticNodeId SemanticUnitBuilder::buildFunctionValue(TypeId type,
+                                                       SourceOrigin origin,
+                                                       DeclarationId function) {
   FunctionValueNode node(type, origin, function);
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildIntrinsic(
+SemanticNodeId SemanticUnitBuilder::buildIntrinsic(
     TypeId type, ValueCategory category, SourceOrigin origin,
     sun::intrinsics::Intrinsic operation, std::vector<SemanticNodeId> operands,
     IntrinsicOptions options) {
@@ -47,7 +50,7 @@ SemanticNodeId SemanticProgramBuilder::buildIntrinsic(
   return add(node);
 }
 
-SemanticNodeId SemanticProgramBuilder::buildIntrinsic(
+SemanticNodeId SemanticUnitBuilder::buildIntrinsic(
     const ResolvedIntrinsic& input) {
   return buildIntrinsic(input.type, input.category, input.origin,
                         input.operation, input.operands,
@@ -55,7 +58,7 @@ SemanticNodeId SemanticProgramBuilder::buildIntrinsic(
                          input.successVariant, input.failureVariant});
 }
 
-LambdaConstruction SemanticProgramBuilder::beginLambdaConstruction(
+LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
     DeclarationId id, FunctionDeclarationRecord& record,
     const std::vector<ResolvedCapture>& captures, DeclarationId anchor) {
   LambdaConstruction construction;
@@ -103,7 +106,7 @@ LambdaConstruction SemanticProgramBuilder::beginLambdaConstruction(
   return construction;
 }
 
-SemanticNodeId SemanticProgramBuilder::finishLambdaConstruction(
+SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
     const LambdaConstruction& construction, FunctionDeclarationRecord& record,
     SemanticNodeId body) {
   record.body = body;
@@ -120,9 +123,8 @@ SemanticNodeId SemanticProgramBuilder::finishLambdaConstruction(
              : closure;
 }
 
-void SemanticProgramBuilder::finishFunctionConstruction(DeclarationId id,
-                                            FunctionDeclarationRecord& record,
-                                            SemanticNodeId body) {
+void SemanticUnitBuilder::finishFunctionConstruction(
+    DeclarationId id, FunctionDeclarationRecord& record, SemanticNodeId body) {
   record.body = body;
   complete(id, record);
 }

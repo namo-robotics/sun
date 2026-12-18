@@ -1,4 +1,4 @@
-/** @file Read-only DeclarationTable storage owned by a semantic program. */
+/** @file Read-only DeclarationTable storage owned by a semantic unit. */
 #pragma once
 
 #include <memory>
@@ -14,8 +14,8 @@ namespace sun::semantic_analysis::program {
 
 /** Owns semantic records under shared declaration identities. */
 class DeclarationTable {
-  friend class SemanticProgram;
-  friend class SemanticProgramBuilder;
+  friend class SemanticUnit;
+  friend class SemanticUnitBuilder;
   friend class SemanticSnapshot;
   std::vector<std::unique_ptr<DeclarationRecord>> records_;
   std::vector<DeclarationId> ids_;

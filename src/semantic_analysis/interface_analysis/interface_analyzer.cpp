@@ -623,7 +623,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
             sema_.prepareGenerated(*function, classType->getDeclarationId(),
                                    original);
             ctx_.state().declarationRegistry.bindAstNode(method.declarationId,
-                                                  function.get());
+                                                         function.get());
             auto& proto =
                 const_cast<sun::ast::PrototypeAST&>(function->getProto());
             ctx_.expressionFacts().setName(

@@ -103,8 +103,8 @@ void DeclarationIdentityPass::run(const ExprAST& root, DeclarationId owner,
   visit(root, owner, module, origin, false);
 }
 
-void DeclarationIdentityPass::run(
-    const ExprAST& root, bool skipImportedMoons) const {
+void DeclarationIdentityPass::run(const ExprAST& root,
+                                  bool skipImportedMoons) const {
   visit(root, {}, {}, nullptr, skipImportedMoons);
 }
 

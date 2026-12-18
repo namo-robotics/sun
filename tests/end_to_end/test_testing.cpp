@@ -13,7 +13,7 @@
 
 using sun::driver::executeTestsWithStdlib;
 
-/** Runs passing tests in both modes through the published semantic program. */
+/** Runs passing tests in both modes through the published semantic unit. */
 TEST(EndToEnd_Testing, all_passing_tests_exit_zero) {
   const std::string program = R"(
     using std;

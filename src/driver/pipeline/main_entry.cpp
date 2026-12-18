@@ -7,7 +7,7 @@
 namespace sun::driver {
 
 void Driver::prepareMainEntry(
-    const semantic_analysis::program::SemanticProgram& program, bool execute) {
+    const semantic_analysis::program::SemanticUnit& program, bool execute) {
   using namespace semantic_analysis::program;
   if (!ownBundleHash_.empty()) {
     return;

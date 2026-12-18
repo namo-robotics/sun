@@ -11,7 +11,7 @@
 #include "codegen/llvm_value_layouts.h"
 #include "llvm/TargetParser/Triple.h"
 #include "semantic_analysis/program/semantic_node.h"
-#include "semantic_analysis/program/semantic_program.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "support/error.h"
 
 using sun::support::logAndThrowError;
@@ -56,7 +56,7 @@ Value* IntrinsicsGenerator::allocateAlignedBytes(Value* bytes,
 void IntrinsicsGenerator::codegenTargetAssertion(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto location = state_.position(expr.origin);
   if (expr.operation == sun::intrinsics::Intrinsic::AssertCTarget) {
     const auto& expected = static_cast<const ConstantNode&>(
@@ -115,7 +115,7 @@ void IntrinsicsGenerator::codegenTargetAssertion(
 Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   const auto& target = program.types().get(expr.typeArgument);
   const auto& enumeration =
       program.declarations().get<EnumDeclarationRecord>(target.declaration);

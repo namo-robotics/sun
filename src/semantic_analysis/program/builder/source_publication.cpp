@@ -1,14 +1,14 @@
 /** @file Completes source records and retains source mappings for publication.
  */
 #include "ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Completes checked source records without running semantic analysis. */
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-DeclarationId SemanticProgramBuilder::selectedDeclaration(
+DeclarationId SemanticUnitBuilder::selectedDeclaration(
     program::SemanticNodeId id) {
   const auto node = this->getNode(id);
   if (const auto* storage =
@@ -39,7 +39,7 @@ DeclarationId SemanticProgramBuilder::selectedDeclaration(
   return {};
 }
 
-void SemanticProgramBuilder::retainSourceValues() {
+void SemanticUnitBuilder::retainSourceValues() {
   for (const auto& [syntax, source] : construction_.origins) {
     program::SourceValue value{source, {}, {}};
     if (auto found = construction_.nodes.find(syntax);
@@ -74,8 +74,8 @@ void SemanticProgramBuilder::retainSourceValues() {
   }
 }
 
-std::unique_ptr<const program::SemanticProgram>
-SemanticProgramBuilder::finishProgramConstruction() {
+std::unique_ptr<const program::SemanticUnit>
+SemanticUnitBuilder::finishProgramConstruction() {
   for (const auto& [id, record] : construction_.modules) {
     if (this->state(id) != program::RecordState::Complete) {
       this->complete(reserveSemanticDeclaration(id), record);
@@ -159,7 +159,7 @@ SemanticProgramBuilder::finishProgramConstruction() {
 }
 
 std::unique_ptr<const program::SemanticSnapshot>
-SemanticProgramBuilder::takeConstructionSnapshot() {
+SemanticUnitBuilder::takeConstructionSnapshot() {
   retainSourceValues();
   return this->takeSnapshot();
 }

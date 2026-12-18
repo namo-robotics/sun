@@ -268,7 +268,7 @@ void DebugInfoBuilder::declareVariable(llvm::IRBuilderBase& builder,
 void DebugInfoBuilder::declareSemanticVariable(
     llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
     const std::string& name,
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId type, const Position& loc,
     unsigned argument) {
   if (!fullDebug_ || !di_ || !alloca || !builder.GetInsertBlock()) {
@@ -289,7 +289,7 @@ void DebugInfoBuilder::declareSemanticVariable(
 }
 
 DIType* DebugInfoBuilder::resolveSemanticType(
-    const semantic_analysis::program::SemanticProgram& program,
+    const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
   if (auto found = programTypeCache_.find(id);
       found != programTypeCache_.end()) {

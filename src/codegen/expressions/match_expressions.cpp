@@ -17,13 +17,12 @@ namespace sun::codegen {
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::MatchNode& match) {
   using namespace semantic_analysis::program;
-  const auto& program = state_.semanticProgram();
+  const auto& program = state_.semanticUnit();
   auto* resultType = isAggregateValue(program, match.type)
                          ? llvm::PointerType::get(ctx.getContext(), 0)
                          : typeResolver.resolve(program, match.type);
   auto* discriminant = codegen(match.value);
-  const bool consuming =
-      state_.semanticProgram().transfersOwnership(match.value);
+  const bool consuming = state_.semanticUnit().transfersOwnership(match.value);
   if (consuming &&
       isAggregateValue(program, program.tree().node(match.value).type)) {
     auto* layout =

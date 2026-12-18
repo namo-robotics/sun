@@ -2,7 +2,7 @@
  */
 
 #include "ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -12,15 +12,17 @@
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-void SemanticProgramBuilder::beginLoopConstruction() {
+void SemanticUnitBuilder::beginLoopConstruction() {
   if (constructionEnabled()) {
     construction_.loops.push_back(this->reserveNode());
   }
 }
 
-void SemanticProgramBuilder::finishLoopConstruction(
-    const ExprAST& expression, const ExprAST* condition, const ExprAST& body,
-    const ExprAST* step, const ExprAST* initializer) {
+void SemanticUnitBuilder::finishLoopConstruction(const ExprAST& expression,
+                                                 const ExprAST* condition,
+                                                 const ExprAST& body,
+                                                 const ExprAST* step,
+                                                 const ExprAST* initializer) {
   if (!constructionEnabled()) {
     return;
   }
@@ -54,7 +56,7 @@ void SemanticProgramBuilder::finishLoopConstruction(
                   : id);
 }
 
-void SemanticProgramBuilder::beginIterationConstruction(
+void SemanticUnitBuilder::beginIterationConstruction(
     const ast::ForInExprAST& loop, sun::types::TypePtr bindingType) {
   if (!constructionEnabled()) {
     return;
@@ -80,7 +82,7 @@ void SemanticProgramBuilder::beginIterationConstruction(
   beginLoopConstruction();
 }
 
-void SemanticProgramBuilder::finishIterationConstruction(
+void SemanticUnitBuilder::finishIterationConstruction(
     const ast::ForInExprAST& loop, const sun::types::ClassMethod* factory,
     const sun::types::ClassMethod& next) {
   if (!constructionEnabled()) {
@@ -195,8 +197,8 @@ void SemanticProgramBuilder::finishIterationConstruction(
       this->buildBlock(result, ValueCategory::Value, source, operations));
 }
 
-void SemanticProgramBuilder::constructLoopExit(const ExprAST& expression,
-                                               bool isContinue) {
+void SemanticUnitBuilder::constructLoopExit(const ExprAST& expression,
+                                            bool isContinue) {
   if (!constructionEnabled()) {
     return;
   }
@@ -212,7 +214,7 @@ void SemanticProgramBuilder::constructLoopExit(const ExprAST& expression,
                                        construction_.loops.back(), isContinue));
 }
 
-void SemanticProgramBuilder::constructBlock(const ast::BlockExprAST& block) {
+void SemanticUnitBuilder::constructBlock(const ast::BlockExprAST& block) {
   if (!constructionEnabled()) {
     return;
   }
@@ -270,8 +272,8 @@ void SemanticProgramBuilder::constructBlock(const ast::BlockExprAST& block) {
       this->buildBlock(type, category, this->origin(block), operations));
 }
 
-void SemanticProgramBuilder::constructMatch(const ast::MatchExprAST& match,
-                                            sun::types::TypePtr resultType) {
+void SemanticUnitBuilder::constructMatch(const ast::MatchExprAST& match,
+                                         sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -428,7 +430,7 @@ void SemanticProgramBuilder::constructMatch(const ast::MatchExprAST& match,
   }
 }
 
-void SemanticProgramBuilder::constructUnsafe(const ast::UnsafeBlockAST& block) {
+void SemanticUnitBuilder::constructUnsafe(const ast::UnsafeBlockAST& block) {
   if (!constructionEnabled()) {
     return;
   }
@@ -447,11 +449,11 @@ void SemanticProgramBuilder::constructUnsafe(const ast::UnsafeBlockAST& block) {
                                 this->origin(block), body));
 }
 
-void SemanticProgramBuilder::constructBranch(const ExprAST& expression,
-                                             const ExprAST& condition,
-                                             const ExprAST& thenArm,
-                                             const ExprAST* elseArm,
-                                             sun::types::TypePtr resultType) {
+void SemanticUnitBuilder::constructBranch(const ExprAST& expression,
+                                          const ExprAST& condition,
+                                          const ExprAST& thenArm,
+                                          const ExprAST* elseArm,
+                                          sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
   }
@@ -516,7 +518,7 @@ void SemanticProgramBuilder::constructBranch(const ExprAST& expression,
       this->buildBranch(result, category, source, test, thenBlock, elseBlock));
 }
 
-void SemanticProgramBuilder::constructEnumPattern(
+void SemanticUnitBuilder::constructEnumPattern(
     const ast::MatchArm& arm, sun::types::TypePtr type,
     const sun::types::EnumVariant& variant) {
   if (!constructionEnabled()) {
@@ -557,7 +559,7 @@ void SemanticProgramBuilder::constructEnumPattern(
   construction_.enumPatterns.insert_or_assign(arm.pattern.get(), selected);
 }
 
-void SemanticProgramBuilder::constructTypedPattern(
+void SemanticUnitBuilder::constructTypedPattern(
     const ast::MatchArm& arm, sun::types::TypePtr discriminant,
     sun::types::TypePtr bindingType) {
   if (!constructionEnabled()) {
@@ -609,7 +611,7 @@ void SemanticProgramBuilder::constructTypedPattern(
   construction_.enumPatterns.insert_or_assign(arm.pattern.get(), selected);
 }
 
-void SemanticProgramBuilder::beginCatchConstruction(
+void SemanticUnitBuilder::beginCatchConstruction(
     const ast::VariableCreationAST& binding, sun::types::TypePtr type) {
   if (!constructionEnabled()) {
     return;
@@ -630,7 +632,7 @@ void SemanticProgramBuilder::beginCatchConstruction(
   this->complete(this->reserveSemanticDeclaration(local), record);
 }
 
-void SemanticProgramBuilder::constructThrow(const ast::ThrowAST& statement) {
+void SemanticUnitBuilder::constructThrow(const ast::ThrowAST& statement) {
   if (!constructionEnabled()) {
     return;
   }
@@ -652,7 +654,7 @@ void SemanticProgramBuilder::constructThrow(const ast::ThrowAST& statement) {
                                    source, value, rethrowBinding));
 }
 
-void SemanticProgramBuilder::constructTry(const ast::TryCatchAST& statement) {
+void SemanticUnitBuilder::constructTry(const ast::TryCatchAST& statement) {
   if (!constructionEnabled()) {
     return;
   }
@@ -673,8 +675,8 @@ void SemanticProgramBuilder::constructTry(const ast::TryCatchAST& statement) {
                      this->node(*statement.body), std::move(handlers)));
 }
 
-void SemanticProgramBuilder::constructReturn(const ast::ReturnExprAST& returned,
-                                             sun::types::TypePtr resultType) {
+void SemanticUnitBuilder::constructReturn(const ast::ReturnExprAST& returned,
+                                          sun::types::TypePtr resultType) {
   if (!constructionEnabled()) {
     return;
   }

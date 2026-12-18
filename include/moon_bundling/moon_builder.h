@@ -32,7 +32,7 @@ class SemanticAnalyzer;
 
 /** Declares immutable metadata consumed by library serialization. */
 namespace sun::semantic_analysis::program {
-class SemanticProgram;
+class SemanticUnit;
 }
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */

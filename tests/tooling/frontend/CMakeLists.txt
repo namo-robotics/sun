@@ -1,10 +1,10 @@
 target_sources(sun_tests PRIVATE
-    test_semantic_program.cpp
+    test_semantic_unit.cpp
     test_source_construction.cpp
     test_scalar_pipeline.cpp
     test_enum_pipeline.cpp
     test_class_pipeline.cpp
-    semantic_program_headers.cpp
+    semantic_unit_headers.cpp
     test_persistent_id.cpp
     test_declaration_identity.cpp
     test_declaration_naming_pass.cpp
@@ -15,7 +15,7 @@ target_sources(sun_tests PRIVATE
 )
 
 # Check the storage API without LLVM or AST headers from the test PCH.
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/semantic_program_headers.cpp"
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/semantic_unit_headers.cpp"
     TARGET_DIRECTORY sun_tests PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 # Each public header must compile on its own, without transitive help from a PCH.
@@ -84,8 +84,8 @@ foreach(header IN ITEMS
         nodes/unsafe_node
         nodes/value_category
         semantic_node semantic_tree
-        semantic_program
-        builder/semantic_program_builder
+        semantic_unit
+        builder/semantic_unit_builder
         builder/call_inputs
         builder/source_construction_state
         builder/expression_inputs)

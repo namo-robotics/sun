@@ -2,7 +2,7 @@
  * analysis. */
 
 #include "ast.h"
-#include "semantic_analysis/program/builder/semantic_program_builder.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -12,8 +12,7 @@
 namespace sun::semantic_analysis::program {
 using ast::ExprAST;
 
-program::TypeId SemanticProgramBuilder::type(
-    const sun::types::TypePtr& resolved) {
+program::TypeId SemanticUnitBuilder::type(const sun::types::TypePtr& resolved) {
   program::TypeRecord record;
   if (!resolved) {
     support::logAndThrowError("Missing resolved type in semantic output");
@@ -167,7 +166,7 @@ program::TypeId SemanticProgramBuilder::type(
   return this->internType(record);
 }
 
-void SemanticProgramBuilder::completeEnum(const sun::types::TypePtr& resolved) {
+void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   const auto& enumeration = static_cast<const sun::types::EnumType&>(*resolved);
   const auto localId = enumeration.getDeclarationId();
   if (!construction_.completedEnums.insert(localId).second) {
@@ -228,7 +227,7 @@ void SemanticProgramBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   }
 }
 
-program::LifetimeUse SemanticProgramBuilder::lifetimeUse(
+program::LifetimeUse SemanticUnitBuilder::lifetimeUse(
     const std::string& name,
     const program::ScopedDeclarationRecord& owner) const {
   program::LifetimeUse use;
@@ -266,7 +265,7 @@ program::LifetimeUse SemanticProgramBuilder::lifetimeUse(
   support::logAndThrowError("use of undeclared lifetime '" + name);
 }
 
-program::LifetimeContract SemanticProgramBuilder::lifetimeContract(
+program::LifetimeContract SemanticUnitBuilder::lifetimeContract(
     const sun::types::TypePtr& resolved,
     const program::ScopedDeclarationRecord& owner) const {
   program::LifetimeContract contract;
@@ -296,7 +295,7 @@ program::LifetimeContract SemanticProgramBuilder::lifetimeContract(
   return contract;
 }
 
-program::ConstantEvalResult SemanticProgramBuilder::constantResult(
+program::ConstantEvalResult SemanticUnitBuilder::constantResult(
     const constants::ConstantValue& value) {
   using program::ConstantEvalResultKind;
   program::ConstantEvalResult result;

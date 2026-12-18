@@ -65,13 +65,23 @@
   "sun.sun_configs": [
     "sun-config.json"
   ],
-  // === LLDB (for debugging) ===
-  // Wrapper unsets DEBUGINFOD_URLS, which otherwise hangs lldb in the
-  // container (unreachable symbol server, no timeout). Absolute path: the
-  // lldb-dap extension does not substitute ${workspaceFolder} here.
-  "lldb-dap.executable-path": "/workspaces/sun/.vscode/lldb-dap-wrapper.sh",
-  // Allow gutter breakpoints in .sun files (cppdbg only whitelists
-  // C-family languages by default)
+  // Use CodeLLDB's bundled LLVM debugger for native debugging.
+  "cmake.debugConfig": {
+    "type": "lldb"
+  },
+  "lldb.adapterEnv": {
+    "DEBUGINFOD_URLS": ""
+  },
+  "lldb.displayFormat": "auto",
+  "lldb.dereferencePointers": true,
+  "lldb.launch.initCommands": [
+    "settings set target.disable-aslr false",
+    "settings set target.x86-disassembly-flavor intel",
+    "settings set target.max-string-summary-length 1024",
+    "settings set target.process.thread.step-in-avoid-nodebug true",
+    "settings set target.process.thread.step-out-avoid-nodebug true"
+  ],
+  // Allow gutter breakpoints in Sun source files.
   "debug.allowBreakpointsEverywhere": true,
   "github.copilot.chat.commitMessageGeneration.instructions": [
     {
@@ -101,4 +111,26 @@
     }
   },
   "chat.utilitySmallModel": "copilot/gpt-6-astra",
+  "editor.tokenColorCustomizations": {
+    "textMateRules": [
+      {
+        "scope": "googletest.failed",
+        "settings": {
+          "foreground": "#f00"
+        }
+      },
+      {
+        "scope": "googletest.passed",
+        "settings": {
+          "foreground": "#0f0"
+        }
+      },
+      {
+        "scope": "googletest.run",
+        "settings": {
+          "foreground": "#0f0"
+        }
+      }
+    ]
+  },
 }

@@ -17,8 +17,6 @@
 
 using sun::codegen::CodegenVisitor;
 using sun::moon_bundling::LibraryCache;
-using sun::semantic_analysis::SemanticAnalysisState;
-using sun::semantic_analysis::SemanticAnalyzer;
 
 /** Constructs drivers and manages the lifetime of JIT exit handlers. */
 namespace sun::driver {
@@ -182,13 +180,10 @@ std::unique_ptr<Driver> Driver::createForJIT(const std::string& moduleName,
   provide("pthread_atfork", reinterpret_cast<void*>(&jitAtFork));
   cantFail(mainDylib.define(llvm::orc::absoluteSymbols(runtimeSymbols)));
 
-  auto analysisState = std::make_shared<SemanticAnalysisState>();
   auto codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
-  auto analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
 
   auto driver = std::unique_ptr<Driver>(
-      new Driver(std::move(ctx), analysisState, std::move(codegenVisitor),
-                 std::move(analyzer)));
+      new Driver(std::move(ctx), std::move(codegenVisitor)));
   driver->exceptionRuntime_ = std::move(exceptionRuntime);
   return driver;
 }
@@ -230,13 +225,10 @@ std::unique_ptr<Driver> Driver::createForAOT(const std::string& moduleName,
       moduleName, nullptr,
       /*existingContext=*/nullptr, targetTriple, debugInfo, optimize);
   ctx->exceptionTraceDepth = exceptionTraceDepth;
-  auto analysisState = std::make_shared<SemanticAnalysisState>();
   auto codegenVisitor = std::make_unique<CodegenVisitor>(*ctx);
-  auto analyzer = std::make_unique<SemanticAnalyzer>(analysisState);
 
-  return std::unique_ptr<Driver>(new Driver(std::move(ctx), analysisState,
-                                            std::move(codegenVisitor),
-                                            std::move(analyzer)));
+  return std::unique_ptr<Driver>(
+      new Driver(std::move(ctx), std::move(codegenVisitor)));
 }
 
 }  // namespace sun::driver
