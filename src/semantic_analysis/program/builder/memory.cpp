@@ -1,7 +1,27 @@
 /** @file Builds storage projections, loads, stores and memory operations. */
+#include <memory>
+#include <utility>
+#include <vector>
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/assign_node.h"
+#include "semantic_analysis/program/nodes/block_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/materialize_node.h"
+#include "semantic_analysis/program/nodes/raw_memory_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/static_pointer_query_node.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/nodes/unsafe_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

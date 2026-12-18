@@ -1,15 +1,24 @@
+#include "driver/sun_config.h"
+#include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 // Checks native requirements and invokes package managers only on explicit
 // request.
+#include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
 #include <unistd.h>
 
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/git_source.h"

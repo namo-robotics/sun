@@ -1,7 +1,13 @@
 /** Runs allocation-denial probes in fresh native or JIT processes. */
+#include <gtest/gtest-param-test.h>
+#include <gtest/gtest.h>
+#include <gtest/internal/gtest-param-util.h>
 #include <cstdlib>
 #include <regex>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "exception_cli_fixture.h"
 

@@ -4,23 +4,24 @@
 // the symbol at the first byte of a distinctive snippet, and checks that the
 // edit sites are exactly the expected set of name ranges.
 
+#include <gtest/gtest-assertion-result.h>
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/rename.h"
+#include "lsp/symbol_location.h"
 
 using sun::lsp::Rename;
 using sun::lsp::SymbolLocation;

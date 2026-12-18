@@ -8,6 +8,8 @@
 #include "cli/option_parser.h"
 #include "cli/sun_command.h"
 #include "support/display_path.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_session.h"
 #include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;

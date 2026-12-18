@@ -3,13 +3,37 @@
 #include "driver/exception_runtime.h"
 
 #include <dlfcn.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Metadata.h>
+#include <llvm/IR/Type.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+#include <stdio.h>
 
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <vector>
 
+#include "abi/exception_layout.h"
 #include "codegen/exceptions/storage_types.h"
 #include "driver/compiler.h"
 #include "runtime/exceptions.h"
+#include "support/error.h"
+#include "support/timing/stage_definitions.h"
 
 /** Keeps the layout and native linking details out of ordinary driver
  * construction. */

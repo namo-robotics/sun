@@ -1,5 +1,9 @@
 #include "semantic_analysis/passes/body_analysis_pass.h"
+#include <vector>
 
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
 using sun::ast::ExprAST;

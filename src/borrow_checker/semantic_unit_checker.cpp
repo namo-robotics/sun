@@ -1,15 +1,66 @@
 /** @file Checks published storage initialization and array ownership transfers.
  */
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "borrow_checker/borrow_checker.h"
 #include "borrow_checker/borrow_error.h"
 #include "borrow_checker/borrow_state.h"
+#include "borrow_checker/loan.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/assign_node.h"
+#include "semantic_analysis/program/nodes/block_node.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/closure_node.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/evaluate_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/floating_node.h"
+#include "semantic_analysis/program/nodes/function_value_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/loop_exit_node.h"
+#include "semantic_analysis/program/nodes/loop_node.h"
+#include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/nodes/materialize_node.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/raw_memory_node.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/nodes/throw_node.h"
+#include "semantic_analysis/program/nodes/try_node.h"
+#include "semantic_analysis/program/nodes/type_query_node.h"
+#include "semantic_analysis/program/nodes/unsafe_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
+#include "support/position.h"
 
 /** Checks ownership without modifying the published semantic unit. */
 namespace sun::borrow_checker {

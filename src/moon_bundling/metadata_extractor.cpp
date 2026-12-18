@@ -3,19 +3,47 @@
 
 #include "moon_bundling/metadata_extractor.h"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "ast.h"
 #include "ast.pb.h"
+#include "ast/ast_common.h"
+#include "ast/call_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "moon.pb.h"
 #include "moon_bundling/metadata_types.h"
 #include "moon_bundling/semantic_metadata_types.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/type_registry.h"
+#include "semantic_analysis/visibility.h"
 #include "serialization/ast_serializer.h"
+#include "support/error.h"
+#include "support/source_file.h"
 
 using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::PersistentDeclarationId;
@@ -28,7 +56,6 @@ using sun::ast::EnumDefinitionAST;
 using sun::ast::FunctionAST;
 using sun::ast::InterfaceDefinitionAST;
 using sun::ast::VariableCreationAST;
-using sun::semantic_analysis::SemanticContext;
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {

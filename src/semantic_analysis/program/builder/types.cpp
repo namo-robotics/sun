@@ -1,7 +1,13 @@
 /** @file Builds and queries resolved type descriptions and representations. */
+#include <cstddef>
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/type_query_node.h"
+#include "semantic_analysis/program/nodes/type_test_node.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

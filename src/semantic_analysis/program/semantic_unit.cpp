@@ -1,5 +1,8 @@
 /** @file Source queries over published semantic data. */
 #include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/ids.h"
+#include <cstddef>
+#include <vector>
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

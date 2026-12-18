@@ -5,7 +5,9 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <string>
 
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
 
 /** Replacing a bundle at the same path and identity exposes its new metadata.

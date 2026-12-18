@@ -1,15 +1,23 @@
 // test_command.cpp — `sun test`, which runs a program's test functions.
 
 #include "cli/commands/test_command.h"
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <string>
+#include <variant>
+#include <vector>
 
 #include "cli/command_support.h"
-#include "cli/option_parser.h"
+#include "cli/options.h"
 #include "cli/program_arguments.h"
 #include "cli/sun_command.h"
 #include "driver/driver.h"
 #include "driver/git_source.h"
+#include "driver/sun_config.h"
 #include "llvm/Support/raw_ostream.h"
 #include "support/display_path.h"
+#include "support/error.h"
 
 /** Parses command-line options and runs the selected compiler command. */
 namespace sun::cli::commands {

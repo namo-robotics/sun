@@ -1,6 +1,15 @@
 /** @file Central declaration identity registration and artifact derivation. */
 #include "semantic_analysis/declaration_registry.h"
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 

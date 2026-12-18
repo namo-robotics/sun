@@ -1,6 +1,23 @@
 /** @file Builds blocks, branches, loops, matches and exception control flow. */
+#include <vector>
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/block_node.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/evaluate_node.h"
+#include "semantic_analysis/program/nodes/handler.h"
+#include "semantic_analysis/program/nodes/iterate_node.h"
+#include "semantic_analysis/program/nodes/iteration_protocol.h"
+#include "semantic_analysis/program/nodes/loop_exit_node.h"
+#include "semantic_analysis/program/nodes/loop_node.h"
+#include "semantic_analysis/program/nodes/match_arm.h"
+#include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/nodes/throw_node.h"
+#include "semantic_analysis/program/nodes/try_node.h"
+#include "semantic_analysis/program/nodes/unsafe_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/source.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

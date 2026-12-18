@@ -1,13 +1,57 @@
 /** @file Constructs semantic values, storage accesses and conversions during
  * analysis. */
+#include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <tuple>
+#include <vector>
 
-#include "ast.h"
+#include "ast/array_literal_ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/bool_literal_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/char_literal_ast.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/indexed_assignment_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/null_literal_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/string_literal_ast.h"
+#include "ast/struct_literal_ast.h"
+#include "ast/unary_expr_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "parsing/lexer.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/program/builder/expression_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/initialization.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/floating_node.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/type_analysis/generic_type_arguments.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
+#include "support/error.h"
 #include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis::program {

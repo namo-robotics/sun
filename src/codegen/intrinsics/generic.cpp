@@ -1,3 +1,18 @@
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <llvm/IR/Attributes.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <string>
+#include <vector>
 #include "semantic_analysis/program/value_properties.h"
 // src/codegen/intrinsics/generic.cpp - Generic intrinsic function codegen
 //
@@ -6,11 +21,8 @@
 // - _ptr_as_raw<T>, _address_of<T>, _to_ref<T>, _is<T>
 
 #include "codegen/codegen_visitor.h"
-#include "codegen/intrinsics/intrinsics.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
-#include "codegen/llvm_value_layouts.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/program/semantic_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "support/error.h"
 

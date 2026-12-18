@@ -1,7 +1,9 @@
 /** Exercises explicit interface ownership and retained allocator lifetimes. */
 #include <gtest/gtest.h>
+#include <string>
 
 #include "driver/execution_utils.h"
+#include "support/error.h"
 
 /** Keeps shared Sun fixture declarations local to these tests. */
 namespace {

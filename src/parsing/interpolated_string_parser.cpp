@@ -2,14 +2,27 @@
 
 #include "parsing/interpolated_string_parser.h"
 
-#include <sstream>
-#include <stdexcept>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include "ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/string_literal_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "parsing/escapes.h"
-#include "parsing/lexer.h"
 #include "parsing/parser.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "support/source_file.h"
 
 using sun::support::SourceFileId;
 

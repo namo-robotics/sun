@@ -3,12 +3,39 @@
 
 #include "lsp/declarations.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/module_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/struct_literal_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "lsp/name_ranges.h"
+#include "lsp/semantic_queries.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
+#include "support/position.h"
 #include "support/source_manager.h"
 #include "support/sun_path.h"
 

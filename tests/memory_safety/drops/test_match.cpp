@@ -1,6 +1,8 @@
 // Match results and payloads transfer ownership without early or repeated
 // drops.
 #include <gtest/gtest.h>
+#include <exception>
+#include <string>
 
 #include "driver/execution_utils.h"
 

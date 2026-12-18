@@ -1,11 +1,14 @@
 /** Checks return diagnostics before any LLVM code is generated. */
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <memory>
 #include <sstream>
 #include <string>
 
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 

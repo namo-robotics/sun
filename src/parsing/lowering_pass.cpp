@@ -1,7 +1,16 @@
 // lowering_pass.cpp — Post-parse, pre-semantic AST lowering
 
 #include "parsing/lowering_pass.h"
+#include <memory>
+#include <utility>
 
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/bool_literal_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/number_expr_ast.h"
 #include "parsing/interpolated_string_parser.h"
 
 using sun::ast::ASTNodeType;

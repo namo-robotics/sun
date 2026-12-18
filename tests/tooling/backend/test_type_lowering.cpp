@@ -4,11 +4,19 @@
 #include <barrier>
 #include <future>
 #include <memory>
+#include <string>
 
 #include "codegen/llvm_type_resolver.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Casting.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "support/error.h"
 
 /** Keeps published semantic fixtures local to the type-lowering tests. */
 namespace {

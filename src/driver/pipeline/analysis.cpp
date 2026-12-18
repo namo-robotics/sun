@@ -1,19 +1,36 @@
 /** Loads imports and performs semantic analysis. */
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "moon_bundling/library_cache.h"
+#include "moon_bundling/moon_import.h"
 #include "parsing/lowering_pass.h"
-#include "semantic_analysis/semantic_analyzer.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
 #include "support/content_hash.h"
 #include "support/error.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 /** Short name for the centrally defined timing stages. */

@@ -1,10 +1,28 @@
 #include <gtest/gtest.h>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
+#include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_analysis_state.h"
-#include "types/types.h"
+#include "semantic_analysis/type_registry.h"
+#include "support/error.h"
+#include "types/function_type.h"
+#include "types/lambda_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;

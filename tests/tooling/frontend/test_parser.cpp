@@ -1,8 +1,10 @@
 // tests/tooling/frontend/test_parser.cpp
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
 #include <chrono>
+#include <cstddef>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -10,11 +12,27 @@
 #include <vector>
 
 // Include your public headers
-#include "ast.h"  // Needed to inspect the parsed AST nodes
-#include "driver/driver.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/interpolated_string_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/member_access_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/paren_expr_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/unary_expr_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/lexer.h"  // If needed for Token checks
 #include "parsing/parser.h"  // This should be in include/ (or include/SunCompiler/)
+#include "semantic_analysis/visibility.h"
 #include "support/error.h"  // For SunError exception type
 
 using sun::ast::ASTNodeType;

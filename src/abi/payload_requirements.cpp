@@ -1,12 +1,22 @@
+#include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Type.h>
 #include <map>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/lowering_descriptors.h"
 #include "abi/semantic_requirements.h"
+#include "ast.pb.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
+#include "moon.pb.h"
 #include "semantic_analysis/persistent_id.h"
 #include "support/error.h"
+#include "types.pb.h"
 
 /** Checks decoded source declarations against independently lowered signatures.
  */

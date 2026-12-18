@@ -5,19 +5,25 @@
 // skipping when a tool is unavailable.
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/raw_ostream.h>
+#include <stdlib.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "driver/compiler.h"
 #include "driver/driver.h"
+#include "driver/exception_runtime.h"
 #include "driver/execution_utils.h"
+#include "llvm/TargetParser/Host.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
 

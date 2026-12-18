@@ -2,9 +2,8 @@
 
 #include <gtest/gtest.h>
 
-#include <memory>
-#include <sstream>
 #include <string>
+#include <variant>
 
 #include "driver/execution_utils.h"
 

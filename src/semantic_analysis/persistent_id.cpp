@@ -1,14 +1,31 @@
 #include "semantic_analysis/persistent_id.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/content_hash.h"
 #include "support/error.h"
-#include "types/types.h"
+#include "types/array_type.h"
+#include "types/function_type.h"
+#include "types/lambda_type.h"
+#include "types/nominal_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 
 using sun::ast::ExprAST;
 using sun::support::logAndThrowError;

@@ -1,9 +1,9 @@
 /** Builds shared pointer and closure representations in one LLVM context. */
 
 #include "codegen/llvm_type_resolver.h"
+#include <llvm/IR/Type.h>
 
-#include "abi/lowering_descriptors.h"
-#include "codegen/llvm_value_layouts.h"
+#include "codegen/llvm_struct_names.h"
 #include "llvm/IR/DerivedTypes.h"
 
 using namespace llvm;

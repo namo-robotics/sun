@@ -1,12 +1,43 @@
 /** @file Constructs semantic blocks, loops, matches and exception operations.
  */
 
-#include "ast.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/unsafe_block_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/constant_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/handler.h"
+#include "semantic_analysis/program/nodes/match_arm.h"
+#include "semantic_analysis/program/nodes/pattern_binding.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/type_analysis/generic_type_arguments.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
-#include "types/argument_compatibility.h"
+#include "support/error.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis::program {

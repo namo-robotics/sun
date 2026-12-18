@@ -1,12 +1,19 @@
 /** Exercises semantic preparation around the pure inference boundary. */
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <memory>
 #include <sstream>
+#include <vector>
 
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"

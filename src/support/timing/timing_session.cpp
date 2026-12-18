@@ -1,8 +1,10 @@
 /** Collects compilation timing without sharing mutable scope stacks. */
 #include "support/timing/timing_session.h"
 
+#include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FormatVariadic.h>
+#include <llvm/Support/JSON.h>
 #include <llvm/Support/Process.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
@@ -11,11 +13,23 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <map>
-#include <stdexcept>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
 
+#include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_binding.h"
 #include "support/timing/timing_record.h"
 
 /** Provides compiler diagnostics and instrumentation. */

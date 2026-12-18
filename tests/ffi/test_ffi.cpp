@@ -5,24 +5,40 @@
 // from the C runtime that `cc` links in.
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 #include <unistd.h>
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
 #include "codegen/abi/c_abi.h"
 #include "codegen/abi/extern_c.h"
+#include "codegen/codegen.h"
 #include "driver/compiler.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/DynamicLibrary.h"
+#include "llvm/TargetParser/Triple.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
 #include "moon_bundling/moon_import.h"
 #include "parsing/parser.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
+#include "support/error.h"
 
 using sun::driver::LinkOptions;
 

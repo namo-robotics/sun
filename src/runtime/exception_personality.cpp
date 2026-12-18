@@ -1,4 +1,5 @@
 /** Selects Sun handlers and cleanup landing pads from native unwind tables. */
+#include <cstdint>
 #include <cstring>
 
 #include "runtime/exceptions.h"

@@ -7,9 +7,13 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "cli/command_message.h"
+#include "cli/command_response.h"
 #include "cli/option_parser.h"
+#include "cli/options.h"
 #include "cli/usage.h"
 
 using sun::cli::BuildRunOptions;

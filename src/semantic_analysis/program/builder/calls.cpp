@@ -1,6 +1,25 @@
 /** @file Builds calls, compiler operations and callable closure environments.
  */
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/builder/call_inputs.h"
+#include <cstddef>
+#include <optional>
+#include <utility>
+#include <vector>
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/capture.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/closure_node.h"
+#include "semantic_analysis/program/nodes/function_value_node.h"
+#include "semantic_analysis/program/nodes/intrinsic_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */

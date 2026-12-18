@@ -1,8 +1,10 @@
 /** @file Tests builder ownership of temporary source construction state. */
 #include <gtest/gtest.h>
+#include <memory>
 
 #include "ast/bool_literal_ast.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Keeps source construction tests independent of the analyzer orchestrator. */

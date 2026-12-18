@@ -1,7 +1,15 @@
 /** Types the builtin methods of arrays and static_ptr. */
 #include "semantic_analysis/type_analysis/builtin_methods.h"
+#include <cstddef>
+#include <string>
+#include <vector>
 
+#include "semantic_analysis/declaration_registry.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 #include "types/type_utils.h"
 
 using sun::support::logAndThrowError;

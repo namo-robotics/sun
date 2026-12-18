@@ -3,17 +3,27 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/TargetParser/Host.h>
+#include <sched.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "abi/abi_compatibility_checker.h"
 #include "abi/bundle_validation_cache.h"
+#include "abi/compatibility.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
 #include "support/content_hash.h"
-#include "support/error.h"
 
 /** Isolates cache files and environment from unrelated compiler tests. */
 namespace {

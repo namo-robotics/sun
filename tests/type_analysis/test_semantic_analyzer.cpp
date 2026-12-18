@@ -1,14 +1,34 @@
 /** Checks import preparation and source ordering in whole-program analysis. */
 #include <gtest/gtest.h>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
 #include "ast/number_expr_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 /** Keeps in-memory bundle builders local to these tests. */
 namespace {

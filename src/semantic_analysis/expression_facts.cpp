@@ -2,8 +2,8 @@
 
 #include "semantic_analysis/expression_facts.h"
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/expr_ast.h"
 
 /** Resolves declarations and checks Sun programs. */
 namespace sun::semantic_analysis {

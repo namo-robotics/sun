@@ -1,7 +1,12 @@
 /** Language server formatting implementation. */
 
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
+#include "llvm/Support/JSON.h"
 #include "parsing/formatter.h"
 #include "server.h"
 #include "support/error.h"

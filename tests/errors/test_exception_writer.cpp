@@ -1,14 +1,16 @@
 /** Injects interrupted and partial writes into the mandatory exception
  * reporter. */
 #include <gtest/gtest.h>
-#include <unistd.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 
 #include "exception_source_fixture.h"
 #include "exception_test_storage.h"
+#include "runtime/exception_sources.h"
 #include "runtime/exceptions.h"
 
 /** Holds bounded output and controls the next simulated system write. */

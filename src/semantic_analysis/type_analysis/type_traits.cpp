@@ -8,6 +8,11 @@
  */
 
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_parameter_type.h"
+#include "types/type_utils.h"
 
 /** Checks built-in traits and requirements using resolved type descriptions. */
 namespace sun::semantic_analysis::type_analysis {

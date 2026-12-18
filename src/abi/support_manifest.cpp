@@ -1,10 +1,12 @@
 #include "abi/support_manifest.h"
 
+#include <cstddef>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include "compatibility.pb.h"
 
 /** Validates compiler capabilities against concrete implementation bindings. */
 namespace sun::abi {

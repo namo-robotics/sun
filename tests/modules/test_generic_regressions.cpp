@@ -1,18 +1,23 @@
 // Regression coverage for generic substitution and module lookup (#257–#260).
 
+#include <gtest/gtest-assertion-result.h>
+#include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 #include <llvm/Support/Program.h>
 #include <unistd.h>
 
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <sstream>
 #include <string>
 
+#include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
 #include "driver/driver.h"
-#include "driver/execution_utils.h"
 
 /** Keeps test fixtures and helpers local to this source file. */
 namespace {

@@ -1,11 +1,17 @@
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
 #include "codegen/storage_access.h"
 // if_expressions.cpp - If expression codegen
 
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

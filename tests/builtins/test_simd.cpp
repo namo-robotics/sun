@@ -10,6 +10,8 @@
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/Attributes.h"
+#include "llvm/Support/Casting.h"
 
 /** Verifies actual vector arithmetic and conservative alignment in emitted IR.
  */

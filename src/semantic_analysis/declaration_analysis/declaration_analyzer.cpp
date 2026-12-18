@@ -1,10 +1,21 @@
 /** Checks function, module, and type-alias declarations. */
-#include <set>
+#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 
-#include "semantic_analysis/item_refs.h"
+#include "ast/ast_common.h"
+#include "ast/declare_type_ast.h"
+#include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;
@@ -15,7 +26,6 @@ using sun::support::logAndThrowError;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::LambdaType;
 
 void DeclarationAnalyzer::analyzeFunctionDefinition(
     sun::ast::FunctionAST& func) {

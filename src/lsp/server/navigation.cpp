@@ -1,13 +1,19 @@
 /** Language server navigation implementation. */
 
 #include <exception>
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
+#include "llvm/Support/JSON.h"
 #include "lsp/definition.h"
 #include "lsp/hover.h"
-#include "lsp/name_ranges.h"
 #include "lsp/references.h"
 #include "lsp/rename.h"
+#include "lsp/symbol_location.h"
+#include "lsp/text_positions.h"
 #include "server.h"
 
 using sun::lsp::SymbolLocation;

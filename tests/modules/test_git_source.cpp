@@ -1,13 +1,21 @@
 #include <gtest/gtest.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
+#include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "cli/commands/config_build_command.h"
+#include "cli/options.h"
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/driver.h"

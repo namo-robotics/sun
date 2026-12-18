@@ -1,26 +1,15 @@
 /** @file Coordinate whole-program and on-demand semantic analysis. */
 #include "semantic_analysis/semantic_analyzer.h"
 
-#include <algorithm>
-#include <map>
-#include <optional>
-#include <set>
+#include <string>
+#include <vector>
 
-#include "ast.h"
-#include "ast/ast_children.h"
-#include "ast/binary_expr_ast.h"
-#include "ast/call_expr_ast.h"
-#include "ast/compound_assignment_ast.h"
+#include "ast/block_expr_ast.h"
 #include "ast/function_ast.h"
-#include "ast/generic_call_ast.h"
-#include "ast/number_expr_ast.h"
-#include "ast/return_expr_ast.h"
-#include "ast/unary_expr_ast.h"
-#include "ast/variable_assignment_ast.h"
 #include "ast/variable_creation_ast.h"
-#include "ast/variable_reference_ast.h"
-#include "intrinsics/intrinsic.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/passes/body_analysis_pass.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
@@ -32,10 +21,8 @@
 #include "semantic_analysis/passes/import_library_declarations_pass.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/symbol_names.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
-#include "support/error.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

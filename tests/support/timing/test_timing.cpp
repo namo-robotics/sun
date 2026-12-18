@@ -2,13 +2,26 @@
  */
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
 #include "support/timing/scoped_native_compilation_unit.h"
 #include "support/timing/scoped_timing_job.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_binding.h"
 #include "support/timing/timing_record.h"
+#include "support/timing/timing_session.h"
+#include "support/timing/timing_stage.h"
 
 /** Short name for the centrally defined timing stages. */
 namespace TimingStages = sun::support::timing_stages;

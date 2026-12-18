@@ -2,13 +2,15 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdint>
-#include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -166,10 +168,13 @@ return 0; } catch (error: Error) { return 1; } catch (error: AllocationError) { 
 }
 
 #ifdef __linux__
+#include <linux/bpf_common.h>
 #include <linux/filter.h>
+#include <linux/prctl.h>
+#include <sched.h>
 #include <linux/seccomp.h>
 #include <sys/prctl.h>
-#include <sys/syscall.h>
+#include <sys/syscall.h> // IWYU pragma: keep
 
 #include <cstddef>
 

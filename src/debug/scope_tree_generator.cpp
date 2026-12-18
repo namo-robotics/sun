@@ -3,10 +3,15 @@
 
 #include "debug/scope_tree_generator.h"
 
+#include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
 
+#include "semantic_analysis/qualified_name.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/sun_path.h"
 
 using sun::semantic_analysis::ScopeType;

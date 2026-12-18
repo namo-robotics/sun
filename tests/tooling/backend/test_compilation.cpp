@@ -3,16 +3,26 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <memory>
 #include <set>
-#include <sstream>
-#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "borrow_checker/borrow_checker.h"
+#include "codegen/codegen.h"
+#include "codegen/codegen_state.h"
 #include "codegen/functions/function_registry.h"
 #include "driver/driver.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/Type.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/closure_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "support/error.h"
 
 using sun::driver::Driver;
 using sun::support::SunError;

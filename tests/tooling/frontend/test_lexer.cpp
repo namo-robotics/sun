@@ -6,13 +6,17 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "parsing/lexer.h"
 #include "parsing/parser.h"
+#include "parsing/token_table.h"
+#include "support/error.h"
 
 using sun::parsing::getKeywordSpelling;
 using sun::parsing::isKeyword;

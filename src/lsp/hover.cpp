@@ -2,15 +2,43 @@
 
 #include "lsp/hover.h"
 
+#include <cstddef>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/call_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/module_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/struct_literal_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "codegen/intrinsics/intrinsics.h"
 #include "intrinsics/declarations.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
+#include "lsp/semantic_queries.h"
 #include "parsing/doc_comments.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/typed_declaration_record.h"
+#include "semantic_analysis/program/type.h"
+#include "semantic_analysis/visibility.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ClassDefinitionAST;

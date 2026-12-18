@@ -1,6 +1,7 @@
 /** @file Binds checked source facts and controls concrete output construction.
  */
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
 

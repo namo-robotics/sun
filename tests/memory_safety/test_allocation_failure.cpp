@@ -1,13 +1,16 @@
 /** Exercises allocation failure without exhausting the host's memory. */
 #include <gtest/gtest.h>
+#include <stdlib.h>
 
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <unordered_set>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
 
 /** Contains native allocation shims private to each test's JIT instance. */
 namespace {

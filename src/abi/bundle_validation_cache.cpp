@@ -1,14 +1,19 @@
 #include "abi/bundle_validation_cache.h"
 
+#include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <set>
+#include <string>
+#include <system_error>
 #include <utility>
 
+#include "abi/abi_compatibility_checker.h"
 #include "abi/compatibility.h"
 #include "driver/input_hash.h"
 #include "support/content_hash.h"

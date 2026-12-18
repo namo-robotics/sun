@@ -1,27 +1,41 @@
 #include "driver/build_graph.h"
 
 #include <fnmatch.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
+#include <stdlib.h>
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string>
+#include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "abi/nominal_identity.h"
 #include "driver/git_source.h"
 #include "driver/manifest_processor.h"
 #include "driver/package.h"
+#include "driver/sun_config.h"
 #include "driver/system_dependencies.h"
-#include "moon_bundling/moon.h"
 #include "support/content_hash.h"
+#include "support/display_path.h"
 #include "support/error.h"
+#include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;

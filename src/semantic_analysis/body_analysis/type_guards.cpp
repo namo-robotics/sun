@@ -1,7 +1,14 @@
 /** Recognizes type tests used to narrow values in control flow. */
+#include "ast/expr_ast.h"
+#include "semantic_analysis/body_analysis/body_analyzer.h"
+#include <optional>
+#include <string>
+#include <utility>
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "support/error.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::types::TypePtr;
 

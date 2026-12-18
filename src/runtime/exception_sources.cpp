@@ -3,6 +3,7 @@
 #include "runtime/exception_sources.h"
 
 #include <pthread.h>
+#include <cstdint>
 
 /** Protects module lifetime during lookup without allocating bookkeeping. */
 namespace {

@@ -1,8 +1,21 @@
 #include "semantic_analysis/passes/declaration_identity_pass.h"
+#include <cstddef>
+#include <string>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/module_path.h"
+#include "support/error.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ClassDefinitionAST;

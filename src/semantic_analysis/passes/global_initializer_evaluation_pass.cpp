@@ -1,6 +1,8 @@
 #include "semantic_analysis/passes/global_initializer_evaluation_pass.h"
 
+#include "ast/block_expr_ast.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
+#include "semantic_analysis/constants/global_init.h"
 
 /** Provides the ordered passes for semantic analysis. */
 namespace sun::semantic_analysis::passes {

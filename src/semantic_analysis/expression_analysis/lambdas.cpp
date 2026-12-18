@@ -1,18 +1,20 @@
 /** Resolves lambda signatures and delegates body checking. */
-#include <set>
 
+#include "ast/lambda_ast.h"
+#include "ast/prototype_ast.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
-#include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/expression_analysis/expression_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
-#include "support/error.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "types/lambda_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;
 using sun::types::Types;
 
 using sun::ast::PrototypeAST;
-using sun::support::logAndThrowError;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

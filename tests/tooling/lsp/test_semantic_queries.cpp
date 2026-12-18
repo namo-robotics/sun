@@ -4,6 +4,7 @@
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/semantic_queries.h"
+#include "support/position.h"
 
 /** Editor analysis retains its syntax when preparation fails after lowering. */
 TEST(Tooling_Lsp_SemanticQueries, preserves_syntax_after_preparation_error) {

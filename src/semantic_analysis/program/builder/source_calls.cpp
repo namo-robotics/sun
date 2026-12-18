@@ -1,12 +1,35 @@
 /** @file Constructs resolved calls, intrinsic operations and unsafe memory
  * accesses. */
 
-#include "ast.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+#include "ast/ast_common.h"
+#include "ast/call_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/generic_call_ast.h"
+#include "ast/member_access_ast.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/builder/call_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/compare_node.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/type_analysis/generic_type_arguments.h"
-#include "semantic_analysis/type_analysis/type_traits.h"
-#include "types/argument_compatibility.h"
+#include "support/error.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis::program {

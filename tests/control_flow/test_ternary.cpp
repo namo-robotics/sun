@@ -7,7 +7,11 @@
 #include <sstream>
 #include <string>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/paren_expr_ast.h"
+#include "ast/ternary_expr_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
 

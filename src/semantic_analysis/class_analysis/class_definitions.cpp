@@ -1,13 +1,26 @@
 /** Checks class definitions within the semantic session. */
 #include <algorithm>
-#include <set>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/prototype_ast.h"
+#include "semantic_analysis/class_analysis/class_analyzer.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::ast::PrototypeAST;
 using sun::support::logAndThrowError;

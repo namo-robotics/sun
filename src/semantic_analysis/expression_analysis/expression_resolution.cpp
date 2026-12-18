@@ -1,10 +1,29 @@
 /** Checks expression resolution within the semantic session. */
+#include "ast/ast_common.h"
+#include "ast/member_access_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "semantic_analysis/call_analysis/call_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_analysis/expression_analyzer.h"
+#include <memory>
+#include <string>
+#include <vector>
 #include "semantic_analysis/expression_analysis/expression_properties.h"
-#include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/module_path.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/module_type.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_parameter_type.h"
+#include "types/type_utils.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::MemberAccessAST;

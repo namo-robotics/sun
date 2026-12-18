@@ -5,29 +5,45 @@
 // logic that was previously spread across SemanticAnalyzer.
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
+#include "semantic_analysis/module_path.h"
+#include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/symbol_names.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
 
 using sun::semantic_analysis::CallableSignature;
 using sun::semantic_analysis::QualifiedName;
 using sun::types::ClassType;
 using sun::types::EnumType;
 using sun::types::InterfaceType;
-using sun::types::ReferenceType;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
 using sun::semantic_analysis::isIntrinsic;
-using sun::semantic_analysis::type_analysis::isAssignableTo;
 
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */

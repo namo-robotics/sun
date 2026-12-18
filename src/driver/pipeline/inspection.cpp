@@ -1,9 +1,15 @@
 /** Writes driver debug artifacts and LLVM IR views. */
-#include <llvm/Support/FileSystem.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/raw_ostream.h>
 
+#include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <set>
+#include <string>
+#include <system_error>
+#include <vector>
 
 #include "driver/driver.h"
 #include "support/display_path.h"

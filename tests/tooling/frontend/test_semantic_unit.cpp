@@ -1,13 +1,55 @@
 /** @file Tests ownership and publication boundaries of semantic storage. */
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <future>
+#include <memory>
+#include <optional>
 #include <set>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "ast.pb.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/specialization.h"
+#include "semantic_analysis/program/declarations/template_record.h"
+#include "semantic_analysis/program/declarations/typed_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/initialization.h"
+#include "semantic_analysis/program/nodes/branch_node.h"
+#include "semantic_analysis/program/nodes/capture_mode.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/integer_binary_node.h"
+#include "semantic_analysis/program/nodes/iterate_node.h"
+#include "semantic_analysis/program/nodes/match_arm.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/program_id.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
+#include "types/lambda_type.h"
+#include "types/type.h"
 #include "types/type_factory.h"
 
 /** Keeps program fixtures independent of frontend analysis. */

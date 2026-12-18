@@ -1,12 +1,27 @@
 /** @file Completes source records and retains source mappings for publication.
  */
-#include "ast.h"
+#include <memory>
+#include <optional>
+#include <vector>
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/call_node.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/dereference_node.h"
+#include "semantic_analysis/program/nodes/field_node.h"
+#include "semantic_analysis/program/nodes/function_value_node.h"
+#include "semantic_analysis/program/nodes/load_node.h"
+#include "semantic_analysis/program/nodes/storage_node.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/source.h"
 #include "semantic_analysis/semantic_context.h"
+#include "support/error.h"
 
 /** Completes checked source records without running semantic analysis. */
 namespace sun::semantic_analysis::program {
-using ast::ExprAST;
 
 DeclarationId SemanticUnitBuilder::selectedDeclaration(
     program::SemanticNodeId id) {

@@ -1,9 +1,20 @@
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "semantic_analysis/declaration_state.h"
 #include "semantic_analysis/passes/import_traversal.h"
 
 /** Registers module scopes, type names, and generic templates before
  * resolution. */
-#include "ast.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "types/type_factory.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
+#include <vector>
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;

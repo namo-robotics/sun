@@ -1,5 +1,11 @@
 /** @file Optional access to completed records after interrupted analysis. */
 #include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
+#include "semantic_analysis/program/type.h"
+#include <cstddef>
+#include <vector>
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

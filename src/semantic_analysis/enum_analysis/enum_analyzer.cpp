@@ -4,14 +4,32 @@
 
 #include "semantic_analysis/enum_analysis/enum_analyzer.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/ast_common.h"
+#include "ast/type_annotation.h"
+#include "ast/variable_reference_ast.h"
+#include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "types/argument_compatibility.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::types::EnumType;
 using sun::types::TypePtr;
@@ -26,7 +44,7 @@ using sun::support::logWarning;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-using sun::semantic_analysis::type_analysis::isAssignableTo;
+using sun::types::isAssignableTo;
 using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------

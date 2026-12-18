@@ -1,20 +1,48 @@
 /** @file Checks the first production path from syntax through checked LLVM. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
-#include <type_traits>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
-#include "ast/ast_children.h"
-#include "ast/function_ast.h"
+#include "ast/block_expr_ast.h"
 #include "borrow_checker/borrow_checker.h"
+#include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_type_resolver.h"
 #include "driver/driver.h"
+#include "driver/sun_value.h"
+#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/raw_ostream.h"
 #include "parsing/lowering_pass.h"
+#include "parsing/parser.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/semantic_node_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "serialization/ast_serializer.h"
 #include "support/content_hash.h"
+#include "support/error.h"
 
 /** Keeps migration fixtures local to this translation unit. */
 namespace {

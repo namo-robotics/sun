@@ -1,19 +1,29 @@
 #include "abi/compatibility.h"
 
-#include <llvm/ADT/StringMap.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/Metadata.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/CodeGen.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/TargetSelect.h>
-#include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/SubtargetFeature.h>
 #include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <initializer_list>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/boundary_requirements.h"
 #include "abi/cpu_requirements.h"
@@ -21,6 +31,7 @@
 #include "abi/library_abi_snapshot.h"
 #include "abi/lowering_descriptors.h"
 #include "abi/support_inventory.h"
+#include "compatibility.pb.h"
 #include "support/content_hash.h"
 #ifdef __linux__
 #include <link.h>
@@ -32,7 +43,6 @@
 #include "abi/producer_identity.h"
 #include "generated/sun_compatibility.h"
 #include "support/error.h"
-#include "support/terminal.h"
 
 /** Generates and checks complete Moon bundle requirements before semantic use.
  */

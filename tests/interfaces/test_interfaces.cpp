@@ -4,11 +4,15 @@
 #include <llvm/IR/Constants.h>
 
 #include <memory>
-#include <sstream>
 #include <string>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
+#include "llvm/Support/Casting.h"
+#include "support/error.h"
 
 using sun::driver::analyzeString;
 using sun::driver::executeString;

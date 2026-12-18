@@ -1,7 +1,8 @@
 /** @file Retains source ranges and semantic results for editor queries. */
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "support/error.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/source.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

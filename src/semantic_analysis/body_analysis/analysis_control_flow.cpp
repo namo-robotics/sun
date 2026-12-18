@@ -1,8 +1,25 @@
 /** Checks analysis control flow within the semantic session. */
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/for_in_expr_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/match_expr_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/unsafe_block_ast.h"
+#include "semantic_analysis/body_analysis/body_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
+#include <memory>
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::types::ClassType;
 using sun::types::TypePtr;
@@ -14,8 +31,6 @@ using sun::support::logAndThrowError;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
-using sun::semantic_analysis::type_analysis::unifyTernaryTypes;
 using sun::types::unwrapRef;
 
 void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {

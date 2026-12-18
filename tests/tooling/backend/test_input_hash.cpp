@@ -6,20 +6,25 @@
 // the sun binary the way a build tool running it unconditionally would, and
 // look at what it rebuilt.
 
+#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
-#include <sys/wait.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/input_hash.h"
+#include "driver/sun_config.h"
 #include "moon_bundling/moon.h"
+#include "moon_bundling/proto_importer.h"
 
 /** Keeps test fixtures and helpers local to this source file. */
 namespace {

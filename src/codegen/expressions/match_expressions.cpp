@@ -1,3 +1,10 @@
+#include <cstddef>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <utility>
+#include <vector>
 #include "codegen/llvm_value_layouts.h"
 #include "codegen/storage_access.h"
 // match_expressions.cpp - Match expression codegen
@@ -5,9 +12,12 @@
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/nodes/pattern_kind.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 
-using sun::support::logAndThrowError;
 
 using namespace llvm;
 

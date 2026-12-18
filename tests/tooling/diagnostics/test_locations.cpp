@@ -2,16 +2,21 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <sstream>
 
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
 #include "ast/prototype_ast.h"
 #include "driver/driver.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "support/display_path.h"
+#include "support/error.h"
 
 /** Builds syntax fixtures without requiring valid interface definitions. */
 namespace {

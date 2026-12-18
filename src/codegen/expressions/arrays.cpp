@@ -1,3 +1,16 @@
+#include <cstddef>
+#include <cstdint>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+#include <string>
+#include <utility>
+#include <vector>
 #include "codegen/storage_access.h"
 // src/codegen/arrays.cpp - Array type codegen
 //
@@ -17,6 +30,9 @@
 
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/nodes/array_query_node.h"
+#include "semantic_analysis/program/nodes/construct_node.h"
+#include "semantic_analysis/program/nodes/index_node.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 

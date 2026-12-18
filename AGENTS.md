@@ -46,6 +46,7 @@ A file for guiding coding agents.
 
 - Use `<scope>: <imperative description>`.
 - Scopes make history searchable by subsystem. Use a specific, established area such as `driver`, not a work type such as `fix` or `refactor`; supporting edits need not broaden it.
+- Avoid umbrella scopes such as `compiler`, `core`, or `misc`. Use `code quality` for cleanup across subsystems, such as making header dependencies explicit and removing unused includes or using declarations, rather than a mechanical scope such as `includes`.
 - Use a short subject accurately describing the main staged change. For large commits, add a blank line and concise bullets for key changes; otherwise, add a body only for essential context.
 - Do not add AI attribution to commits or PRs (no Co-Authored-By, Generated-with, tool names, or session links).
 

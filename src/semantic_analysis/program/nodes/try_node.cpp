@@ -1,5 +1,9 @@
 /** @file Copying and structural traversal for TryNode. */
 #include "semantic_analysis/program/nodes/try_node.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
+#include <memory>
+#include <vector>
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

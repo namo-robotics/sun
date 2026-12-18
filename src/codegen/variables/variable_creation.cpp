@@ -1,12 +1,17 @@
 // variable_creation.cpp - Variable creation codegen methods
 
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
+#include <cstdint>
+#include <string>
 
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
-#include "codegen/intrinsics/intrinsics.h"
-#include "codegen/support/scalar_ops.h"
 #include "codegen/variables/variable_generator.h"
+#include "support/error.h"
 
 using sun::support::logAndThrowError;
 

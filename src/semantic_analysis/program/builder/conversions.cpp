@@ -1,7 +1,15 @@
 /** @file Assembles resolved representation conversions and borrow
  * compatibility. */
+#include <utility>
 #include "construction_checks.h"
+#include "semantic_analysis/program/builder/expression_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/conversion_kind.h"
+#include "semantic_analysis/program/nodes/convert_node.h"
+#include "semantic_analysis/program/nodes/value_category.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */

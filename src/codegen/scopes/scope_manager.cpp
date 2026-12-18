@@ -6,13 +6,32 @@
 // synthesized drop function for a payload enum, and free() for heap
 // allocations. See scope_manager.h.
 
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Dominators.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Operator.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <llvm/IR/Type.h>
+#include <llvm/Support/Casting.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
 #include "codegen/scopes/scope_manager.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "support/position.h"
 
 using namespace llvm;
 

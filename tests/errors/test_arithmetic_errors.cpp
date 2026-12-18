@@ -1,8 +1,13 @@
 /** Verifies trapping operators and recoverable arithmetic exceptions. */
+#include <gtest/gtest-death-test.h>
+#include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 #include <sys/resource.h>
-#include <sys/wait.h>
+#include <cstdint>
+#include <string>
+#include <utility>
 #ifdef __linux__
+#include <linux/prctl.h>
 #include <sys/prctl.h>
 #endif
 #include <unistd.h>

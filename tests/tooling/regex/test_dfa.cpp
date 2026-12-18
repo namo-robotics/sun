@@ -10,8 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "parsing/lexer.h"  // for Lexer::getStaticFullRegex()

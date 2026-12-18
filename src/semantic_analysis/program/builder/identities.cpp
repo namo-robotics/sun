@@ -1,5 +1,16 @@
 /** @file Assign persistent IDs during construction, then expose stored IDs. */
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/program_id.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */

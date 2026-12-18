@@ -1,3 +1,9 @@
+#include "abi/compatibility.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/GlobalValue.h"
+#include "llvm/IR/Type.h"
+#include "moon.pb.h"
 #include "support/content_hash.h"
 /** Exercises independently reconstructed declarations and retained generic
  * bodies. */
@@ -8,7 +14,11 @@
 #include <unistd.h>
 
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <string>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/lowering_descriptors.h"

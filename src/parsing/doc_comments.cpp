@@ -2,9 +2,19 @@
 
 #include "parsing/doc_comments.h"
 
+#include <cstddef>
+#include <string>
 #include <vector>
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "support/position.h"
 
 using sun::ast::ASTNodeType;
 using sun::support::Position;

@@ -1,9 +1,13 @@
 /** Generates explicit C bindings from a parsed command. */
 #include "cli/commands/bindgen_command.h"
+#include <exception>
+#include <string>
+#include <vector>
 
 #include "cli/command_support.h"
 #include "cli/sun_command.h"
 #include "driver/c_bindings.h"
+#include "support/error.h"
 
 /** Parses command-line options and runs the selected compiler command. */
 namespace sun::cli::commands {

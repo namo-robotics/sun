@@ -1,10 +1,17 @@
 /** @file Checks Moon metadata serialization independently of syntax
  * annotations. */
 #include <gtest/gtest.h>
+#include <cstdint>
+#include <memory>
+#include <string>
 
+#include "ast.pb.h"
 #include "moon_bundling/semantic_metadata_types.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
 /** Keeps published-program fixtures local to these serialization checks. */

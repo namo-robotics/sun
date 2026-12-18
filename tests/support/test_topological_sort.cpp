@@ -1,7 +1,9 @@
 /** @file Tests dependency ordering shared by compiler subsystems. */
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <stdexcept>
+#include <vector>
 
 #include "support/topological_sort.h"
 

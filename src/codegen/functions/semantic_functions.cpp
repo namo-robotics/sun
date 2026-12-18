@@ -1,9 +1,23 @@
 /** @file Emits resolved functions through the existing function generator. */
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Type.h>
+#include <vector>
 #include "abi/lowering_descriptors.h"
+#include "codegen/abi/c_abi.h"
 #include "codegen/codegen_visitor.h"
+#include "codegen/functions/function_generator.h"
 #include "codegen/storage_access.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/return_node.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "support/error.h"
 
 /** Emits functions, closures and returns using shared backend state. */
 namespace sun::codegen::functions {

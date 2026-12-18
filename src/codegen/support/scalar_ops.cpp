@@ -1,6 +1,12 @@
 /** Emits scalar conversions and checked integer arithmetic. */
 
 #include "codegen/support/scalar_ops.h"
+#include <llvm/ADT/APInt.h>
+#include <llvm/ADT/STLFunctionalExtras.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
 
 /** Emits scalar conversions and arithmetic shared by code generators. */
 namespace sun::codegen::support {

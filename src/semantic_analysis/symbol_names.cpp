@@ -2,7 +2,11 @@
 
 #include "semantic_analysis/symbol_names.h"
 
+#include <cstddef>
+#include <string>
 #include <unordered_set>
+#include "types/type.h"
+#include <vector>
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

@@ -6,12 +6,30 @@
 
 #include "semantic_analysis/type_analysis/type_rules.h"
 
+#include <optional>
 #include <set>
+#include <string>
+#include <variant>
 
+#include "ast/array_literal_ast.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/number_expr_ast.h"
+#include "parsing/lexer.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/inference_result.h"
+#include "semantic_analysis/type_analysis/type_checking.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::types::TypePtr;
 

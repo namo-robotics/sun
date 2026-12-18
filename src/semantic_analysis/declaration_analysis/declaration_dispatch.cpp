@@ -1,7 +1,19 @@
 /** Routes declaration syntax to its specialized analyzer. */
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;

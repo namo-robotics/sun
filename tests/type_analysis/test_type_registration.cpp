@@ -1,12 +1,15 @@
 /** Checks that type registration works independently of semantic resolution. */
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <sstream>
 
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_context.h"
 
 /** Registration exposes nested types and templates without resolving
  * annotations. */

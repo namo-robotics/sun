@@ -1,38 +1,61 @@
 /** Runs borrow checking, code generation, optimization, and JIT execution. */
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/ExecutionEngine/Orc/Shared/ExecutorAddress.h>
+#include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfo.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/PassManager.h>
+#include <llvm/IR/Type.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Passes/PassBuilder.h>
-#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/Transforms/IPO/GlobalDCE.h>
 #include <llvm/Transforms/Utils/Cloning.h>
-#include <unistd.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "ast/block_expr_ast.h"
 #include "borrow_checker/borrow_checker.h"
+#include "codegen/codegen_visitor.h"
+#include "codegen/debug_info_builder.h"
 #include "debug/ast_dot_generator.h"
 #include "debug/scope_tree_generator.h"
 #include "driver/driver.h"
+#include "driver/sun_value.h"
 #include "jit_runtime.h"
 #include "moon_bundling/module_linker.h"
+#include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/semantic_analyzer.h"
 #include "support/display_path.h"
 #include "support/error.h"
 #include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 
 /** Short name for the centrally defined timing stages. */
 namespace TimingStages = sun::support::timing_stages;
 
 using sun::ast::BlockExprAST;
-using sun::codegen::CodegenVisitor;
 using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::parsing::Parser;
-using sun::semantic_analysis::SemanticAnalysisState;
 using sun::semantic_analysis::SemanticAnalyzer;
 using sun::support::SunError;
 using sun::support::TimingStage;

@@ -3,13 +3,19 @@
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
 
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
+#include <string>
+#include <vector>
 
+#include "abi/compatibility.h"
 #include "abi/nominal_identity.h"
 #include "abi/semantic_requirements.h"
 #include "abi/support_inventory.h"
-#include "moon_bundling/moon.h"
+#include "compatibility.pb.h"
+#include "moon.pb.h"
 #include "support/content_hash.h"
 #include "support/error.h"
 

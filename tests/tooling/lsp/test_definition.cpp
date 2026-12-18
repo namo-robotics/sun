@@ -4,8 +4,10 @@
 // definition of the symbol at the first byte of a distinctive snippet, and
 // checks that the answer is the declared name's range.
 
+#include <gtest/gtest-assertion-result.h>
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -13,10 +15,10 @@
 #include <sstream>
 #include <string>
 
-#include "ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/definition.h"
+#include "lsp/symbol_location.h"
 
 using sun::driver::Driver;
 

@@ -1,15 +1,23 @@
 /** Language server configuration implementation. */
 
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "driver/build_graph.h"
 #include "driver/manifest_processor.h"
+#include "driver/sun_config.h"
+#include "llvm/Support/JSON.h"
 #include "lsp/declarations.h"
+#include "parsing/parser.h"
 #include "server.h"
-#include "support/sun_path.h"
 
 using sun::driver::ManifestProcessor;
 

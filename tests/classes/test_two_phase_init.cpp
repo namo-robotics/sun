@@ -4,6 +4,8 @@
 // silently left zero.
 
 #include <gtest/gtest.h>
+#include <exception>
+#include <string>
 
 #include "driver/execution_utils.h"
 

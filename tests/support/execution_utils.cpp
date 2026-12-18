@@ -5,8 +5,12 @@
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include "driver/driver.h"
+#include "driver/sun_value.h"
+#include "support/error.h"
 #include "support/sun_path.h"
 
 /** Runs each test operation with independent compiler state. */

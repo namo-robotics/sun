@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 #include "cli/commands/compile_command.h"
 #include "cli/options.h"

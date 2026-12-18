@@ -1,5 +1,19 @@
 /** @file Checks semantic storage headers independently of the test PCH. */
+#include <cstddef>
+#include <utility>
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declaration_table.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
+#include "semantic_analysis/program/semantic_tree.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type_table.h"
 
 #ifdef LLVM_IR_TYPE_H
 #error "Semantic storage must not depend on LLVM IR types"

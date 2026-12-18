@@ -1,48 +1,47 @@
 /** Validates declared names, signatures, and lifetime annotations. */
 #include <algorithm>
 #include <cassert>
-#include <set>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include "semantic_analysis/class_analysis/field_initialization.h"
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/lambda_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
+#include "semantic_analysis/capture.h"
+#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
-#include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
-#include "semantic_analysis/type_analysis/c_abi_types.h"
+#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
-#include "semantic_analysis/visibility.h"
+#include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/config.h"
 #include "support/error.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_parameter_type.h"
 
-using sun::types::ClassMethod;
-using sun::types::LambdaType;
 using sun::types::TypePtr;
 using sun::types::Types;
 
-using sun::ast::ASTNodeType;
-using sun::ast::BlockExprAST;
 using sun::ast::ExprAST;
 using sun::ast::FunctionAST;
-using sun::ast::IndexAST;
-using sun::ast::MemberAccessAST;
-using sun::ast::MemberAssignmentAST;
 using sun::ast::PrototypeAST;
-using sun::ast::TernaryExprAST;
 using sun::support::logAndThrowError;
 using sun::support::Position;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::Type;
 
-using sun::semantic_analysis::isBorrowableLvalue;
-using sun::semantic_analysis::isReservedIdentifier;
-using sun::semantic_analysis::methodVisibility;
-using sun::semantic_analysis::type_analysis::isAssignableTo;
-using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
-using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------
 // Signature validation

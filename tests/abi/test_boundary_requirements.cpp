@@ -4,14 +4,32 @@
 #include <llvm/IR/Module.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <string>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
 #include "abi/boundary_requirements.h"
+#include "abi/compatibility.h"
 #include "abi/cpu_requirements.h"
 #include "abi/lowering_descriptors.h"
+#include "llvm/IR/Attributes.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/CallingConv.h"
+#include "llvm/IR/Constant.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/GlobalValue.h"
+#include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/Alignment.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
 #include "support/error.h"
 

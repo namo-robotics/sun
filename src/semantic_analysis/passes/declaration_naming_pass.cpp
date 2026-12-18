@@ -1,7 +1,19 @@
 #include "semantic_analysis/passes/declaration_naming_pass.h"
+#include <string>
+#include <vector>
 
-#include "ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
+#include "ast/reference_creation_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/qualified_name.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;

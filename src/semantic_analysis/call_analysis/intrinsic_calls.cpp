@@ -1,3 +1,21 @@
+#include "ast/ast_common.h"
+#include "ast/expr_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "support/error.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/function_type.h"
+#include "types/lambda_type.h"
+#include "types/type.h"
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
 #include "types/type_cast.h"
 /** Resolves compiler intrinsics without putting their special rules in ordinary
  * call analysis. */
@@ -9,6 +27,8 @@
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 /** Checks intrinsic contracts and syntax-dependent compiler operations. */
 namespace sun::semantic_analysis {
@@ -22,7 +42,7 @@ using sun::types::TypePtr;
 using sun::types::Types;
 using sun::types::unwrapRef;
 
-using sun::semantic_analysis::type_analysis::isAssignableTo;
+using sun::types::isAssignableTo;
 using sun::types::ClassMethod;
 using sun::types::ClassType;
 using sun::types::LambdaType;

@@ -2,7 +2,11 @@
 
 #include "ast/control_flow.h"
 
-#include "ast.h"
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/exception_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/if_expr_ast.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
 namespace sun::ast {

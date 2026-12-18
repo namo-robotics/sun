@@ -2,6 +2,7 @@
 #include "semantic_analysis/declaration_id.h"
 
 #include <atomic>
+#include <cstdint>
 #include <limits>
 
 #include "support/error.h"

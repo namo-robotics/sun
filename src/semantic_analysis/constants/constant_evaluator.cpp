@@ -3,16 +3,58 @@
 
 #include "semantic_analysis/constants/constant_evaluator.h"
 
+#include <llvm/ADT/APFloat.h>
+#include <llvm/ADT/APInt.h>
 #include <llvm/ADT/APSInt.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
+#include "ast/array_index_ast.h"
+#include "ast/array_literal_ast.h"
 #include "ast/ast_children.h"
+#include "ast/ast_common.h"
+#include "ast/binary_expr_ast.h"
+#include "ast/block_expr_ast.h"
+#include "ast/call_expr_ast.h"
+#include "ast/char_literal_ast.h"
+#include "ast/compound_assignment_ast.h"
+#include "ast/expr_ast.h"
+#include "ast/for_expr_ast.h"
+#include "ast/function_ast.h"
+#include "ast/if_expr_ast.h"
+#include "ast/index_ast.h"
+#include "ast/number_expr_ast.h"
+#include "ast/return_expr_ast.h"
+#include "ast/ternary_expr_ast.h"
+#include "ast/unary_expr_ast.h"
+#include "ast/variable_assignment_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "ast/while_expr_ast.h"
+#include "parsing/lexer.h"
+#include "semantic_analysis/constants/constant_value.h"
+#include "semantic_analysis/constants/evaluation_limits.h"
+#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
+#include "support/error.h"
+#include "support/position.h"
+#include "types/array_type.h"
 #include "types/enum_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 #include "types/type_utils.h"
 
 using llvm::APFloat;

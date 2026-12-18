@@ -1,14 +1,22 @@
 // sun_config.cpp — target-aware project configuration.
 #include "driver/sun_config.h"
 
+#include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "abi/exception_layout.h"
 #include "driver/git_source.h"

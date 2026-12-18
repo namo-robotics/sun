@@ -1,7 +1,17 @@
 /** Checks packed classes within the semantic session. */
-#include "ast.h"
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+#include "ast/ast_common.h"
+#include "ast/class_definition_ast.h"
+#include "ast/expr_ast.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
 #include "support/error.h"
+#include "support/position.h"
+#include "types/type.h"
 
 using sun::support::logAndThrowError;
 

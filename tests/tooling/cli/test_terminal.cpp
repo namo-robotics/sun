@@ -1,5 +1,7 @@
 /** Regression coverage for terminal messages and strict static linking. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
+#include <stdlib.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -8,6 +10,12 @@
 #include <string>
 
 #include "driver/compiler.h"
+#include "driver/exception_runtime.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/TargetSelect.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Triple.h"
 #include "support/display_path.h"
 #include "support/error.h"
 #include "support/terminal.h"

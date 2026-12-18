@@ -1,10 +1,18 @@
 /** @file Coordinates semantic traversal and publishes the completed program. */
 
-#include "ast.h"
+#include <memory>
+#include <string>
+#include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "support/error.h"
+#include "types/type.h"
 
 /** Resolves declarations and constructs owned semantic operations. */
 namespace sun::semantic_analysis {

@@ -4,6 +4,8 @@
 #include <string>
 
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
+#include "support/error.h"
 
 /** Keeps shared source fixtures private to these tests. */
 namespace {

@@ -1,7 +1,13 @@
 /** Checks the bounded exception payload and handler contracts. */
-#include "ast.h"
+#include <memory>
+#include <vector>
+#include "ast/exception_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "support/error.h"
+#include "types/type.h"
+#include "types/type_factory.h"
 
 /** Resolves exception control flow and local catch bindings. */
 namespace sun::semantic_analysis {

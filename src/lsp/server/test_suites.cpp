@@ -4,8 +4,11 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
+#include <set>
 #include <sstream>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -13,9 +16,10 @@
 #include "driver/build_graph.h"
 #include "driver/build_record.h"
 #include "driver/manifest_processor.h"
+#include "driver/sun_config.h"
+#include "llvm/Support/JSON.h"
 #include "lsp/declarations.h"
 #include "server.h"
-#include "support/sun_path.h"
 
 using sun::driver::ManifestProcessor;
 

@@ -1,7 +1,18 @@
 /** @file Context-local lowering of published semantic scalar types. */
+#include <algorithm>
+#include <cstddef>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Type.h>
+#include <utility>
+#include <vector>
 #include "abi/lowering_descriptors.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
 

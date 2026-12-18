@@ -1,5 +1,9 @@
 /** @file Copying and structural traversal for MatchNode. */
 #include "semantic_analysis/program/nodes/match_node.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/semantic_node.h"
+#include <memory>
+#include <vector>
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

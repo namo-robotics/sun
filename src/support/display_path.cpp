@@ -2,6 +2,11 @@
  */
 #include "support/display_path.h"
 
+#include <array>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <system_error>
 #include <utility>
 
 #include "support/terminal.h"

@@ -7,8 +7,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 
+#include "ast/class_definition_ast.h"
+#include "ast/module_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "moon_bundling/moon_builder.h"
@@ -16,8 +19,10 @@
 #include "parsing/formatter.h"
 #include "parsing/lexer.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/visibility.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
+#include "support/error.h"
 
 using sun::moon_bundling::MoonImport;
 using sun::semantic_analysis::Visibility;

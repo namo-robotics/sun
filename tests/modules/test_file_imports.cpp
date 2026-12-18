@@ -2,20 +2,40 @@
 #include <llvm/ADT/ScopeExit.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "ast.pb.h"
+#include "ast/type_annotation.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
+#include "llvm/IR/LLVMContext.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
+#include "moon_bundling/moon_import.h"
+#include "semantic_analysis/persistent_id.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "serialization/metadata_references.h"
 #include "support/error.h"
+#include "types/type.h"
 
 using sun::moon_bundling::MoonBuilder;
 using sun::moon_bundling::MoonImport;

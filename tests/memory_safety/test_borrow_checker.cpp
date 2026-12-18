@@ -2,8 +2,10 @@
 // Tests for the Rust-style borrow checker
 
 #include <gtest/gtest.h>
+#include <exception>
 
 #include "driver/execution_utils.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;

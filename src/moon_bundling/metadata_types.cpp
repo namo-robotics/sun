@@ -1,10 +1,31 @@
 #include "moon_bundling/metadata_types.h"
 
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "ast.pb.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/message.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "support/error.h"
+#include "types.pb.h"
+#include "types/array_type.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/nominal_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_cast.h"
+#include "types/type_factory.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {

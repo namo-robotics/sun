@@ -1,11 +1,19 @@
 #include "intrinsics/declarations.h"
 
+#include <memory>
+#include <span>
 #include <sstream>
+#include <vector>
 
+#include "ast/ast_common.h"
+#include "ast/function_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
 #include "generated/intrinsic_source.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
 #include "support/error.h"
+#include "types/type.h"
 #include "types/type_factory.h"
 
 /** Provides compiler-owned intrinsic declarations without emitting functions.

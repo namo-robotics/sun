@@ -1,43 +1,30 @@
 /** Checks writes to module variables and their value conversions. */
-#include <algorithm>
 #include <cassert>
-#include <set>
+#include <string>
 
-#include "semantic_analysis/class_analysis/field_initialization.h"
+#include "ast/expr_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "semantic_analysis/body_analysis/body_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
-#include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/module_path.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/symbol_names.h"
-#include "semantic_analysis/type_analysis/c_abi_types.h"
-#include "semantic_analysis/type_analysis/type_rules.h"
-#include "semantic_analysis/visibility.h"
-#include "support/config.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
+#include "types/module_type.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
-using sun::types::ClassMethod;
-using sun::types::LambdaType;
 using sun::types::TypePtr;
-using sun::types::Types;
 
-using sun::ast::ASTNodeType;
-using sun::ast::BlockExprAST;
 using sun::ast::ExprAST;
-using sun::ast::FunctionAST;
-using sun::ast::IndexAST;
-using sun::ast::MemberAccessAST;
 using sun::ast::MemberAssignmentAST;
-using sun::ast::PrototypeAST;
-using sun::ast::TernaryExprAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-using sun::types::Type;
 
-using sun::semantic_analysis::isBorrowableLvalue;
-using sun::semantic_analysis::isReservedIdentifier;
-using sun::semantic_analysis::methodVisibility;
 using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------

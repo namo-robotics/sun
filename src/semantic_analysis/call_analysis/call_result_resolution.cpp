@@ -1,17 +1,25 @@
 /** Resolves call results and validates builtin call contracts. */
-#include "codegen/intrinsics/intrinsics.h"
+#include "ast/ast_common.h"
+#include "ast/number_expr_ast.h"
+#include <string>
+#include "semantic_analysis/call_analysis/call_analyzer.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/pointer_types.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
 using sun::support::logAndThrowError;
 
 /** Resolves calls using the active semantic session. */
 namespace sun::semantic_analysis {
 using sun::types::EnumType;
-using sun::types::StaticPointerType;
 using sun::types::TypePtr;
 using sun::types::Types;
-using sun::types::unwrapRef;
 
 // -------------------------------------------------------------------
 // Intrinsic call result resolution

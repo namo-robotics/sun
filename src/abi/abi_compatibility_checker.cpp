@@ -1,26 +1,38 @@
 #include "abi/abi_compatibility_checker.h"
 
 #include <llvm/ADT/StringMap.h>
+#include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Support/Error.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_validation_scope.h"
 #include "abi/boundary_requirements.h"
 #include "abi/bundle_validation_cache.h"
+#include "abi/compatibility.h"
 #include "abi/library_abi_snapshot.h"
 #include "abi/native_requirements.h"
 #include "abi/nominal_identity.h"
 #include "abi/producer_identity.h"
 #include "abi/semantic_requirements.h"
 #include "abi/support_inventory.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
+#include "semantic_analysis/qualified_name.h"
 #include "support/content_hash.h"
 #include "support/display_path.h"
 #include "support/error.h"

@@ -5,8 +5,11 @@
 // The runner's i32 result is the exit code: 0 when every test passed.
 
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
+#include <cstdlib>
 #include <filesystem>
+#include <string>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"

@@ -3,6 +3,9 @@
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/Support/Casting.h"
 
 TEST(Tooling_Backend_Optimization, buffer_accessor_inlines_after_moon_linking) {
   sun::driver::initTestEnvironment();

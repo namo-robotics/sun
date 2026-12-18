@@ -2,11 +2,10 @@
 
 #include <gtest/gtest.h>
 
-#include <memory>
-#include <sstream>
 #include <string>
 
 #include "driver/execution_utils.h"
+#include "support/error.h"
 
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;

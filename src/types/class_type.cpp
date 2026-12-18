@@ -1,9 +1,16 @@
 /** Implements class relationships that require complete interface definitions.
  */
 #include "types/class_type.h"
+#include <algorithm>
+#include <cstddef>
+#include <vector>
 
 #include "types/argument_compatibility.h"
+#include "types/array_type.h"
 #include "types/interface_type.h"
+#include "types/reference_type.h"
+#include "types/type.h"
+#include "types/type_utils.h"
 
 /** Implements shared type descriptions and queries. */
 namespace sun::types {

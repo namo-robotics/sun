@@ -2,10 +2,29 @@
 
 #include "codegen/abi/extern_c.h"
 
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/IR/Attributes.h>
+#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/InstrTypes.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Metadata.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/TargetParser/Host.h>
+#include <cstddef>
+#include <cstdint>
+#include <llvm/TargetParser/Triple.h>
+#include <string>
+#include <vector>
 
+#include "codegen/abi/c_abi.h"
 #include "support/error.h"
 
 using sun::support::logAndThrowError;

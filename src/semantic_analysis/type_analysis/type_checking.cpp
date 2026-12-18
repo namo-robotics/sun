@@ -5,10 +5,13 @@
  * type_rules.
  */
 #include "semantic_analysis/type_analysis/type_checking.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include <cstdint>
 
 /** Pure type inference and compatibility rules used by semantic analysis. */
 namespace sun::semantic_analysis::type_analysis {
-using sun::types::Type;
 using sun::types::TypePtr;
 
 /** Reports whether an integer magnitude and sign fit the target numeric type.

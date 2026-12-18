@@ -1,13 +1,24 @@
 /** @file Completes semantic contracts for imported declarations on first use.
  */
-#include "ast.h"
+#include <set>
+#include "ast/class_definition_ast.h"
+#include "ast/enum_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "support/error.h"
 
 /** Resolves source and imported declarations into owned semantic records. */
 namespace sun::semantic_analysis::program {
-using ast::ExprAST;
 
 bool SemanticUnitBuilder::needsSemanticBody(DeclarationId id) const {
   return !constructionEnabled() || !isImportedDeclaration(id) ||

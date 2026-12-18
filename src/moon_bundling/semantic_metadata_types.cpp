@@ -1,7 +1,19 @@
 /** @file Exports language metadata from the published semantic unit. */
 #include "moon_bundling/semantic_metadata_types.h"
+#include <cstddef>
+#include <string>
 
+#include "ast.pb.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_use.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
+#include "types.pb.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {

@@ -1,9 +1,14 @@
 // definition.cpp — Go-to-definition for the language server
 
 #include "lsp/definition.h"
+#include <optional>
+#include <string>
 
+#include "ast/block_expr_ast.h"
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
+#include "lsp/semantic_queries.h"
+#include "lsp/symbol_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */

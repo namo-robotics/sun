@@ -1,8 +1,16 @@
 /** @file Source and type queries independent of annotated syntax. */
 #include "lsp/semantic_queries.h"
+#include <cstddef>
+#include <string>
+#include <vector>
 
 #include "lsp/declarations.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/source.h"
+#include "semantic_analysis/program/type.h"
 #include "support/error.h"
+#include "support/position.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */

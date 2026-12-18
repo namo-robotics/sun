@@ -12,6 +12,7 @@
 
 #include "driver/execution_utils.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "types/type_factory.h"
 
 using sun::types::Types;
 

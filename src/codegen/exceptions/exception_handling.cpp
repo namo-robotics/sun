@@ -1,14 +1,14 @@
 /** Emits unsafe scopes and calls that may unwind through ownership cleanup. */
-#include <llvm/IR/Constants.h>
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/Twine.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Support/Casting.h>
 
-#include <optional>
-#include <string>
 
 #include "abi/lowering_descriptors.h"
-#include "codegen/codegen_visitor.h"
 #include "codegen/exceptions/exception_generator.h"
 
 using namespace llvm;

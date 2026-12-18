@@ -1,7 +1,11 @@
 /** Adapts fallible entrypoints to native or JIT return values. */
 #include "driver/driver.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
+#include "support/position.h"
 
 /** Coordinates compilation and execution of program entrypoints. */
 namespace sun::driver {

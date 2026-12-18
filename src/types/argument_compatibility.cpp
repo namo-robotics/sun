@@ -1,8 +1,17 @@
 // argument_compatibility.cpp — Which values may stand in for which types
 
 #include "types/argument_compatibility.h"
+#include <cstddef>
 
 #include "abi/abi_compatibility_checker.h"
+#include "abi/nominal_identity.h"
+#include "types/array_type.h"
+#include "types/class_type.h"
+#include "types/function_type.h"
+#include "types/lambda_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
+#include "types/type.h"
 #include "types/type_utils.h"
 
 /** Type definitions shared by analysis and code generation. */

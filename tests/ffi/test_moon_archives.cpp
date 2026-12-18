@@ -14,16 +14,21 @@
 
 #include <gtest/gtest.h>
 #include <llvm/Support/MemoryBufferRef.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
+#include <vector>
 
 #include "driver/compiler.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/LLVMContext.h"
 #include "moon_bundling/archive_symbols.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"

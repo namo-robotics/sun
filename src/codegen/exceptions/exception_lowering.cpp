@@ -1,6 +1,23 @@
 /** Lowers source exceptions to bounded storage and table-based native
  * unwinding. */
+#include <cstddef>
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/Twine.h>
+#include <llvm/IR/CFG.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Metadata.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Casting.h>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "abi/exception_layout.h"
 #include "abi/lowering_descriptors.h"
@@ -8,9 +25,16 @@
 #include "codegen/exceptions/exception_generator.h"
 #include "codegen/exceptions/storage_types.h"
 #include "codegen/llvm_value_layouts.h"
+#include "intrinsics/intrinsic.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/ids.h"
+#include "semantic_analysis/program/nodes/intrinsic_node.h"
+#include "semantic_analysis/program/nodes/throw_node.h"
+#include "semantic_analysis/program/nodes/try_node.h"
+#include "support/error.h"
+#include "support/position.h"
 
 /** Generates exception descriptors, transfer operations, and handler tables. */
 namespace sun::codegen::exceptions {

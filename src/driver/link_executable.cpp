@@ -1,9 +1,25 @@
 /** Links native Sun executables and collects driver diagnostics. */
+#include <sys/wait.h> // IWYU pragma: keep
 #include <llvm/ADT/ScopeExit.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
-#include <sys/wait.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/TargetParser/Triple.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "driver/compiler.h"
+#include "support/terminal.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_stage.h"
 
 using sun::support::TimingStage;
 /** Short name for the centrally defined timing stages. */

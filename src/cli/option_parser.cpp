@@ -2,13 +2,41 @@
 #include "cli/option_parser.h"
 
 #include <charconv>
+#include <cstddef>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "abi/exception_layout.h"
 #include "abi/support_inventory.h"
+#include "cli/command_message.h"
+#include "cli/command_options.h"
+#include "cli/command_response.h"
 #include "cli/command_support.h"
+#include "cli/commands/abi_info_command.h"
+#include "cli/commands/bindgen_command.h"
+#include "cli/commands/build_command.h"
+#include "cli/commands/build_compile_command.h"
+#include "cli/commands/dependency_install_command.h"
+#include "cli/commands/dependency_path_command.h"
+#include "cli/commands/describe_command.h"
+#include "cli/commands/fmt_command.h"
+#include "cli/commands/help_command.h"
+#include "cli/commands/invalid_command.h"
+#include "cli/commands/resolve_command.h"
+#include "cli/commands/run_command.h"
+#include "cli/commands/test_command.h"
+#include "cli/commands/version_command.h"
+#include "cli/options.h"
 #include "cli/sun_command.h"
 #include "cli/usage.h"
+#include "driver/c_bindings.h"
+#include "driver/compiler.h"
+#include "moon_bundling/moon_import.h"
 
 /** Parses command-line options and runs the selected compiler command. */
 namespace sun::cli {

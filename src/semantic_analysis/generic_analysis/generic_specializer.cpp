@@ -1,27 +1,50 @@
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/type_constraint.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_registry.h"
 // generic_specializer.cpp — Monomorphization (see generic_specializer.h)
 
 #include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
 #include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/generic_analysis/generic_specializer.h"
-#include "semantic_analysis/generic_analysis/generic_type_arguments.h"
 #include "semantic_analysis/item_refs.h"
-#include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/config.h"
 #include "support/error.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
 
-using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::SpecializationKey;
 using sun::types::ClassType;
 using sun::types::InterfaceType;
@@ -43,7 +66,7 @@ using sun::types::Type;
 using sun::semantic_analysis::formatFunctionSignature;
 using sun::semantic_analysis::methodVisibility;
 using sun::semantic_analysis::type_analysis::anyMentionsTypeParameter;
-using sun::semantic_analysis::type_analysis::isAssignableTo;
+using sun::types::isAssignableTo;
 using sun::semantic_analysis::type_analysis::mentionsTypeParameter;
 using sun::types::unwrapRef;
 

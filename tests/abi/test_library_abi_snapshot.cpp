@@ -1,16 +1,22 @@
 /** Exercises checked library revisions through packaging, imports, and JIT. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
 
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
+#include "abi/compatibility.h"
 #include "abi/library_abi_snapshot.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "driver/sun_value.h"
+#include "moon.pb.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
-#include "support/error.h"
+#include "moon_bundling/moon_import.h"
 
 /** Keeps revision fixtures isolated from other compiler tests. */
 namespace {

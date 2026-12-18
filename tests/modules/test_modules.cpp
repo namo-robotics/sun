@@ -2,26 +2,38 @@
 // Tests for the module system
 
 #include <gtest/gtest.h>
+#include <stdlib.h>
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
 #include <memory>
-#include <sstream>
-#include <stdexcept>
+#include <set>
 #include <string>
 
-#include "codegen/codegen.h"
-#include "codegen/codegen_visitor.h"
+#include "ast/ast_common.h"
+#include "ast/module_ast.h"
+#include "ast/using_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
-#include "driver/package.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Casting.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
-#include "parsing/lexer.h"
+#include "moon_bundling/moon_import.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/content_hash.h"
+#include "support/error.h"
 
 using sun::moon_bundling::MoonImport;
 

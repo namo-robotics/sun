@@ -10,13 +10,19 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
+#include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/global_init.h"
-#include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program/type.h"
+#include "types/type_factory.h"
 
 using sun::driver::Driver;
 using sun::semantic_analysis::constants::ConstantValue;

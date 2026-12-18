@@ -15,13 +15,32 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "abi/abi_compatibility_checker.h"
+#include "abi/compatibility.h"
 #include "abi/native_requirements.h"
 #include "driver/compiler.h"
 #include "driver/input_hash.h"
 #include "driver/manifest_processor.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/Casting.h"
+#include "llvm/Support/Error.h"
+#include "moon.pb.h"
 #include "moon_bundling/archive_symbols.h"
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"

@@ -4,6 +4,8 @@
 // nested scopes.
 
 #include <gtest/gtest.h>
+#include <exception>
+#include <string>
 
 #include "driver/execution_utils.h"
 
