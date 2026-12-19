@@ -1,0 +1,33 @@
+/** @file Declaration record hierarchy and associated metadata. */
+#pragma once
+
+// IWYU pragma: begin_exports
+#include "semantic_analysis/program/declarations/alias_declaration_record.h"
+#include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/capture_description.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_identity.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
+#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_use.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/reference_declaration_record.h"
+#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
+#include "semantic_analysis/program/declarations/specialization.h"
+#include "semantic_analysis/program/declarations/template_record.h"
+#include "semantic_analysis/program/declarations/type_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/typed_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+// IWYU pragma: end_exports
