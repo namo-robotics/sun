@@ -1,0 +1,224 @@
+/** Owns nominal type registration and specialization identities for a session.
+ */
+#pragma once
+
+#include "types/types.h"
+
+/** Registers declarations and their nominal types during semantic analysis. */
+namespace sun::semantic_analysis {
+/** The semantic inputs that distinguish instances of one template. */
+struct SpecializationKey {
+  DeclarationId source;
+  DeclarationId enclosing;
+  std::vector<sun::types::TypePtr> arguments;
+  std::optional<std::vector<sun::types::TypePtr>> variadic;
+
+  /** Compare semantic types, including nominal declaration identities. */
+  bool operator==(const SpecializationKey& other) const;
+};
+
+/** Bucket instances by template and argument kinds; equality checks structure.
+ */
+struct SpecializationKeyHash {
+  /** Computes a hash for the supplied value for use in unordered containers. */
+  size_t operator()(const SpecializationKey& key) const {
+    size_t hash = key.source.index();
+    auto combine = [&](size_t value) { hash = hash * 31 + value; };
+    combine(key.enclosing.index());
+    combine(key.arguments.size());
+    for (const auto& arg : key.arguments) {
+      combine(arg ? static_cast<size_t>(arg->getKind()) + 1 : 0);
+    }
+    combine(key.variadic.has_value());
+    if (key.variadic) {
+      combine(key.variadic->size());
+      for (const auto& arg : *key.variadic) {
+        combine(arg ? static_cast<size_t>(arg->getKind()) + 1 : 0);
+      }
+    }
+    return hash;
+  }
+};
+
+/**
+ * TypeRegistry - Per-compilation-unit registry for class and interface types.
+ *
+ * This replaces the static caches in Types class to avoid cross-test pollution.
+ * One exists per compilation, as part of its SemanticAnalysisState, next to the
+ * DeclarationRegistry whose declarations its types are created for.
+ */
+class TypeRegistry {
+  // The declarations types are created for; owned by the analysis state.
+  DeclarationRegistry& declarations_;
+  std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
+      nominalTypes_;
+
+  /** Looks up the class, interface, or enum type for a declaration identity. */
+  template <typename T>
+  std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
+    const auto& record = declarations_.getDeclarationRecord(id);
+    if (declarations_.getSourceKind(id) != kind) {
+      sun::support::logAndThrowError(
+          "Declaration kind does not match nominal type");
+    }
+    auto found = nominalTypes_.find(id);
+    if (found != nominalTypes_.end()) {
+      return std::static_pointer_cast<T>(found->second);
+    }
+    auto type = std::make_shared<T>(record.name);
+    type->declarationId_ = id;
+    type->declarationSession_ = declarations_.getSessionIdentity();
+    nominalTypes_.emplace(id, type);
+    return type;
+  }
+
+  std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
+      specializations_;
+
+ public:
+  /** Creates nominal types tied to declarations, which must outlive this
+   * registry. */
+  explicit TypeRegistry(DeclarationRegistry& declarations)
+      : declarations_(declarations) {}
+
+  /**
+   * Non-copyable to prevent accidental duplication
+   */
+  TypeRegistry(const TypeRegistry&) = delete;
+  /** Disallows assignment so ownership and object identity cannot be
+   * duplicated. */
+  TypeRegistry& operator=(const TypeRegistry&) = delete;
+
+  /**
+   * Movable
+   */
+  TypeRegistry(TypeRegistry&&) = default;
+  /** Disallows move assignment because the declaration table cannot be rebound.
+   */
+  TypeRegistry& operator=(TypeRegistry&&) = delete;
+
+  /** Get a source class before its source name has been assigned. */
+  std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id) {
+    return nominalType<sun::types::ClassType>(id, DeclarationKind::Class);
+  }
+
+  /** Bind the current source name to a source class's existing identity. */
+  std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id,
+                                                  const QualifiedName& name) {
+    auto type = getClass(id);
+    if (!type->getQualifiedName().baseName.empty() &&
+        type->getQualifiedName() != name) {
+      sun::support::logAndThrowError(
+          "Cannot change a nominal type's assigned source name");
+    }
+    type->name_ = name.lookupName();
+    type->setQualifiedName(name);
+    type->setBaseName(name.baseName);
+    return type;
+  }
+
+  /** Get a source interface before its source name has been assigned. */
+  std::shared_ptr<sun::types::InterfaceType> getInterface(DeclarationId id) {
+    return nominalType<sun::types::InterfaceType>(id,
+                                                  DeclarationKind::Interface);
+  }
+
+  /** Bind the current source name to a source interface's identity. */
+  std::shared_ptr<sun::types::InterfaceType> getInterface(
+      DeclarationId id, const QualifiedName& name) {
+    auto type = getInterface(id);
+    if (!type->getQualifiedName().baseName.empty() &&
+        type->getQualifiedName() != name) {
+      sun::support::logAndThrowError(
+          "Cannot change a nominal type's assigned source name");
+    }
+    type->name = name.lookupName();
+    type->setQualifiedName(name);
+    type->setBaseName(name.baseName);
+    return type;
+  }
+
+  /** Get a source enum before its source name has been assigned. */
+  std::shared_ptr<sun::types::EnumType> getEnum(DeclarationId id) {
+    return nominalType<sun::types::EnumType>(id, DeclarationKind::Enum);
+  }
+
+  /** Bind the current source name to a source enum's existing identity. */
+  std::shared_ptr<sun::types::EnumType> getEnum(DeclarationId id,
+                                                const QualifiedName& name) {
+    auto type = getEnum(id);
+    if (!type->getQualifiedName().baseName.empty() &&
+        type->getQualifiedName() != name) {
+      sun::support::logAndThrowError(
+          "Cannot change a nominal type's assigned source name");
+    }
+    type->name_ = name.lookupName();
+    type->setQualifiedName(name);
+    type->setBaseName(name.baseName);
+    return type;
+  }
+
+  /** Intern an instance before resolving its members or body. */
+  DeclarationId specialize(const SpecializationKey& key) {
+    auto found = specializations_.find(key);
+    if (found != specializations_.end()) {
+      return found->second;
+    }
+    const auto& source = declarations_.getDeclarationRecord(key.source);
+    auto id = declarations_.registerDeclaration(
+        declarations_.getSourceKind(key.source), source.name,
+        key.enclosing ? key.enclosing : source.owner, source.module,
+        std::make_shared<const SpecializationKey>(key), key.source);
+    specializations_.emplace(key, id);
+    return id;
+  }
+
+  /** Return an existing instance without allocating a declaration. */
+  DeclarationId findSpecialization(const SpecializationKey& key) const {
+    auto found = specializations_.find(key);
+    return found == specializations_.end() ? DeclarationId{} : found->second;
+  }
+
+  /** Configure the class attached to an interned specialization. */
+  std::shared_ptr<sun::types::ClassType> getSpecializedClass(
+      DeclarationId id, const QualifiedName& name, const QualifiedName& source,
+      const std::vector<sun::types::TypePtr>& arguments) {
+    auto type = getClass(id, name);
+    type->baseGenericName = source.lookupName();
+    type->setBaseName(source.display());
+    type->typeArguments = arguments;
+    type->setGenericQualifiedName(source);
+    return type;
+  }
+
+  /** Intern a generic interface template by its source declaration. */
+  std::shared_ptr<sun::types::InterfaceType> getGenericInterface(
+      DeclarationId declaration, const QualifiedName& name,
+      std::vector<std::string> typeParams) {
+    auto type = getInterface(declaration, name);
+    type->typeParameters = std::move(typeParams);
+    return type;
+  }
+
+  /** Configure the interface attached to an interned specialization. */
+  std::shared_ptr<sun::types::InterfaceType> getSpecializedInterface(
+      DeclarationId id, const QualifiedName& name, const QualifiedName& source,
+      const std::vector<sun::types::TypePtr>& arguments) {
+    auto type = getInterface(id, name);
+    type->baseGenericName = source.lookupName();
+    type->setBaseName(source.baseName);
+    type->typeArguments = arguments;
+    type->setGenericQualifiedName(source);
+    return type;
+  }
+
+  /**
+   * Clear all caches (useful for REPL reset)
+   */
+  void clear() {
+    nominalTypes_.clear();
+    specializations_.clear();
+  }
+};
+
+}  // namespace sun::semantic_analysis
