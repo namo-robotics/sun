@@ -99,12 +99,12 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
     return;
   }
 
-  SemanticContext::DeclarationCollectionGuard collection(ctx_);
-  bindDeclarationImports(block);
+  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  bindImportsAndExtensions(block);
   collectPreparedDeclarations(block);
 }
 
-void DeclarationAnalyzer::bindDeclarationImports(BlockExprAST& block) {
+void DeclarationAnalyzer::bindImportsAndExtensions(BlockExprAST& block) {
   // Bind this block's imports before anything in it is resolved. Declaration
   // order does not matter at module level, and a merged bundle places every
   // file-level `using` after the modules it precedes in source, so the
@@ -118,15 +118,21 @@ void DeclarationAnalyzer::bindDeclarationImports(BlockExprAST& block) {
     }
   }
 
-  // Bind nested imports before resolving any alias at its definition site.
+  // Bind nested imports and attach source extensions before resolving
+  // contracts.
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
+      case ASTNodeType::CLASS_DEFINITION: {
+        sema_.classes().mergeSourcePartialClass(
+            static_cast<ClassDefinitionAST&>(*expr));
+        break;
+      }
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
-        bindDeclarationImports(const_cast<BlockExprAST&>(nsDecl.getBody()));
+        bindImportsAndExtensions(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
       }
       case ASTNodeType::MOON_SCOPE: {
@@ -139,7 +145,8 @@ void DeclarationAnalyzer::bindDeclarationImports(BlockExprAST& block) {
         }
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
-        bindDeclarationImports(const_cast<BlockExprAST&>(moonScope.getBody()));
+        bindImportsAndExtensions(
+            const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
       }
       default:
@@ -226,7 +233,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
     }
     auto prepare = [this, &classDef, qualifiedClass, classType] {
       registerClassShape(classDef, qualifiedClass, classType);
-      sema_.builder().beginDeclarationConstruction(classDef);
+      if (!classDef.isPrecompiled()) {
+        sema_.classes().prepareClassContract(classDef, classType);
+      }
     };
     if (!deferDeclaration(classDef, prepare)) {
       prepare();
@@ -650,10 +659,10 @@ void DeclarationAnalyzer::registerClassShape(
 
 void DeclarationAnalyzer::collectDeclarations(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
-  SemanticContext::DeclarationCollectionGuard collection(ctx_);
+  SemanticContext::CollectDeclarationsGuard collection(ctx_);
   passes::forEachImportedBody(
       imports, ctx_,
-      [this](sun::ast::BlockExprAST& body) { bindDeclarationImports(body); });
+      [this](sun::ast::BlockExprAST& body) { bindImportsAndExtensions(body); });
   passes::forEachImportedBody(imports, ctx_,
                               [this](sun::ast::BlockExprAST& body) {
                                 collectPreparedDeclarations(body);

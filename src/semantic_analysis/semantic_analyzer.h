@@ -56,15 +56,15 @@ using sun::ast::PrototypeAST;
 using QualifiedName = sun::semantic_analysis::QualifiedName;
 
 /** Identifies the active frontend operation and restricts body analysis.
- * For example, DeclarationCollection must not enter callable bodies.
+ * For example, CollectDeclarations must not enter callable bodies.
  * These phases do not imply immutable contract publication.
  */
 enum class SemanticAnalysisPhase {
   OutsideProgramAnalysis,
   PrepareImports,
   RegisterDeclarations,
-  DeclarationCollection,
-  ConstantEvaluation,
+  CollectDeclarations,
+  EvaluateConstants,
   AnalyzeBodies,
   EvaluateGlobalInitializers,
   CheckImportedAssertions,
@@ -89,8 +89,8 @@ class SemanticAnalyzer {
   void analyzePrerequisiteBody(const ast::FunctionAST &function);
 
   /** Dispatches and times one frontend phase, restoring the phase on exit.
-   * For example, DeclarationCollection registers types and resolves
-   * signatures.
+   * For example, CollectDeclarations resolves signatures using registered
+   * types.
    * @param phase Operation to execute; OutsideProgramAnalysis is not
    * executable.
    * @param block Prepared source and imported declaration syntax.
@@ -137,17 +137,19 @@ class SemanticAnalyzer {
 
   /** Register and check loaded bundles before visiting source declarations. */
   void prepareImports(sun::ast::BlockExprAST &block);
-  /** Assign identities and names before registering source globals. */
-  void prepareDeclarations(sun::ast::BlockExprAST &block,
-                           const std::string &artifactHash);
-  /** Register source types before resolving fields and callable signatures. */
-  void declarationCollection(sun::ast::BlockExprAST &block);
+  /** Assign source identities and names, then register globals, types, and
+   * templates in their scopes. */
+  void registerDeclarations(sun::ast::BlockExprAST &block,
+                            const std::string &artifactHash);
+  /** Resolve fields, signatures, and conformance using registered declarations.
+   */
+  void collectDeclarations(sun::ast::BlockExprAST &block);
   /** Resolve the pending declaration work list through constant evaluation.
    * For example, an array contract can request a function body, evaluate its
    * dimension, and unblock another declaration. Finish only when every pending
    * declaration is ready; report dependency cycles and evaluation failures.
    */
-  void constantEvaluation();
+  void evaluateConstants();
   /** Check specializations requested by signatures, then bodies and their
    * requests. */
   void analyzeBodies(sun::ast::BlockExprAST &block);

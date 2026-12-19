@@ -40,45 +40,50 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
   phase_ = phase;
   switch (phase) {
     case SemanticAnalysisPhase::PrepareImports: {
-      support::TimingStage timing(support::timing_stages::SemanticImports);
+      support::TimingStage timing(
+          support::timing_stages::SemanticPrepareImports);
       prepareImports(block);
       break;
     }
     case SemanticAnalysisPhase::RegisterDeclarations: {
-      support::TimingStage timing(support::timing_stages::SemanticDeclarations);
-      prepareDeclarations(block, artifactHash);
+      support::TimingStage timing(
+          support::timing_stages::SemanticRegisterDeclarations);
+      registerDeclarations(block, artifactHash);
       break;
     }
-    case SemanticAnalysisPhase::DeclarationCollection: {
+    case SemanticAnalysisPhase::CollectDeclarations: {
       support::TimingStage timing(
-          support::timing_stages::SemanticDeclarationCollection);
-      declarationCollection(block);
+          support::timing_stages::SemanticCollectDeclarations);
+      collectDeclarations(block);
       break;
     }
-    case SemanticAnalysisPhase::ConstantEvaluation: {
+    case SemanticAnalysisPhase::EvaluateConstants: {
       support::TimingStage timing(
-          support::timing_stages::SemanticConstantEvaluation);
-      constantEvaluation();
+          support::timing_stages::SemanticEvaluateConstants);
+      evaluateConstants();
       break;
     }
     case SemanticAnalysisPhase::AnalyzeBodies: {
-      support::TimingStage timing(support::timing_stages::SemanticBodies);
+      support::TimingStage timing(
+          support::timing_stages::SemanticAnalyzeBodies);
       analyzeBodies(block);
       break;
     }
     case SemanticAnalysisPhase::EvaluateGlobalInitializers: {
-      support::TimingStage timing(support::timing_stages::SemanticInitializers);
+      support::TimingStage timing(
+          support::timing_stages::SemanticEvaluateGlobalInitializers);
       evaluateGlobalInitializers(block);
       break;
     }
     case SemanticAnalysisPhase::CheckImportedAssertions: {
       support::TimingStage timing(
-          support::timing_stages::SemanticImportedAssertions);
+          support::timing_stages::SemanticCheckImportedAssertions);
       checkImportedAssertions(block);
       break;
     }
     case SemanticAnalysisPhase::PublishProgram: {
-      support::TimingStage timing(support::timing_stages::SemanticPublication);
+      support::TimingStage timing(
+          support::timing_stages::SemanticPublishProgram);
       // Expanded interface defaults retain derived identities in exports.
       PersistentDeclarationId::assignOriginals(
           block, ctx_.state().declarationRegistry, artifactHash);
@@ -115,8 +120,8 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::ImportCompletionPass(*this).run(imports);
 }
 
-void SemanticAnalyzer::prepareDeclarations(sun::ast::BlockExprAST& block,
-                                           const std::string& artifactHash) {
+void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
+                                            const std::string& artifactHash) {
   auto& registry = ctx_.state().declarationRegistry;
   passes::FieldInitializerPreparationPass().run(block,
                                                 /*skipImportedMoons=*/true);
@@ -127,14 +132,14 @@ void SemanticAnalyzer::prepareDeclarations(sun::ast::BlockExprAST& block,
       .run(block, ctx_.getCurrentScopePath(), ctx_.isAtModuleLevel(),
            /*skipImportedMoons=*/true);
   passes::GlobalRegistrationPass(registry, ctx_.expressionFacts()).run(block);
+  passes::TypeRegistrationPass(ctx_).run(block);
 }
 
-void SemanticAnalyzer::declarationCollection(sun::ast::BlockExprAST& block) {
-  passes::TypeRegistrationPass(ctx_).run(block);
+void SemanticAnalyzer::collectDeclarations(sun::ast::BlockExprAST& block) {
   declarations_.collectDeclarations(block);
 }
 
-void SemanticAnalyzer::constantEvaluation() {
+void SemanticAnalyzer::evaluateConstants() {
   declarations_.resolvePendingDeclarations();
   if (declarations_.pendingDeclarationCount() != 0) {
     support::logAndThrowError(
@@ -187,7 +192,7 @@ void SemanticAnalyzer::requireBodyAnalysisAllowed(
         expression.getLocation());
   }
   if (phase_ != SemanticAnalysisPhase::AnalyzeBodies &&
-      phase_ != SemanticAnalysisPhase::ConstantEvaluation &&
+      phase_ != SemanticAnalysisPhase::EvaluateConstants &&
       phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
     support::logAndThrowError(
         "Internal error: cannot analyze a body in this semantic phase",
@@ -199,7 +204,7 @@ const constants::GlobalInitRecord&
 SemanticAnalyzer::evaluateDeclarationConstant(
     const ast::VariableCreationAST& global) {
   std::function<void(const ast::FunctionAST&)> prepareBody;
-  if (phase_ == SemanticAnalysisPhase::ConstantEvaluation) {
+  if (phase_ == SemanticAnalysisPhase::EvaluateConstants) {
     prepareBody = [this](const ast::FunctionAST& function) {
       analyzePrerequisiteBody(function);
     };
@@ -224,7 +229,7 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
   auto restore = llvm::make_scope_exit(
       [&] { prerequisiteBodiesInProgress_.erase(&function); });
   support::TimingStage timing(
-      support::timing_stages::SemanticConstantEvaluationBodies);
+      support::timing_stages::SemanticAnalyzePrerequisiteBodies);
   const auto id = ctx_.declarationRegistry().getDeclarationId(function);
   const auto module =
       ctx_.declarationRegistry().getDeclarationRecord(id).module;

@@ -41,12 +41,14 @@ flowchart TD
 
 | Operation | Responsibility |
 | --- | --- |
-| Prepare imports and register declarations | Establish identities, names, scopes, and imported lookup information. |
-| `declarationCollection` | Resolve available signatures, fields, and storage types directly into declaration records. Mark declarations needing constants or initializer type inference as pending. |
-| `constantEvaluation` | Complete pending declarations, checking only the bodies needed to evaluate their constants. Report dependency cycles. |
-| Body analysis | Check remaining bodies and initializers, attaching semantic operations to the existing records. Reuse bodies already checked during constant evaluation. |
-| Final checks | Determine global initialization behavior and check imported ABI assertions. |
-| Publication | Validate and publish the completed `SemanticUnit`. |
+| `PrepareImports` | Register and complete imported declarations and lookup information. |
+| `RegisterDeclarations` | Assign source identities and names, create frontend type objects, and register globals, types, and templates in their scopes. |
+| `CollectDeclarations` | Resolve available signatures, fields, storage types, and source class/interface conformance into declaration records. Mark declarations needing constants or initializer type inference as pending. |
+| `EvaluateConstants` | Complete pending declarations, checking only the bodies needed to evaluate their constants. Report dependency cycles. |
+| `AnalyzeBodies` | Check remaining bodies and initializers, attaching semantic operations to the existing records. Reuse bodies already checked during constant evaluation. |
+| `EvaluateGlobalInitializers` | Determine constant values and startup initialization work. |
+| `CheckImportedAssertions` | Check imported ABI assertions. |
+| `PublishProgram` | Validate and publish the completed `SemanticUnit`. |
 
 Imported records and generic specializations are completed as needed through the
 same analyzers and builder.

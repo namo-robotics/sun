@@ -538,6 +538,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
               static_cast<const InterfaceType*>(requiredReturnType.get());
           auto* returned =
               static_cast<const ClassType*>(classMethodInfo->returnType.get());
+          ensureClassInterfaces(returned->getDeclarationId());
           if (returned->implementsInterface(*required)) {
             returnOk = true;
             classType->markStaticOnlyInterface(*interfaceType);
