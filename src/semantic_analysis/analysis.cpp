@@ -5,7 +5,10 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/expr_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/globals.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
@@ -49,13 +52,12 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
   try {
     runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
     runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
-    runPhase(SemanticAnalysisPhase::ResolveTypesAndSignatures, block,
-             artifactHash);
-    runPhase(SemanticAnalysisPhase::PrepareConstructionInputs, block,
-             artifactHash);
-    runPhase(SemanticAnalysisPhase::ConstructDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::DeclarationCollection, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::ConstantEvaluation, block, artifactHash);
     runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
+             artifactHash);
+    runPhase(SemanticAnalysisPhase::CheckImportedAssertions, block,
              artifactHash);
     return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
   } catch (...) {

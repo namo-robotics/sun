@@ -15,7 +15,6 @@
 
 #include "ast/type_annotation.h"
 #include "ast/type_constraint.h"
-#include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -359,10 +358,7 @@ size_t TypeResolver::resolveArrayDimension(
   const auto& constant = *declaration;
   const auto* decision = ctx_.expressionFacts().globalInitializer(constant);
   if (!decision) {
-    decision =
-        &constants::ConstantEvaluator(declarations, ctx_.expressionFacts(),
-                                      ctx_.state().prototypes)
-             .evaluateGlobalInitializer(constant);
+    decision = &sema_.evaluateDeclarationConstant(constant);
   }
   if (decision->kind != GlobalInitKind::Image || !decision->value) {
     reject("must be known at compile time, but '" + name +
@@ -683,7 +679,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
                                       : resolved.baseName;
 
   // Check for type aliases (lexically scoped)
-  auto aliasType = ctx_.findTypeAlias(lookupName);
+  auto aliasType = sema_.declarations().resolveTypeAlias(lookupName);
   if (aliasType) {
     return aliasType;
   }
@@ -691,6 +687,13 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
   // Check for user-defined class types
   auto classType = ctx_.lookupClass(lookupName);
   if (classType) {
+    if (!ctx_.isCollectingDeclarations()) {
+      const auto found =
+          ctx_.classDefinitions.find(classType->getDeclarationId());
+      if (found != ctx_.classDefinitions.end()) {
+        sema_.declarations().requirePreparedDeclaration(*found->second.node);
+      }
+    }
     return classType;
   }
 

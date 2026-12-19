@@ -47,6 +47,10 @@ program::CallableDeclarationRecord& SemanticUnitBuilder::semanticFunction(
     DeclarationId id) {
   if (!construction_.functions.contains(id)) {
     ensureImportedDeclaration(id);
+    if (!construction_.functions.contains(id)) {
+      support::logAndThrowError(
+          "Missing collected callable declaration record");
+    }
   }
   return mutableDeclaration<program::CallableDeclarationRecord>(id);
 }

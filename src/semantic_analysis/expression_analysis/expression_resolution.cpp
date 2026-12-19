@@ -75,6 +75,7 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
   auto resolved = ctx_.resolveNameWithUsings(name);
 
   // Check if it's a named function
+  sema_.declarations().requireFunctionSignatures(name);
   auto funcs = ctx_.getAllFunctions(resolved.baseName);
   if (funcs.size() == 1) {
     ctx_.expressionFacts().setTarget(varRef, funcs[0].declarationId);

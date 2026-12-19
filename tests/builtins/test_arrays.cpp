@@ -595,25 +595,26 @@ TEST(Builtins_Arrays, named_size_rejects_what_is_not_a_usable_constant) {
                                 "constant");
 }
 
-// A class field and a function signature need their sizes before any
-// function can be called, so such a size cannot be computed by one.
-TEST(Builtins_Arrays, named_size_of_a_field_cannot_come_from_a_function_call) {
-  EXPECT_SUN_ERROR_WITH_MESSAGE(
-      executeString(R"(
+/** Field layouts can wait for a pure function body used by their array size. */
+TEST(Builtins_Arrays, named_size_of_a_field_uses_a_prerequisite_body) {
+  EXPECT_EQ(executeString(R"(
+    /** Computes the required field size. */
     function half(x: i64) i64 { return x / 2; }
     const SIZE: i64 = half(8);
+    /** Owns the array whose layout waits for SIZE. */
     class Buf {
         var data: array<i32, SIZE>;
+        /** Initializes the resolved storage. */
         init() { this.data = [1, 2, 3, 4]; }
     }
-    function main() i32 { return 0; }
+    /** Exercises the final layout at runtime. */
+    function main() i32 { var b = Buf(); return b.data[3]; }
   )"),
-      "'SIZE' is needed by a class field or a function signature, so its "
-      "value cannot come from calling a function");
+            4);
 }
 
-// A generic call is a function call too.
-TEST(Builtins_Arrays, named_size_of_a_field_cannot_come_from_a_generic_call) {
+/** Generic calls remain outside the constant evaluator's supported forms. */
+TEST(Builtins_Arrays, named_size_rejects_unsupported_generic_constant_call) {
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       executeString(R"(
     function make<T>() i64 { return 4; }
@@ -624,13 +625,11 @@ TEST(Builtins_Arrays, named_size_of_a_field_cannot_come_from_a_generic_call) {
     }
     function main() i32 { return 0; }
   )"),
-      "'SIZE' is needed by a class field or a function signature, so its "
-      "value cannot come from calling a function");
+      "array size 'SIZE' must be known at compile time");
 }
 
-// A call nested inside a struct literal is still found.
-TEST(Builtins_Arrays,
-     named_size_of_a_field_cannot_come_from_a_call_in_a_struct_literal) {
+/** Struct-valued globals cannot yet supply compile-time array dimensions. */
+TEST(Builtins_Arrays, named_size_rejects_unsupported_struct_constant) {
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       executeString(R"(
     function half(x: i64) i64 { return x / 2; }
@@ -643,8 +642,7 @@ TEST(Builtins_Arrays,
     }
     function main() i32 { return 0; }
   )"),
-      "'P' is needed by a class field or a function signature, so its "
-      "value cannot come from calling a function");
+      "array size 'SIZE' must be known at compile time");
 }
 
 // A size is a number or a name. An expression is given a name first:

@@ -10,7 +10,10 @@
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
+#include "ast/enum_definition_ast.h"
 #include "ast/function_ast.h"
+#include "ast/interface_definition_ast.h"
 #include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
 #include "ast/prototype_ast.h"
@@ -22,6 +25,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/passes/import_traversal.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_scope.h"
@@ -96,7 +100,11 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
   }
 
   SemanticContext::DeclarationCollectionGuard collection(ctx_);
+  bindDeclarationImports(block);
+  collectPreparedDeclarations(block);
+}
 
+void DeclarationAnalyzer::bindDeclarationImports(BlockExprAST& block) {
   // Bind this block's imports before anything in it is resolved. Declaration
   // order does not matter at module level, and a merged bundle places every
   // file-level `using` after the modules it precedes in source, so the
@@ -110,15 +118,15 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
     }
   }
 
-  // Collect nested modules in the scopes prepared by type registration.
+  // Bind nested imports before resolving any alias at its definition site.
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
+        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
-        collectDeclarations(const_cast<BlockExprAST&>(nsDecl.getBody()));
-        ctx_.exitScope();
+        bindDeclarationImports(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
       }
       case ASTNodeType::MOON_SCOPE: {
@@ -129,13 +137,57 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
         if (!moonScope.isOwnBundle()) {
           break;
         }
+        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
-        collectDeclarations(const_cast<BlockExprAST&>(moonScope.getBody()));
-        ctx_.exitScope();
+        bindDeclarationImports(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
       }
       default:
         break;
+    }
+  }
+}
+
+void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
+  for (const auto& expression : block.getBody()) {
+    SemanticContext::SourceFileGuard sourceFile(ctx_,
+                                                expression->getSourceFileId());
+    if (auto* declaration =
+            dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
+      auto prepare = [this, declaration] {
+        prepareTypeDeclaration(*declaration);
+      };
+      if (!deferDeclaration(*declaration, prepare)) {
+        prepare();
+      }
+    } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
+      sema_.builder().beginDeclarationConstruction(*module);
+      SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+      ctx_.enterModuleScope(module->getName());
+      collectPreparedDeclarations(const_cast<BlockExprAST&>(module->getBody()));
+    } else if (auto* moon = dynamic_cast<MoonScopeAST*>(expression.get());
+               moon && moon->isOwnBundle()) {
+      sema_.builder().beginDeclarationConstruction(*moon);
+      SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+      ctx_.enterModuleScope(moon->getContentHash());
+      collectPreparedDeclarations(const_cast<BlockExprAST&>(moon->getBody()));
+    }
+  }
+
+  // Resolve every concrete interface, including interfaces no other declaration
+  // references. Interfaces with value-dependent members join the pending queue.
+  for (const auto& expression : block.getBody()) {
+    SemanticContext::SourceFileGuard sourceFile(ctx_,
+                                                expression->getSourceFileId());
+    if (const auto* definition =
+            dynamic_cast<const ast::InterfaceDefinitionAST*>(
+                expression.get())) {
+      if (definition->isGeneric()) {
+        sema_.builder().beginDeclarationConstruction(*definition);
+      } else {
+        sema_.interfaces().ensureInterfaceShape(
+            ctx_.declarationRegistry().getDeclarationId(*definition));
+      }
     }
   }
 
@@ -150,7 +202,11 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
       continue;
     }
     auto& classDef = static_cast<ClassDefinitionAST&>(*expr);
-    if (classDef.isPartial() || classDef.isGeneric()) {
+    if (classDef.isPartial()) {
+      continue;
+    }
+    if (classDef.isGeneric()) {
+      sema_.builder().beginDeclarationConstruction(classDef);
       continue;
     }
     QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
@@ -168,25 +224,59 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
         ctx_.declarationRegistry().getDeclarationId(classDef)) {
       continue;
     }
-    registerClassShape(classDef, qualifiedClass, classType);
+    auto prepare = [this, &classDef, qualifiedClass, classType] {
+      registerClassShape(classDef, qualifiedClass, classType);
+      sema_.builder().beginDeclarationConstruction(classDef);
+    };
+    if (!deferDeclaration(classDef, prepare)) {
+      prepare();
+    }
   }
 
   // Register functions (signatures only, no body analysis).
   // Types are now available for parameter/return type resolution.
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    if (expr->getType() == ASTNodeType::ENUM_DEFINITION) {
+      auto& definition = static_cast<ast::EnumDefinitionAST&>(*expr);
+      auto prepare = [this, &definition] {
+        sema_.enums().analyzeEnumDefinition(definition);
+        if (definition.isGeneric()) {
+          sema_.builder().beginDeclarationConstruction(definition);
+        }
+      };
+      if (!deferDeclaration(definition, prepare)) {
+        prepare();
+      }
+      continue;
+    }
     if (expr->getType() == ASTNodeType::VARIABLE_CREATION) {
       auto& variable = static_cast<VariableCreationAST&>(*expr);
       if (variable.isCExtern()) {
         collectExternVariable(variable);
       } else if (variable.isPrecompiled()) {
         registerImportedVariable(variable);
+      } else {
+        auto prepare = [this, &variable] {
+          if (variable.hasTypeAnnotation()) {
+            collectSourceVariable(variable);
+          } else {
+            analyzeVariableCreation(variable);
+          }
+        };
+        if (!deferDeclaration(variable, prepare)) {
+          prepare();
+        }
       }
       continue;
     }
 
     if (expr->getType() == ASTNodeType::FUNCTION) {
-      collectFunctionSignature(static_cast<FunctionAST&>(*expr));
+      auto& function = static_cast<FunctionAST&>(*expr);
+      auto prepare = [this, &function] { collectFunctionSignature(function); };
+      if (!deferDeclaration(function, prepare)) {
+        prepare();
+      }
     }
   }
 }
@@ -204,6 +294,7 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
 
   // Generic and parameter-pack templates were registered before resolution.
   if (ctx_.state().prototypes.isTemplate(proto)) {
+    sema_.builder().beginDeclarationConstruction(func);
     return;
   }
 
@@ -238,9 +329,7 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
 
   ctx_.currentScope().declareFunction(qualifiedName.baseName, info,
                                       ctx_.currentLocation());
-  if (func.isPrecompiled()) {
-    sema_.builder().beginFunctionDeclarationConstruction(func, info);
-  }
+  sema_.builder().beginFunctionDeclarationConstruction(func, info);
 }
 
 /** Recognizes types that consistently cross the C boundary as a plain pointer.
@@ -561,9 +650,14 @@ void DeclarationAnalyzer::registerClassShape(
 
 void DeclarationAnalyzer::collectDeclarations(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
+  SemanticContext::DeclarationCollectionGuard collection(ctx_);
   passes::forEachImportedBody(
       imports, ctx_,
-      [this](sun::ast::BlockExprAST& body) { collectDeclarations(body); });
+      [this](sun::ast::BlockExprAST& body) { bindDeclarationImports(body); });
+  passes::forEachImportedBody(imports, ctx_,
+                              [this](sun::ast::BlockExprAST& body) {
+                                collectPreparedDeclarations(body);
+                              });
 }
 
 }  // namespace sun::semantic_analysis

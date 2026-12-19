@@ -165,6 +165,30 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
       preparingTypes_.contains(declaration)) {
     return;
   }
+  const auto found = ctx_.interfaceDefinitions.find(declaration);
+  if (found == ctx_.interfaceDefinitions.end()) {
+    return;
+  }
+  SemanticContext::ScopeSwitchGuard scope(ctx_, found->second.scope);
+  SemanticContext::SourceFileGuard file(ctx_,
+                                        found->second.node->getSourceFileId());
+  if (ctx_.isCollectingDeclarations()) {
+    if (sema_.declarations().deferDeclaration(
+            *found->second.node,
+            [this, declaration] { completeInterfaceShape(declaration); })) {
+      return;
+    }
+  } else {
+    sema_.declarations().requirePreparedDeclaration(*found->second.node);
+  }
+  completeInterfaceShape(declaration);
+}
+
+void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
+  if (preparedTypes_.contains(declaration) ||
+      preparingTypes_.contains(declaration)) {
+    return;
+  }
   auto found = ctx_.interfaceDefinitions.find(declaration);
   if (found == ctx_.interfaceDefinitions.end()) {
     return;
@@ -175,6 +199,10 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
                                         found->second.node->getSourceFileId());
   try {
     prepareInterfaceShape(*found->second.node);
+    if (!found->second.node->isGeneric()) {
+      sema_.builder().constructInterfaceDefinition(
+          ctx_.types()->getInterface(declaration), *found->second.node);
+    }
     preparedTypes_.insert(declaration);
     preparingTypes_.erase(declaration);
   } catch (...) {

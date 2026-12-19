@@ -9,14 +9,23 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
 #include "ast/lambda_ast.h"
+#include "ast/variable_creation_ast.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/passes/global_registration_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
@@ -26,6 +35,9 @@
 #include "support/timing/timing_record.h"
 #include "support/timing/timing_session.h"
 #include "support/timing/timing_stage.h"
+#include "types/array_type.h"
+#include "types/class_type.h"
+#include "types/interface_type.h"
 #include "types/type_factory.h"
 
 /** Keeps the preparation-only fixture local to these tests. */
@@ -55,15 +67,26 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     sun::parsing::LoweringPass().run(*tree);
   }
 
-  /** Register a complete test program without draining body jobs. */
-  void prepare(const std::string& source) {
+  /** Collect declarations without draining bodies or pending contracts.
+   * @param source Program to parse and register.
+   * @param constructRecords Whether to populate canonical declaration records.
+   */
+  void prepare(const std::string& source, bool constructRecords = false) {
     parse(source);
     passes::FieldInitializerPreparationPass().run(*tree);
     passes::DeclarationIdentityPass(results->declarationRegistry,
                                     results->prototypes)
         .run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
+    passes::GlobalRegistrationPass(results->declarationRegistry,
+                                   results->expressions)
+        .run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
+    if (constructRecords) {
+      PersistentDeclarationId::assignOriginals(
+          *tree, results->declarationRegistry, std::string(64, 'f'));
+      analyzer.builder().setConstructionEnabled(true);
+    }
     analyzer.declarations().collectDeclarations(*tree);
   }
 
@@ -77,6 +100,480 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   }
 };
 }  // namespace
+
+/** Collection fills the canonical callable record without checking its body. */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesFunctionRecord) {
+  prepare(R"(
+    /** The invalid body must not prevent the signature from being recorded. */
+    function value(input: i32) i64 { return missing; }
+  )",
+          true);
+  const auto& syntax = *tree->getBody().front();
+  const auto id = results->declarationRegistry.getDeclarationId(syntax);
+  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(id));
+  ASSERT_TRUE(record.type);
+  ASSERT_EQ(record.parameters.size(), 1u);
+  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(context.expressionFacts().get(syntax));
+  const auto signature = analyzer.builder().type(record.type);
+  EXPECT_EQ(analyzer.builder().type(signature.result).kind,
+            program::TypeKind::Integer);
+}
+
+/** A global's record has its explicit type before its initializer is checked.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
+  prepare("var value: Scalar = missing(); declare Scalar = i32;", true);
+  const auto& syntax = *tree->getBody().front();
+  const auto id = results->declarationRegistry.getDeclarationId(syntax);
+  const auto& record = dynamic_cast<const program::VariableDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(id));
+  ASSERT_TRUE(record.type);
+  EXPECT_FALSE(record.initializer);
+  EXPECT_FALSE(context.expressionFacts().get(syntax));
+  EXPECT_EQ(record.bundleHash, std::string(64, 'f'));
+  EXPECT_TRUE(record.persistentId.has_value());
+  const auto& variable =
+      static_cast<const sun::ast::VariableCreationAST&>(syntax);
+  EXPECT_EQ(context.scope()->variables.at("value").type, Types::Int32());
+  EXPECT_FALSE(results->expressions.get(*variable.getValue()));
+  EXPECT_THROW(analyzer.declarations().analyzeVariableCreation(
+                   const_cast<sun::ast::VariableCreationAST&>(variable)),
+               sun::support::SunError);
+}
+
+/** Class and interface fields have typed declaration records after collection.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesNominalRecords) {
+  prepare(R"(
+    /** Requires a field without requiring a method body. */
+    interface Named { var value: i32; }
+    /** Inherits that field into its own declaration record. */
+    class Item implements Named {}
+  )",
+          true);
+  const auto& registry = results->declarationRegistry;
+  const auto interfaceId = context.lookupInterface("Named")->getDeclarationId();
+  const auto classId = context.lookupClass("Item")->getDeclarationId();
+  const auto& interface =
+      dynamic_cast<const program::InterfaceDeclarationRecord&>(
+          registry.getDeclarationRecord(interfaceId));
+  const auto& item = dynamic_cast<const program::ClassDeclarationRecord&>(
+      registry.getDeclarationRecord(classId));
+  ASSERT_TRUE(interface.type);
+  ASSERT_TRUE(item.type);
+  ASSERT_EQ(interface.fields.size(), 1u);
+  ASSERT_EQ(item.fields.size(), 1u);
+  EXPECT_TRUE(
+      registry.getDeclarationRecord(interface.fields.front()).getType());
+  EXPECT_TRUE(registry.getDeclarationRecord(item.fields.front()).getType());
+}
+
+/** Resolving a pending declaration fills the record registered during
+ * collection. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PendingCompletionPopulatesFunctionRecord) {
+  prepare(R"(
+    /** Its signature needs a constant, but its invalid body must stay unchecked. */
+    function values() array<i32, count> { return missing; }
+    const count: i64 = 2;
+  )",
+          true);
+  const auto& syntax = *tree->getBody().front();
+  const auto id = results->declarationRegistry.getDeclarationId(syntax);
+  EXPECT_FALSE(results->declarationRegistry.getDeclarationRecord(id).getType());
+  ASSERT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
+  analyzer.declarations().resolvePendingDeclarations();
+  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(id));
+  ASSERT_TRUE(record.type);
+  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(context.expressionFacts().get(syntax));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Collection resolves an unused interface without checking its default body.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectsUnusedInterfaceShape) {
+  prepare(R"(
+    /** Supplies a contract that no other declaration references. */
+    interface Unused {
+      var value: i32;
+      /** Intentionally invalid until the body phase. */
+      method read() i32 { return missing; }
+    }
+  )");
+  const auto interface = context.lookupInterface("Unused");
+  ASSERT_NE(interface, nullptr);
+  ASSERT_NE(interface->getField("value"), nullptr);
+  EXPECT_EQ(interface->getField("value")->type, Types::Int32());
+  ASSERT_EQ(interface->getMethods().size(), 1u);
+  EXPECT_EQ(interface->getMethods().front().returnType, Types::Int32());
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Collection defers both an interface and the class inheriting its layout. */
+TEST_F(TypeAnalysis_SpecializationBodies, DefersInterfaceConstantDependencies) {
+  prepare(R"(
+    /** Inherits a contract whose dimension is not available during collection. */
+    class Buffer implements Sized {}
+    /** Requires a compile-time dimension. */
+    interface Sized { var values: array<i32, count>; }
+    const count: i64 = size();
+    /** Must remain unchecked during collection. */
+    function size() i64 { return missing; }
+  )");
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 2u);
+  EXPECT_TRUE(context.lookupInterface("Sized")->getFields().empty());
+  EXPECT_TRUE(context.lookupClass("Buffer")->getFields().empty());
+}
+
+/** Constant evaluation finishes inherited interface shapes and their classes.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, CompletesPendingInheritedInterface) {
+  parse(R"(
+    /** Supplies the array dimension through constant evaluation. */
+    function size() i64 { return 2; }
+    /** Declared first to exercise forward interface dependencies. */
+    class Buffer implements Child {}
+    /** Inherits a pending parent's field. */
+    interface Child extends Parent {}
+    /** Declares a field whose type needs a function body. */
+    interface Parent { var values: array<i32, count>; }
+    const count: i64 = size();
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  const auto child = context.lookupInterface("Child");
+  ASSERT_NE(child->getField("values"), nullptr);
+  const auto array = std::dynamic_pointer_cast<sun::types::ArrayType>(
+      child->getField("values")->type);
+  ASSERT_NE(array, nullptr);
+  ASSERT_EQ(array->getDimensions().size(), 1u);
+  EXPECT_EQ(array->getDimensions().front(), 2u);
+  ASSERT_NE(context.lookupClass("Buffer")->getField("values"), nullptr);
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(function));
+}
+
+/** Generic implementing classes retain their interface's constant dependency.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       CompletesPendingGenericInterfaceUser) {
+  parse(R"(
+    /** Supplies a value needed by a generic class's interface contract. */
+    function size() i64 { return 2; }
+    declare IntBuffer = Buffer<i32>;
+    /** Inherits its array field from a pending interface. */
+    class Buffer<T> implements Sized { var item: T; }
+    /** Requires a dimension computed from a source function. */
+    interface Sized { var values: array<i32, count>; }
+    const count: i64 = size();
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  const auto buffer = std::dynamic_pointer_cast<sun::types::ClassType>(
+      context.findTypeAlias("IntBuffer"));
+  ASSERT_NE(buffer, nullptr);
+  const auto interface = context.lookupInterface("Sized");
+  ASSERT_NE(interface, nullptr);
+  EXPECT_TRUE(buffer->implementsInterface(*interface));
+  ASSERT_NE(interface->getField("values"), nullptr);
+  const auto array = std::dynamic_pointer_cast<sun::types::ArrayType>(
+      interface->getField("values")->type);
+  ASSERT_NE(array, nullptr);
+  ASSERT_EQ(array->getDimensions().size(), 1u);
+  EXPECT_EQ(array->getDimensions().front(), 2u);
+}
+
+/** Forward alias chains are resolved before function signatures or bodies. */
+TEST_F(TypeAnalysis_SpecializationBodies, PreparesForwardAliasDependencies) {
+  prepare(R"(
+    /** Uses an alias declared later in this module. */
+    function accept(value: First) i32 { return missing; }
+    declare First = Second;
+    declare Second = i32;
+  )");
+  EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
+  const auto function =
+      context.lookupFunction("accept", {{Types::Int32(), {}}});
+  ASSERT_TRUE(function.has_value());
+  EXPECT_EQ(function->returnType, Types::Int32());
+}
+
+/** A pending inner alias shadows an already resolved outer alias. */
+TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
+  prepare(R"(
+    declare Scalar = i64;
+    module nested {
+      /** Requires the inner alias before that alias is visited in source order. */
+      function accept(value: First) i32 { return missing; }
+      declare First = Scalar;
+      declare Scalar = Later;
+      declare Later = i32;
+    }
+  )");
+  EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int64());
+  auto* scope = context.lookupModuleScope("nested");
+  ASSERT_NE(scope, nullptr);
+  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int32());
+  EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
+  EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
+}
+
+/** Reserving aliases must still reject distinct declarations of one name. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsDuplicatePreparedAlias) {
+  try {
+    prepare(R"(
+      declare Scalar = i32;
+      declare Scalar = i32;
+    )");
+    FAIL() << "Expected a duplicate alias diagnostic";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("already defined in this scope"),
+              std::string::npos);
+  }
+}
+
+/** Alias-only specializations prepare their shape while leaving bodies queued.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, AliasSpecializationDefersBodies) {
+  prepare(R"(
+    declare Concrete = Box<i32>;
+    /** Has a method that must not run while preparing the alias. */
+    class Box<T> {
+      var value: T;
+      /** Fails only when its specialization body is drained. */
+      method invalid() i32 { return missing; }
+    }
+  )");
+  ASSERT_NE(context.findTypeAlias("Concrete"), nullptr);
+  EXPECT_TRUE(analyzer.generics().hasPendingBodies());
+  EXPECT_THROW(analyzer.generics().analyzePendingBodies(),
+               sun::support::SunError);
+}
+
+/** Alias resolution reports the actual dependency chain and restores scope. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReportsAliasDependencyCycle) {
+  auto* scope = context.scope();
+  try {
+    prepare(R"(
+      module nested {
+        declare First = Second;
+        declare Second = First;
+      }
+    )");
+    FAIL() << "Expected an alias dependency cycle";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("First -> Second -> First"),
+              std::string::npos);
+  }
+  EXPECT_EQ(context.scope(), scope);
+  EXPECT_FALSE(context.isCollectingDeclarations());
+}
+
+/** Early type bindings cannot hide an initializer's dependency cycle. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparedGlobalsRetainCycleDiagnostic) {
+  parse(R"(
+    var first: i32 = second;
+    var second: i32 = first;
+  )");
+  try {
+    analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+    FAIL() << "Expected a global initializer cycle";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("first -> second -> first"),
+              std::string::npos);
+  }
+}
+
+/** Pending array types request the body needed to evaluate their dimensions. */
+TEST_F(TypeAnalysis_SpecializationBodies, CompletesBodyDependentGlobal) {
+  parse(R"(
+    /** Supplies a constant whose evaluation needs this checked body. */
+    function size() i64 { return 2; }
+    const count: i64 = size();
+    declare Pair = array<i32, count>;
+    var values: Pair = [3, 4];
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(function));
+}
+
+/** Inferred global types complete after immediately available signatures. */
+TEST_F(TypeAnalysis_SpecializationBodies, CompletesInferredGlobal) {
+  parse("var value = 7;");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Ordinary runtime initializer calls do not request prerequisite bodies. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       RuntimeCallDoesNotNeedPrerequisiteBody) {
+  parse(R"(
+    /** Supplies an ordinary runtime initializer. */
+    function value() i32 { return 7; }
+    var result: i32 = value();
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
+  EXPECT_FALSE(analyzer.hasPrerequisiteBody(function));
+}
+
+/** Constant evaluation discovers recursive helpers without checking unrelated
+ * bodies early. */
+TEST_F(TypeAnalysis_SpecializationBodies, PrerequisiteCallsDiscoverBodies) {
+  sun::support::TimingSession session(true, false);
+  parse(R"(
+    const count: i64 = size();
+    declare Values = array<i32, count>;
+    /** A later definition is available through its collected signature. */
+    function size() i64 { return factorial(3); }
+    /** Recursive evaluation uses the same checked body on every call. */
+    function factorial(n: i64) i64 {
+      if (n <= 1) { return 1; }
+      return n * factorial(n - 1);
+    }
+    /** This body belongs to ordinary traversal. */
+    function ordinary() i64 { return 8; }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[2])));
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[3])));
+  EXPECT_FALSE(analyzer.hasPrerequisiteBody(
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[4])));
+  size_t checkedBodies = 0;
+  for (const auto& record : session.records()) {
+    checkedBodies +=
+        record.stage ==
+        &sun::support::timing_stages::SemanticConstantEvaluationBodies;
+  }
+  EXPECT_EQ(checkedBodies, 2u);
+}
+
+/** A prerequisite body can require a second, independent pending declaration.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PrerequisiteBodyResolvesAnotherPendingAlias) {
+  parse(R"(
+    const count: i64 = size();
+    declare Values = array<i32, count>;
+    const other: i64 = small();
+    declare Pair = array<i32, other>;
+    /** Needs Pair before its own body can be checked. */
+    function size() i64 { var pair: Pair = [3, 4]; return 2; }
+    /** Supplies Pair's required dimension. */
+    function small() i64 { return 2; }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** A layout needed by its own evaluator body is a dependency cycle. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReportsPrerequisiteLayoutCycle) {
+  parse(R"(
+    const count: i64 = size();
+    declare Values = array<i32, count>;
+    /** Cannot check this body until Values has its layout. */
+    function size() i64 { var values: Values = [1, 2]; return 2; }
+  )");
+  try {
+    analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+    FAIL() << "Expected a prerequisite dependency cycle";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("dependency cycle"),
+              std::string::npos);
+  }
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** A generic shape retains the template's definition-site constant dependency.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       GenericShapeWaitsForRequiredConstant) {
+  parse(R"(
+    declare Values = Box<i32>;
+    const count: i64 = size();
+    /** Its field shape depends on a non-generic constant. */
+    class Box<T> { var data: array<T, count>; }
+    /** Supplies the template's field dimension. */
+    function size() i64 { return 2; }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[3])));
+}
+
+/** A required callee can itself have a signature waiting for a constant. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PrerequisiteResolvesPendingCalleeSignature) {
+  parse(R"(
+    const count: i64 = size();
+    declare Values = array<i32, count>;
+    const other: i64 = two();
+    /** Requires the pending return type of values. */
+    function size() i64 { var result = values(); return result[0]; }
+    /** Its signature must complete before size's body can be checked. */
+    function values() array<i64, other> { return [2, 3]; }
+    /** Supplies the independent return-type dimension. */
+    function two() i64 { return 2; }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Prerequisite functions resolve names in their own module, not the requester.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, PrerequisiteRetainsDefinitionScope) {
+  parse(R"(
+    module sizes {
+      public const count: i64 = compute();
+      /** Uses the helper in this module. */
+      function compute() i64 { return helper(); }
+      /** Supplies the required dimension. */
+      function helper() i64 { return 2; }
+    }
+    module requester {
+      /** Must not supply the dimension of sizes.count. */
+      function helper() i64 { return 9; }
+      declare Pair = array<i32, sizes.count>;
+      var values: Pair = [1, 2];
+    }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+}
+
+/** Failed prerequisite bodies preserve their diagnostic and restore scope. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FailedPrerequisitePreservesDiagnostic) {
+  parse(R"(
+    const count: i64 = size();
+    declare Values = array<i32, count>;
+    /** Reports an ordinary source error during prerequisite analysis. */
+    function size() i64 { return missing; }
+  )");
+  auto* scope = context.scope();
+  try {
+    analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+    FAIL() << "Expected an invalid prerequisite body";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("Unknown variable: 'missing'"),
+              std::string::npos);
+  }
+  EXPECT_EQ(context.scope(), scope);
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
 
 /** Invalid class, function and method bodies fail only at the explicit drain.
  */
@@ -367,11 +864,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
   const std::vector<const stages::StageDefinition*> expected{
       &stages::SemanticImports,
       &stages::SemanticDeclarations,
-      &stages::SemanticSignatures,
-      &stages::SemanticConstructionInputs,
-      &stages::SemanticDeclarationConstruction,
+      &stages::SemanticDeclarationCollection,
+      &stages::SemanticConstantEvaluation,
       &stages::SemanticBodies,
       &stages::SemanticInitializers,
+      &stages::SemanticImportedAssertions,
       &stages::SemanticPublication};
   const auto records = session.records();
   ASSERT_FALSE(records.empty());

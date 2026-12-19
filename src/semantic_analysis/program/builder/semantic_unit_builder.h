@@ -99,8 +99,6 @@ class SemanticUnitBuilder {
   /** Read a callable record, completing an imported signature when necessary.
    */
   program::CallableDeclarationRecord &semanticFunction(DeclarationId id);
-  /** Construct one prepared declaration in its existing frontend scope. */
-  void beginDeclarationConstruction(const ExprAST &expression, bool imported);
   /** Read a selected declaration from already constructed semantic operations.
    * For example, a load of a local keeps the local's declaration identity.
    * @param id Operation selected by an analysis handler.
@@ -324,6 +322,16 @@ class SemanticUnitBuilder {
   void validate() const;
 
  public:
+  /** Populate a module, class, or template record in its frontend scope.
+   * Collection calls this as each contract becomes ready; module records do
+   * not traverse their children. Other declarations use their specific builder
+   * methods.
+   * @param expression Syntax whose contract has already been resolved.
+   * @param imported Whether its storage and executable definition are external.
+   */
+  void beginDeclarationConstruction(const ExprAST &expression,
+                                    bool imported = false);
+
   /** Bind checked source facts without enabling output during import checks.
    * For example, analysis enables construction after preparing declarations.
    * @param context Checked facts and scopes that outlive this builder.
@@ -350,14 +358,6 @@ class SemanticUnitBuilder {
    * @return Owned partial program and completion states for editor queries.
    */
   std::unique_ptr<const SemanticSnapshot> takeConstructionSnapshot();
-  /** Reserve records from signatures already checked in their source scopes.
-   * @param block Declarations in the prepared source or library scope.
-   * @param imported Whether executable bodies were already removed by a
-   * library.
-   */
-  void beginDeclarationsConstruction(const sun::ast::BlockExprAST &block,
-                                     bool imported = false);
-
   /** Attach resolved interface contracts after a class's conformance is
    * checked. For example, completing Item implements Named retains Named's
    * contract.
@@ -709,6 +709,16 @@ class SemanticUnitBuilder {
    */
   void constructIndirectCall(const ast::CallExprAST &call,
                              sun::types::TypePtr signature);
+
+  /** Populate a variable's canonical record without analyzing its initializer.
+   * For example, collection records an explicit global type before body checks.
+   * @param variable Registered source declaration whose type is ready.
+   * @param resolvedType Resolved storage type, independent of initializer
+   * facts.
+   */
+  void beginVariableDeclarationConstruction(
+      const ast::VariableCreationAST &variable,
+      sun::types::TypePtr resolvedType);
 
   /** Record local storage and its checked initializer.
    * For example, a typed local retains its selected integer conversion.

@@ -1065,6 +1065,25 @@ void SemanticUnitBuilder::constructValue(const ast::UnaryExprAST& unary) {
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
+void SemanticUnitBuilder::beginVariableDeclarationConstruction(
+    const ast::VariableCreationAST& variable,
+    sun::types::TypePtr resolvedType) {
+  if (!constructionEnabled()) {
+    return;
+  }
+  const auto localId =
+      sourceContext().declarationRegistry().getDeclarationId(variable);
+  if (construction_.declarationTypes.contains(localId)) {
+    return;
+  }
+  auto record = resolveSemanticVariable(variable, resolvedType);
+  auto& canonical = mutableDeclaration<VariableDeclarationRecord>(localId);
+  static_cast<DeclarationIdentity&>(record) = canonical;
+  record.bundleHash = canonical.bundleHash;
+  canonical = std::move(record);
+  construction_.declarationTypes.emplace(localId, canonical.type);
+}
+
 void SemanticUnitBuilder::constructVariable(
     const ast::VariableCreationAST& variable,
     sun::types::TypePtr resolvedType) {
@@ -1079,8 +1098,8 @@ void SemanticUnitBuilder::constructVariable(
           program::RecordState::Complete) {
     return;
   }
-  auto record = resolveSemanticVariable(variable, resolvedType);
-  construction_.declarationTypes.emplace(localId, record.type);
+  beginVariableDeclarationConstruction(variable, resolvedType);
+  auto record = mutableDeclaration<VariableDeclarationRecord>(localId);
   const auto id = reserveSemanticDeclaration(localId);
   if (variable.isPrecompiled() || variable.isCExtern()) {
     this->defineDeclaration(id, record);

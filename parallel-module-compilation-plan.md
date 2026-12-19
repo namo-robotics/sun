@@ -89,18 +89,22 @@ against implementation; some overview diagrams predate the native worker path.
 
 ### Target flow
 
-The first compiler stage resolves top-level declarations, including
-specializations required outside bodies, without analyzing function or method
-bodies. The second stage compiles logical modules on worker threads. Workers
-share thread-safe declaration and type registries and request generated
-specializations through a thread-safe service.
+First collect names and resolve every declaration contract that does not need a
+computed value. Mark the remaining contracts pending and record their constant,
+layout, and inferred-type dependencies. In `constantEvaluation`, analyze
+only the bodies required by those dependencies, perform compile-time evaluation,
+and finish newly unblocked contracts. Repeat as dependencies are discovered.
+Only then dispatch the remaining logical-module bodies to workers sharing the
+published contracts and specialization service.
 
 ```mermaid
 flowchart TD
     Driver[Driver owns session, worker pool, and stage coordination]
     Driver --> Inputs[Discover inputs, parse files, and load import contracts]
-    Inputs --> Contracts[Resolve top-level declarations and specializations outside bodies]
-    Contracts --> Modules[Assign logical modules and definition owners]
+    Inputs --> Contracts[declarationCollection: resolve available declarations and mark pending ones]
+    Contracts --> Prerequisites[constantEvaluation: resolve pending declarations and evaluate constants]
+    Prerequisites -->|new dependencies| Contracts
+    Prerequisites -->|contracts ready| Modules[Assign logical modules and definition owners]
     Modules --> Workers[Run synchronous module analysis and borrow checking on workers]
     Workers <-->|reserve and read published contracts| Registries[Thread-safe declaration and type registries]
     Workers <-->|prepare missing contracts on requesting thread| Specializer[Thread-safe specializer]
@@ -306,7 +310,40 @@ cycle detection for synchronous specialization requests.
 
 ## Implementation sequence
 
-### 1. Resolve top-level contracts without body analysis
+Current progress: phase 1 is in progress. The serial analyzer has timed phases,
+body-entry guards, and an explicit pending specialization-body drain. Module
+aliases now resolve during declaration preparation, including forward chains,
+with cycle diagnostics and definition-site lookup. Explicit source-global types
+and bindings with immediately available types are prepared without visiting runtime
+initializers; initializer completion remains separate so constant dependency
+checks still run. The implementation now replaces the whole-input serial fallback
+with pending declaration records and an explicit `constantEvaluation` phase. Inferred
+globals and named array dimensions wait while independent signatures are
+collected. Constant evaluation requests only the bodies it actually reaches;
+completed prerequisite bodies are retained and skipped by ordinary traversal.
+
+Declaration collection includes non-generic interface fields, method signatures,
+and inherited contracts. Interfaces and implementing classes that depend on
+constant values join the pending work list. `constantEvaluation` drains that
+list, including newly discovered dependencies, before ordinary body analysis.
+Required body checks are nested work within constant evaluation. The old
+`prepareConstructionInputs` phase is removed; imported ABI assertions run last,
+after bodies and global initialization decisions, before semantic publication.
+
+Resolved declaration types now populate the canonical declaration records during
+`declarationCollection`. Pending callbacks populate those same records during
+`constantEvaluation`. There is no separate `ConstructDeclarations` traversal:
+body analysis attaches checked bodies and initializers to the existing records.
+Scope lookup tables still provide frontend lookup indexes, but completing a
+contract also writes its resolved signature, fields, or storage type to the
+registry. Regression tests inspect typed records before body analysis and after
+pending declaration completion.
+
+Phase 1 remains in progress: complete the usable immutable contract boundary and
+extend dependency coverage before concurrent registries and module workers.
+Prerequisite scheduling does not itself enable parallel compilation.
+
+### 1. Collect contracts, then resolve their prerequisites
 
 Split the current analyzer's declaration preparation from body analysis. Register
 source and imported names, visibility, generic parameters, callable signatures,
@@ -314,24 +351,47 @@ nominal shapes, and required layouts. Resolve specialization contracts reached
 through top-level signatures, fields, aliases, and other declaration expressions
 to a fixed point. Preserve dependency order for top-level constants and layouts.
 
-Do not invoke function, method, or specialized body analysis during this stage.
+Do not invoke function, method, or specialized body analysis during initial collection.
 Creating a specialization contract reserves its identity and resolves its shape
 and signatures; it schedules the body for the module phase. Refactor current
 on-demand paths that conflate signature preparation with body construction.
 
-Identify contracts that genuinely require body-derived information before
-worker dispatch. Resolve them through an explicit driver-controlled prerequisite
-path before dependent module tasks, never by blocking a worker on a queued body.
-Until such a feature has a covered prerequisite path, select the existing serial
-compiler path for that input before starting parallel body analysis and record
-why. Preserve accepted programs and diagnostics; do not silently analyze bodies
-during top-level contract preparation or treat a worker error as a retry signal.
-Ordinary runtime global initializer expressions are analyzed in their owner
-modules later; their names and declared types are registered now. Preserve
-language rules for compile-time expressions and expose unresolved evaluation
-dependencies explicitly.
+Keep each declaration explicitly pending, resolving, ready, or failed. Record
+what prevents a pending declaration from completing instead of disabling early
+preparation for the entire input. For example:
 
-Add a test seam that records any attempted body analysis during this stage.
+```sun
+function size() i64 { return 2; }
+const count: i64 = size();
+var values: array<i32, count> = [10, 20];
+```
+
+The signature of `size` and type of `count` are immediately available. The type
+of `values` waits for the value of `count`. Analyze `size` during `constantEvaluation`, evaluate `count`, finish the array type, then analyze the remaining bodies.
+An ordinary `var count: i64 = size();` with no value-dependent declaration does
+not require `size`'s body during preparation.
+
+Prerequisite bodies can discover further constant or layout dependencies. Resolve
+these through the same dependency records until no required work remains. Track
+active dependencies and report actual cycles, such as a function needing an array
+layout whose size requires evaluating that same function. Ordinary recursive
+calls consume ready signatures and must remain valid. Preserve definition-site
+scope, file-local imports, visibility, and source locations for every deferred
+operation. Do not retry partially analyzed bodies or catch semantic errors as a
+scheduling signal. Construct each prerequisite body once and retain it for later
+borrow checking, code generation, and debugging.
+
+Initially the driver-controlled `constantEvaluation` phase runs serially before module
+workers. Keep function/method body analysis forbidden during initial collection;
+the `ConstantEvaluation` phase guard permits only the bodies required by pending
+declarations. Ordinary runtime
+initializers stay with their owning module unless their expression type or value
+is genuinely required by another declaration. Preserve the constant evaluator's
+purity, supported-expression, and execution-limit rules. Unsupported compile-time
+expressions must produce a specific diagnostic, not silently run at startup when
+their value is required for a type.
+
+Add a test seam that records any attempted body analysis during initial collection.
 Exercise source, imported, and specialized declarations through it. The milestone
 is a complete usable top-level contract layer, not merely concurrent traversal
 of the current whole-program analyzer.
@@ -516,8 +576,8 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 - Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
   source/scope references alive until rendering finishes.
 - No body analysis during top-level preparation, including specializations in
-  signatures and fields; body-dependent contracts use the covered prerequisite
-  path or documented pre-dispatch serial fallback.
+  signatures and fields; pending contracts use an explicit `constantEvaluation` phase.
+  Ordinary initializer calls do not trigger prerequisite body checks.
 - Cached specialization contracts return immediately; new contracts are prepared
   inline and bodies run only in later owner-module batches, including `--jobs 1`.
 - A specialization requested from several modules, recursive and imported
@@ -565,7 +625,7 @@ full 288-build cross-language suite for milestones.
 
 Report elapsed medians/ranges, CPU time, peak memory, semantic task counts,
 effective workers, serial contract work, specialization requests/deduplication,
-registry contention, contract publication waits, batch idle time, serial fallback
+registry contention, contract publication waits, batch idle time, pending declaration and prerequisite body
 counts, native-unit counts, preparation time,
 executable size, and runtime checks. Include a large module, many tiny modules,
 and skewed module sizes to expose the limits of module-level concurrency. Include

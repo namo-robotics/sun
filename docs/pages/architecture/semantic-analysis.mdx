@@ -1,169 +1,52 @@
 # Semantic Analysis
 
-Semantic analysis resolves declarations, checks types and language rules, and
-constructs an owned `SemanticUnit` as it traverses source syntax. For example,
-`var x: i32 = 40` registers `x`, checks the literal against `i32`, and produces a
-semantic storage declaration and initialization operation using the same
-`DeclarationId` that name lookup assigned.
+Semantic analysis turns source syntax into a checked, immutable `SemanticUnit`.
+It resolves declarations and types, evaluates required constants, and checks
+bodies. Borrow checking, code generation, and editor queries consume the result.
+
+## Architecture
 
 ```mermaid
-flowchart LR
-    Syntax["Source AST"] --> Traverse
-    subgraph Analysis["SemanticAnalyzer"]
-        Traverse["Traverse syntax with cooperating analyzers"]
-        Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
-        Builder["SemanticUnitBuilder<br/>owned by SemanticAnalysisState.construction"]
-        Traverse <-->|register and look up declarations| Registry
-        Traverse -->|construct semantic records and operations| Builder
-        Builder <-->|reserve IDs and read persistent keys| Registry
+flowchart TD
+    AST["Source AST and imports"] --> Analyzer
+    subgraph Analysis["Semantic analysis"]
+        Analyzer["SemanticAnalyzer<br/>coordinates declaration, type, and body checks"]
+        State["SemanticAnalysisState<br/>declaration registry, types, and temporary facts"]
+        Builder["SemanticUnitBuilder<br/>populates records and constructs operations"]
+        Analyzer <--> State
+        Analyzer --> Builder
+        Builder <--> State
     end
-    Builder -->|validate and publish| Program["Immutable SemanticUnit"]
-    Program --> Borrow["Read-only borrow checking"]
-    Program --> Codegen["LLVM code generation"]
-    Program --> Editor["Editor queries"]
+    Builder -->|validate and publish| Unit["Immutable SemanticUnit"]
+    Unit --> Borrow["Borrow checking"]
+    Unit --> Codegen["Code generation"]
+    Unit --> Editor["Editor queries"]
+    Borrow -.->|must succeed before| Codegen
 ```
 
-The driver requires successful borrow checking before code generation. Both stages
-consume the same immutable program. Codegen does not read AST annotations,
-frontend types, or `SemanticAnalysisState`.
+## Main data structures
 
-## Source organization
-
-`SemanticAnalyzer` coordinates the existing analyzers. The following folders
-contain the checks and the methods that construct their semantic output:
-
-| Folder | Responsibility |
+| Structure | Purpose |
 | --- | --- |
-| `body_analysis/` | Statements, control flow and function scopes |
-| `declaration_analysis/` | Declarations, signatures, captures and initializer dependencies |
-| `call_analysis/` | Call resolution and argument conversion |
-| `class_analysis/` | Class members, field initialization and packed layout |
-| `enum_analysis/` | Enum definitions, construction and matching |
-| `expression_analysis/` | Expression types, value properties and conversions |
-| `generic_analysis/` | Specialization and contextual type-argument deduction |
-| `interface_analysis/` | Contracts, default methods and class conformance |
-| `type_analysis/` | Type resolution, inference and compatibility |
-| `construction/` | Syntax adapters that resolve types, declarations and operands for builder operations |
-| `program/` | Owned semantic records and immutable queries |
-| `program/builder/` | Node and callable assembly, validation, ownership effects and publication |
+| `SemanticAnalysisState` | Mutable working data shared by the analyzers for one compilation. |
+| `DeclarationRegistry` | Declaration records and their local IDs and persistent IDs. Records receive resolved types during collection and constant evaluation, then bodies or initializers during body analysis. |
+| `TypeRegistry` | Frontend type descriptions and generic specializations used during resolution. |
+| `ExpressionFacts` / `PrototypeFacts` | Temporary expression types, selected declarations, signatures, and captures. |
+| `SemanticUnit` | Published declarations, types, operations, source mappings, and initialization order. Independent of the source AST and analysis session. |
+| `SemanticSnapshot` | Completed semantic output retained for editor queries when analysis stops at a diagnostic. |
 
-`analysis.cpp` contains whole-program orchestration. Preparation traversals live
-in `passes/`, and constant evaluation lives in `constants/`. The adapters in
-`construction/` keep source lookup and semantic checks in the analyzer. The
-builder accepts resolved IDs, types, origins and metadata and assembles the
-operations during that same traversal.
+## High-level operations
 
-For lambdas, the adapter resolves capture sources and passes them to
-`SemanticUnitBuilder::beginLambda`. Its returned `LambdaConstruction` holds
-the captures and environment initialization while the analyzer checks the body.
-`finishLambda` then completes the declaration and produces the closure value.
-The analyzer retains the active function stack and associates the resulting
-node with the source expression.
+`SemanticAnalyzer::analyzeProgram()` coordinates these operations in order:
 
-## Analysis order
+| Operation | Responsibility |
+| --- | --- |
+| Prepare imports and register declarations | Establish identities, names, scopes, and imported lookup information. |
+| `declarationCollection` | Resolve available signatures, fields, and storage types directly into declaration records. Mark declarations needing constants or initializer type inference as pending. |
+| `constantEvaluation` | Complete pending declarations, checking only the bodies needed to evaluate their constants. Report dependency cycles. |
+| Body analysis | Check remaining bodies and initializers, attaching semantic operations to the existing records. Reuse bodies already checked during constant evaluation. |
+| Final checks | Determine global initialization behavior and check imported ABI assertions. |
+| Publication | Validate and publish the completed `SemanticUnit`. |
 
-`analyzeProgram()` creates its builder before preparing imports. The
-existing pipeline registers declarations, resolves types and signatures, analyzes
-bodies and evaluates global initializers. Handlers emit semantic operations as
-they finish resolving each expression or declaration.
-
-The analyzer and its helpers share one `SemanticAnalysisState`. Its `construction`
-group owns the builder, unfinished declarations, syntax-to-operation mappings and
-traversal stacks. Publication or a diagnostic clears this group; frontend facts
-remain available until library export and other session consumers finish.
-
-`analyzeExpr()` establishes source context and dispatches to
-`DeclarationAnalyzer`, `BodyAnalyzer` or `ExpressionAnalyzer`. Those analyzers
-cooperate with the class, interface, enum, call and generic analyzers. Generated
-specializations use these same checks and construction methods.
-
-Imported declaration records are registered before their syntax is analyzed.
-Import preparation retains frontend lookup information without constructing every
-imported semantic contract. The first use of an imported type, callable or global
-completes its semantic records and required dependencies. Active recursive requests
-reuse reserved identities; later uses reuse the completed records. For example,
-using `Item implements Named` completes `Named` and its method signatures while an
-unrelated imported interface remains absent from the semantic unit.
-
-Generic signatures finish resolving before their contracts are completed. Deferred
-generic bodies from imports run only when their declarations are needed. Library
-ABI assertions also count as uses, so their type dependencies are constructed and
-their requirements are still checked. Class conformance records are completed when
-interface implementation checks finish; publication does not discover additional
-nominal definitions in a final sweep. These operations live in
-`construction/imports.cpp`.
-
-Source declarations receive artifact keys after registration; generated identities
-are derived from their origins and concrete arguments. Pending generic bodies are
-analyzed before publication. Source locations and lifetime scopes are restored on
-both normal completion and errors.
-
-## Declaration and type identities
-
-`SemanticAnalysisState` owns one `DeclarationRegistry`. Each entry contains an optional
-source record and an optional persistent key. Source records describe the name,
-kind, enclosing declaration, module and declaring syntax. A builder reservation
-can exist before source information is available.
-
-The registry owns allocation, import lookup, source bindings and identity
-derivation. `DeclarationId` is an opaque handle used unchanged by analysis,
-semantic construction, borrow checking and codegen. It is not a storage position,
-source name, or serialized artifact key. Two variables named `x` receive distinct
-handles when they are different declarations.
-
-Persistent keys identify declarations across compilations of the same artifact.
-For `Box<i32>`, the registry records the handle of `Box` and the structural type
-identity of `i32`. If an input key is missing, it retains those inputs and completes
-the derived key when the input becomes available. The declaration handle does not
-change. Repeated imports of the same artifact key reuse its registered handle.
-
-`TypeRegistry` owns frontend nominal type descriptions. During construction, the
-builder creates program-owned `TypeRecord` values addressed by `TypeId`. These
-records contain ID-based relationships and language properties; LLVM layouts and
-target caches belong to codegen.
-
-## Temporary facts and published records
-
-Parsed syntax retains spelling, source positions and persistent import metadata.
-It does not retain inferred types, selected declarations or borrow-checker output.
-Temporary facts belong to the analysis session:
-
-- `ExpressionFacts` stores inferred types, selected call targets, conversions,
-  match decisions and global initializer results.
-- `PrototypeFacts` stores resolved signatures, captures and specialization bindings.
-- `InstantiatedSyntax` retains concrete generic bodies while analysis needs them.
-
-For `point.x`, source syntax records the object and member spelling. Analysis
-selects the field declaration and asks the builder to construct a `FieldNode`
-using that declaration's handle. A `LoadNode` reads the selected storage when a value is required. Codegen
-uses those semantic operations and the published field type; it does not resolve
-`x` again.
-
-The builder reserves records before resolving recursive declarations, completes
-records once, validates their relationships and computes ownership effects before
-publication. Caller-owned descriptions are copied so later caller mutations cannot
-change published data. Persistent keys are copied from the registry onto semantic
-declaration records when construction ends.
-
-`SemanticUnit` owns its operations, types, declarations, constants, source
-ranges and initialization order. Its declaration table only stores immutable
-semantic records; it does not allocate identities or retain frontend source
-pointers. The program remains valid after the analyzer, registry and source AST
-are destroyed.
-
-## Borrow checking, tooling and Moon exports
-
-`BorrowChecker::check(const SemanticUnit&)` validates moves, initialization,
-loans and lifetimes without modifying the program. Ownership-transfer and cleanup
-metadata are already present, and codegen consumes that metadata directly.
-
-If analysis stops at a diagnostic, `SemanticSnapshot` retains completed records
-for editor queries. Unfinished records remain unavailable, and a snapshot cannot
-enter code generation. Hover, navigation, references and rename use the owned
-complete program or partial snapshot alongside source syntax for text ranges.
-
-Moon export combines source/template serialization with published semantic type
-and constant metadata. Concrete field types and signatures are exported from the
-semantic unit; resolving a named array extent does not mutate its source
-annotation. Artifact metadata contains persistent keys rather than session-local
-handles.
+Imported records and generic specializations are completed as needed through the
+same analyzers and builder.

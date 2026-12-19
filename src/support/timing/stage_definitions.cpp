@@ -103,21 +103,23 @@ constinit const StageDefinition SemanticDeclarations =
         "semantic declaration registration", Category::Compiler,
         "Assigns source identities, names, and global registrations.");
 
-constinit const StageDefinition SemanticSignatures =
-    detail::DefinitionFactory::make(
-        "semantic type and signature resolution", Category::Compiler,
-        "Resolves source types, class shapes, and callable signatures.");
-
-constinit const StageDefinition SemanticConstructionInputs =
-    detail::DefinitionFactory::make(
-        "semantic construction input preparation", Category::Compiler,
-        "Resolves interface shapes and checks imported target assertions.");
-
-constinit const StageDefinition SemanticDeclarationConstruction =
-    detail::DefinitionFactory::make("semantic declaration construction",
+constinit const StageDefinition SemanticDeclarationCollection =
+    detail::DefinitionFactory::make("semantic declaration collection",
                                     Category::Compiler,
-                                    "Constructs semantic declaration records "
-                                    "from prepared frontend facts.");
+                                    "Resolves available declaration types and "
+                                    "queues pending declarations.");
+
+constinit const StageDefinition SemanticConstantEvaluation =
+    detail::DefinitionFactory::make("semantic constant evaluation",
+                                    Category::Compiler,
+                                    "Completes pending declarations and "
+                                    "evaluates their required constants.");
+
+constinit const StageDefinition SemanticConstantEvaluationBodies =
+    detail::DefinitionFactory::make(
+        "semantic constant evaluation body analysis", Category::Compiler,
+        "Checks only bodies requested by "
+        "declaration-time constant evaluation.");
 
 constinit const StageDefinition SemanticBodies =
     detail::DefinitionFactory::make(
@@ -135,6 +137,11 @@ constinit const StageDefinition SemanticInitializers =
     detail::DefinitionFactory::make(
         "semantic global initializer evaluation", Category::Compiler,
         "Classifies global initialization and constructs startup decisions.");
+
+constinit const StageDefinition SemanticImportedAssertions =
+    detail::DefinitionFactory::make(
+        "semantic imported ABI assertions", Category::Compiler,
+        "Checks imported target assertions before publishing semantic output.");
 
 constinit const StageDefinition SemanticPublication =
     detail::DefinitionFactory::make("semantic program publication",
@@ -403,12 +410,13 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &SemanticAnalysis,
       &SemanticImports,
       &SemanticDeclarations,
-      &SemanticSignatures,
-      &SemanticConstructionInputs,
-      &SemanticDeclarationConstruction,
+      &SemanticDeclarationCollection,
+      &SemanticConstantEvaluation,
+      &SemanticConstantEvaluationBodies,
       &SemanticBodies,
       &SemanticSpecializationBodies,
       &SemanticInitializers,
+      &SemanticImportedAssertions,
       &SemanticPublication,
       &BorrowCheck,
       &BorrowCheckSetup,

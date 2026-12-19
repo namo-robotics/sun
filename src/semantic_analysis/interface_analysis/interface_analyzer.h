@@ -103,6 +103,11 @@ class InterfaceAnalyzer {
   std::set<DeclarationId> analyzedInterfaceBodies_;
   std::set<DeclarationId> resolvingInterfaceParents_;
 
+  /** Complete an interface whose required constants have been resolved.
+   * @param declaration Local ID of the registered interface definition.
+   */
+  void completeInterfaceShape(DeclarationId declaration);
+
   /** Resolves the local members and inherited contract of an interface. */
   void prepareInterfaceShape(sun::ast::InterfaceDefinitionAST &interfaceDef);
 };

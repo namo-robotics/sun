@@ -55,6 +55,13 @@ operations assemble nodes, conversions, storage and closures from resolved input
 Temporary expression mappings, pending declarations and traversal state belong
 to the builder's `SourceConstructionState`, not to `SemanticAnalysisState`.
 
+Declaration collection calls the builder as each contract becomes ready, so the
+canonical declaration record receives its signature, fields, or storage type in
+that phase. Constant evaluation fills the same records for pending declarations.
+There is no later traversal that transfers all signatures from scope tables.
+Body analysis attaches executable bodies and initializers. Template records
+retain their syntax during collection and their environment at publication.
+
 Lambda construction has an explicit lifecycle. `beginLambdaConstruction` receives resolved
 captures and returns a `LambdaConstruction` containing their operations and the
 environment initialization. After body analysis, `finishLambdaConstruction` consumes those
@@ -488,6 +495,12 @@ inside analysis. The library writer receives neither the analyzer nor an annotat
 AST. Concrete signatures and constants are serialized from semantic records; retained
 templates use the existing Moon syntax format. Throwing template declarations record
 their exception effect even before any concrete function signature exists.
+
+Prerequisite body analysis can construct a ready callable before whole-program
+declaration construction. The builder reads its collected signature in its
+definition scope and reuses the same record during the later traversal. This
+also applies to source callees reached while constructing prerequisite operations;
+the builder does not analyze their bodies or resolve pending contracts.
 
 Ownership transfers and explicit destructor cleanup are completed by
 `SemanticUnitBuilder` before publication. These effects describe execution,

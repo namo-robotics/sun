@@ -688,6 +688,8 @@ struct SemanticScopeBase
   std::map<std::string, VariableInfo> variables;
   std::map<std::string, sun::types::TypePtr> typeParameters;
   std::map<std::string, sun::types::TypePtr> typeAliases;
+  /** Module aliases reserved before their target types are resolved. */
+  std::map<std::string, sun::ast::DeclareTypeAST*> typeAliasDeclarations;
   std::map<std::string, sun::types::TypePtr> narrowedTypes;
   std::vector<UsingImport> usingImports;
   std::vector<ImportBinding> importBindings;

@@ -1,7 +1,9 @@
 /** Provides focused checking services for one semantic analysis session. */
 #pragma once
+#include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,26 @@ class DeclarationAnalyzer {
    * same operation directly on their contents.
    */
   void collectDeclarations(sun::ast::BlockExprAST &block);
+
+  /** Complete pending contracts after all immediately available signatures.
+   * Required constants may request prerequisite bodies through the analyzer.
+   */
+  void resolvePendingDeclarations();
+
+  /** Finish a pending declaration in its definition scope, diagnosing cycles.
+   * @param declaration Source declaration whose contract is needed now.
+   */
+  void requirePreparedDeclaration(const sun::ast::ExprAST &declaration);
+
+  /** Complete visible pending overload signatures before prerequisite lookup.
+   * @param name Lexical or module-qualified callable name; normal lookup still
+   * checks visibility, overload selection, and ambiguity after preparation.
+   */
+  void requireFunctionSignatures(const std::string &name);
+
+  /** Count unresolved contracts without exposing mutable preparation records.
+   */
+  size_t pendingDeclarationCount() const;
 
   /**
    * Register a non-generic class's fields and method signatures on its
@@ -114,6 +136,15 @@ class DeclarationAnalyzer {
    */
   void analyzeDeclareType(sun::ast::DeclareTypeAST &declareExpr);
 
+  /** Resolve the nearest lexical alias in its definition scope.
+   * For example, a signature may use an alias written later in the module.
+   * Recursive alias dependencies report a cycle without entering any bodies.
+   * @param name Unqualified alias name, using the existing lexical lookup
+   * rules.
+   * @return Resolved target type, or null when no alias is visible.
+   */
+  sun::types::TypePtr resolveTypeAlias(const std::string &name);
+
   /**
    * Analyze a source variable, resolving pending global dependencies first.
    */
@@ -139,7 +170,97 @@ class DeclarationAnalyzer {
   /** Checks declaration nodes and returns false for other syntax. */
   bool tryAnalyzeDeclaration(sun::ast::ExprAST &expr);
 
+  /** Queue declarations with value-dependent annotations before mutating them.
+   * @param declaration Declaration in its definition scope.
+   * @param prepare Operation that resolves its complete contract.
+   * @return Whether work was queued instead of performed by the caller.
+   */
+  bool deferDeclaration(sun::ast::ExprAST &declaration,
+                        std::function<void()> prepare);
+
  private:
+  /** Readiness of a declaration waiting for compile-time dependencies. */
+  enum class PreparationState { Pending, Resolving, Ready, Failed };
+
+  /** A named array dimension evaluated in the annotation's definition context.
+   */
+  struct ConstantDependency {
+    const sun::ast::ArrayDimension *dimension;
+    SemanticScope *scope;
+    sun::support::SourceFileId sourceFile;
+  };
+
+  /** Deferred work and its definition scope, retained until preparation ends.
+   */
+  struct PendingDeclaration {
+    SemanticScope *scope;
+    std::function<void()> prepare;
+    std::vector<ConstantDependency> constants;
+    PreparationState state = PreparationState::Pending;
+  };
+
+  /** Stable source-order work list, independent of recursively completed work.
+   */
+  std::vector<const sun::ast::ExprAST *> pendingDeclarationOrder_;
+  /** Deferred declarations keyed by their source syntax within this session. */
+  std::map<const sun::ast::ExprAST *, PendingDeclaration> pendingDeclarations_;
+  /** Dependency chain used to report actual contract cycles. */
+  std::vector<const sun::ast::ExprAST *> preparingDeclarations_;
+
+  /** Collect value dependencies from annotations, aliases, and generic shapes.
+   * @param annotation Type whose compile-time dependencies are inspected.
+   * @param visited Alias or template syntax already inspected on this
+   * traversal.
+   * @param dependencies Destination for dimensions and their definition scopes.
+   */
+  void collectConstantDependencies(
+      const sun::ast::TypeAnnotation &annotation,
+      std::set<const sun::ast::ExprAST *> &visited,
+      std::vector<ConstantDependency> &dependencies);
+
+  /** Gather constants used by a declaration's annotations and inherited shapes.
+   * @param declaration Source syntax in its definition scope.
+   * @param visited Definitions already inspected in this dependency traversal.
+   * @param dependencies Destination for borrowed dimensions and their scopes.
+   */
+  void collectDeclarationConstantDependencies(
+      const sun::ast::ExprAST &declaration,
+      std::set<const sun::ast::ExprAST *> &visited,
+      std::vector<ConstantDependency> &dependencies);
+
+  /** Bind file-local imports throughout the module tree before resolving types.
+   * @param block Registered module syntax; imported bundle wrappers are
+   * skipped.
+   */
+  void bindDeclarationImports(sun::ast::BlockExprAST &block);
+
+  /** Resolve declarations after imports in every definition scope are bound.
+   * @param block Registered source or imported declarations.
+   */
+  void collectPreparedDeclarations(sun::ast::BlockExprAST &block);
+
+  /** Resolve and cache a declare statement without constructing its body.
+   * @param declaration Syntax visited in its definition scope.
+   * @return Resolved target type; repeated visits reuse the same result.
+   */
+  sun::types::TypePtr prepareTypeDeclaration(
+      sun::ast::DeclareTypeAST &declaration);
+
+  /** Register an explicitly typed source global without visiting its
+   * initializer.
+   * @param variable Global syntax in its definition scope.
+   */
+  void collectSourceVariable(sun::ast::VariableCreationAST &variable);
+
+  /** Checked alias targets, separate from expression completion facts. */
+  std::map<const sun::ast::DeclareTypeAST *, sun::types::TypePtr>
+      preparedTypeDeclarations_;
+  /** Active alias dependency chain used to diagnose cycles. */
+  std::vector<const sun::ast::DeclareTypeAST *> typeDeclarationsInProgress_;
+  /** Explicit global types whose names are bound before initializer analysis.
+   */
+  std::map<const sun::ast::VariableCreationAST *, sun::types::TypePtr>
+      preparedGlobalTypes_;
   /** Register one named function's signature in the current scope. */
   void collectFunctionSignature(sun::ast::FunctionAST &func);
 
