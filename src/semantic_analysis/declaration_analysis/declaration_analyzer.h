@@ -228,11 +228,11 @@ class DeclarationAnalyzer {
       std::set<const sun::ast::ExprAST *> &visited,
       std::vector<ConstantDependency> &dependencies);
 
-  /** Bind file-local imports throughout the module tree before resolving types.
+  /** Bind imports and source extensions throughout the module tree.
    * @param block Registered module syntax; imported bundle wrappers are
    * skipped.
    */
-  void bindDeclarationImports(sun::ast::BlockExprAST &block);
+  void bindImportsAndExtensions(sun::ast::BlockExprAST &block);
 
   /** Resolve declarations after imports in every definition scope are bound.
    * @param block Registered source or imported declarations.

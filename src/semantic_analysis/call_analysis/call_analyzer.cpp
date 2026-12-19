@@ -187,7 +187,7 @@ static void coercePromotedIntegerArguments(
 
 void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType,
                                bool receiverAlreadyAnalyzed) {
-  if (sema_.phase() == SemanticAnalysisPhase::ConstantEvaluation) {
+  if (sema_.phase() == SemanticAnalysisPhase::EvaluateConstants) {
     sema_.declarations().requireFunctionSignatures(
         callExpr.getCallee()->toString());
   }

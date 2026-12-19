@@ -19,6 +19,31 @@ class ClassAnalyzer {
   ClassAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
+  /** Complete interface conformance and inherited signatures without bodies.
+   * For example, an interface default becomes callable before the class's
+   * methods are analyzed. Repeated requests reuse the prepared contract.
+   * @param classDef Concrete definition whose fields and signatures are ready.
+   * @param classType Registered receiver type for those signatures.
+   */
+  void prepareClassContract(
+      sun::ast::ClassDefinitionAST &classDef,
+      const std::shared_ptr<sun::types::ClassType> &classType);
+
+  /** Merge a same-module source partial class into its primary definition.
+   * For example:
+   * @code
+   * interface Answer { method value() i32; }
+   * class Item implements Answer {}
+   * partial class Item { method value() i32 { return 42; } }
+   * @endcode
+   * Moves value() into Item before collecting its signatures, so conformance
+   * checking sees the required method. Its body is checked later. The two class
+   * declarations may be in different files, but must be in the same module.
+   * Imported targets and cross-module partial classes use a separate path.
+   * @param extension Partial definition in its declaration scope.
+   */
+  void mergeSourcePartialClass(sun::ast::ClassDefinitionAST &extension);
+
   /** Checks a class definition, its members, and its method bodies. */
   void analyzeClassDefinition(sun::ast::ClassDefinitionAST &classDef);
 
@@ -57,17 +82,20 @@ class ClassAnalyzer {
    * For example, a second extension cannot redeclare a previously merged
    * method.
    * @param classDef Primary definition receiving the extension methods. */
-  void mergeClassExtensions(sun::ast::ClassDefinitionAST &classDef);
+  void mergePendingExtensions(sun::ast::ClassDefinitionAST &classDef);
+  /** Move extension methods into the primary definition, rejecting name
+   * clashes. For example, an extension cannot replace a method already in the
+   * primary. The extension is empty after a successful merge.
+   * @param primary Definition receiving the methods.
+   * @param extension Partial definition giving up ownership of its methods.
+   */
+  static void appendExtensionMethods(sun::ast::ClassDefinitionAST &primary,
+                                     sun::ast::ClassDefinitionAST &extension);
   /** Make all registered method signatures visible inside the class scope.
    * For example, an earlier method can call a method declared later.
    * @param classDef Definition supplying method names and prototype facts.
    * @param classType Receiver type prepended to each method signature. */
   void declareClassMethods(
-      sun::ast::ClassDefinitionAST &classDef,
-      const std::shared_ptr<sun::types::ClassType> &classType);
-  /** Prepare every method declaration before any body can call another method.
-   */
-  void prepareClassMethods(
       sun::ast::ClassDefinitionAST &classDef,
       const std::shared_ptr<sun::types::ClassType> &classType);
   /** Check source, inherited default and template bodies in their definition
@@ -80,6 +108,12 @@ class ClassAnalyzer {
   void checkClassConstructors(
       const sun::ast::ClassDefinitionAST &classDef,
       const std::shared_ptr<sun::types::ClassType> &classType);
+
+  /** Extensions whose methods were moved to their primary source definition. */
+  std::set<const sun::ast::ClassDefinitionAST *> mergedSourceExtensions_;
+
+  /** Classes whose conformance and inherited method contracts are complete. */
+  std::set<DeclarationId> preparedClassContracts_;
 
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;

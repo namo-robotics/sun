@@ -1,0 +1,10 @@
+using dimensions;
+
+/** Adds a method whose signature and body use this file's import. */
+partial class Item {
+  /** Resolves the dimension before checking the local variable's type. */
+  method values() array<i32, count> {
+    var values: array<i32, count> = [21, 21];
+    return values;
+  }
+}

@@ -42,7 +42,7 @@ using sun::support::SourceFileId;
 class SemanticContext : public AccessContext {
   SourceFileId sourceFileId_ = 0;
   DeclarationState declarations_;
-  size_t declarationCollectionDepth_ = 0;
+  size_t collectDeclarationsDepth_ = 0;
   std::vector<std::string> activeLifetimeNames_;
   bool allowThisLifetime_ = false;
 
@@ -122,26 +122,26 @@ class SemanticContext : public AccessContext {
 
   /** Whether type declarations are being collected before body analysis. */
   bool isCollectingDeclarations() const {
-    return declarationCollectionDepth_ != 0;
+    return collectDeclarationsDepth_ != 0;
   }
 
   /** Track nested declaration collection independently of specialization jobs.
    */
-  class DeclarationCollectionGuard {
+  class CollectDeclarationsGuard {
    public:
     /** Enter declaration collection for this context. */
-    explicit DeclarationCollectionGuard(SemanticContext &context)
+    explicit CollectDeclarationsGuard(SemanticContext &context)
         : context_(context) {
-      ++context_.declarationCollectionDepth_;
+      ++context_.collectDeclarationsDepth_;
     }
 
     /** Restore collection depth on success or failure. */
-    ~DeclarationCollectionGuard() { --context_.declarationCollectionDepth_; }
+    ~CollectDeclarationsGuard() { --context_.collectDeclarationsDepth_; }
 
     /** Keep each collection interval owned by one guard. */
-    DeclarationCollectionGuard(const DeclarationCollectionGuard &) = delete;
+    CollectDeclarationsGuard(const CollectDeclarationsGuard &) = delete;
     /** Prevent duplicate collection interval ownership. */
-    DeclarationCollectionGuard &operator=(const DeclarationCollectionGuard &) =
+    CollectDeclarationsGuard &operator=(const CollectDeclarationsGuard &) =
         delete;
 
    private:

@@ -1,0 +1,21 @@
+/** Supplies a dimension imported only by the extension's source file. */
+public module dimensions {
+
+  public const count: i64 = 2;
+}
+
+/** Requires the method supplied by a separate partial declaration. */
+interface Values {
+  method values() array<i32, 2>;
+}
+
+/** Receives its complete contract before any bodies are checked. */
+class Item implements Values {
+}
+
+/** Calls the extension through the primary class's prepared contract. */
+function main() i32 {
+  var item = Item();
+  var values = item.values();
+  return values[0];
+}

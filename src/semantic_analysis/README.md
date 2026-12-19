@@ -33,6 +33,10 @@ flowchart LR
 
 ## Whole-program order
 
+`registerDeclarations()` assigns source identities and names, creates frontend
+type objects, and registers globals, types, and templates in their scopes.
+`collectDeclarations()` then resolves their fields, signatures, and conformance.
+
 [`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) collects
 imports, class and interface shapes, and signatures after type registration, then checks
 bodies and initializers. Collection defers specialization bodies until signatures
@@ -56,9 +60,9 @@ flowchart TD
 
     subgraph Analysis["SemanticAnalyzer"]
         Analyze["analyzeProgram()"] --> ImportsReady["prepareImports()"]
-        ImportsReady --> Declare["prepareDeclarations()"]
-        Declare --> Resolve["declarationCollection()"]
-        Resolve --> Constants["constantEvaluation()"]
+        ImportsReady --> Declare["registerDeclarations()"]
+        Declare --> Resolve["collectDeclarations()"]
+        Resolve --> Constants["evaluateConstants()"]
         Constants --> Bodies["analyzeBodies()"]
         Bodies --> GlobalsReady["evaluateGlobalInitializers()"]
         GlobalsReady --> Assertions["checkImportedAssertions()"]
@@ -293,12 +297,12 @@ initializer when needed, preserving constant dependencies and cycle diagnostics.
 Collection queues declarations with named array dimensions and inferred globals
 instead of disabling early preparation for the whole input. Pending work retains
 its definition scope and source syntax. After independent signatures are ready,
-`ConstantEvaluation` completes these declarations. An alias or layout
+`EvaluateConstants` completes these declarations. An alias or layout
 needed by a prerequisite can recursively complete another pending declaration;
 active contract dependencies detect cycles.
 
 When a required constant calls a plain source function, the constant evaluator
-requests that function's checked body within `ConstantEvaluation`. This is
+requests that function's checked body within `EvaluateConstants`. This is
 part of constant evaluation, not a separate pipeline phase.
 Evaluation can discover further callees and recursive calls. Each prerequisite
 body is constructed once and skipped during ordinary body traversal. An ordinary
@@ -306,8 +310,8 @@ runtime initializer call does not request prerequisite bodies just because it is
 a call. Constant evaluation retains its existing purity rules, supported forms,
 and execution limits; unsupported required constants remain diagnostics.
 
-The `semantic constant evaluation` timing scope records pending work and
-required evaluation. Nested `semantic constant evaluation body analysis` scopes identify
+The `semantic evaluate constants` timing scope records pending work and
+required evaluation. Nested `semantic analyze prerequisite bodies` scopes identify
 the bodies actually checked for those values.
 
 Collection populates the canonical declaration records as each contract resolves.
@@ -322,6 +326,11 @@ alongside these records.
 Collection also resolves every non-generic interface, including unused ones.
 Interfaces with constant-dependent fields, method signatures, or inherited
 contracts remain pending; classes implementing them retain those dependencies.
+Concrete source classes also validate conformance and publish inherited default
+method signatures during collection or pending completion. Same-module source
+partial methods are attached before collection, preserving their file imports.
+Method bodies remain deferred. Imported and cross-module extensions retain their
+existing completion path.
 There is no construction-input preparation phase. Imported ABI assertions run
 after body analysis and global initializer evaluation, just before publication.
 

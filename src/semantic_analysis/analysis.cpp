@@ -52,8 +52,8 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
   try {
     runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
     runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
-    runPhase(SemanticAnalysisPhase::DeclarationCollection, block, artifactHash);
-    runPhase(SemanticAnalysisPhase::ConstantEvaluation, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
     runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
              artifactHash);

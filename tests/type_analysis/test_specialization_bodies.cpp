@@ -170,6 +170,81 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesNominalRecords) {
   EXPECT_TRUE(registry.getDeclarationRecord(item.fields.front()).getType());
 }
 
+/** Interface defaults have ready signatures without checking their bodies. */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectsDefaultMethodContract) {
+  prepare(R"(
+    /** Supplies a default whose invalid body must remain unchecked. */
+    interface Answer { method value() i32 { return missing; } }
+    /** Inherits the callable signature during declaration collection. */
+    class Item implements Answer {}
+  )",
+          true);
+  const auto item = context.lookupClass("Item");
+  ASSERT_NE(item, nullptr);
+  const auto* method = item->getMethod("value");
+  ASSERT_NE(method, nullptr);
+  EXPECT_TRUE(method->defaultImplementation);
+  const auto& registry = results->declarationRegistry;
+  const auto& contract = dynamic_cast<const program::ClassDeclarationRecord&>(
+      registry.getDeclarationRecord(item->getDeclarationId()));
+  ASSERT_EQ(contract.interfaceMethods.size(), 1u);
+  EXPECT_EQ(contract.interfaceMethods.front().second, method->declarationId);
+  const auto& callable =
+      dynamic_cast<const program::FunctionDeclarationRecord&>(
+          registry.getDeclarationRecord(method->declarationId));
+  EXPECT_TRUE(callable.type);
+  EXPECT_FALSE(callable.body);
+  EXPECT_FALSE(context.expressionFacts().get(
+      *registry.getSourceDeclaration(method->declarationId).astNode));
+}
+
+/** Covariant returns use a later class's declared interface claims. */
+TEST_F(TypeAnalysis_SpecializationBodies, CollectsForwardCovariantContract) {
+  prepare(R"(
+    /** Describes the value returned by the factory interface. */
+    interface Value { method value() i32; }
+    /** Allows an implementation to return its concrete value type. */
+    interface Factory { method make() Value; }
+    /** Resolves conformance before Item's class shape is visited. */
+    class Maker implements Factory {
+      method make() Item { return missing; }
+    }
+    /** Supplies the return type's conformance through its own signature. */
+    class Item implements Value { method value() i32 { return missing; } }
+  )",
+          true);
+  const auto maker = context.lookupClass("Maker");
+  ASSERT_NE(maker, nullptr);
+  const auto& record = dynamic_cast<const program::ClassDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(
+          maker->getDeclarationId()));
+  EXPECT_EQ(record.interfaceMethods.size(), 1u);
+}
+
+/** A pending class receives its default contract as its constants resolve. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       CompletesPendingDefaultMethodContract) {
+  prepare(R"(
+    /** Its default signature depends on a named dimension. */
+    interface Values { method values() array<i32, count> { return missing; } }
+    /** Waits for the interface before inheriting the default. */
+    class Item implements Values {}
+    const count: i64 = 2;
+  )",
+          true);
+  const auto item = context.lookupClass("Item");
+  ASSERT_NE(item, nullptr);
+  EXPECT_EQ(item->getMethod("values"), nullptr);
+  analyzer.declarations().resolvePendingDeclarations();
+  const auto* method = item->getMethod("values");
+  ASSERT_NE(method, nullptr);
+  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(method->declarationId));
+  EXPECT_TRUE(record.type);
+  EXPECT_FALSE(record.body);
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
 /** Resolving a pending declaration fills the record registered during
  * collection. */
 TEST_F(TypeAnalysis_SpecializationBodies,
@@ -456,7 +531,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, PrerequisiteCallsDiscoverBodies) {
   for (const auto& record : session.records()) {
     checkedBodies +=
         record.stage ==
-        &sun::support::timing_stages::SemanticConstantEvaluationBodies;
+        &sun::support::timing_stages::SemanticAnalyzePrerequisiteBodies;
   }
   EXPECT_EQ(checkedBodies, 2u);
 }
@@ -842,8 +917,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, FailedBodyRestoresPhaseAndTiming) {
   bool foundBodies = false;
   for (const auto& record : session.records()) {
     EXPECT_GE(record.end, record.start);
-    foundBodies |= record.stage == &sun::support::timing_stages::SemanticBodies;
-    EXPECT_NE(record.stage, &sun::support::timing_stages::SemanticPublication);
+    foundBodies |=
+        record.stage == &sun::support::timing_stages::SemanticAnalyzeBodies;
+    EXPECT_NE(record.stage,
+              &sun::support::timing_stages::SemanticPublishProgram);
   }
   EXPECT_TRUE(foundBodies);
 }
@@ -862,14 +939,14 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
   }
   namespace stages = sun::support::timing_stages;
   const std::vector<const stages::StageDefinition*> expected{
-      &stages::SemanticImports,
-      &stages::SemanticDeclarations,
-      &stages::SemanticDeclarationCollection,
-      &stages::SemanticConstantEvaluation,
-      &stages::SemanticBodies,
-      &stages::SemanticInitializers,
-      &stages::SemanticImportedAssertions,
-      &stages::SemanticPublication};
+      &stages::SemanticPrepareImports,
+      &stages::SemanticRegisterDeclarations,
+      &stages::SemanticCollectDeclarations,
+      &stages::SemanticEvaluateConstants,
+      &stages::SemanticAnalyzeBodies,
+      &stages::SemanticEvaluateGlobalInitializers,
+      &stages::SemanticCheckImportedAssertions,
+      &stages::SemanticPublishProgram};
   const auto records = session.records();
   ASSERT_FALSE(records.empty());
   const auto aggregate = records.front().stageId;
@@ -881,10 +958,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
     if (record.parentStageId == aggregate) {
       actual.push_back(record.stage);
     }
-    if (record.stage == &stages::SemanticBodies) {
+    if (record.stage == &stages::SemanticAnalyzeBodies) {
       bodies = record.stageId;
     }
-    if (record.stage == &stages::SemanticSpecializationBodies) {
+    if (record.stage == &stages::SemanticAnalyzeSpecializationBodies) {
       ASSERT_NE(bodies, 0);
       EXPECT_EQ(record.parentStageId, bodies);
       ++drains;
@@ -904,7 +981,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
       static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
   auto* scope = context.scope();
   {
-    SemanticContext::DeclarationCollectionGuard collection(context);
+    SemanticContext::CollectDeclarationsGuard collection(context);
     try {
       analyzer.bodies().analyzeFunction(function);
       FAIL() << "Expected body entry to fail during declaration collection";
@@ -929,7 +1006,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function value<T>() i32 { return 7; }
   )");
   auto callable = function("value");
-  SemanticContext::DeclarationCollectionGuard collection(context);
+  SemanticContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.generics().analyzePendingBodies();
     FAIL() << "Expected the specialization drain to reject body entry";
@@ -972,7 +1049,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
           "", std::vector<std::pair<std::string, sun::ast::TypeAnnotation>>{}),
       std::make_unique<sun::ast::BlockExprAST>());
   auto* scope = context.scope();
-  SemanticContext::DeclarationCollectionGuard collection(context);
+  SemanticContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.bodies().analyzeLambda(lambda);
     FAIL() << "Expected lambda entry to fail during declaration collection";

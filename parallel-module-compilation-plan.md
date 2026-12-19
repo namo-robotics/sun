@@ -91,7 +91,7 @@ against implementation; some overview diagrams predate the native worker path.
 
 First collect names and resolve every declaration contract that does not need a
 computed value. Mark the remaining contracts pending and record their constant,
-layout, and inferred-type dependencies. In `constantEvaluation`, analyze
+layout, and inferred-type dependencies. In `evaluateConstants`, analyze
 only the bodies required by those dependencies, perform compile-time evaluation,
 and finish newly unblocked contracts. Repeat as dependencies are discovered.
 Only then dispatch the remaining logical-module bodies to workers sharing the
@@ -101,8 +101,9 @@ published contracts and specialization service.
 flowchart TD
     Driver[Driver owns session, worker pool, and stage coordination]
     Driver --> Inputs[Discover inputs, parse files, and load import contracts]
-    Inputs --> Contracts[declarationCollection: resolve available declarations and mark pending ones]
-    Contracts --> Prerequisites[constantEvaluation: resolve pending declarations and evaluate constants]
+    Inputs --> Register[registerDeclarations: establish identities, type objects, and scope bindings]
+    Register --> Contracts[collectDeclarations: resolve available declarations and mark pending ones]
+    Contracts --> Prerequisites[evaluateConstants: resolve pending declarations and evaluate constants]
     Prerequisites -->|new dependencies| Contracts
     Prerequisites -->|contracts ready| Modules[Assign logical modules and definition owners]
     Modules --> Workers[Run synchronous module analysis and borrow checking on workers]
@@ -317,30 +318,40 @@ with cycle diagnostics and definition-site lookup. Explicit source-global types
 and bindings with immediately available types are prepared without visiting runtime
 initializers; initializer completion remains separate so constant dependency
 checks still run. The implementation now replaces the whole-input serial fallback
-with pending declaration records and an explicit `constantEvaluation` phase. Inferred
+with pending declaration records and an explicit `evaluateConstants` phase. Inferred
 globals and named array dimensions wait while independent signatures are
 collected. Constant evaluation requests only the bodies it actually reaches;
 completed prerequisite bodies are retained and skipped by ordinary traversal.
 
 Declaration collection includes non-generic interface fields, method signatures,
 and inherited contracts. Interfaces and implementing classes that depend on
-constant values join the pending work list. `constantEvaluation` drains that
+constant values join the pending work list. `evaluateConstants` drains that
 list, including newly discovered dependencies, before ordinary body analysis.
 Required body checks are nested work within constant evaluation. The old
 `prepareConstructionInputs` phase is removed; imported ABI assertions run last,
 after bodies and global initialization decisions, before semantic publication.
 
 Resolved declaration types now populate the canonical declaration records during
-`declarationCollection`. Pending callbacks populate those same records during
-`constantEvaluation`. There is no separate `ConstructDeclarations` traversal:
+`collectDeclarations`. Pending callbacks populate those same records during
+`evaluateConstants`. There is no separate `ConstructDeclarations` traversal:
 body analysis attaches checked bodies and initializers to the existing records.
 Scope lookup tables still provide frontend lookup indexes, but completing a
 contract also writes its resolved signature, fields, or storage type to the
 registry. Regression tests inspect typed records before body analysis and after
 pending declaration completion.
 
-Phase 1 remains in progress: complete the usable immutable contract boundary and
-extend dependency coverage before concurrent registries and module workers.
+Concrete source classes now complete interface conformance and inherited default
+method signatures during collection, or when their pending constants resolve.
+Same-module source partial methods join the primary definition before collection;
+their signatures and bodies retain their original file imports. Earlier bodies
+can call later classes' default and partial methods using the prepared records.
+Covariant returns resolve the returned class's declared interface claims without
+checking its bodies. Imported and cross-module extensions retain their existing
+completion path.
+
+Phase 1 remains in progress: collect cross-module extension contracts, complete
+the usable immutable contract boundary, and extend dependency coverage before
+concurrent registries and module workers.
 Prerequisite scheduling does not itself enable parallel compilation.
 
 ### 1. Collect contracts, then resolve their prerequisites
@@ -367,7 +378,7 @@ var values: array<i32, count> = [10, 20];
 ```
 
 The signature of `size` and type of `count` are immediately available. The type
-of `values` waits for the value of `count`. Analyze `size` during `constantEvaluation`, evaluate `count`, finish the array type, then analyze the remaining bodies.
+of `values` waits for the value of `count`. Analyze `size` during `evaluateConstants`, evaluate `count`, finish the array type, then analyze the remaining bodies.
 An ordinary `var count: i64 = size();` with no value-dependent declaration does
 not require `size`'s body during preparation.
 
@@ -381,9 +392,9 @@ operation. Do not retry partially analyzed bodies or catch semantic errors as a
 scheduling signal. Construct each prerequisite body once and retain it for later
 borrow checking, code generation, and debugging.
 
-Initially the driver-controlled `constantEvaluation` phase runs serially before module
+Initially the driver-controlled `evaluateConstants` phase runs serially before module
 workers. Keep function/method body analysis forbidden during initial collection;
-the `ConstantEvaluation` phase guard permits only the bodies required by pending
+the `EvaluateConstants` phase guard permits only the bodies required by pending
 declarations. Ordinary runtime
 initializers stay with their owning module unless their expression type or value
 is genuinely required by another declaration. Preserve the constant evaluator's
@@ -576,7 +587,7 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 - Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
   source/scope references alive until rendering finishes.
 - No body analysis during top-level preparation, including specializations in
-  signatures and fields; pending contracts use an explicit `constantEvaluation` phase.
+  signatures and fields; pending contracts use an explicit `evaluateConstants` phase.
   Ordinary initializer calls do not trigger prerequisite body checks.
 - Cached specialization contracts return immediately; new contracts are prepared
   inline and bodies run only in later owner-module batches, including `--jobs 1`.

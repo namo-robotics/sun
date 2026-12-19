@@ -566,7 +566,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
 void GenericSpecializer::analyzePendingBodies() {
   support::TimingStage timing(
-      support::timing_stages::SemanticSpecializationBodies);
+      support::timing_stages::SemanticAnalyzeSpecializationBodies);
   try {
     while (!pendingBodies_.empty()) {
       const auto next = std::find_if(

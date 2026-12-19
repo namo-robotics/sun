@@ -89,7 +89,9 @@ void DeclarationAnalyzer::collectDeclarationConstantDependencies(
     return;
   }
   /** Inspect a callable's signature without looking at any body statements. */
-  auto collectSignature = [&](const ast::PrototypeAST& prototype) {
+  auto collectSignature = [&](const ast::FunctionAST& function) {
+    SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
+    const auto& prototype = function.getProto();
     for (const auto& [name, type] : prototype.getArgs()) {
       collectConstantDependencies(type, visited, dependencies);
     }
@@ -120,7 +122,7 @@ void DeclarationAnalyzer::collectDeclarationConstantDependencies(
   } else if (const auto* function =
                  dynamic_cast<const ast::FunctionAST*>(&declaration)) {
     if (!ctx_.state().prototypes.isTemplate(function->getProto())) {
-      collectSignature(function->getProto());
+      collectSignature(*function);
     }
   } else if (const auto* interface =
                  dynamic_cast<const ast::InterfaceDefinitionAST*>(
@@ -133,7 +135,7 @@ void DeclarationAnalyzer::collectDeclarationConstantDependencies(
       collectConstantDependencies(field.type, visited, dependencies);
     }
     for (const auto& method : interface->getMethods()) {
-      collectSignature(method.function->getProto());
+      collectSignature(*method.function);
     }
   } else if (const auto* definition =
                  dynamic_cast<const ast::ClassDefinitionAST*>(&declaration)) {
@@ -148,7 +150,7 @@ void DeclarationAnalyzer::collectDeclarationConstantDependencies(
       collectConstantDependencies(field.type, visited, dependencies);
     }
     for (const auto& method : definition->getMethods()) {
-      collectSignature(method.function->getProto());
+      collectSignature(*method.function);
     }
   }
 }
@@ -236,7 +238,7 @@ void DeclarationAnalyzer::resolvePendingDeclarations() {
 }
 
 void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
-  if (sema_.phase() != SemanticAnalysisPhase::ConstantEvaluation) {
+  if (sema_.phase() != SemanticAnalysisPhase::EvaluateConstants) {
     return;
   }
   /** Complete the pending overloads owned by a particular lookup scope. */
