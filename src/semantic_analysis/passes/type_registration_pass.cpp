@@ -1,6 +1,7 @@
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
 #include "ast/enum_definition_ast.h"
 #include "ast/function_ast.h"
 #include "ast/interface_definition_ast.h"
@@ -15,6 +16,7 @@
 
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_scope.h"
+#include "support/error.h"
 #include "types/type_factory.h"
 
 using sun::ast::ASTNodeType;
@@ -37,6 +39,21 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
+      case ASTNodeType::DECLARE_TYPE: {
+        auto& declaration = static_cast<sun::ast::DeclareTypeAST&>(*expr);
+        if (declaration.hasAlias()) {
+          auto [entry, inserted] =
+              ctx_.currentScope().typeAliasDeclarations.emplace(
+                  declaration.getAliasName(), &declaration);
+          if (!inserted && entry->second != &declaration) {
+            sun::support::logAndThrowError(
+                "Type alias '" + declaration.getAliasName() +
+                    "' is already defined in this scope",
+                declaration.getLocation());
+          }
+        }
+        break;
+      }
       case ASTNodeType::ENUM_DEFINITION: {
         auto& enumDef = static_cast<EnumDefinitionAST&>(*expr);
         if (enumDef.isGeneric()) {

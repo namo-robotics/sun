@@ -56,18 +56,18 @@ using sun::ast::PrototypeAST;
 using QualifiedName = sun::semantic_analysis::QualifiedName;
 
 /** Identifies the active frontend operation and restricts body analysis.
- * For example, ResolveTypesAndSignatures must not enter callable bodies.
+ * For example, DeclarationCollection must not enter callable bodies.
  * These phases do not imply immutable contract publication.
  */
 enum class SemanticAnalysisPhase {
   OutsideProgramAnalysis,
   PrepareImports,
   RegisterDeclarations,
-  ResolveTypesAndSignatures,
-  PrepareConstructionInputs,
-  ConstructDeclarations,
+  DeclarationCollection,
+  ConstantEvaluation,
   AnalyzeBodies,
   EvaluateGlobalInitializers,
+  CheckImportedAssertions,
   PublishProgram
 };
 
@@ -75,9 +75,21 @@ enum class SemanticAnalysisPhase {
 class SemanticAnalyzer {
   SemanticContext ctx_;
   SemanticAnalysisPhase phase_ = SemanticAnalysisPhase::OutsideProgramAnalysis;
+  /** Functions completed as prerequisites, skipped by ordinary body traversal.
+   */
+  std::set<const ast::FunctionAST *> prerequisiteBodies_;
+  /** Active prerequisite bodies, used to reject value/layout dependency cycles.
+   */
+  std::set<const ast::FunctionAST *> prerequisiteBodiesInProgress_;
+
+  /** Check one evaluator-requested source body in its definition scope.
+   * @param function Non-generic source callable selected by constant
+   * evaluation.
+   */
+  void analyzePrerequisiteBody(const ast::FunctionAST &function);
 
   /** Dispatches and times one frontend phase, restoring the phase on exit.
-   * For example, ResolveTypesAndSignatures registers types and resolves
+   * For example, DeclarationCollection registers types and resolves
    * signatures.
    * @param phase Operation to execute; OutsideProgramAnalysis is not
    * executable.
@@ -93,15 +105,13 @@ class SemanticAnalyzer {
   /** Own construction independently of the checking helpers. */
   std::unique_ptr<program::SemanticUnitBuilder> builder_ =
       std::make_unique<program::SemanticUnitBuilder>(ctx_);
-  /** Visit import-level ABI assertions without constructing unrelated
-   * declarations. */
-  void prepareImportedAssertions(const ast::BlockExprAST &block);
-  /** Prepare interface shapes and check imported assertions before
-   * construction. For example, an interface's methods are resolved before
-   * records copy them.
-   * @param block Registered declarations in their prepared source scopes.
+  /** Check imported ABI assertions after bodies and global initialization.
+   * For example, validate a library's target layout before publishing output.
+   * @param block Registered source and imported module tree.
+   * @param imported Whether this subtree belongs to an imported bundle.
    */
-  void prepareConstructionInputs(const ast::BlockExprAST &block);
+  void checkImportedAssertions(const ast::BlockExprAST &block,
+                               bool imported = false);
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodies_{ctx_, *this};
 
@@ -131,7 +141,13 @@ class SemanticAnalyzer {
   void prepareDeclarations(sun::ast::BlockExprAST &block,
                            const std::string &artifactHash);
   /** Register source types before resolving fields and callable signatures. */
-  void resolveTypesAndSignatures(sun::ast::BlockExprAST &block);
+  void declarationCollection(sun::ast::BlockExprAST &block);
+  /** Resolve the pending declaration work list through constant evaluation.
+   * For example, an array contract can request a function body, evaluate its
+   * dimension, and unblock another declaration. Finish only when every pending
+   * declaration is ready; report dependency cycles and evaluation failures.
+   */
+  void constantEvaluation();
   /** Check specializations requested by signatures, then bodies and their
    * requests. */
   void analyzeBodies(sun::ast::BlockExprAST &block);
@@ -148,6 +164,22 @@ class SemanticAnalyzer {
    * helper invocations.
    */
   SemanticAnalysisPhase phase() const { return phase_; }
+
+  /** Evaluate a declaration's required constant, preparing only needed bodies.
+   * @param global Checked global whose value determines a declaration's type.
+   * @return Cached constant or startup decision; callers enforce constant
+   * rules.
+   */
+  const constants::GlobalInitRecord &evaluateDeclarationConstant(
+      const ast::VariableCreationAST &global);
+
+  /** Whether ordinary traversal must skip a body completed as a prerequisite.
+   * @param function Source function encountered by body traversal.
+   * @return Whether its checked semantic body is already constructed.
+   */
+  bool hasPrerequisiteBody(const ast::FunctionAST &function) const {
+    return prerequisiteBodies_.contains(&function);
+  }
 
   /** Rejects callable body entry during preparation or publication.
    * For example, a specialization cannot drain bodies while collecting

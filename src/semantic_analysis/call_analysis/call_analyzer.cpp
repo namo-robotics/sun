@@ -187,6 +187,10 @@ static void coercePromotedIntegerArguments(
 
 void CallAnalyzer::analyzeCall(CallExprAST& callExpr, TypePtr expectedType,
                                bool receiverAlreadyAnalyzed) {
+  if (sema_.phase() == SemanticAnalysisPhase::ConstantEvaluation) {
+    sema_.declarations().requireFunctionSignatures(
+        callExpr.getCallee()->toString());
+  }
   if (analyzeSpecialIntrinsicCall(callExpr) ||
       sema_.enums().tryAnalyzeEnumConstruction(callExpr, expectedType)) {
     return;

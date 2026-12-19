@@ -610,6 +610,7 @@ void ExpressionAnalyzer::analyzeQualifiedName(
 
   // Look up in namespaced functions - this searches all matching module
   // scopes (including same-named modules in different import scopes)
+  sema_.declarations().requireFunctionSignatures(fullName);
   const FunctionInfo* funcInfo = ctx_.lookupQualifiedFunction(fullName);
   if (funcInfo) {
     ctx_.expressionFacts().setTarget(qualName, funcInfo->declarationId);

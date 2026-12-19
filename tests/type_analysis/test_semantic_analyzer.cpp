@@ -10,6 +10,7 @@
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
 #include "ast/expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/interface_definition_ast.h"
@@ -556,6 +557,31 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
   }
   EXPECT_TRUE(context.activeLifetimeNames().empty());
   EXPECT_FALSE(context.allowsThisLifetime());
+}
+
+/** Imported shapes can resolve an alias before import completion visits it. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
+  auto moon = bundle('a');
+  auto& body = const_cast<BlockExprAST&>(moon->getBody());
+  auto& definition = static_cast<ClassDefinitionAST&>(*body.getBody().front());
+  definition.getMutableFields().front().type = TypeAnnotation("Scalar");
+  auto alias =
+      std::make_unique<DeclareTypeAST>(TypeAnnotation("i32"), "Scalar");
+  alias->setPrecompiled(true);
+  alias->sourceDeclaration().imported =
+      LibraryDeclarationIdentity{key('a', 10).encoding()};
+  body.addExpression(std::move(alias));
+  const auto root = key('a', 1).encoding();
+  moon->importedDeclarations.push_back(
+      {key('a', 10).encoding(), static_cast<uint32_t>(DeclarationKind::Alias),
+       "Scalar", root, root});
+  add(std::move(moon));
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  auto* scope = context.lookupModuleScope(
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
+  ASSERT_NE(scope, nullptr);
+  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  EXPECT_EQ(context.findTypeAlias("Scalar"), sun::types::Types::Int32());
 }
 
 /** Import preparation retains template syntax without inspecting its body. */

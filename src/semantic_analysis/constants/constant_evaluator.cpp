@@ -1012,6 +1012,9 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     return refuse("calls " + name + ", which can throw");
   }
   // Analysis gives a function its type once its body has been checked
+  if (!expressionFacts_.get(function) && prepareBody_) {
+    prepareBody_(function);
+  }
   if (!expressionFacts_.get(function)) {
     return refuse("calls " + name +
                   ", which has not been analyzed at this point; declare " +

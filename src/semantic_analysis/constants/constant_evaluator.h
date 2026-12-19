@@ -13,6 +13,7 @@
 // are refused rather than given a value.
 
 #pragma once
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -44,6 +45,9 @@ class ConstantEvaluator {
   std::optional<ConstantValue> returned_;
   // Statements and loop turns evaluated for the initializer being decided.
   size_t steps_ = 0;
+  /** Optional prerequisite service used only for declaration-time evaluation.
+   */
+  std::function<void(const sun::ast::FunctionAST&)> prepareBody_;
 
   /** What running a statement asks the code around it to do next. */
   enum class Flow {
@@ -64,12 +68,14 @@ class ConstantEvaluator {
    * reach the node of a variable that another initializer reads, and must
    * outlive the evaluator.
    */
-  ConstantEvaluator(const DeclarationRegistry& declarations,
-                    ExpressionFacts& expressionFacts,
-                    const PrototypeFacts& prototypes)
+  ConstantEvaluator(
+      const DeclarationRegistry& declarations, ExpressionFacts& expressionFacts,
+      const PrototypeFacts& prototypes,
+      std::function<void(const sun::ast::FunctionAST&)> prepareBody = {})
       : declarations_(declarations),
         expressionFacts_(expressionFacts),
-        prototypes_(prototypes) {}
+        prototypes_(prototypes),
+        prepareBody_(std::move(prepareBody)) {}
 
   /**
    * Decides every file-scope variable in the block, in source order, looking

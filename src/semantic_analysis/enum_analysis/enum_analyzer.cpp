@@ -116,6 +116,9 @@ bool unifyPayloadTypeParam(const sun::ast::TypeAnnotation& annot,
 // -------------------------------------------------------------------
 
 void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
+  if (ctx_.expressionFacts().get(enumDef)) {
+    return;
+  }
   validateEnumDeclaration(enumDef);
 
   // Generic enums register as templates only; payload annotations are
@@ -207,9 +210,8 @@ void EnumAnalyzer::validateEnumDeclaration(
 void EnumAnalyzer::resolveEnumPayloads(
     const sun::ast::EnumDefinitionAST& enumDef,
     const std::shared_ptr<sun::types::EnumType>& enumType) {
-  // Resolve payload type annotations. This runs in full analysis (not
-  // declaration collection) because payloads may reference classes
-  // registered later in the same collection pass.
+  // Nominal types are registered before collection. Pending payload constants
+  // are resolved before this declaration is completed.
   for (const auto& variant : enumDef.getVariants()) {
     if (!variant.hasPayload()) {
       continue;

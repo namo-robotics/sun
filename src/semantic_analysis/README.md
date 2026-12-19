@@ -34,7 +34,7 @@ flowchart LR
 ## Whole-program order
 
 [`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) collects
-imports, class shapes, and signatures after type registration, then checks
+imports, class and interface shapes, and signatures after type registration, then checks
 bodies and initializers. Collection defers specialization bodies until signatures
 are ready. Source and imported variables share binding checks; only the same
 imported declaration ID may be registered repeatedly.
@@ -57,9 +57,11 @@ flowchart TD
     subgraph Analysis["SemanticAnalyzer"]
         Analyze["analyzeProgram()"] --> ImportsReady["prepareImports()"]
         ImportsReady --> Declare["prepareDeclarations()"]
-        Declare --> Resolve["resolveTypesAndSignatures()"]
-        Resolve --> Bodies["analyzeBodies()"]
+        Declare --> Resolve["declarationCollection()"]
+        Resolve --> Constants["constantEvaluation()"]
+        Constants --> Bodies["analyzeBodies()"]
         Bodies --> GlobalsReady["evaluateGlobalInitializers()"]
+        GlobalsReady --> Assertions["checkImportedAssertions()"]
         ImportsReady & Resolve & Bodies -.-> Generated["prepareGenerated()"]
         Resolve & Bodies --> Builder["SemanticUnitBuilder"]
         Declare --> Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
@@ -259,14 +261,14 @@ flowchart TD
 ## Preparation profiling and body-phase checks
 
 The serial analyzer records separate timing scopes for import preparation,
-source declaration registration, type and signature resolution, construction
-input preparation, semantic declaration construction, body analysis, global
-initializer evaluation, and program publication. Specialization body drains
+source declaration registration, declaration collection, constant evaluation,
+body analysis, global initializer evaluation, imported ABI assertions, and
+program publication. Specialization body drains
 have nested timing scopes. The existing `semantic analysis` aggregate is
 unchanged; nested durations must not be added to it.
 
 Callable body entry checks `SemanticAnalysisPhase` and throws a compiler error
-unless the phase is `AnalyzeBodies` or `OutsideProgramAnalysis`. Direct helper
+unless the phase permits ordinary or prerequisite bodies. Direct helper
 calls outside whole-program analysis remain supported. Declaration collection
 forbids body entry even for these direct calls. The check runs before entering
 function, lambda, or specialized-method body scopes. Normal analysis cleanup
@@ -277,8 +279,55 @@ body. Signatures and other declaration information are still prepared. Empty
 compiled stubs have no bodies to check. Concrete specializations clone retained
 syntax and analyze it afresh during the body phase.
 
-These phases do not publish immutable contracts or enable module workers.
-Aliases and source globals can still be resolved during traversal, and source
-bodies share one context and builder. Concurrent registries, private module
-contexts, and direct per-module native emission remain prerequisites for the
-parallel module pipeline.
+Module aliases are reserved during type registration. Declaration collection
+first binds imports throughout the module tree, then resolves aliases in their
+definition scopes, including forward alias chains and specializations requested
+only by `declare` statements. A recursive alias dependency reports its chain.
+Body traversal reuses the resolved target when constructing the alias record;
+local aliases retain their lexical declaration order.
+
+Explicitly typed source globals whose types are immediately available receive
+their scope binding during collection, without checking their runtime initializer. Prepared types are kept
+separate from initializer-completion facts. Lookup still analyzes an unfinished
+initializer when needed, preserving constant dependencies and cycle diagnostics.
+Collection queues declarations with named array dimensions and inferred globals
+instead of disabling early preparation for the whole input. Pending work retains
+its definition scope and source syntax. After independent signatures are ready,
+`ConstantEvaluation` completes these declarations. An alias or layout
+needed by a prerequisite can recursively complete another pending declaration;
+active contract dependencies detect cycles.
+
+When a required constant calls a plain source function, the constant evaluator
+requests that function's checked body within `ConstantEvaluation`. This is
+part of constant evaluation, not a separate pipeline phase.
+Evaluation can discover further callees and recursive calls. Each prerequisite
+body is constructed once and skipped during ordinary body traversal. An ordinary
+runtime initializer call does not request prerequisite bodies just because it is
+a call. Constant evaluation retains its existing purity rules, supported forms,
+and execution limits; unsupported required constants remain diagnostics.
+
+The `semantic constant evaluation` timing scope records pending work and
+required evaluation. Nested `semantic constant evaluation body analysis` scopes identify
+the bodies actually checked for those values.
+
+Collection populates the canonical declaration records as each contract resolves.
+For example, a function record has its signature and parameters before its body
+is checked, and an explicitly typed global has its storage type before its
+initializer is checked. Pending callbacks populate those same records during
+constant evaluation. There is no separate declaration-construction traversal.
+Body analysis attaches checked bodies and initializers; publication retains an
+immutable copy. Scope tables remain lookup indexes
+alongside these records.
+
+Collection also resolves every non-generic interface, including unused ones.
+Interfaces with constant-dependent fields, method signatures, or inherited
+contracts remain pending; classes implementing them retain those dependencies.
+There is no construction-input preparation phase. Imported ABI assertions run
+after body analysis and global initializer evaluation, just before publication.
+
+These phases do not publish immutable contracts or enable module workers. Source
+bodies still share one context and builder, and initializer analysis can request
+another global's initializer synchronously. Completing the contract boundary and
+dependency coverage for other body-dependent declarations remains phase 1 work.
+Concurrent registries, private module contexts, and direct per-module native
+emission remain prerequisites for the parallel module pipeline.

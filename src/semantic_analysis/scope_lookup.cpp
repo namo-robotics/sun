@@ -415,21 +415,28 @@ UnanalyzedGlobal SemanticScopeBase::findUnanalyzedGlobal(
   enum class Probe { Unknown, Declared, Unanalyzed };
   UnanalyzedGlobal unanalyzed;
   auto probe = [&](SemanticScopeBase* scope) {
-    if (scope->variables.count(name)) {
-      return Probe::Declared;
-    }
+    const auto binding = scope->variables.find(name);
     // Blocks have no global namespace, even when their scope path is empty.
     if (scope->getType() != ScopeType::Global &&
         scope->getType() != ScopeType::Module &&
         scope->getType() != ScopeType::Import) {
-      return Probe::Unknown;
+      return binding != scope->variables.end() ? Probe::Declared
+                                               : Probe::Unknown;
     }
     const auto* global = findVariableNode(
         declarations,
         declarations.findGlobal(QualifiedName(scope->scopePath, name)));
-    // Analysis gives a variable its type as its last step
+    // A prepared global binding exposes its declared type, but only completed
+    // initializer analysis records expression facts. Preserve dependency and
+    // cycle checks even when the binding already exists.
+    if (binding != scope->variables.end() &&
+        (!global || binding->second.declarationId !=
+                        declarations.getDeclarationId(*global))) {
+      return Probe::Declared;
+    }
     if (!global || expressionFacts.get(*global)) {
-      return Probe::Unknown;
+      return binding != scope->variables.end() ? Probe::Declared
+                                               : Probe::Unknown;
     }
     unanalyzed = {const_cast<sun::ast::VariableCreationAST*>(global), scope};
     return Probe::Unanalyzed;

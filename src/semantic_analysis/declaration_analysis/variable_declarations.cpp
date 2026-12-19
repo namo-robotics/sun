@@ -168,7 +168,10 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
   }
 
   TypePtr declaredType;
-  if (varCreate.hasTypeAnnotation()) {
+  const auto prepared = preparedGlobalTypes_.find(&varCreate);
+  if (prepared != preparedGlobalTypes_.end()) {
+    declaredType = prepared->second;
+  } else if (varCreate.hasTypeAnnotation()) {
     checkAnnotationLifetimes(*varCreate.getTypeAnnotation(),
                              varCreate.getLocation());
     declaredType = sema_.typeResolver().typeAnnotationToType(
@@ -181,12 +184,35 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
       resolveVariableBinding(varCreate, declaredType, initializerType);
   validateVariableStorageType(varCreate, type);
 
-  ctx_.currentScope().declareVariable(
-      varCreate.getName(), type,
-      /*isParam=*/false, varCreate.isConst(),
-      ctx_.declarationRegistry().getDeclarationId(varCreate));
+  if (prepared == preparedGlobalTypes_.end()) {
+    ctx_.currentScope().declareVariable(
+        varCreate.getName(), type,
+        /*isParam=*/false, varCreate.isConst(),
+        ctx_.declarationRegistry().getDeclarationId(varCreate));
+  }
   ctx_.expressionFacts().set(varCreate, type);
   sema_.builder().constructVariable(varCreate, type);
+}
+
+void DeclarationAnalyzer::collectSourceVariable(
+    sun::ast::VariableCreationAST& variable) {
+  if (!variable.hasTypeAnnotation() || ctx_.expressionFacts().get(variable) ||
+      preparedGlobalTypes_.contains(&variable)) {
+    return;
+  }
+  checkAnnotationLifetimes(*variable.getTypeAnnotation(),
+                           variable.getLocation());
+  const auto type =
+      sema_.typeResolver().typeAnnotationToType(*variable.getTypeAnnotation());
+  validateVariableStorageType(variable, type);
+  const auto localId = ctx_.declarationRegistry().getDeclarationId(variable);
+  ctx_.currentScope().declareVariable(variable.getName(), type, false,
+                                      variable.isConst(), localId);
+  ctx_.currentScope().declareModuleVariable(
+      ctx_.expressionFacts().name(variable), type, variable.getVisibility(),
+      variable.isConst(), false, localId);
+  preparedGlobalTypes_.emplace(&variable, type);
+  sema_.builder().beginVariableDeclarationConstruction(variable, type);
 }
 
 void DeclarationAnalyzer::collectExternVariable(
@@ -219,6 +245,7 @@ void DeclarationAnalyzer::collectExternVariable(
   ctx_.currentScope().declareModuleVariable(
       qualified, type, varCreate.getVisibility(), false, true,
       ctx_.declarationRegistry().getDeclarationId(varCreate));
+  sema_.builder().constructVariable(varCreate, type);
 }
 
 void DeclarationAnalyzer::analyzeExternVariable(

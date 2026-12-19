@@ -401,12 +401,6 @@ void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
   const auto source = this->origin(expression);
   SemanticNodeId result;
 
-  ensureImportedDeclaration(target);
-  if (!construction_.functions.contains(target)) {
-    support::logAndThrowError(
-        "Call has no published signature: " + call.getCallee()->toString(),
-        call.getLocation());
-  }
   const auto& function = semanticFunction(target);
   const auto signature = this->type(function.type);
   std::vector<SemanticNodeId> arguments;

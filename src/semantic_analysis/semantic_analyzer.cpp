@@ -9,6 +9,7 @@
 #include "ast/function_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/passes/body_analysis_pass.h"
@@ -48,21 +49,16 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
       prepareDeclarations(block, artifactHash);
       break;
     }
-    case SemanticAnalysisPhase::ResolveTypesAndSignatures: {
-      support::TimingStage timing(support::timing_stages::SemanticSignatures);
-      resolveTypesAndSignatures(block);
+    case SemanticAnalysisPhase::DeclarationCollection: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticDeclarationCollection);
+      declarationCollection(block);
       break;
     }
-    case SemanticAnalysisPhase::PrepareConstructionInputs: {
+    case SemanticAnalysisPhase::ConstantEvaluation: {
       support::TimingStage timing(
-          support::timing_stages::SemanticConstructionInputs);
-      prepareConstructionInputs(block);
-      break;
-    }
-    case SemanticAnalysisPhase::ConstructDeclarations: {
-      support::TimingStage timing(
-          support::timing_stages::SemanticDeclarationConstruction);
-      builder().beginDeclarationsConstruction(block);
+          support::timing_stages::SemanticConstantEvaluation);
+      constantEvaluation();
       break;
     }
     case SemanticAnalysisPhase::AnalyzeBodies: {
@@ -73,6 +69,12 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
     case SemanticAnalysisPhase::EvaluateGlobalInitializers: {
       support::TimingStage timing(support::timing_stages::SemanticInitializers);
       evaluateGlobalInitializers(block);
+      break;
+    }
+    case SemanticAnalysisPhase::CheckImportedAssertions: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticImportedAssertions);
+      checkImportedAssertions(block);
       break;
     }
     case SemanticAnalysisPhase::PublishProgram: {
@@ -127,10 +129,17 @@ void SemanticAnalyzer::prepareDeclarations(sun::ast::BlockExprAST& block,
   passes::GlobalRegistrationPass(registry, ctx_.expressionFacts()).run(block);
 }
 
-void SemanticAnalyzer::resolveTypesAndSignatures(
-    sun::ast::BlockExprAST& block) {
+void SemanticAnalyzer::declarationCollection(sun::ast::BlockExprAST& block) {
   passes::TypeRegistrationPass(ctx_).run(block);
   declarations_.collectDeclarations(block);
+}
+
+void SemanticAnalyzer::constantEvaluation() {
+  declarations_.resolvePendingDeclarations();
+  if (declarations_.pendingDeclarationCount() != 0) {
+    support::logAndThrowError(
+        "Constant evaluation left unresolved declarations");
+  }
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
@@ -178,11 +187,58 @@ void SemanticAnalyzer::requireBodyAnalysisAllowed(
         expression.getLocation());
   }
   if (phase_ != SemanticAnalysisPhase::AnalyzeBodies &&
+      phase_ != SemanticAnalysisPhase::ConstantEvaluation &&
       phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
     support::logAndThrowError(
         "Internal error: cannot analyze a body in this semantic phase",
         expression.getLocation());
   }
+}
+
+const constants::GlobalInitRecord&
+SemanticAnalyzer::evaluateDeclarationConstant(
+    const ast::VariableCreationAST& global) {
+  std::function<void(const ast::FunctionAST&)> prepareBody;
+  if (phase_ == SemanticAnalysisPhase::ConstantEvaluation) {
+    prepareBody = [this](const ast::FunctionAST& function) {
+      analyzePrerequisiteBody(function);
+    };
+  }
+  return constants::ConstantEvaluator(
+             ctx_.declarationRegistry(), ctx_.expressionFacts(),
+             ctx_.state().prototypes, std::move(prepareBody))
+      .evaluateGlobalInitializer(global);
+}
+
+void SemanticAnalyzer::analyzePrerequisiteBody(
+    const ast::FunctionAST& function) {
+  if (ctx_.expressionFacts().get(function)) {
+    return;
+  }
+  if (!prerequisiteBodiesInProgress_.insert(&function).second) {
+    support::logAndThrowError(
+        "Compile-time declaration dependency cycle through function '" +
+            function.getProto().getName() + "'",
+        function.getLocation());
+  }
+  auto restore = llvm::make_scope_exit(
+      [&] { prerequisiteBodiesInProgress_.erase(&function); });
+  support::TimingStage timing(
+      support::timing_stages::SemanticConstantEvaluationBodies);
+  const auto id = ctx_.declarationRegistry().getDeclarationId(function);
+  const auto module =
+      ctx_.declarationRegistry().getDeclarationRecord(id).module;
+  auto* scope = module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
+  SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
+  SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
+  SemanticContext::LifetimeScopeGuard lifetimes(ctx_, false, true);
+  const auto currentClass = ctx_.getCurrentClass();
+  ctx_.setCurrentClass(nullptr);
+  auto restoreClass =
+      llvm::make_scope_exit([&] { ctx_.setCurrentClass(currentClass); });
+  declarations_.requirePreparedDeclaration(function);
+  analyzeExpr(const_cast<ast::FunctionAST&>(function));
+  prerequisiteBodies_.insert(&function);
 }
 
 void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {

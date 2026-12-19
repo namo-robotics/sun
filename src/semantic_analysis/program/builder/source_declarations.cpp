@@ -1,7 +1,6 @@
 /** @file Constructs semantic declaration records during source and generic
  * analysis. */
 
-#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -14,10 +13,7 @@
 #include "ast/interface_definition_ast.h"
 #include "ast/lambda_ast.h"
 #include "ast/member_access_ast.h"
-#include "ast/module_ast.h"
-#include "ast/moon_scope_ast.h"
 #include "ast/prototype_ast.h"
-#include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/declaration_kind.h"
@@ -160,61 +156,17 @@ void SemanticUnitBuilder::classLifetimes(const Syntax& syntax, Record& record,
                                             record.lifetimeParameters);
 }
 
-void SemanticUnitBuilder::beginDeclarationsConstruction(
-    const ast::BlockExprAST& block, bool imported) {
+void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
+                                                       bool imported) {
   if (!constructionEnabled()) {
     return;
   }
-  for (const auto& expression : block.getBody()) {
-    beginDeclarationConstruction(*expression, imported);
-  }
-}
-
-void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
-                                                       bool imported) {
   using namespace program;
   const auto* expression = &syntax;
-  if (const auto* moon = dynamic_cast<const ast::MoonScopeAST*>(expression);
-      moon && !moon->isOwnBundle()) {
-    return;
-  }
-  if (expression->getType() == ast::ASTNodeType::USING ||
-      expression->getType() == ast::ASTNodeType::MANIFEST) {
-    return;
-  }
-  if (expression->getType() == ast::ASTNodeType::DECLARE_TYPE) {
-    return;
-  }
-  if (const auto* moon = dynamic_cast<const ast::MoonScopeAST*>(expression)) {
+  if (expression->getType() == ast::ASTNodeType::MOON_SCOPE ||
+      expression->getType() == ast::ASTNodeType::MODULE) {
     const auto localId =
-        sourceContext().declarationRegistry().getDeclarationId(*(moon));
-    const auto& identity =
-        sourceContext().declarationRegistry().getDeclarationRecord(localId);
-    this->reserveSemanticDeclaration(localId);
-    auto& record = selectDeclaration<program::ModuleDeclarationRecord>(
-        construction_.modules, localId);
-    record.definition =
-        moon->isOwnBundle() ? DefinitionKind::Data : DefinitionKind::Imported;
-    record.name = identity.name;
-    record.owner = identity.owner
-                       ? this->reserveSemanticDeclaration(identity.owner)
-                       : DeclarationId{};
-    record.module = identity.module
-                        ? this->reserveSemanticDeclaration(identity.module)
-                        : DeclarationId{};
-    record.bundleHash = identity.bundleHash;
-    record.origins.push_back(this->origin(*moon));
-    auto* scope = sourceContext().lookupModuleScope(localId);
-    if (!scope) {
-      support::logAndThrowError("Missing prepared library scope");
-    }
-    SemanticContext::ScopeSwitchGuard libraryScope(sourceContext(), scope);
-    beginDeclarationsConstruction(moon->getBody(), !moon->isOwnBundle());
-    return;
-  }
-  if (const auto* module = dynamic_cast<const ast::ModuleAST*>(expression)) {
-    const auto localId =
-        sourceContext().declarationRegistry().getDeclarationId(*(module));
+        sourceContext().declarationRegistry().getDeclarationId(syntax);
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(localId);
     this->reserveSemanticDeclaration(localId);
@@ -230,13 +182,7 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
                         ? this->reserveSemanticDeclaration(identity.module)
                         : DeclarationId{};
     record.bundleHash = identity.bundleHash;
-    record.origins.push_back(this->origin(*module));
-    auto* scope = sourceContext().lookupModuleScope(localId);
-    if (!scope) {
-      support::logAndThrowError("Missing collected module scope");
-    }
-    SemanticContext::ScopeSwitchGuard moduleScope(sourceContext(), scope);
-    beginDeclarationsConstruction(module->getBody(), imported);
+    record.origins.push_back(this->origin(syntax));
     return;
   }
   if (const auto* definition =
@@ -288,135 +234,20 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
       return;
     }
     const auto selected = sourceContext().lookupClass(definition->getName());
-    this->type(selected);
     constructClassDefinition(selected, definition);
-    for (const auto& method : definition->getMethods()) {
-      const auto& proto = method.function->getProto();
-      if (sourceContext().state().prototypes.isTemplate(proto)) {
-        beginFunctionDeclarationConstruction(*method.function, {});
-        continue;
-      }
-      const auto* member = selected->getMethodForArgs(
-          proto.getName(), sourceContext()
-                               .state()
-                               .prototypes.get(proto)
-                               .getResolvedParamTypes());
-      if (!member) {
-        support::logAndThrowError("Missing resolved class method signature",
-                                  method.function->getLocation());
-      }
-      FunctionInfo signature{member->returnType, member->paramTypes, {}};
-      signature.declarationId = member->declarationId;
-      signature.canThrow = member->canThrow;
-      signature.qualifiedName = sourceContext().expressionFacts().name(proto);
-      beginFunctionDeclarationConstruction(*method.function, signature);
-    }
     return;
   }
   if (const auto* definition =
-          dynamic_cast<const ast::InterfaceDefinitionAST*>(expression)) {
-    if (definition->isGeneric()) {
-      const auto local =
-          sourceContext().declarationRegistry().getDeclarationId(*(definition));
-      const auto& identity =
-          sourceContext().declarationRegistry().getDeclarationRecord(local);
-      auto& record = selectDeclaration<program::InterfaceDeclarationRecord>(
-          construction_.interfaceTemplates, local);
-      record.name = definition->getName();
-      record.definition = DefinitionKind::Template;
-      record.owner = identity.owner
-                         ? this->reserveSemanticDeclaration(identity.owner)
-                         : DeclarationId{};
-      record.module = identity.module
-                          ? this->reserveSemanticDeclaration(identity.module)
-                          : DeclarationId{};
-      record.bundleHash = identity.bundleHash;
-      record.origins = {this->origin(*definition)};
-      this->classLifetimes(*definition, record,
-                           this->reserveSemanticDeclaration(local));
-      record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                          .serialize(*definition)
-                                          .SerializeAsString(),
-                                      {}};
-    } else {
-      constructInterfaceDefinition(
-          sourceContext().types()->getInterface(
-              sourceContext().declarationRegistry().getDeclarationId(
-                  *(definition))),
-          *definition);
-    }
-    return;
-  }
-  if (const auto* enumeration =
-          dynamic_cast<const ast::EnumDefinitionAST*>(expression)) {
-    if (enumeration->isGeneric()) {
-      const auto local = sourceContext().declarationRegistry().getDeclarationId(
-          *(enumeration));
-      const auto& identity =
-          sourceContext().declarationRegistry().getDeclarationRecord(local);
-      this->reserveSemanticDeclaration(local);
-      auto& record = selectDeclaration<program::EnumDeclarationRecord>(
-          construction_.enumTemplates, local);
-      record.name = enumeration->getName();
-      record.definition = DefinitionKind::Template;
-      record.owner = identity.owner
-                         ? this->reserveSemanticDeclaration(identity.owner)
-                         : DeclarationId{};
-      record.module = identity.module
-                          ? this->reserveSemanticDeclaration(identity.module)
-                          : DeclarationId{};
-      record.bundleHash = identity.bundleHash;
-      record.origins = {this->origin(*enumeration)};
-      record.underlyingType = this->type(
-          sun::types::Types::fromString(enumeration->getUnderlyingTypeName()));
-      record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                          .serialize(*enumeration)
-                                          .SerializeAsString(),
-                                      {}};
-    } else {
-      this->type(sourceContext().lookupEnum(enumeration->getName()));
-    }
-    return;
-  }
-  if (const auto* variable =
-          dynamic_cast<const ast::VariableCreationAST*>(expression)) {
-    if (variable->isPrecompiled() || variable->isCExtern()) {
-      constructVariable(*variable,
-                        sourceContext().expressionFacts().get(*(variable)));
-    }
-    return;
-  }
-  // Module assertions are analyzed with the source bodies, after
-  // declarations.
-  if (expression->getType() == ast::ASTNodeType::CALL ||
-      expression->getType() == ast::ASTNodeType::GENERIC_CALL) {
-    /** Analysis checks imported assertions before declaration construction. */
-    return;
-  }
-  const auto* functionSyntax =
-      dynamic_cast<const ast::FunctionAST*>(expression);
-  if (!functionSyntax) {
-    support::logAndThrowError(
-        "Unprepared module statement: " + expression->toString(),
-        expression->getLocation());
-  }
-  const auto& function = *functionSyntax;
-  if (function.isExtern() && !function.isCExtern()) {
-    return;
-  }
-  const auto& proto = function.getProto();
-  const auto localId =
-      sourceContext().declarationRegistry().getDeclarationId(function);
-  if (sourceContext().state().prototypes.isTemplate(proto)) {
+          dynamic_cast<const ast::InterfaceDefinitionAST*>(expression);
+      definition && definition->isGeneric()) {
+    const auto local =
+        sourceContext().declarationRegistry().getDeclarationId(*(definition));
     const auto& identity =
-        sourceContext().declarationRegistry().getDeclarationRecord(localId);
-    this->reserveSemanticDeclaration(localId);
-    auto& record = selectDeclaration<program::FunctionDeclarationRecord>(
-        construction_.functions, localId);
-    record.name = proto.getName();
+        sourceContext().declarationRegistry().getDeclarationRecord(local);
+    auto& record = selectDeclaration<program::InterfaceDeclarationRecord>(
+        construction_.interfaceTemplates, local);
+    record.name = definition->getName();
     record.definition = DefinitionKind::Template;
-    record.templateCanThrow = proto.canThrow();
-    record.origins = {this->origin(function)};
     record.owner = identity.owner
                        ? this->reserveSemanticDeclaration(identity.owner)
                        : DeclarationId{};
@@ -424,23 +255,54 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
                         ? this->reserveSemanticDeclaration(identity.module)
                         : DeclarationId{};
     record.bundleHash = identity.bundleHash;
-    this->lifetimeParameters(proto, record,
-                             this->reserveSemanticDeclaration(localId));
+    record.origins = {this->origin(*definition)};
+    this->classLifetimes(*definition, record,
+                         this->reserveSemanticDeclaration(local));
     record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                        .serialize(function)
+                                        .serialize(*definition)
                                         .SerializeAsString(),
                                     {}};
     return;
   }
-  const auto candidates = sourceContext().getAllFunctions(proto.getName());
-  const auto resolved = std::find_if(
-      candidates.begin(), candidates.end(), [&](const FunctionInfo& candidate) {
-        return candidate.declarationId == localId;
-      });
-  if (resolved == candidates.end()) {
-    support::logAndThrowError("Missing collected function signature");
+  if (const auto* enumeration =
+          dynamic_cast<const ast::EnumDefinitionAST*>(expression);
+      enumeration && enumeration->isGeneric()) {
+    const auto local =
+        sourceContext().declarationRegistry().getDeclarationId(*(enumeration));
+    const auto& identity =
+        sourceContext().declarationRegistry().getDeclarationRecord(local);
+    this->reserveSemanticDeclaration(local);
+    auto& record = selectDeclaration<program::EnumDeclarationRecord>(
+        construction_.enumTemplates, local);
+    record.name = enumeration->getName();
+    record.definition = DefinitionKind::Template;
+    record.owner = identity.owner
+                       ? this->reserveSemanticDeclaration(identity.owner)
+                       : DeclarationId{};
+    record.module = identity.module
+                        ? this->reserveSemanticDeclaration(identity.module)
+                        : DeclarationId{};
+    record.bundleHash = identity.bundleHash;
+    record.origins = {this->origin(*enumeration)};
+    record.underlyingType = this->type(
+        sun::types::Types::fromString(enumeration->getUnderlyingTypeName()));
+    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
+                                        .serialize(*enumeration)
+                                        .SerializeAsString(),
+                                    {}};
+    return;
   }
-  beginFunctionDeclarationConstruction(function, *resolved);
+  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(expression);
+      function &&
+      sourceContext().state().prototypes.isTemplate(function->getProto())) {
+    if (!function->isExtern() || function->isCExtern()) {
+      beginFunctionDeclarationConstruction(*function, {});
+    }
+    return;
+  }
+  support::logAndThrowError(
+      "Unexpected declaration construction request: " + syntax.toString(),
+      syntax.getLocation());
 }
 
 void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
@@ -454,6 +316,21 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   const auto& proto = function.getProto();
   const auto localId =
       sourceContext().declarationRegistry().getDeclarationId(function);
+  if (resolved.isForwardDeclaration) {
+    // A source promise has a resolved signature, but its selected definition
+    // supplies the executable record. Do not reserve a second missing body.
+    TypeRecord signature;
+    signature.kind = TypeKind::Function;
+    signature.result = this->type(resolved.returnType);
+    signature.canThrow = resolved.canThrow;
+    signature.requiresUnsafe = proto.isUnsafeMethod();
+    for (const auto& parameter : resolved.paramTypes) {
+      signature.parameters.push_back(this->type(parameter));
+    }
+    mutableDeclaration<FunctionDeclarationRecord>(localId).type =
+        this->internType(signature);
+    return;
+  }
   const auto id = this->reserveSemanticDeclaration(localId);
   auto& record = selectDeclaration<program::FunctionDeclarationRecord>(
       construction_.functions, localId);
@@ -923,9 +800,10 @@ void SemanticUnitBuilder::constructClassDefinition(
       construction_.completingImports.erase(local);
     }
   });
-  /** Publish signatures of concrete instances prepared during abstract checks.
+  /** Retain method signatures, including defaults added after initial
+   * collection.
    */
-  auto prepareImportedMethods = [&] {
+  auto constructMethodSignatures = [&] {
     if (!definition) {
       return;
     }
@@ -951,7 +829,7 @@ void SemanticUnitBuilder::constructClassDefinition(
   if (auto found =
           construction_.classDefinitions.find(selected.getDeclarationId());
       found != construction_.classDefinitions.end()) {
-    prepareImportedMethods();
+    constructMethodSignatures();
     return;
   }
   auto& record = mutableDeclaration<ClassDeclarationRecord>(local);
@@ -1023,7 +901,7 @@ void SemanticUnitBuilder::constructClassDefinition(
     this->defineDeclaration(
         this->reserveSemanticDeclaration(field.declarationId), member);
   }
-  prepareImportedMethods();
+  constructMethodSignatures();
 }
 
 void SemanticUnitBuilder::constructTypeDeclaration(
