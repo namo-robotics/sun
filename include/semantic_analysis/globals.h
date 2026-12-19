@@ -40,7 +40,7 @@ inline const sun::ast::VariableCreationAST* findVariableNode(
   if (!id) {
     return nullptr;
   }
-  const sun::ast::ExprAST* node = declarations.getDeclarationRecord(id).astNode;
+  const sun::ast::ExprAST* node = declarations.getSourceDeclaration(id).astNode;
   if (!node || node->getType() != sun::ast::ASTNodeType::VARIABLE_CREATION) {
     return nullptr;
   }

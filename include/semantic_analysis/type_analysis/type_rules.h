@@ -6,7 +6,7 @@
 #include "ast.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -37,7 +37,7 @@ void checkCharOperands(const ExpressionFacts& expressionFacts,
  */
 sun::types::TypePtr unifyTernaryTypes(
     const sun::types::TypePtr& thenType, const sun::types::TypePtr& elseType,
-    std::optional<sun::support::Position> loc);
+    std::optional<sun::support::SourceLocation> loc);
 
 /**
  * Sets an analyzed array literal's type from its first element, widening to
@@ -60,6 +60,6 @@ sun::types::TypePtr resolveArrayLiteralType(
 void validateEnumPayloadType(const sun::types::TypePtr& type,
                              const sun::types::EnumType& enumType,
                              const std::string& variantName,
-                             const sun::support::Position& location);
+                             const sun::support::SourceLocation& location);
 
 }  // namespace sun::semantic_analysis::type_analysis

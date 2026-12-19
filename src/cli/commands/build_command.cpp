@@ -1,5 +1,6 @@
 /** Implements the parsed build command. */
 #include "cli/commands/build_command.h"
+
 #include <string>
 #include <vector>
 

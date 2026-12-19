@@ -7,19 +7,21 @@
 #include <string>
 #include <utility>
 #include <vector>
+
 #include "ast/class_definition_ast.h"
 #include "ast/function_ast.h"
 #include "ast/module_ast.h"
 #include "ast/prototype_ast.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
+#include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_scope.h"
-#include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/enum_type.h"
 #include "types/interface_type.h"
@@ -30,7 +32,7 @@ using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;
 
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -64,40 +66,85 @@ static const SemanticScopeBase* shadowsGlobalVariable(
   return nullptr;
 }
 
+/** Find a declaration's source location, falling back to its nearest owner.
+ * For example, a parameter without its own syntax node uses its function's
+ * location for diagnostics.
+ * @param declarations Registry containing the declaration and its owners.
+ * @param declarationId Local ID to inspect, or an absent local ID.
+ * @return The first available source location, or no location if none exists.
+ */
+static std::optional<SourceLocation> findDeclarationLocation(
+    const DeclarationRegistry& declarations, DeclarationId declarationId) {
+  auto currentDeclaration = declarationId;
+  while (currentDeclaration) {
+    const auto* syntax =
+        declarations.getSourceDeclaration(currentDeclaration).astNode;
+    if (syntax) {
+      return syntax->getLocation();
+    }
+    currentDeclaration =
+        declarations.getDeclarationRecord(currentDeclaration).owner;
+  }
+  return std::nullopt;
+}
+
+/** Registers a new binding after checking its name and scope.
+ * For example, source and imported globals use the same shadowing checks.
+ * @param scope Scope receiving the binding.
+ * @param name Unqualified name used for lookup.
+ * @param info Resolved binding metadata; existing bindings are never replaced.
+ */
+static void registerVariableBinding(SemanticScopeBase& scope,
+                                    const std::string& name,
+                                    VariableInfo info) {
+  validateNotReserved(name, "Identifier", {});
+
+  const auto declarationId = info.declarationId;
+  std::optional<SourceLocation> declarationLocation;
+  if (const auto* context = scope.accessCtx()) {
+    declarationLocation =
+        findDeclarationLocation(context->declarationRegistry(), declarationId);
+  }
+
+  if (const auto* shadowedScope =
+          shadowsGlobalVariable(scope, name, declarationId)) {
+    const std::string scopeKind =
+        shadowedScope->getType() == ScopeType::Global ? "global" : "module";
+    logAndThrowError("Cannot shadow " + scopeKind + " variable '" + name + "'",
+                     declarationLocation);
+  }
+
+  const bool inserted =
+      scope.variables.try_emplace(name, std::move(info)).second;
+  if (!inserted) {
+    logAndThrowError(
+        "Variable '" + name + "' is already declared in this scope",
+        declarationLocation);
+  }
+}
+
 void SemanticScopeBase::declareVariable(
     const std::string& name, TypePtr type, bool isParam, bool isConst,
     sun::semantic_analysis::DeclarationId declarationId) {
-  // Block user-defined identifiers starting with underscore
-  if (sun::semantic_analysis::isReservedIdentifier(name)) {
-    logAndThrowError(
-        "Identifier '" + name +
-        "' is invalid: names starting with '_' are reserved for builtins");
+  registerVariableBinding(*this, name,
+                          VariableInfo{.type = std::move(type),
+                                       .isGlobal = isAtModuleLevel(),
+                                       .isFunctionParam = isParam,
+                                       .isConst = isConst,
+                                       .declarationId = declarationId});
+}
+
+void SemanticScopeBase::declareImportedVariable(const std::string& name,
+                                                VariableInfo info) {
+  if (!info.declarationId) {
+    logAndThrowError("Imported variable requires a declaration identity");
   }
-  const auto* context = accessCtx();
-  const auto* declarations =
-      context ? &context->declarationRegistry() : nullptr;
-  std::optional<Position> location;
-  for (auto id = declarationId; declarations && id && !location;) {
-    const auto& record = declarations->getDeclarationRecord(id);
-    if (record.astNode) {
-      location = record.astNode->getLocation();
-    }
-    id = record.owner;
+  if (const auto existing = variables.find(name);
+      existing != variables.end() &&
+      existing->second.declarationId == info.declarationId) {
+    return;
   }
-  if (const auto* shadowedScope =
-          shadowsGlobalVariable(*this, name, declarationId)) {
-    logAndThrowError(
-        "Cannot shadow " +
-            std::string(shadowedScope->getType() == ScopeType::Global
-                            ? "global"
-                            : "module") +
-            " variable '" + name + "'",
-        location);
-  }
-  VariableInfo info{type, isAtModuleLevel(), isParam, false};
-  info.declarationId = declarationId;
-  info.isConst = isConst;
-  variables[name] = info;
+  registerVariableBinding(*this, name, std::move(info));
 }
 
 ModuleScope& SemanticScopeBase::declareModule(const std::string& name) {
@@ -155,7 +202,7 @@ void SemanticScopeBase::declareClassDefinition(
 }
 
 void SemanticScopeBase::declareTypeAlias(const std::string& name, TypePtr type,
-                                         std::optional<Position> loc) {
+                                         std::optional<SourceLocation> loc) {
   if (typeAliases.contains(name)) {
     logAndThrowError(
         "Type alias '" + name + "' is already defined in this scope", loc);
@@ -167,7 +214,7 @@ void SemanticScopeBase::declareTypeAlias(const std::string& name, TypePtr type,
 
 void SemanticScopeBase::declareFunction(const std::string& name,
                                         const FunctionInfo& info,
-                                        std::optional<Position> loc) {
+                                        std::optional<SourceLocation> loc) {
   // Functions are registered in their enclosing scope. For nested functions,
   // this is the parent function's scope - the scope hierarchy naturally
   // disambiguates between different generic instantiations.
@@ -256,7 +303,7 @@ void SemanticScopeBase::declareModuleVariable(
 
 void SemanticScopeBase::declareClass(
     const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
-    std::optional<Position> loc) {
+    std::optional<SourceLocation> loc) {
   // Skip if already registered (diamond import re-registration)
   if (classes.contains(name)) {
     return;
@@ -267,7 +314,7 @@ void SemanticScopeBase::declareClass(
 
 void SemanticScopeBase::declareGenericClass(const std::string& name,
                                             const GenericClassInfo& info,
-                                            std::optional<Position> loc) {
+                                            std::optional<SourceLocation> loc) {
   // Skip if already registered (diamond import re-registration)
   if (genericClasses.contains(name)) {
     return;
@@ -281,7 +328,7 @@ void SemanticScopeBase::declareGenericClass(const std::string& name,
 void SemanticScopeBase::declareInterface(
     const std::string& name,
     std::shared_ptr<sun::types::InterfaceType> interfaceType,
-    std::optional<Position> loc) {
+    std::optional<SourceLocation> loc) {
   // Skip if already registered (diamond import re-registration)
   if (interfaces.contains(name)) {
     return;
@@ -292,7 +339,7 @@ void SemanticScopeBase::declareInterface(
 
 void SemanticScopeBase::declareGenericInterface(
     const std::string& name, const GenericInterfaceInfo& info,
-    std::optional<Position> loc) {
+    std::optional<SourceLocation> loc) {
   // Skip if already registered (diamond import re-registration)
   if (genericInterfaces.contains(name)) {
     return;

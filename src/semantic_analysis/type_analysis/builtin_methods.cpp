@@ -1,12 +1,13 @@
 /** Types the builtin methods of arrays and static_ptr. */
 #include "semantic_analysis/type_analysis/builtin_methods.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
 
 #include "semantic_analysis/declaration_registry.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/pointer_types.h"
 #include "types/type.h"
 #include "types/type_factory.h"
@@ -47,7 +48,7 @@ bool isArrayMethod(const std::string& name) {
 /** Checks the arguments of ndims() and dim(i); both return i64. */
 TypePtr resolveArrayMethodType(const std::string& name,
                                const std::vector<TypePtr>& argTypes,
-                               const sun::support::Position& loc) {
+                               const sun::support::SourceLocation& loc) {
   if (!isArrayMethod(name)) {
     logAndThrowError(
         "Array has no method '" + name + "'; available: ndims(), dim(i)", loc);
@@ -68,7 +69,7 @@ TypePtr resolveArrayMethodType(const std::string& name,
 /** Checks the call takes no arguments and picks the result type. */
 TypePtr resolveStaticPtrMethodType(const StaticPointerType& ptrType,
                                    const std::string& name, size_t argCount,
-                                   const sun::support::Position& loc) {
+                                   const sun::support::SourceLocation& loc) {
   if (!isStaticPtrMethod(name)) {
     logAndThrowError(
         "static_ptr has no method '" + name + "'; available: length(), raw()",

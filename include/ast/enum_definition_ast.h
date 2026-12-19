@@ -27,7 +27,8 @@ using sun::semantic_analysis::QualifiedName;
 struct EnumVariantDecl {
   std::string name;
   int64_t value;  // Tag bits; the enum type determines signedness
-  sun::support::Position location;  // Source location of variant declaration
+  sun::support::SourceLocation
+      location;  // Source location of variant declaration
   std::vector<TypeAnnotation> payloadTypes;  // empty = unit variant
   std::string doc;  // Comment written above the variant
 

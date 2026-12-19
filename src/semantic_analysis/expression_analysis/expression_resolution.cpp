@@ -1,13 +1,14 @@
 /** Checks expression resolution within the semantic session. */
+#include <memory>
+#include <string>
+#include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/member_access_ast.h"
 #include "ast/variable_reference_ast.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
-#include <memory>
-#include <string>
-#include <vector>
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/semantic_analyzer.h"

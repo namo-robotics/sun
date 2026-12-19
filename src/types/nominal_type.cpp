@@ -2,7 +2,7 @@
 #include "types/nominal_type.h"
 
 #include "semantic_analysis/declaration_id.h"
-#include "semantic_analysis/type_registry.h" // IWYU pragma: keep
+#include "semantic_analysis/type_registry.h"  // IWYU pragma: keep
 
 /** Implements shared type descriptions and queries. */
 namespace sun::types {
@@ -12,8 +12,10 @@ sun::semantic_analysis::DeclarationId NominalType::sourceDeclaration(
     logAndThrowError("Nominal type belongs to another analysis session");
   }
   const auto& record = table.getDeclarationRecord(getDeclarationId());
-  return record.specialization ? record.specialization->source
-                               : getDeclarationId();
+  return table.getSourceDeclaration(getDeclarationId()).specialization
+             ? table.getSourceDeclaration(getDeclarationId())
+                   .specialization->source
+             : getDeclarationId();
 }
 
 }  // namespace sun::types

@@ -67,7 +67,7 @@ class ExceptionGenerator {
    * @return Public main wrapper preserving the source calling convention.
    */
   llvm::Function* wrapMain(llvm::Function* target,
-                           const sun::support::Position& location);
+                           const sun::support::SourceLocation& location);
   /** Reserves destructor-owned propagation storage and restores it at every
    * return. */
   void protectDestructor(llvm::Function* function);
@@ -80,8 +80,8 @@ class ExceptionGenerator {
       const sun::semantic_analysis::program::IntrinsicNode& operation);
   /** Reports the retained value of this function's current catch, including
    * anonymous catches. */
-  llvm::Value* reportCurrentException(const sun::support::Position& location,
-                                      bool unhandled);
+  llvm::Value* reportCurrentException(
+      const sun::support::SourceLocation& location, bool unhandled);
 
  private:
   /** Describes a handler in the currently generated function. */

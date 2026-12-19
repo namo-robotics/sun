@@ -22,7 +22,7 @@
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/type.h"
 #include "types/type_cast.h"
@@ -320,7 +320,7 @@ std::optional<IsGuard> matchIsGuard(const ExprAST& cond) {
  * leave. */
 void rejectPartialMove(const ExpressionFacts& expressionFacts,
                        const ExprAST& source,
-                       const sun::support::Position& loc) {
+                       const sun::support::SourceLocation& loc) {
   // Only an owned compound value moves; scalars copy and borrows stay put
   if (!sun::types::typeMovesOnRead(expressionFacts.get(source))) {
     return;

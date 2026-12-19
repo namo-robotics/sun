@@ -14,10 +14,10 @@
 #include "ast/interface_definition_ast.h"
 #include "ast/module_ast.h"
 #include "ast/variable_creation_ast.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -121,7 +121,7 @@ class DocAttacher {
  private:
   /** Finds the documentation immediately before a declaration's source
    * position. */
-  std::string docAt(const Position& location) const {
+  std::string docAt(const SourceLocation& location) const {
     return commentAbove(lines_, location.line);
   }
 
@@ -129,8 +129,8 @@ class DocAttacher {
    * A member written on the same line as its parent's header has no line
    * of its own above it; the comment there belongs to the parent
    */
-  std::string memberDocAt(const Position& member,
-                          const Position& parent) const {
+  std::string memberDocAt(const SourceLocation& member,
+                          const SourceLocation& parent) const {
     return member.line == parent.line ? "" : docAt(member);
   }
 

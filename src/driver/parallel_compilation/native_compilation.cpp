@@ -45,11 +45,12 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
+
 #include "support/terminal.h"
 #include "support/timing/stage_definitions.h"
 #include "support/timing/timing_binding.h"
-#include <utility>
-#include <vector>
 #ifdef __linux__
 #include <sched.h>
 #endif
@@ -85,6 +86,8 @@ unsigned setting(const char* name, unsigned fallback, unsigned maximum = 256) {
 
 /** Serializes one module without sharing LLVM objects with workers. */
 std::string serialize(const llvm::Module& module) {
+  sun::support::TimingStage serializationTiming(
+      sun::support::timing_stages::SerializeCompilationUnit);
   std::string bytes;
   llvm::raw_string_ostream stream(bytes);
   llvm::WriteBitcodeToFile(module, stream);
@@ -213,6 +216,7 @@ struct ThinLTOPlan {
   /** Builds summaries and selects imports before any backend workers start.
    * @param units Serialized modules with one emitted owner per definition. */
   explicit ThinLTOPlan(const std::vector<std::string>& units) {
+    TimingStage planningTiming(TimingStages::PlanThinLTOImports);
     for (size_t unit = 0; unit < units.size(); ++unit) {
       llvm::LLVMContext context;
       auto parsed = llvm::parseBitcodeFile(
@@ -541,6 +545,7 @@ std::vector<std::string> partitionCompilationUnits(llvm::Module& module,
       continue;
     }
     llvm::ValueToValueMapTy values;
+    TimingStage cloneTiming(TimingStages::CloneCompilationUnit);
     auto partition = llvm::CloneModule(
         module, values,
         /** Retains each definition only in its assigned unit. */
@@ -548,6 +553,7 @@ std::vector<std::string> partitionCompilationUnits(llvm::Module& module,
           auto found = owners.find(value);
           return found != owners.end() && found->second == unit;
         });
+    cloneTiming.finish();
     std::string diagnostic;
     llvm::raw_string_ostream stream(diagnostic);
     if (llvm::verifyModule(*partition, &stream)) {

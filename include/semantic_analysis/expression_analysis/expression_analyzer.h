@@ -45,14 +45,14 @@ class ExpressionAnalyzer {
    * site calls this, so the explanation is worded once.
    */
   void rejectBorrowOfByValueCapture(const sun::ast::ExprAST &target,
-                                    const sun::support::Position &loc);
+                                    const sun::support::SourceLocation &loc);
 
   /**
    * Throw unless `target` is something a borrow can bind: an addressable
    * lvalue that is not a slice, a class __index__ result, or a packed field.
    */
   void validateBorrowTarget(const sun::ast::ExprAST &target,
-                            const sun::support::Position &loc);
+                            const sun::support::SourceLocation &loc);
 
   /**
    * Resolves declarations and checks types in this lambda expression, recording
@@ -128,13 +128,13 @@ class ExpressionAnalyzer {
   void checkNumericOperands(const sun::ast::ExprAST &lhs,
                             const sun::ast::ExprAST &rhs,
                             sun::parsing::TokenKind op,
-                            const sun::support::Position &location);
+                            const sun::support::SourceLocation &location);
 
   /** Reject constant integer division failures before emission. */
   void checkIntegerDivision(const sun::ast::ExprAST &lhs,
                             const sun::ast::ExprAST &rhs,
                             sun::parsing::TokenKind op,
-                            const sun::support::Position &location);
+                            const sun::support::SourceLocation &location);
 
   /**
    * Resolves declarations and checks types in this binary expression, recording
@@ -173,14 +173,14 @@ class ExpressionAnalyzer {
   /** Throws "Cannot <action> <why>" when `place` cannot be changed. */
   void requireMutablePlace(const sun::ast::ExprAST &place,
                            const std::string &action,
-                           const sun::support::Position &loc);
+                           const sun::support::SourceLocation &loc);
 
   /**
    * `value` is consumed by value: a compound field read out of an immutable
    * object (a partial move) or a constant global is rejected.
    */
   void checkMoveSource(const sun::ast::ExprAST &value,
-                       const sun::support::Position &loc);
+                       const sun::support::SourceLocation &loc);
 
   /**
    * An argument bound to a `ref T` parameter must be a mutable place; one
@@ -189,11 +189,11 @@ class ExpressionAnalyzer {
   void checkArgumentPlaces(
       const std::vector<std::unique_ptr<sun::ast::ExprAST>> &args,
       const std::vector<sun::types::TypePtr> &paramTypes,
-      const std::string &callee, const sun::support::Position &loc);
+      const std::string &callee, const sun::support::SourceLocation &loc);
 
   /** Require an unsafe block when a call has a caller-side safety contract. */
   void checkUnsafeCall(bool requiresUnsafe, const std::string &name,
-                       const sun::support::Position &loc) const;
+                       const sun::support::SourceLocation &loc) const;
 
   /**
    * Calling `method` on `receiver`: a non-const method needs a mutable
@@ -203,7 +203,7 @@ class ExpressionAnalyzer {
   bool checkMethodReceiver(const sun::ast::ExprAST &receiver,
                            const std::string &name, bool methodIsConst,
                            bool isConstructor,
-                           const sun::support::Position &loc);
+                           const sun::support::SourceLocation &loc);
 
   /** Checks a value expression after declaration and statement dispatch. */
   void analyzeExpression(sun::ast::ExprAST &expr,
@@ -215,7 +215,7 @@ class ExpressionAnalyzer {
    */
   void checkExternVariableAccessAllowed(
       const VariableInfo &info, const std::string &displayName,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /** Accept an assignment value, coercing an integer literal when needed.
    * For example, an unsuffixed integer can fit a narrower annotated type.
@@ -233,14 +233,14 @@ class ExpressionAnalyzer {
    * @param location Source write operation.
    */
   void checkVariableWrite(const VariableInfo &variable, const std::string &name,
-                          const sun::support::Position &location);
+                          const sun::support::SourceLocation &location);
   /** Reject mutation of a capture copied into a callable environment.
    * @param variable Resolved declaration properties.
    * @param name Display name used by diagnostics.
    * @param location Source write operation.
    */
   void checkCaptureWrite(const VariableInfo &variable, const std::string &name,
-                         const sun::support::Position &location);
+                         const sun::support::SourceLocation &location);
 
  private:
   /** Resolve a module variable or a function value selected by its expected

@@ -88,6 +88,10 @@ const MAX_RETRIES: i32 = 3;
 const greeting = String(alloc, "hello");
 ```
 
+Variable and parameter names must be unique within their scope. Declaring a
+second variable with the same name in that scope is an error. Nested scopes may
+shadow local variables, but not global or module variables.
+
 ## Comments
 
 Sun supports single-line and block comments:

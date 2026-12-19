@@ -44,13 +44,14 @@
 #include "semantic_analysis/constants/evaluation_limits.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/array_type.h"
 #include "types/enum_type.h"
 #include "types/type.h"
@@ -62,7 +63,7 @@ using llvm::APInt;
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;
 using sun::parsing::TokenKind;
-using sun::support::Position;
+using sun::support::SourceLocation;
 using SunType = sun::types::Type;
 using sun::types::TypePtr;
 
@@ -295,7 +296,7 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
 }
 
 void ConstantEvaluator::recordBlocker(std::string message,
-                                      const Position& position) {
+                                      const SourceLocation& position) {
   if (!blocker_) {
     blocker_ = StartupReason{std::move(message), position};
   }
@@ -430,7 +431,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateLiteral(
 }
 
 const ConstantValue* ConstantEvaluator::findGlobalValue(
-    DeclarationId target, const std::string& name, const Position& position) {
+    DeclarationId target, const std::string& name,
+    const SourceLocation& position) {
   // The decision lives on the node that declares the variable being read.
   const GlobalInitRecord* record = nullptr;
   if (const auto* global = findVariableNode(declarations_, target)) {
@@ -601,7 +603,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateBinary(
 std::optional<ConstantValue> ConstantEvaluator::combineOperands(
     TokenKind op, ConstantValue left, ConstantValue right,
     const TypePtr& leftType, const TypePtr& resultType,
-    const Position& position) {
+    const SourceLocation& position) {
   // Generated code brings both operands to one width before operating: the
   // narrower integer is widened by its own signedness, and a 32-bit float
   // becomes 64-bit. Integers and floats are never mixed.
@@ -635,7 +637,7 @@ std::optional<ConstantValue> ConstantEvaluator::combineOperands(
 std::optional<ConstantValue> ConstantEvaluator::applyBinaryOperator(
     TokenKind op, const ConstantValue& left, const ConstantValue& right,
     bool unsignedOperation, const TypePtr& resultType,
-    const Position& position) {
+    const SourceLocation& position) {
   auto refuse = [&](const std::string& what) -> std::optional<ConstantValue> {
     recordBlocker("its initializer " + what, position);
     return std::nullopt;
@@ -897,7 +899,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateConvert(
 
 std::optional<ConstantValue> ConstantEvaluator::evaluateIndex(
     const ExprAST& array, const std::vector<const ExprAST*>& indices,
-    const Position& position) {
+    const SourceLocation& position) {
   // An array read by name is indexed where it is stored; copying a whole
   // table to take one element would make a loop over it quadratic.
   const bool stored = readsStoredValue(expressionFacts_, array);
@@ -953,7 +955,7 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateIndex(
 // Function calls
 // -------------------------------------------------------------------
 
-bool ConstantEvaluator::countStep(const Position& position) {
+bool ConstantEvaluator::countStep(const SourceLocation& position) {
   if (++steps_ <= kMaxEvaluationSteps) {
     return true;
   }
@@ -986,10 +988,9 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
 
   DeclarationId target = expressionFacts_.target(call);
   const ExprAST* node =
-      target ? declarations_.getDeclarationRecord(target).astNode : nullptr;
+      target ? declarations_.getSourceDeclaration(target).astNode : nullptr;
   if (!node || node->getType() != ASTNodeType::FUNCTION ||
-      declarations_.getDeclarationRecord(target).kind !=
-          DeclarationKind::Function) {
+      declarations_.getSourceKind(target) != DeclarationKind::Function) {
     return refuse("calls something other than a plain function");
   }
 
@@ -1102,7 +1103,7 @@ std::optional<bool> ConstantEvaluator::evaluateCondition(
 bool ConstantEvaluator::assignLocal(DeclarationId target,
                                     const std::string& name,
                                     ConstantValue value,
-                                    const Position& position) {
+                                    const SourceLocation& position) {
   auto local =
       frames_.empty() ? Frame::iterator{} : frames_.back().find(target);
   if (frames_.empty() || local == frames_.back().end()) {
@@ -1131,10 +1132,9 @@ ConstantEvaluator::Flow ConstantEvaluator::runBlock(
   return Flow::Next;
 }
 
-ConstantEvaluator::Flow ConstantEvaluator::runLoop(const ExprAST* condition,
-                                                   const ExprAST* increment,
-                                                   const ExprAST& body,
-                                                   const Position& position) {
+ConstantEvaluator::Flow ConstantEvaluator::runLoop(
+    const ExprAST* condition, const ExprAST* increment, const ExprAST& body,
+    const SourceLocation& position) {
   while (true) {
     if (!countStep(position)) {
       return Flow::Failed;
@@ -1297,7 +1297,7 @@ ConstantEvaluator::Flow ConstantEvaluator::runStatement(
 
 std::optional<ConstantValue> ConstantEvaluator::convertToDeclaredType(
     ConstantValue value, const TypePtr& declaredType,
-    const Position& position) {
+    const SourceLocation& position) {
   if (!declaredType) {
     return value;
   }

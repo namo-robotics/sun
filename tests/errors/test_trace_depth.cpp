@@ -3,8 +3,10 @@
 #include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-param-util.h>
+
 #include <ostream>
 #include <string>
+
 #include "exception_cli_fixture.h"
 
 /** Keeps depth scenarios independent of output-format tests. */

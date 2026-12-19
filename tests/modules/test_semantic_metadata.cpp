@@ -1,6 +1,7 @@
 /** @file Checks Moon metadata serialization independently of syntax
  * annotations. */
 #include <gtest/gtest.h>
+
 #include <cstdint>
 #include <memory>
 #include <string>

@@ -4,19 +4,19 @@
 #include "borrow_checker/borrow_state.h"
 
 #include <algorithm>
-#include "borrow_checker/loan.h"
-#include "support/position.h"
 #include <cstddef>
 #include <string>
 #include <vector>
 
+#include "borrow_checker/loan.h"
+#include "support/source_location.h"
+
 /** Checks ownership and lifetimes so references cannot outlive their values. */
 namespace sun::borrow_checker {
 
-BorrowCheckResult BorrowState::addBorrow(const std::string& borrowedVar,
-                                         const std::string& refName,
-                                         BorrowKind kind, size_t scopeDepth,
-                                         const sun::support::Position& loc) {
+BorrowCheckResult BorrowState::addBorrow(
+    const std::string& borrowedVar, const std::string& refName, BorrowKind kind,
+    size_t scopeDepth, const sun::support::SourceLocation& loc) {
   auto& varLoans = loans_[borrowedVar];
 
   // Check existing borrows on this variable

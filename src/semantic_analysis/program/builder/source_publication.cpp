@@ -3,9 +3,15 @@
 #include <memory>
 #include <optional>
 #include <vector>
+
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/call_node.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
@@ -79,7 +85,8 @@ void SemanticUnitBuilder::retainSourceValues() {
         found != construction_.functionValues.end()) {
       const auto function = construction_.functions.find(found->second);
       if (function != construction_.functions.end()) {
-        value.type = function->second.type;
+        value.type =
+            mutableDeclaration<CallableDeclarationRecord>(*function).type;
         value.target = reserveSemanticDeclaration(found->second);
       }
     }
@@ -91,9 +98,10 @@ void SemanticUnitBuilder::retainSourceValues() {
 
 std::unique_ptr<const program::SemanticUnit>
 SemanticUnitBuilder::finishProgramConstruction() {
-  for (const auto& [id, record] : construction_.modules) {
+  for (auto id : construction_.modules) {
+    auto& record = mutableDeclaration<program::ModuleDeclarationRecord>(id);
     if (this->state(id) != program::RecordState::Complete) {
-      this->complete(reserveSemanticDeclaration(id), record);
+      this->defineDeclaration(reserveSemanticDeclaration(id), record);
     }
   }
   std::optional<std::vector<DeclarationId>> templateEnvironment;
@@ -108,9 +116,8 @@ SemanticUnitBuilder::finishProgramConstruction() {
       const auto& registry = sourceContext().declarationRegistry();
       for (auto source : construction_.declarations) {
         const auto& identity = registry.getDeclarationRecord(source);
-        if (!identity.owner ||
-            registry.getDeclarationRecord(identity.owner).kind ==
-                semantic_analysis::DeclarationKind::Module) {
+        if (!identity.owner || registry.getSourceKind(identity.owner) ==
+                                   semantic_analysis::DeclarationKind::Module) {
           templateEnvironment->push_back(source);
         }
       }
@@ -118,9 +125,10 @@ SemanticUnitBuilder::finishProgramConstruction() {
     auto& environment = record.generic->environment;
     environment.insert(environment.end(), templateEnvironment->begin(),
                        templateEnvironment->end());
-    this->complete(reserveSemanticDeclaration(id), record);
+    this->defineDeclaration(reserveSemanticDeclaration(id), record);
   };
-  for (auto& [id, record] : construction_.functions) {
+  for (auto id : construction_.functions) {
+    auto& record = mutableDeclaration<program::CallableDeclarationRecord>(id);
     if (this->state(id) == program::RecordState::Complete) {
       continue;
     }
@@ -129,7 +137,7 @@ SemanticUnitBuilder::finishProgramConstruction() {
         record.definition == program::DefinitionKind::Foreign) {
       const auto declaration = reserveSemanticDeclaration(id);
       if (this->state(declaration) == program::RecordState::Reserved) {
-        this->complete(declaration, record);
+        this->defineDeclaration(declaration, record);
       }
       continue;
     }
@@ -138,27 +146,31 @@ SemanticUnitBuilder::finishProgramConstruction() {
     }
     completeTemplate(id, record);
   }
-  for (auto& [id, record] : construction_.interfaceTemplates) {
+  for (auto id : construction_.interfaceTemplates) {
+    auto& record = mutableDeclaration<program::InterfaceDeclarationRecord>(id);
     if (this->state(id) == program::RecordState::Complete) {
       continue;
     }
     completeTemplate(id, record);
   }
-  for (auto& [id, record] : construction_.enumTemplates) {
+  for (auto id : construction_.enumTemplates) {
+    auto& record = mutableDeclaration<program::EnumDeclarationRecord>(id);
     if (this->state(id) == program::RecordState::Complete) {
       continue;
     }
     completeTemplate(id, record);
   }
-  for (auto& [id, record] : construction_.classTemplates) {
+  for (auto id : construction_.classTemplates) {
+    auto& record = mutableDeclaration<program::ClassDeclarationRecord>(id);
     if (this->state(id) == program::RecordState::Complete) {
       continue;
     }
     completeTemplate(id, record);
   }
-  for (auto& [id, record] : construction_.classDefinitions) {
+  for (auto id : construction_.classDefinitions) {
+    auto& record = mutableDeclaration<program::ClassDeclarationRecord>(id);
     if (this->state(id) != program::RecordState::Complete) {
-      this->complete(id, record);
+      this->defineDeclaration(id, record);
     }
   }
   for (auto source : construction_.declarations) {

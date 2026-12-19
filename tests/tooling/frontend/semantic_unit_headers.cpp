@@ -1,8 +1,9 @@
 /** @file Checks semantic storage headers independently of the test PCH. */
 #include <cstddef>
 #include <utility>
+
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/declaration_table.h"
 #include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/function_declaration_record.h"
 #include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
@@ -31,7 +32,8 @@ static_assert(!std::is_copy_constructible_v<program::SemanticUnitBuilder>);
 
 static_assert(!std::is_copy_constructible_v<program::SemanticTree>);
 static_assert(!std::is_copy_constructible_v<program::TypeTable>);
-static_assert(!std::is_copy_constructible_v<program::DeclarationTable>);
+static_assert(
+    !std::is_copy_constructible_v<sun::semantic_analysis::DeclarationRegistry>);
 static_assert(std::is_same_v<
               decltype(std::declval<const program::SemanticUnit&>().tree()),
               const program::SemanticTree&>);
@@ -41,7 +43,7 @@ static_assert(std::is_same_v<
 static_assert(
     std::is_same_v<
         decltype(std::declval<const program::SemanticUnit&>().declarations()),
-        const program::DeclarationTable&>);
+        const sun::semantic_analysis::DeclarationRegistry&>);
 
 static_assert(std::has_virtual_destructor_v<program::SemanticNode>);
 static_assert(std::is_abstract_v<program::SemanticNode>);
@@ -66,11 +68,12 @@ static_assert(!ComparableRecordIds<program::DeclarationId, program::SyntaxId>);
 
 static_assert(std::has_virtual_destructor_v<program::DeclarationRecord>);
 static_assert(std::is_abstract_v<program::DeclarationRecord>);
-static_assert(
-    std::is_same_v<decltype(std::declval<const program::DeclarationTable&>()
-                                .get<program::FunctionDeclarationRecord>(
-                                    std::declval<program::DeclarationId>())),
-                   const program::FunctionDeclarationRecord&>);
+static_assert(std::is_same_v<
+              decltype(std::declval<
+                           const sun::semantic_analysis::DeclarationRegistry&>()
+                           .get<program::FunctionDeclarationRecord>(
+                               std::declval<program::DeclarationId>())),
+              const program::FunctionDeclarationRecord&>);
 
 /** Detect whether a declaration stores a type-use lifetime contract. */
 template <typename Record>

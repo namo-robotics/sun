@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "ast.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -47,8 +47,8 @@ class InterpolatedStringParser {
    * positions (best-effort; exact for offsets).
    */
   static std::unique_ptr<sun::ast::InterpolatedStringAST> parseToAst(
-      const std::string& content, const sun::support::Position& start,
-      const sun::support::Position& end, const std::string& filePath,
+      const std::string& content, const sun::support::SourceLocation& start,
+      const sun::support::SourceLocation& end, const std::string& filePath,
       SourceFileId sourceFile);
 
   /**
@@ -64,7 +64,7 @@ class InterpolatedStringParser {
    * expressions). start = template token start (for position rebasing).
    */
   static std::vector<sun::ast::InterpolatedStringAST::Segment> tokenize(
-      const std::string& content, const sun::support::Position& start,
+      const std::string& content, const sun::support::SourceLocation& start,
       const std::string& filePath, SourceFileId sourceFile);
 
   /**
@@ -94,23 +94,23 @@ class InterpolatedStringParser {
    * Helper: create variable reference AST
    */
   static std::unique_ptr<sun::ast::VariableReferenceAST> makeVarRef(
-      const std::string& name, const sun::support::Position& loc);
+      const std::string& name, const sun::support::SourceLocation& loc);
 
   /**
    * Helper: create string literal AST
    */
   static std::unique_ptr<sun::ast::NumberExprAST> makeNumberLiteral(
-      int64_t value, const sun::support::Position& loc);
+      int64_t value, const sun::support::SourceLocation& loc);
   /** Creates a string literal node retaining its source position. */
   static std::unique_ptr<sun::ast::StringLiteralAST> makeStringLiteral(
-      const std::string& value, const sun::support::Position& loc);
+      const std::string& value, const sun::support::SourceLocation& loc);
 
   /**
    * Helper: create member access AST (obj.member)
    */
   static std::unique_ptr<sun::ast::MemberAccessAST> makeMemberAccess(
       std::unique_ptr<ExprAST> object, const std::string& member,
-      const sun::support::Position& loc);
+      const sun::support::SourceLocation& loc);
 
   /**
    * Helper: create call expression AST
@@ -118,14 +118,14 @@ class InterpolatedStringParser {
   static std::unique_ptr<sun::ast::CallExprAST> makeCall(
       std::unique_ptr<ExprAST> callee,
       std::vector<std::unique_ptr<ExprAST>> args,
-      const sun::support::Position& loc);
+      const sun::support::SourceLocation& loc);
 
   /**
    * Helper: create variable creation AST
    */
   static std::unique_ptr<sun::ast::VariableCreationAST> makeVarCreate(
       const std::string& name, std::unique_ptr<ExprAST> value,
-      const sun::support::Position& loc);
+      const sun::support::SourceLocation& loc);
 };
 
 }  // namespace sun::parsing

@@ -1,5 +1,6 @@
 /** Records native unit identity together with its timing scope. */
 #include "support/timing/scoped_native_compilation_unit.h"
+
 #include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 

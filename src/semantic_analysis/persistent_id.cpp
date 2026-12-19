@@ -103,7 +103,8 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
       return;
     }
     const auto& record = table.getDeclarationRecord(id);
-    if (record.specialization || record.origin) {
+    if (table.getSourceDeclaration(id).specialization ||
+        table.getSourceDeclaration(id).origin) {
       derivedSyntax.push_back(id);
       return;
     }
@@ -259,9 +260,10 @@ IdentityType identityType(const Type* type, const DeclarationRegistry& table) {
 
 DeclarationId DeclarationRegistry::initializePersistentId(DeclarationId id) {
   const auto& candidate = getDeclarationRecord(id);
+  const auto& candidateSource = getSourceDeclaration(id);
   DeclarationId canonical = id;
-  if (candidate.specialization) {
-    const auto& instance = *candidate.specialization;
+  if (getSourceDeclaration(id).specialization) {
+    const auto& instance = *getSourceDeclaration(id).specialization;
     std::vector<IdentityType> arguments;
     std::optional<std::vector<IdentityType>> variadic;
     for (const auto& type : instance.arguments) {
@@ -276,32 +278,40 @@ DeclarationId DeclarationRegistry::initializePersistentId(DeclarationId id) {
     canonical =
         registerSpecialization(id, instance.source, instance.enclosing,
                                std::move(arguments), std::move(variadic));
-  } else if (candidate.origin && candidate.owner) {
-    if (candidate.generatedRole.empty() &&
-        candidate.kind != getDeclarationRecord(candidate.origin).kind) {
+  } else if (candidateSource.origin && candidate.owner) {
+    if (candidateSource.generatedRole.empty() &&
+        getSourceKind(id) != getSourceKind(candidateSource.origin)) {
       logAndThrowError(
           "Generated persistent declaration requires an explicit role");
     }
     canonical = registerGeneratedDeclaration(
-        id, candidate.origin, candidate.owner, candidate.generatedRole,
-        candidate.generatedSlot);
+        id, candidateSource.origin, candidate.owner,
+        candidateSource.generatedRole, candidateSource.generatedSlot);
   }
   if (canonical != id) {
     auto& source = entries_[getDeclarationPosition(canonical)].declaration;
     if (!source) {
-      source = candidate;
+      const auto key = getPersistentId(canonical);
+      source = candidate.clone();
+      source->persistentId = key;
+      entries_[getDeclarationPosition(canonical)].reservedPersistentId.reset();
     }
     auto& imported = *source;
-    if (imported.kind != candidate.kind || imported.name != candidate.name ||
-        imported.owner != candidate.owner ||
+    if (imported.getKind() != candidate.getKind() ||
+        imported.name != candidate.name || imported.owner != candidate.owner ||
         imported.module != candidate.module) {
       logAndThrowError(
           "Generated declaration conflicts with its imported persistent ID");
     }
-    imported.specialization = candidate.specialization;
-    imported.origin = candidate.origin;
-    imported.generatedRole = candidate.generatedRole;
-    imported.generatedSlot = candidate.generatedSlot;
+    sourceDeclarations_[canonical].specialization =
+        getSourceDeclaration(id).specialization;
+    sourceDeclarations_[canonical].kind = getSourceDeclaration(id).kind;
+    sourceDeclarations_[canonical].origin = candidateSource.origin;
+    sourceDeclarations_[canonical].generatedRole =
+        candidateSource.generatedRole;
+    sourceDeclarations_[canonical].generatedSlot =
+        candidateSource.generatedSlot;
+    sourceDeclarations_.erase(id);
     declarationIdToEntryIndex_.erase(id);
     ids_.pop_back();
     entries_.pop_back();

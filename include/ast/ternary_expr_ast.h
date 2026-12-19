@@ -23,7 +23,8 @@ class TernaryExprAST : public ExprAST {
    * expressions. */
   TernaryExprAST(std::unique_ptr<ExprAST> cond,
                  std::unique_ptr<ExprAST> thenExpr,
-                 std::unique_ptr<ExprAST> elseExpr, sun::support::Position loc)
+                 std::unique_ptr<ExprAST> elseExpr,
+                 sun::support::SourceLocation loc)
       : ExprAST(loc),
         cond(std::move(cond)),
         thenExpr(std::move(thenExpr)),

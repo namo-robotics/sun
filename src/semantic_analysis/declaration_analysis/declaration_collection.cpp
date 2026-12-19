@@ -1,3 +1,11 @@
+/** Collects class shapes and signatures before definition analysis. */
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "abi/exception_layout.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
@@ -10,22 +18,11 @@
 #include "ast/variable_creation_ast.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
-#include "semantic_analysis/constants/constant_value.h"
-#include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/passes/import_traversal.h"
-// declaration_collection_pass.cpp — The declaration pre-pass (see
-// declaration_collection_pass.h)
-
 #include "semantic_analysis/item_refs.h"
-#include "semantic_analysis/passes/declaration_collection_pass.h"
+#include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/prototype_facts.h"
-#include <algorithm>
-#include <cstddef>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "support/config.h"
@@ -38,9 +35,7 @@
 #include "types/reference_type.h"
 #include "types/type.h"
 #include "types/type_factory.h"
-#include "types/type_utils.h"
 
-using sun::semantic_analysis::QualifiedName;
 using sun::types::TypePtr;
 using sun::types::Types;
 
@@ -54,15 +49,13 @@ using sun::ast::PrototypeAST;
 using sun::ast::VariableCreationAST;
 using sun::support::logAndThrowError;
 
-/** Provides the ordered preparation and registration passes for analysis. */
-namespace sun::semantic_analysis::passes {
-
-using sun::semantic_analysis::methodVisibility;
+/** Collects declarations before analyzing their definitions. */
+namespace sun::semantic_analysis {
 
 /** Calculates bounded, trivially movable exception storage without owned
  * pointers. */
 static std::pair<std::size_t, std::size_t> exceptionFieldLayout(
-    const TypePtr& type, const sun::support::Position& location) {
+    const TypePtr& type, const sun::support::SourceLocation& location) {
   if (auto enumeration = std::dynamic_pointer_cast<sun::types::EnumType>(type);
       enumeration && !enumeration->hasPayload()) {
     return exceptionFieldLayout(enumeration->getUnderlyingType(), location);
@@ -95,7 +88,7 @@ static std::pair<std::size_t, std::size_t> exceptionFieldLayout(
   return {size, size};
 }
 
-void DeclarationCollectionPass::run(BlockExprAST& block) {
+void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
   // Only hoist at module level (not inside function bodies where captures
   // and local variable ordering matter)
   if (!ctx_.isAtModuleLevel()) {
@@ -124,7 +117,7 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
         ctx_.enterModuleScope(nsDecl.getName());
-        run(const_cast<BlockExprAST&>(nsDecl.getBody()));
+        collectDeclarations(const_cast<BlockExprAST&>(nsDecl.getBody()));
         ctx_.exitScope();
         break;
       }
@@ -137,7 +130,7 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
           break;
         }
         ctx_.enterModuleScope(moonScope.getContentHash());
-        run(const_cast<BlockExprAST&>(moonScope.getBody()));
+        collectDeclarations(const_cast<BlockExprAST&>(moonScope.getBody()));
         ctx_.exitScope();
         break;
       }
@@ -187,7 +180,7 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
       if (variable.isCExtern()) {
         collectExternVariable(variable);
       } else if (variable.isPrecompiled()) {
-        registerPrecompiledModuleVariable(variable);
+        registerImportedVariable(variable);
       }
       continue;
     }
@@ -200,7 +193,7 @@ void DeclarationCollectionPass::run(BlockExprAST& block) {
 
 // Register a named, non-lambda function's signature (no body analysis) in
 // the current scope. Templates were registered by TypeRegistrationPass.
-void DeclarationCollectionPass::collectFunctionSignature(FunctionAST& func) {
+void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
   SemanticContext::SourceFileGuard sourceFile(ctx_, func.getSourceFileId());
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
 
@@ -374,7 +367,7 @@ static bool compatibleNativeValueTypes(const TypePtr& first,
   return compatibleNativeTypes(first, second, seen, ignorePointees);
 }
 
-void DeclarationCollectionPass::registerNativeFunction(
+void DeclarationAnalyzer::registerNativeFunction(
     const PrototypeAST& proto, const std::vector<TypePtr>& params,
     TypePtr returnType) {
   auto type = Types::Function(returnType, params);
@@ -437,135 +430,7 @@ void DeclarationCollectionPass::registerNativeFunction(
                            proto.getLocation());
 }
 
-void DeclarationCollectionPass::collectExternVariable(
-    VariableCreationAST& varCreate) {
-  if (!varCreate.hasTypeAnnotation()) {
-    logAndThrowError("Extern variable '" + varCreate.getName() +
-                         "' requires an explicit type",
-                     varCreate.getLocation());
-  }
-
-  TypePtr type =
-      sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
-  QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
-  ctx_.expressionFacts().set(varCreate, type);
-
-  auto found = ctx_.scope()->variables.find(varCreate.getName());
-  if (found != ctx_.scope()->variables.end()) {
-    if (!found->second.isCExtern || !found->second.type || !type ||
-        !found->second.type->equals(*type)) {
-      logAndThrowError("Conflicting declaration of extern variable '" +
-                           varCreate.getName() + "'",
-                       varCreate.getLocation());
-    }
-    return;
-  }
-
-  VariableInfo info{type, true, false, false};
-  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
-  info.visibility = varCreate.getVisibility();
-  info.qualifiedName = qualified;
-  info.isCExtern = true;
-  ctx_.scope()->variables[varCreate.getName()] = info;
-  ctx_.currentScope().declareModuleVariable(
-      qualified, type, varCreate.getVisibility(), false, true,
-      ctx_.declarationRegistry().getDeclarationId(varCreate));
-}
-
-void DeclarationCollectionPass::registerPrecompiledModuleVariable(
-    VariableCreationAST& varCreate) {
-  // A bundle always states a global's type and never ships its initializer
-  if (!varCreate.hasTypeAnnotation()) {
-    return;
-  }
-  TypePtr type =
-      sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
-  if (!type) {
-    return;
-  }
-  ctx_.expressionFacts().set(varCreate, type);
-
-  // A `const` the library computed at compile time can be computed with here
-  // too; the storage is still the library's.
-  if (varCreate.isConst() && varCreate.getImportedConstant() &&
-      !ctx_.expressionFacts().globalInitializer(varCreate)) {
-    if (auto value = constants::adoptType(*varCreate.getImportedConstant(),
-                                          sun::types::unwrapRef(type))) {
-      constants::GlobalInitRecord record;
-      record.kind = constants::GlobalInitKind::Image;
-      record.isConst = true;
-      record.value = std::move(*value);
-      ctx_.expressionFacts().setGlobalInitializer(varCreate, std::move(record));
-    }
-  }
-
-  // Bare-name lookup goes through `variables`, which body analysis would
-  // normally populate; there is no body to analyze here.
-  const std::string& name = varCreate.getName();
-  VariableInfo info{type, true, false, false};
-  info.declarationId = ctx_.declarationRegistry().getDeclarationId(varCreate);
-  info.visibility = varCreate.getVisibility();
-  info.isConst = varCreate.isConst();
-  info.isCExtern = varCreate.isCExtern();
-  info.qualifiedName = ctx_.expressionFacts().name(varCreate);
-  ctx_.scope()->variables[name] = info;
-
-  // The stub's qualified name is already scoped by content hash; it must be
-  // the one registered, since that is the symbol the bundle defines.
-  ctx_.currentScope().declareModuleVariable(
-      ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
-      varCreate.isConst(), varCreate.isCExtern(),
-      ctx_.declarationRegistry().getDeclarationId(varCreate));
-  sema_.builder().constructVariable(varCreate, type);
-}
-
-void DeclarationCollectionPass::registerUsing(sun::ast::UsingAST& usingDecl) {
-  // "using A.B;" where A.B is a module name means "import all from A.B"
-  std::string namespacePath = usingDecl.getNamespacePathString();
-  std::string target = usingDecl.getTarget();
-  if (usingDecl.getModuleDeclaration()) {
-    auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
-        *usingDecl.getModuleDeclaration());
-    // A retained using may serve only a body already compiled into the bundle.
-    // Actual nominal and module references still require their exact
-    // dependency.
-    if (!id) {
-      return;
-    }
-    auto* scope = ctx_.lookupModuleScope(id);
-    namespacePath =
-        static_cast<const ModuleScope&>(*scope).qualifiedName.lookupName();
-    if (usingDecl.isModuleImport()) {
-      target = "*";
-    }
-  }
-
-  if (!usingDecl.getModuleDeclaration() && !usingDecl.isModuleImport()) {
-    std::string displayPath =
-        namespacePath.empty() ? target : namespacePath + "." + target;
-    if (auto* modScope = ctx_.lookupModuleScope(displayPath)) {
-      ctx_.requireModuleAccessible(*modScope, usingDecl.getLocation());
-      UsingImport import(displayPath, "*");
-      ctx_.addUsingImport(import);
-      ctx_.addImportBinding(ImportBinding::wildcard(modScope));
-      return;
-    }
-  }
-
-  // Normal case: import symbol or wildcard from namespace
-  UsingImport import(namespacePath, target);
-  ctx_.addUsingImport(import);
-  if (auto* modScope = ctx_.lookupModuleScope(namespacePath)) {
-    ctx_.requireModuleAccessible(*modScope, usingDecl.getLocation());
-    if (import.isWildcard) {
-      ctx_.addImportBinding(ImportBinding::wildcard(modScope));
-    } else {
-      ctx_.addImportBinding(ImportBinding(target, modScope, target));
-    }
-  }
-}
-
-void DeclarationCollectionPass::registerClassShape(
+void DeclarationAnalyzer::registerClassShape(
     ClassDefinitionAST& classDef, const QualifiedName& qualifiedClass,
     std::shared_ptr<sun::types::ClassType> classType) {
   if (!ctx_.declarations().noteClassShape(
@@ -668,8 +533,7 @@ void DeclarationCollectionPass::registerClassShape(
   ctx_.setCurrentClass(classType);
   MethodSignatureSet methodSignatures(ctx_, sema_.typeResolver());
   for (const auto& methodDecl : classDef.getMethods()) {
-    FunctionInfo methodInfo =
-        sema_.declarations().getFunctionInfo(*methodDecl.function);
+    FunctionInfo methodInfo = getFunctionInfo(*methodDecl.function);
     PrototypeAST& proto =
         const_cast<PrototypeAST&>(methodDecl.function->getProto());
     if (!methodSignatures.insert(proto, methodInfo.paramTypes)) {
@@ -677,7 +541,7 @@ void DeclarationCollectionPass::registerClassShape(
           "Function '" + proto.getName() + "' is already defined in this scope",
           methodDecl.function->getLocation());
     }
-    sema_.declarations().applyFunctionInfoToProto(proto, methodInfo);
+    applyFunctionInfoToProto(proto, methodInfo);
     auto& method =
         classType->addMethod(proto.getName(), methodInfo.returnType,
                              methodInfo.paramTypes, methodDecl.isConstructor,
@@ -695,10 +559,11 @@ void DeclarationCollectionPass::registerClassShape(
   ctx_.setCurrentClass(savedClass);
 }
 
-void DeclarationCollectionPass::run(
+void DeclarationAnalyzer::collectDeclarations(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
-  forEachImportedBody(imports, ctx_,
-                      [this](sun::ast::BlockExprAST& body) { run(body); });
+  passes::forEachImportedBody(
+      imports, ctx_,
+      [this](sun::ast::BlockExprAST& body) { collectDeclarations(body); });
 }
 
-}  // namespace sun::semantic_analysis::passes
+}  // namespace sun::semantic_analysis

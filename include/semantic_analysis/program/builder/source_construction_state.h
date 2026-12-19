@@ -29,13 +29,22 @@ struct SourceConstructionState {
   /** Requests already completed during this traversal. */
   std::set<DeclarationId> completedImports;
   std::set<DeclarationId> declarations;
-  std::map<DeclarationId, program::FunctionDeclarationRecord> functions;
-  std::map<DeclarationId, program::EnumDeclarationRecord> enumTemplates;
-  std::map<DeclarationId, program::InterfaceDeclarationRecord>
-      interfaceTemplates;
+  /** Declarations selected for callable construction; records live in the
+   * registry. */
+  std::set<DeclarationId> functions;
+  /** Declarations selected for enum template construction; records live in the
+   * registry. */
+  std::set<DeclarationId> enumTemplates;
+  /** Declarations selected for interface template construction; records live in
+   * the registry. */
+  std::set<DeclarationId> interfaceTemplates;
   std::set<DeclarationId> completedInterfaces;
-  std::map<DeclarationId, program::ClassDeclarationRecord> classTemplates;
-  std::map<DeclarationId, program::ClassDeclarationRecord> classDefinitions;
+  /** Declarations selected for class template construction; records live in the
+   * registry. */
+  std::set<DeclarationId> classTemplates;
+  /** Declarations selected for class definition construction; records live in
+   * the registry. */
+  std::set<DeclarationId> classDefinitions;
   std::map<size_t, std::vector<DeclarationId>> classLifetimeScopes;
   std::set<DeclarationId> completedEnums;
   std::map<DeclarationId, program::TypeId> classes;
@@ -43,7 +52,9 @@ struct SourceConstructionState {
   std::map<DeclarationId, program::TypeId> interfaces;
   std::map<DeclarationId, DeclarationId> receivers;
   std::vector<DeclarationId> activeFunctions;
-  std::map<DeclarationId, program::ModuleDeclarationRecord> modules;
+  /** Declarations selected for module construction; records live in the
+   * registry. */
+  std::set<DeclarationId> modules;
   /** Nominal identities and integer representations reserved before function
    * signatures. */
   std::map<DeclarationId, program::TypeId> enums;
@@ -79,8 +90,8 @@ struct SourceConstructionState {
   /** Concrete clones share source syntax identities while keeping instance
    * IDs.
    */
-  std::map<std::tuple<std::optional<std::string>, size_t, size_t, unsigned,
-                      unsigned>,
+  std::map<std::tuple<std::optional<std::string>, int, std::optional<int>, int,
+                      int, std::optional<int>, std::optional<int>>,
            program::SyntaxId>
       instanceSources;
 };

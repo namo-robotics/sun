@@ -14,20 +14,21 @@
 // file and the standard library cannot drift apart. All thread plumbing goes
 // through libc (see intrinsics/libc.h), so the emitted IR is target-neutral.
 
-#include <cstddef>
-#include <functional>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/Support/Casting.h>
+
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
+
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
-
 
 using namespace llvm;
 

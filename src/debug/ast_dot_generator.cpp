@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <sstream>
+#include <string>
+
 #include "ast/array_literal_ast.h"
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
@@ -35,7 +37,6 @@
 #include "ast/variable_assignment_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "ast/while_expr_ast.h"
-#include <string>
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;

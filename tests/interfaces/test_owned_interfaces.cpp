@@ -1,5 +1,6 @@
 /** Exercises explicit interface ownership and retained allocator lifetimes. */
 #include <gtest/gtest.h>
+
 #include <string>
 
 #include "driver/execution_utils.h"

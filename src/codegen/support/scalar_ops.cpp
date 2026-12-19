@@ -1,6 +1,7 @@
 /** Emits scalar conversions and checked integer arithmetic. */
 
 #include "codegen/support/scalar_ops.h"
+
 #include <llvm/ADT/APInt.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/Constants.h>

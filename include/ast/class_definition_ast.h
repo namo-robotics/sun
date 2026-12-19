@@ -22,7 +22,8 @@ using sun::semantic_analysis::Visibility;
 struct ClassFieldDecl {
   std::string name;
   TypeAnnotation type;
-  sun::support::Position location;  // Source location of field qualifiedName
+  sun::support::SourceLocation
+      location;  // Source location of field qualifiedName
   Visibility visibility = Visibility::Private;
   std::string doc;  // Comment written above the field
   std::unique_ptr<ExprAST> initializer;
@@ -48,7 +49,7 @@ struct ClassMethodDecl {
 struct ImplementedInterfaceAST {
   /** Represent an implemented interface using ordinary type syntax. */
   TypeAnnotation toAnnotation(
-      const sun::support::Position& fallback = {}) const {
+      const sun::support::SourceLocation& fallback = {}) const {
     TypeAnnotation result(name);
     result.span = location.value_or(fallback);
     result.declarationPersistentId = declarationPersistentId;
@@ -63,7 +64,7 @@ struct ImplementedInterfaceAST {
   std::vector<TypeAnnotation> typeArguments;
   std::optional<sun::semantic_analysis::PersistentDeclarationId>
       declarationPersistentId;
-  std::optional<sun::support::Position> location;
+  std::optional<sun::support::SourceLocation> location;
 };
 
 /**

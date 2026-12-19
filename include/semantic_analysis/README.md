@@ -33,6 +33,12 @@ flowchart LR
 
 ## Whole-program order
 
+[`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) collects
+imports, class shapes, and signatures after type registration, then checks
+bodies and initializers. Collection defers specialization bodies until signatures
+are ready. Source and imported variables share binding checks; only the same
+imported declaration ID may be registered repeatedly.
+
 Solid arrows show the normal execution order and data flow. Dashed arrows
 show conditional paths. Three operations can trigger `prepareGenerated()` on
 demand, and analysis can report a `SunError` if a check fails.
@@ -67,9 +73,9 @@ flowchart TD
     subgraph Program["SemanticUnit"]
         direction TB
         Tree["SemanticTree"]
-        Declarations["DeclarationTable (immutable records)"]
+        Declarations["DeclarationRegistry (immutable records)"]
         Types["TypeTable"]
-        Sources["SourceSpan"]
+        Sources["SourceLocation"]
         Globals["Initialization"]
         Declarations & Types ~~~ Tree
         Tree ~~~ Sources & Globals
@@ -95,7 +101,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     State["SemanticAnalysisState"] -->|owns| Registry["DeclarationRegistry"]
-    Registry --> Entries["entries_<br/>Optional source record + persistent ID"]
+    Registry --> Entries["entries_<br/>Concrete record + definition state"]
     Registry --> Handles["ids_ · declarationIdToEntryIndex_<br/>DeclarationId ↔ storage position"]
     Handles --> Entries
     Registry --> Syntax["syntaxBindings_<br/>SyntaxIdentity → DeclarationIdentity"]
@@ -118,7 +124,7 @@ flowchart TD
 
 | Field | Type | Data held |
 | --- | --- | --- |
-| `entries_` | `std::deque<DeclarationEntry>` | Source records and persistent identities; either can be absent while a handle is reserved. |
+| `entries_` | `std::deque<DeclarationEntry>` | Concrete declaration records and explicit definition states; identity-only reservations may have no record. |
 | `ids_` | `std::vector<DeclarationId>` | Handles in allocation order. |
 | `declarationIdToEntryIndex_` | `std::unordered_map<DeclarationId, size_t>` | Private storage position for each handle. |
 | `syntaxBindings_` | `std::unordered_map<ast::SyntaxIdentity, DeclarationIdentity>` | Declaration and binder identities associated with source syntax. |
@@ -135,23 +141,32 @@ flowchart TD
 
 | Field | Type | Data held |
 | --- | --- | --- |
-| `declaration` | `std::optional<DeclarationRecord>` | Source metadata, once registered. |
-| `persistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity, once assigned. |
+| `declaration` | `std::unique_ptr<program::DeclarationRecord>` | Concrete class instance, which may still be unfinished. |
+| `state` | `DeclarationDefinitionState` | Reserved, Defined, or Failed; independent of record existence. |
+| `reservedPersistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity retained before a record exists; then transferred into that record. |
 
 ### DeclarationRecord
 
 | Field | Type | Data held |
 | --- | --- | --- |
-| `kind` | `DeclarationKind` | Declaration role, such as function, class, field, or variable. |
+| `getKind()` | `DeclarationKind` | Declaration role fixed by the concrete subclass. |
 | `name` | `std::string` | Source name. |
 | `owner` | `DeclarationId` | Containing declaration, when present. |
 | `module` | `DeclarationId` | Logical module, when present. |
-| `specialization` | `std::shared_ptr<const SpecializationKey>` | Generic instance inputs, when present. |
-| `origin` | `DeclarationId` | Source declaration from which this declaration was generated. |
-| `generatedRole` | `std::string` | Role distinguishing generated declarations. |
-| `generatedSlot` | `uint64_t` | Position within the generated role. |
-| `astNode` | `const sun::ast::ExprAST*` | Borrowed declaring syntax, or null when no single node declares it. |
+| `specialization` | `std::optional<program::Specialization>` | Resolved generic origin and semantic type local IDs, when present. |
 | `bundleHash` | `std::string` | Artifact ownership metadata. |
+
+The abstract `program::DeclarationRecord` and its concrete subclasses are shared
+by source registration and semantic construction. Registration fills common
+metadata without defining the declaration. `SemanticUnitBuilder::defineDeclaration`
+marks its semantic definition ready; publication additionally validates the graph.
+
+`sourceDeclarations_` stores `SourceDeclarationData` separately: borrowed AST
+pointers, frontend specialization arguments, and generated identity inputs.
+These inputs can refer to source declarations outside the published selection;
+they remain in the analysis session rather than becoming semantic references in
+the unit. Published units own isolated records in another instance of
+`DeclarationRegistry`, with no frontend associations or mutable aliases.
 
 ### DeclarationIdentity
 
@@ -179,7 +194,6 @@ flowchart TD
 | Field | Type | Data held |
 | --- | --- | --- |
 | `specialization` | `bool` | Whether the recipe describes a specialization. |
-| `origin` | `DeclarationId` | Template or source-member handle. |
 | `enclosing` | `DeclarationId` | Enclosing instance or generated member’s owner. |
 | `arguments` | `std::vector<IdentityType>` | Ordered structural type arguments. |
 | `variadic` | `std::optional<std::vector<IdentityType>>` | Optional parameter-pack recipes; absence differs from an empty pack. |

@@ -7,9 +7,10 @@
 namespace sun::support {
 
 /**
- * Source location tracking for error messages and debugging
+ * An owned source location or range shared by syntax, semantic analysis,
+ * diagnostics, and code generation. End offsets are exclusive when present.
  */
-struct Position {
+struct SourceLocation {
   int line = 1;
   int column = 1;
   int offset = 0;  // Absolute byte position from start of source file
@@ -22,17 +23,17 @@ struct Position {
 
   /** Creates a source coordinate with its optional file path and byte offset.
    */
-  Position() = default;
+  SourceLocation() = default;
 
   /** Creates a source coordinate with its optional file path and byte offset.
    */
-  Position(int l, int c, int o = 0,
-           std::optional<std::string> path = std::nullopt)
+  SourceLocation(int l, int c, int o = 0,
+                 std::optional<std::string> path = std::nullopt)
       : line(l), column(c), offset(o), filePath(std::move(path)) {}
 
   /** Records a known source file when source coordinates are unavailable. */
-  static Position fileOnly(const std::string& path) {
-    return Position(0, 0, 0, path);
+  static SourceLocation fileOnly(const std::string& path) {
+    return SourceLocation(0, 0, 0, path);
   }
 
   /** Distinguishes source information from a default synthesized position. */

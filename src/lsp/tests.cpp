@@ -1,6 +1,7 @@
 // tests.cpp — Listing the test functions declared in one document.
 
 #include "lsp/tests.h"
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,7 +13,7 @@
 #include "lsp/declarations.h"
 #include "lsp/name_ranges.h"
 #include "lsp/symbol_location.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
@@ -51,7 +52,7 @@ void collect(const BlockExprAST& block, std::vector<std::string>& modulePath,
       continue;
     }
 
-    const sun::support::Position& span = function.getLocation();
+    const sun::support::SourceLocation& span = function.getLocation();
     if (!span.filePath || normalizePath(*span.filePath) != documentPath) {
       continue;
     }
@@ -111,7 +112,7 @@ void collectSpans(const BlockExprAST& block,
       continue;
     }
 
-    const sun::support::Position& span = function.getLocation();
+    const sun::support::SourceLocation& span = function.getLocation();
     if (!span.filePath) {
       continue;
     }

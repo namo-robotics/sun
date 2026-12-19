@@ -1,6 +1,7 @@
 // command_support.cpp — small helpers that more than one `sun` command needs.
 
 #include "cli/command_support.h"
+
 #include <stdlib.h>
 
 #include <exception>

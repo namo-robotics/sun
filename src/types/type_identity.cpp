@@ -1,11 +1,12 @@
 /** Compares shared type descriptions without applying conversions. */
+#include <cstddef>
+#include <vector>
+
 #include "types/array_type.h"
 #include "types/function_type.h"
 #include "types/lambda_type.h"
 #include "types/reference_type.h"
 #include "types/type.h"
-#include <cstddef>
-#include <vector>
 
 /** Defines shared type descriptions and their identity rules. */
 namespace sun::types {

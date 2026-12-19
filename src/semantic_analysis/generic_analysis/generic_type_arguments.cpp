@@ -1,5 +1,6 @@
 /** Prepares generic deduction inputs and reports contextual failures. */
 #include "semantic_analysis/generic_analysis/generic_type_arguments.h"
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -14,7 +15,7 @@
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/type.h"
 
@@ -29,7 +30,7 @@ static std::vector<TypePtr> requireArguments(
     sun::semantic_analysis::type_analysis::InferenceResult<std::vector<TypePtr>>
         result,
     const std::string& what, const std::string& displayName,
-    std::optional<sun::support::Position> loc) {
+    std::optional<sun::support::SourceLocation> loc) {
   if (auto* arguments = std::get_if<std::vector<TypePtr>>(&result)) {
     return std::move(*arguments);
   }
@@ -46,7 +47,7 @@ static std::vector<TypePtr> requireArguments(
 std::vector<TypePtr> resolveGenericTypeArguments(
     const GenericFunctionInfo& genericInfo,
     const std::vector<TypePtr>& argTypes, const std::string& displayName,
-    std::optional<sun::support::Position> loc,
+    std::optional<sun::support::SourceLocation> loc,
     const std::vector<TypePtr>& explicitTypeArgs) {
   std::vector<sun::ast::TypeAnnotation> shapes;
   for (const auto& parameter : genericInfo.params) {
@@ -61,7 +62,8 @@ std::vector<TypePtr> resolveGenericTypeArguments(
 
 std::vector<TypePtr> resolveMethodTypeArguments(
     const ClassMethod& method, const std::vector<TypePtr>& argTypes,
-    const std::string& displayName, std::optional<sun::support::Position> loc,
+    const std::string& displayName,
+    std::optional<sun::support::SourceLocation> loc,
     const std::vector<TypePtr>& explicitTypeArgs) {
   return requireArguments(
       sun::semantic_analysis::type_analysis::inferTypeArguments(
@@ -72,7 +74,8 @@ std::vector<TypePtr> resolveMethodTypeArguments(
 /** Everything after the fixed parameters belongs to the pack. */
 std::optional<std::vector<TypePtr>> splitPackArgTypes(
     const sun::ast::PrototypeAST& proto, const std::vector<TypePtr>& argTypes,
-    const std::string& displayName, std::optional<sun::support::Position> loc) {
+    const std::string& displayName,
+    std::optional<sun::support::SourceLocation> loc) {
   if (!proto.hasVariadicParam()) {
     return std::nullopt;
   }

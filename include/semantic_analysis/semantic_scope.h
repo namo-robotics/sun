@@ -554,12 +554,12 @@ struct SemanticScopeBase
   /** Record a type alias, rejecting a duplicate in this scope. */
   void declareTypeAlias(
       const std::string& name, sun::types::TypePtr type,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /** Register a function prototype (key = name + param types for overloads). */
   void declareFunction(
       const std::string& name, const FunctionInfo& info,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /**
    * Record a generic function template and its declaration scope. Repeated
@@ -586,9 +586,9 @@ struct SemanticScopeBase
    * Record a class in the current scope. A repeated registration of the same
    * name is ignored, which is what a diamond import produces.
    */
-  void declareClass(const std::string& name,
-                    std::shared_ptr<sun::types::ClassType> classType,
-                    std::optional<sun::support::Position> loc = std::nullopt);
+  void declareClass(
+      const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /**
    * Record a generic class template in the current scope, along with the
@@ -596,7 +596,7 @@ struct SemanticScopeBase
    */
   void declareGenericClass(
       const std::string& name, const GenericClassInfo& info,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /**
    * Record an interface in the current scope. A repeated registration of the
@@ -605,12 +605,12 @@ struct SemanticScopeBase
   void declareInterface(
       const std::string& name,
       std::shared_ptr<sun::types::InterfaceType> interfaceType,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /** Record a generic interface template in the current scope. */
   void declareGenericInterface(
       const std::string& name, const GenericInterfaceInfo& info,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /** Record an enum in the current scope. */
   void declareEnum(const std::string& name,
@@ -626,11 +626,32 @@ struct SemanticScopeBase
   void declareTypeParameters(const std::vector<std::string>& params,
                              const std::vector<sun::types::TypePtr>& args);
 
-  /** Record a variable here, checking reserved names and global shadowing. */
+  /** Record a variable here, checking reserved names and global shadowing.
+   * For example, a mutable local uses false for both isParam and isConst.
+   * A name already declared in this scope is rejected; nested scopes can
+   * shadow local variables.
+   * @param name Unqualified variable name used for lookup in this scope.
+   * @param type Sun type of the variable.
+   * @param isParam Whether the variable is a function parameter rather than
+   * an ordinary variable. Defaults to false.
+   * @param isConst Whether the binding is read-only. Defaults to false.
+   * @param declarationId Existing local ID in the declaration registry, used
+   * to retain declaration identity, locate diagnostics, and distinguish a
+   * global's own registration from shadowing. An absent local ID records no
+   * declaration identity; this method does not allocate one.
+   */
   void declareVariable(
       const std::string& name, sun::types::TypePtr type, bool isParam = false,
       bool isConst = false,
       sun::semantic_analysis::DeclarationId declarationId = {});
+
+  /** Register an imported binding using the same name and shadowing checks.
+   * For example, collecting and later visiting one library global is a no-op
+   * on the second registration. Another declaration with that name is rejected.
+   * @param name Unqualified variable name used for lookup in this scope.
+   * @param info Resolved metadata with a nonempty local declaration ID.
+   */
+  void declareImportedVariable(const std::string& name, VariableInfo info);
 
   /** Returns the enclosing variable scope, stopping at a library bundle. */
   SemanticScopeBase* lookupParent() const;
@@ -804,7 +825,7 @@ struct SemanticScopeBase
   std::optional<FunctionInfo> lookupFunction(
       const std::string& name,
       const std::vector<FunctionArgumentType>& argTypes,
-      std::optional<sun::support::Position> loc = std::nullopt) const;
+      std::optional<sun::support::SourceLocation> loc = std::nullopt) const;
 
   /**
    * Select an overload from this scope's own function table. Record
@@ -816,7 +837,7 @@ struct SemanticScopeBase
       const std::string& name,
       const std::vector<FunctionArgumentType>& argTypes,
       class AccessFilter* filter = nullptr, bool matchAlternatives = false,
-      std::optional<sun::support::Position> loc = std::nullopt) const;
+      std::optional<sun::support::SourceLocation> loc = std::nullopt) const;
 
   /**
    * Lookup module scope by dot-separated path

@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -57,6 +57,6 @@ std::optional<ArgConversion> classifyArgument(
 void validateArguments(const std::vector<sun::types::TypePtr>& argTypes,
                        const std::vector<sun::types::TypePtr>& paramTypes,
                        bool cVariadic, const std::string& calleeName,
-                       std::optional<sun::support::Position> loc);
+                       std::optional<sun::support::SourceLocation> loc);
 
 }  // namespace sun::semantic_analysis

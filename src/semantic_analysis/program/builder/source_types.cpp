@@ -191,6 +191,8 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   const auto id = reserveSemanticDeclaration(localId);
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(localId);
+  const auto& identitySource =
+      sourceContext().declarationRegistry().getSourceDeclaration(localId);
   this->setEnumRepresentation(selected, {});
   program::EnumDeclarationRecord definition;
   definition.name = identity.name;
@@ -205,12 +207,12 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
                           ? reserveSemanticDeclaration(identity.module)
                           : DeclarationId{};
   definition.bundleHash = identity.bundleHash;
-  const auto* syntax = identity.astNode;
-  if (identity.specialization) {
-    const auto& instance = *identity.specialization;
+  const auto* syntax = identitySource.astNode;
+  if (identitySource.specialization) {
+    const auto& instance = *identitySource.specialization;
     syntax = sourceContext()
                  .declarationRegistry()
-                 .getDeclarationRecord(instance.source)
+                 .getSourceDeclaration(instance.source)
                  .astNode;
     program::Specialization key;
     key.origin = reserveSemanticDeclaration(instance.source);
@@ -223,10 +225,10 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
     definition.specialization = key;
   }
   definition.origins = {origin(*syntax)};
-  if (identity.specialization) {
+  if (identitySource.specialization) {
     definition.origins.front().instance = id;
   }
-  this->complete(id, definition);
+  this->defineDeclaration(id, definition);
   for (const auto& variant : enumeration.getVariants()) {
     program::VariantDeclarationRecord member;
     member.name = variant.name;
@@ -238,7 +240,8 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
     for (const auto& payload : variant.payloadTypes) {
       member.payloadTypes.push_back(type(payload));
     }
-    this->complete(reserveSemanticDeclaration(variant.declarationId), member);
+    this->defineDeclaration(reserveSemanticDeclaration(variant.declarationId),
+                            member);
   }
 }
 

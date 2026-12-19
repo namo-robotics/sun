@@ -1,6 +1,7 @@
 // usage.cpp — the help and version text of the `sun` command line.
 
 #include "cli/usage.h"
+
 #include <string>
 
 #include "generated/sun_build_timestamp.h"

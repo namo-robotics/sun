@@ -4,6 +4,7 @@
 // full definition of CodegenVisitor and the header is included by it.
 
 #include "codegen/loops/loop_generator.h"
+
 #include <llvm/ADT/StringRef.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>

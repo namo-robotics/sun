@@ -26,7 +26,7 @@ class ReferenceCreationAST : public ExprAST {
   explicit ReferenceCreationAST(std::string name,
                                 std::unique_ptr<ExprAST> target,
                                 bool isMutable = true,
-                                sun::support::Position loc = {})
+                                sun::support::SourceLocation loc = {})
       : ExprAST(loc),
         name(std::move(name)),
         target(std::move(target)),

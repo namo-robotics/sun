@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides shared diagnostics, source tracking, and compiler utilities. */
 namespace sun::support {
@@ -103,9 +103,9 @@ class SourceManager {
   }
 
   /**
-   * Get line from a Position (uses filePath if available).
+   * Get line from a SourceLocation (uses filePath if available).
    */
-  std::string getLine(const Position& pos) const {
+  std::string getLine(const SourceLocation& pos) const {
     if (pos.filePath) {
       return getLine(*pos.filePath, pos.line);
     }
@@ -117,7 +117,7 @@ class SourceManager {
    * Returns {currentLine, previousLine}.
    */
   std::pair<std::string, std::string> getLineWithContext(
-      const Position& pos) const {
+      const SourceLocation& pos) const {
     std::string currentLine = getLine(pos);
     std::string prevLine;
     if (pos.filePath && pos.line > 1) {

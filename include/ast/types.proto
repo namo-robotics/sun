@@ -1,5 +1,5 @@
 // types.proto — Core types for AST serialization
-// Colocated with type_annotation.h, position.h
+// Colocated with type_annotation.h, support/source_location.h
 
 syntax = "proto3";
 
@@ -9,7 +9,7 @@ package sun.proto.ast;
 option cc_enable_arenas = true;
 
 /**
- * Source location (mirrors Position struct in position.h)
+ * Source location (mirrors SourceLocation in support/source_location.h)
  */
 message Position {
   int32 line = 1;

@@ -21,15 +21,15 @@
 #include "parsing/escapes.h"
 #include "parsing/parser.h"
 #include "support/error.h"
-#include "support/position.h"
 #include "support/source_file.h"
+#include "support/source_location.h"
 
 using sun::support::SourceFileId;
 
 using sun::ast::ExprAST;
 using sun::ast::InterpolatedStringAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -38,13 +38,14 @@ namespace sun::parsing {
 using Segment = sun::ast::InterpolatedStringAST::Segment;
 
 std::unique_ptr<InterpolatedStringAST> InterpolatedStringParser::parseToAst(
-    const std::string& content, const Position& start, const Position& end,
-    const std::string& filePath, SourceFileId sourceFile) {
+    const std::string& content, const SourceLocation& start,
+    const SourceLocation& end, const std::string& filePath,
+    SourceFileId sourceFile) {
   auto segments = tokenize(content, start, filePath, sourceFile);
 
   auto node =
       std::make_unique<InterpolatedStringAST>(content, std::move(segments));
-  Position loc = start;
+  SourceLocation loc = start;
   if (!filePath.empty()) {
     loc.filePath = filePath;
   }
@@ -55,7 +56,7 @@ std::unique_ptr<InterpolatedStringAST> InterpolatedStringParser::parseToAst(
 }
 
 std::vector<Segment> InterpolatedStringParser::tokenize(
-    const std::string& content, const Position& start,
+    const std::string& content, const SourceLocation& start,
     const std::string& filePath, SourceFileId sourceFile) {
   std::vector<Segment> segments;
   // Content begins one byte past the opening backtick
@@ -223,7 +224,7 @@ std::unique_ptr<ExprAST> InterpolatedStringParser::parseExpression(
 void InterpolatedStringParser::rebasePositions(ExprAST& expr, int lineBase,
                                                int colBase, int offsetBase,
                                                const std::string& filePath) {
-  Position loc = expr.getLocation();
+  SourceLocation loc = expr.getLocation();
   // Fragment positions are 1-based relative to the fragment start
   if (loc.line == 1) {
     loc.column += colBase - 1;
@@ -253,7 +254,7 @@ void InterpolatedStringParser::rebasePositions(ExprAST& expr, int lineBase,
 
 std::unique_ptr<sun::ast::BlockExprAST> InterpolatedStringParser::desugar(
     InterpolatedStringAST& node) {
-  const Position& loc = node.getLocation();
+  const SourceLocation& loc = node.getLocation();
   auto block = std::make_unique<sun::ast::BlockExprAST>();
   // A Value block: the one block kind with no syntax, so the lowering can
   // return the builder's allocation result as the block's value
@@ -330,7 +331,7 @@ std::unique_ptr<sun::ast::BlockExprAST> InterpolatedStringParser::desugar(
 
 std::unique_ptr<sun::ast::VariableReferenceAST>
 InterpolatedStringParser::makeVarRef(const std::string& name,
-                                     const Position& loc) {
+                                     const SourceLocation& loc) {
   auto node = std::make_unique<sun::ast::VariableReferenceAST>(name);
   node->setLocation(loc);
   return node;
@@ -338,7 +339,7 @@ InterpolatedStringParser::makeVarRef(const std::string& name,
 
 std::unique_ptr<sun::ast::NumberExprAST>
 InterpolatedStringParser::makeNumberLiteral(int64_t value,
-                                            const Position& loc) {
+                                            const SourceLocation& loc) {
   auto node = std::make_unique<sun::ast::NumberExprAST>(value);
   node->setLocation(loc);
   return node;
@@ -346,7 +347,7 @@ InterpolatedStringParser::makeNumberLiteral(int64_t value,
 
 std::unique_ptr<sun::ast::StringLiteralAST>
 InterpolatedStringParser::makeStringLiteral(const std::string& value,
-                                            const Position& loc) {
+                                            const SourceLocation& loc) {
   auto node = std::make_unique<sun::ast::StringLiteralAST>(value);
   node->setLocation(loc);
   return node;
@@ -355,7 +356,7 @@ InterpolatedStringParser::makeStringLiteral(const std::string& value,
 std::unique_ptr<sun::ast::MemberAccessAST>
 InterpolatedStringParser::makeMemberAccess(std::unique_ptr<ExprAST> object,
                                            const std::string& member,
-                                           const Position& loc) {
+                                           const SourceLocation& loc) {
   auto node =
       std::make_unique<sun::ast::MemberAccessAST>(std::move(object), member);
   node->setLocation(loc);
@@ -364,7 +365,7 @@ InterpolatedStringParser::makeMemberAccess(std::unique_ptr<ExprAST> object,
 
 std::unique_ptr<sun::ast::CallExprAST> InterpolatedStringParser::makeCall(
     std::unique_ptr<ExprAST> callee, std::vector<std::unique_ptr<ExprAST>> args,
-    const Position& loc) {
+    const SourceLocation& loc) {
   auto node = std::make_unique<sun::ast::CallExprAST>(std::move(callee),
                                                       std::move(args));
   node->setLocation(loc);
@@ -374,7 +375,7 @@ std::unique_ptr<sun::ast::CallExprAST> InterpolatedStringParser::makeCall(
 std::unique_ptr<sun::ast::VariableCreationAST>
 InterpolatedStringParser::makeVarCreate(const std::string& name,
                                         std::unique_ptr<ExprAST> value,
-                                        const Position& loc) {
+                                        const SourceLocation& loc) {
   auto node =
       std::make_unique<sun::ast::VariableCreationAST>(name, std::move(value));
   node->setLocation(loc);

@@ -1,7 +1,4 @@
 /** @file Walks resolved operations through the existing code generator. */
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
@@ -11,9 +8,14 @@
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Type.h>
 #include <llvm/Support/Casting.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
+
 #include "abi/lowering_descriptors.h"
 #include "codegen/abi/extern_c.h"
 #include "codegen/codegen_visitor.h"

@@ -13,7 +13,7 @@
 #include "ast/block_expr_ast.h"
 #include "ast/type_annotation.h"
 #include "lsp/semantic_queries.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -27,13 +27,13 @@ using sun::ast::ExprAST;
 std::string normalizePath(const std::string& path);
 
 /** Reports whether a source span contains the requested byte offset. */
-bool spanContains(const sun::support::Position& loc, int offset);
+bool spanContains(const sun::support::SourceLocation& loc, int offset);
 
 /**
  * Text covered by a span, or empty when the span is missing or out of range
  */
 std::string sliceSpan(const std::string& source,
-                      const sun::support::Position& loc);
+                      const sun::support::SourceLocation& loc);
 
 // ---------------------------------------------------------------------------
 // Locating the node under the cursor
@@ -61,7 +61,7 @@ class NodeFinder {
  private:
   /** Reports whether a source position belongs to the requested editor
    * document. */
-  bool isDocumentFile(const sun::support::Position& loc);
+  bool isDocumentFile(const sun::support::SourceLocation& loc);
 
   std::string documentPath_;
   int offset_;
@@ -96,7 +96,7 @@ std::optional<Target> locate(const BlockExprAST& program,
  * stored comment is empty, the source at the location is consulted.
  */
 struct Declaration {
-  sun::support::Position location;
+  sun::support::SourceLocation location;
   std::string doc;
   const ExprAST* node = nullptr;  // Declaring node, when there is one
   // Declared name; empty when `location` already is the name token (a field,
@@ -211,7 +211,7 @@ std::optional<Declaration> findDeclarationAt(const BlockExprAST& program,
  * registered during compilation (another file of the same manifest); empty
  * when neither
  */
-std::string sourceFor(const sun::support::Position& declaration,
+std::string sourceFor(const sun::support::SourceLocation& declaration,
                       const std::string& documentPath,
                       const std::string& documentSource);
 

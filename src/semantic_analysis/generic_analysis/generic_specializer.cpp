@@ -9,6 +9,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_context.h"
@@ -56,7 +57,7 @@ using sun::ast::FunctionAST;
 using sun::ast::PrototypeAST;
 using sun::ast::typeParameterNames;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -66,8 +67,8 @@ using sun::types::Type;
 using sun::semantic_analysis::formatFunctionSignature;
 using sun::semantic_analysis::methodVisibility;
 using sun::semantic_analysis::type_analysis::anyMentionsTypeParameter;
-using sun::types::isAssignableTo;
 using sun::semantic_analysis::type_analysis::mentionsTypeParameter;
+using sun::types::isAssignableTo;
 using sun::types::unwrapRef;
 
 /** Keeps constraint pairing helpers local to specialization. */
@@ -102,7 +103,7 @@ std::vector<ConstrainedTypeArgument> constrainedTypeArguments(
 void GenericSpecializer::checkTypeParameterConstraints(
     const std::vector<sun::ast::TypeParameter>& typeParams,
     const std::vector<TypePtr>& typeArgs, const std::string& what,
-    const std::string& name, std::optional<Position> loc) {
+    const std::string& name, std::optional<SourceLocation> loc) {
   const auto constrainedArguments =
       constrainedTypeArguments(typeParams, typeArgs);
   if (constrainedArguments.empty()) {
@@ -140,9 +141,10 @@ void GenericSpecializer::checkTypeParameterConstraints(
 
     // Point at the constraint itself when it carries a span; a declaration
     // parsed from a bundle has none, so fall back to the caller's location.
-    std::optional<Position> at = constraint.span.endOffset.has_value()
-                                     ? std::optional<Position>(constraint.span)
-                                     : loc;
+    std::optional<SourceLocation> at =
+        constraint.span.endOffset.has_value()
+            ? std::optional<SourceLocation>(constraint.span)
+            : loc;
     logAndThrowError("type argument '" + arg->toDisplayString() +
                          "' does not satisfy constraint '" +
                          constraint.toString() + "' on type parameter '" +
@@ -610,10 +612,8 @@ void GenericSpecializer::analyzePendingBodies() {
                       .getDeclarationRecord(
                           ctx_.declarationRegistry().getDeclarationId(*(ast)))
                       .owner;
-              if (owner &&
-                  ctx_.state()
-                          .declarationRegistry.getDeclarationRecord(owner)
-                          .kind == DeclarationKind::Interface) {
+              if (owner && ctx_.state().declarationRegistry.getSourceKind(
+                               owner) == DeclarationKind::Interface) {
                 sema_.analyzeTemplateBody(*ast);
               } else {
                 analyzeCallableBody(*ast, job.ownerClass, job.isMethod);
@@ -749,7 +749,8 @@ void GenericSpecializer::declareVariadicPack(const PrototypeAST& proto) {
 
 void GenericSpecializer::applyVariadicParamTypes(
     PrototypeAST& clonedProto, const PrototypeAST& proto,
-    const std::vector<TypePtr>& variadicArgTypes, std::optional<Position> loc) {
+    const std::vector<TypePtr>& variadicArgTypes,
+    std::optional<SourceLocation> loc) {
   // The pack's arity and element types come from the call, which is what lets
   // one `create<Point>` site select init(i32) and another init(i32, i32).
   ctx_.state()
@@ -832,7 +833,7 @@ void GenericSpecializer::applyVariadicParamTypes(
 SpecializedFunctionInfo GenericSpecializer::requireGenericSpecialization(
     const GenericFunctionInfo& genericInfo,
     const std::vector<TypePtr>& typeArgs, const std::string& displayName,
-    std::optional<Position> loc,
+    std::optional<SourceLocation> loc,
     const std::optional<std::vector<TypePtr>>& variadicArgTypes) {
   auto specialized =
       instantiateGenericFunction(genericInfo, typeArgs, variadicArgTypes);
@@ -1077,7 +1078,7 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
     classDef = dynamic_cast<const ClassDefinitionAST*>(
         ctx_.state()
             .declarationRegistry
-            .getDeclarationRecord(classType->getDeclarationId())
+            .getSourceDeclaration(classType->getDeclarationId())
             .astNode);
   }
   if (!classDef) {
@@ -1458,7 +1459,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         for (const auto& candidate : specializedInterface->getMethods()) {
           if (ctx_.state()
                   .declarationRegistry
-                  .getDeclarationRecord(candidate.declarationId)
+                  .getSourceDeclaration(candidate.declarationId)
                   .origin ==
               ctx_.declarationRegistry().getDeclarationId(original)) {
             member = &candidate;

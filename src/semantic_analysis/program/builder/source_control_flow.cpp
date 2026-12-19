@@ -8,6 +8,7 @@
 #include <set>
 #include <utility>
 #include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/exception_ast.h"
@@ -17,9 +18,11 @@
 #include "ast/return_expr_ast.h"
 #include "ast/unsafe_block_ast.h"
 #include "ast/variable_creation_ast.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
 #include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/nodes/compare_node.h"
 #include "semantic_analysis/program/nodes/constant_node.h"
@@ -106,7 +109,7 @@ void SemanticUnitBuilder::beginIterationConstruction(
   construction_.declarationTypes.emplace(
       sourceContext().declarationRegistry().getDeclarationId(loop),
       binding.type);
-  this->complete(
+  this->defineDeclaration(
       this->reserveSemanticDeclaration(
           sourceContext().declarationRegistry().getDeclarationId(loop)),
       binding);
@@ -143,7 +146,7 @@ void SemanticUnitBuilder::finishIterationConstruction(
                         ? this->reserveSemanticDeclaration(identity.module)
                         : DeclarationId{};
     record.origins = {source};
-    this->complete(this->reserveSemanticDeclaration(local), record);
+    this->defineDeclaration(this->reserveSemanticDeclaration(local), record);
     construction_.declarationTypes.emplace(local, record.type);
     const auto storage = this->storage(local, source);
     operations.push_back(this->buildAssign(unit, ValueCategory::Statement,
@@ -583,7 +586,7 @@ void SemanticUnitBuilder::constructEnumPattern(
       record.type = payload.type;
       payload.declaration = this->reserveSemanticDeclaration(local);
       construction_.declarationTypes.emplace(local, payload.type);
-      this->complete(payload.declaration, record);
+      this->defineDeclaration(payload.declaration, record);
     }
     selected.bindings.push_back(payload);
   }
@@ -636,7 +639,7 @@ void SemanticUnitBuilder::constructTypedPattern(
     record.type = payload.type;
     payload.declaration = this->reserveSemanticDeclaration(local);
     construction_.declarationTypes.emplace(local, payload.type);
-    this->complete(payload.declaration, record);
+    this->defineDeclaration(payload.declaration, record);
   }
   selected.bindings.push_back(payload);
   construction_.enumPatterns.insert_or_assign(arm.pattern.get(), selected);
@@ -660,7 +663,7 @@ void SemanticUnitBuilder::beginCatchConstruction(
                       : DeclarationId{};
   record.origins = {this->origin(binding)};
   construction_.declarationTypes.emplace(local, record.type);
-  this->complete(this->reserveSemanticDeclaration(local), record);
+  this->defineDeclaration(this->reserveSemanticDeclaration(local), record);
 }
 
 void SemanticUnitBuilder::constructThrow(const ast::ThrowAST& statement) {
@@ -750,7 +753,10 @@ void SemanticUnitBuilder::constructReturn(const ast::ReturnExprAST& returned,
     const auto active = construction_.activeFunctions.back();
     const auto& function = semanticFunction(active);
     const auto declared = this->type(function.type).result;
-    if (function.isConstMethod && this->getNode(value)->type != declared) {
+    if (const auto* method =
+            dynamic_cast<const FunctionDeclarationRecord*>(&function);
+        method && method->isConstMethod &&
+        this->getNode(value)->type != declared) {
       value = this->buildConvert(
           declared, ValueCategory::Value, source, value,
           ConversionKind::MethodResultView,

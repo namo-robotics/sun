@@ -1,11 +1,14 @@
 /** @file Optional access to completed records after interrupted analysis. */
 #include "semantic_analysis/program/semantic_snapshot.h"
+
+#include <cstddef>
+#include <vector>
+
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/semantic_node.h"
 #include "semantic_analysis/program/type.h"
-#include <cstddef>
-#include <vector>
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -32,8 +35,8 @@ const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {
   if (!id) {
     return nullptr;
   }
-  auto index = program_->declarations_.position(id);
-  return declarations_[index] == RecordState::Complete
+  return program_->declarations_.getDeclarationDefinitionState(id) ==
+                 DeclarationDefinitionState::Defined
              ? &program_->declarations().get(id)
              : nullptr;
 }
@@ -50,8 +53,9 @@ std::vector<SemanticNodeId> SemanticSnapshot::nodes() const {
 
 std::vector<DeclarationId> SemanticSnapshot::declarations() const {
   std::vector<DeclarationId> result;
-  for (size_t i = 0; i < declarations_.size(); ++i) {
-    if (declarations_[i] == RecordState::Complete) {
+  for (size_t i = 0; i < program_->declarations_.size(); ++i) {
+    if (program_->declarations_.entries_[i].state ==
+        DeclarationDefinitionState::Defined) {
       result.push_back(program_->declarations_.ids()[i]);
     }
   }

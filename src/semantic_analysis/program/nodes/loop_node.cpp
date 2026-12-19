@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for LoopNode. */
 #include "semantic_analysis/program/nodes/loop_node.h"
+
 #include <memory>
 #include <vector>
 

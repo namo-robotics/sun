@@ -7,7 +7,6 @@
 #include <llvm/IR/Type.h>
 #include <llvm/Support/Casting.h>
 
-
 #include "abi/lowering_descriptors.h"
 #include "codegen/exceptions/exception_generator.h"
 

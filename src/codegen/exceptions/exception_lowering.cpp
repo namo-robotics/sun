@@ -1,6 +1,5 @@
 /** Lowers source exceptions to bounded storage and table-based native
  * unwinding. */
-#include <cstddef>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/Twine.h>
@@ -15,6 +14,8 @@
 #include <llvm/IR/Metadata.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
+
+#include <cstddef>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -34,7 +35,7 @@
 #include "semantic_analysis/program/nodes/throw_node.h"
 #include "semantic_analysis/program/nodes/try_node.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Generates exception descriptors, transfer operations, and handler tables. */
 namespace sun::codegen::exceptions {
@@ -46,7 +47,7 @@ namespace layout = sun::abi::exceptions;
 
 /** Records the source spelling of a throw for the compiler's address index. */
 static void recordThrowSource(Module& module,
-                              const sun::support::Position& location,
+                              const sun::support::SourceLocation& location,
                               const std::string& typeName) {
   auto& context = module.getContext();
   auto* line = ConstantInt::get(Type::getInt32Ty(context), location.line);
@@ -292,7 +293,7 @@ Value* ExceptionGenerator::emitTraceOperation(
 }
 
 Value* ExceptionGenerator::reportCurrentException(
-    const sun::support::Position& location, bool unhandled) {
+    const sun::support::SourceLocation& location, bool unhandled) {
   auto& builder = *ctx.builder;
   auto* function = builder.GetInsertBlock()->getParent();
   for (auto active = nativeCatches_.rbegin(); active != nativeCatches_.rend();
@@ -485,8 +486,8 @@ Value* ExceptionGenerator::codegen(
   return nullptr;
 }
 
-Function* ExceptionGenerator::wrapMain(Function* target,
-                                       const sun::support::Position& location) {
+Function* ExceptionGenerator::wrapMain(
+    Function* target, const sun::support::SourceLocation& location) {
   target->setName("__sun_main_result_body");
   auto* wrapper = Function::Create(
       target->getFunctionType(), GlobalValue::ExternalLinkage, "main", *module);

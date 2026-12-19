@@ -17,6 +17,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+
 #include "llvm/ADT/StringRef.h"
 
 /** Keeps binding fixtures isolated from other tooling tests. */

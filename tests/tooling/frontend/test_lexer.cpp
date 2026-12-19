@@ -359,7 +359,7 @@ TEST(Tooling_Frontend_Lexer, RelexFromSavedPosition) {
   Lexer lexer(ss);
 
   lexer.getNextToken();  // var
-  sun::support::Position saved = lexer.getPosition();
+  sun::support::SourceLocation saved = lexer.getPosition();
   std::vector<TokenKind> first;
   for (int i = 0; i < 5; ++i) {
     first.push_back(lexer.getNextToken().kind);
@@ -381,7 +381,7 @@ TEST(Tooling_Frontend_Lexer, RelexAfterInputExhausted) {
   Lexer lexer(ss);
 
   std::vector<TokenKind> kinds;
-  sun::support::Position afterFirst;
+  sun::support::SourceLocation afterFirst;
   Token t = lexer.getNextToken();
   afterFirst = lexer.getPosition();
   while (!t.isEof()) {

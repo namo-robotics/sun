@@ -6,9 +6,9 @@
 // the sun binary the way a build tool running it unconditionally would, and
 // look at what it rebuilt.
 
-#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
 #include <stdlib.h>
+#include <sys/wait.h>  // IWYU pragma: keep
 #include <unistd.h>
 
 #include <cstdlib>

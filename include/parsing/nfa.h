@@ -14,7 +14,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -41,8 +41,8 @@ struct State {
  * callers slice it from their own buffer via [start.offset, end.offset).
  */
 struct RegexCapture {
-  sun::support::Position start;
-  sun::support::Position end;
+  sun::support::SourceLocation start;
+  sun::support::SourceLocation end;
   int groupIdx = -1;
   const std::string* groupName = nullptr;  // owned by the matching State
   int groupNameNum = -1;                   // groupName as int (-1 unnamed)
@@ -489,10 +489,10 @@ class DFA {
   // Embedded capture scanner. The Lexer never touches any of this; it exists
   // for the regex-level API (matches/step/captureFor/bestCapture).
   int32_t cur_ = kDead;
-  sun::support::Position position_;
+  sun::support::SourceLocation position_;
   std::vector<RegexCapture> captureSlots_;
   std::vector<uint32_t> captureGen_;
-  std::vector<sun::support::Position> candidateStart_;
+  std::vector<sun::support::SourceLocation> candidateStart_;
   std::vector<uint32_t> candidateGen_;
   uint32_t gen_ = 0;
 
@@ -638,7 +638,7 @@ class DFA {
   // --- capture-tracking scanner (regex-level API) -------------------------
 
   /** Restarts matching at the supplied source position. */
-  void resetToPosition(sun::support::Position pos) {
+  void resetToPosition(sun::support::SourceLocation pos) {
     position_ = pos;
     ++gen_;  // invalidates capture/candidate slots in O(1)
     cur_ = start_;
@@ -646,7 +646,7 @@ class DFA {
   }
 
   /** Clears matching progress and restores the initial position. */
-  void fullReset() { resetToPosition(sun::support::Position()); }
+  void fullReset() { resetToPosition(sun::support::SourceLocation()); }
 
   /** Consumes a character and advances to the corresponding automaton state. */
   bool step(char c) {

@@ -14,7 +14,7 @@
 #include "ast/syntax_identity.h"
 #include "ast/type_annotation.h"
 #include "semantic_analysis/qualified_name.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
@@ -44,8 +44,8 @@ class PrototypeAST {
   bool cVariadic_ = false;     // C-style trailing `...` (extern declarations)
   bool unsafeMethod_ = false;  // Calls require an unsafe block.
   bool constMethod_ = false;   // `const method`: `this` is immutable
-  std::optional<std::string> linkName_;  // `as "c_symbol"` override
-  sun::support::Position location_;      // Source span of the signature
+  std::optional<std::string> linkName_;    // `as "c_symbol"` override
+  sun::support::SourceLocation location_;  // Source span of the signature
   std::string doc_;  // Comment written above the declaration
 
   SourceDeclaration sourceDeclaration_;
@@ -136,10 +136,12 @@ class PrototypeAST {
   void setName(std::string name) { Name = std::move(name); }
 
   /** Sets the source position used for diagnostics. */
-  void setLocation(sun::support::Position loc) { location_ = std::move(loc); }
+  void setLocation(sun::support::SourceLocation loc) {
+    location_ = std::move(loc);
+  }
 
   /** Returns the source position used for diagnostics. */
-  const sun::support::Position& getLocation() const { return location_; }
+  const sun::support::SourceLocation& getLocation() const { return location_; }
 
   /**
    * Comment written above the function (see doc_comments.h)

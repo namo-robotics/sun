@@ -111,9 +111,9 @@ class ConstantEvaluator {
    * obstacle recorded. The value lives on the declaring node, so reading it
    * copies nothing.
    */
-  const ConstantValue* findGlobalValue(DeclarationId target,
-                                       const std::string& name,
-                                       const sun::support::Position& position);
+  const ConstantValue* findGlobalValue(
+      DeclarationId target, const std::string& name,
+      const sun::support::SourceLocation& position);
   /**
    * The value that a read of a variable refers to, without copying it, or
    * null with the obstacle recorded. `expr` must be such a read (see
@@ -146,7 +146,7 @@ class ConstantEvaluator {
   std::optional<ConstantValue> evaluateIndex(
       const sun::ast::ExprAST& array,
       const std::vector<const sun::ast::ExprAST*>& indices,
-      const sun::support::Position& position);
+      const sun::support::SourceLocation& position);
 
   /**
    * Evaluates a call to a plain function by running its analyzed body. The
@@ -170,7 +170,7 @@ class ConstantEvaluator {
   Flow runLoop(const sun::ast::ExprAST* condition,
                const sun::ast::ExprAST* increment,
                const sun::ast::ExprAST& body,
-               const sun::support::Position& position);
+               const sun::support::SourceLocation& position);
   /** Evaluates a condition to true or false, or nothing when it cannot. */
   std::optional<bool> evaluateCondition(const sun::ast::ExprAST& condition);
   /**
@@ -179,12 +179,13 @@ class ConstantEvaluator {
    * how a write to a global is kept out.
    */
   bool assignLocal(DeclarationId target, const std::string& name,
-                   ConstantValue value, const sun::support::Position& position);
+                   ConstantValue value,
+                   const sun::support::SourceLocation& position);
   /**
    * Counts one unit of work and reports whether evaluation may continue. Past
    * the limit the initializer is left to startup.
    */
-  bool countStep(const sun::support::Position& position);
+  bool countStep(const sun::support::SourceLocation& position);
 
   /**
    * Brings two operands to one width the way generated code does, then
@@ -194,7 +195,7 @@ class ConstantEvaluator {
       sun::parsing::TokenKind op, ConstantValue left, ConstantValue right,
       const sun::types::TypePtr& leftType,
       const sun::types::TypePtr& resultType,
-      const sun::support::Position& position);
+      const sun::support::SourceLocation& position);
 
   /**
    * Applies an arithmetic, bitwise, shift or comparison operator to two
@@ -205,7 +206,7 @@ class ConstantEvaluator {
       sun::parsing::TokenKind op, const ConstantValue& left,
       const ConstantValue& right, bool unsignedOperation,
       const sun::types::TypePtr& resultType,
-      const sun::support::Position& position);
+      const sun::support::SourceLocation& position);
 
   /**
    * Brings a value to the type it is stored as, the way generated code
@@ -215,14 +216,14 @@ class ConstantEvaluator {
    */
   std::optional<ConstantValue> convertToDeclaredType(
       ConstantValue value, const sun::types::TypePtr& declaredType,
-      const sun::support::Position& position);
+      const sun::support::SourceLocation& position);
 
   /**
    * Notes why the current initializer cannot be evaluated. Only the first
    * obstacle is kept, since that is the one a diagnostic should name.
    */
   void recordBlocker(std::string message,
-                     const sun::support::Position& position);
+                     const sun::support::SourceLocation& position);
 };
 
 }  // namespace sun::semantic_analysis::constants

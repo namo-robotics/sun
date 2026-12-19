@@ -11,10 +11,11 @@
 
 /** Registers module scopes, type names, and generic templates before
  * resolution. */
+#include <vector>
+
+#include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "types/type_factory.h"
-#include "semantic_analysis/passes/type_registration_pass.h"
-#include <vector>
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;

@@ -1,5 +1,6 @@
 /** Checks a declaration on its own, without looking anything up in scope. */
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -14,7 +15,7 @@
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/function_type.h"
 #include "types/type.h"
 #include "types/type_cast.h"
@@ -22,14 +23,14 @@
 using sun::ast::FunctionAST;
 using sun::ast::PrototypeAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 using sun::types::TypePtr;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
 void validateNotReserved(const std::string& name, const std::string& kind,
-                         std::optional<Position> location) {
+                         std::optional<SourceLocation> location) {
   if (isReservedIdentifier(name)) {
     logAndThrowError(kind + " '" + name +
                          "' is invalid: names starting with '_' are "
@@ -120,7 +121,7 @@ void validateExternSignature(const PrototypeFacts& prototypes,
 
 void rejectRefEnvReturnType(
     const std::optional<sun::ast::TypeAnnotation>& returnType,
-    const Position& location, bool allowNamed) {
+    const SourceLocation& location, bool allowNamed) {
   if (returnType && returnType->refEnv) {
     if (!returnType->isAnonymousFrameLambda()) {
       if (allowNamed) {

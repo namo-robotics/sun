@@ -166,8 +166,8 @@ class SunJIT {
         ES->getExecutorProcessControl().getTargetTriple());
     JTMB.setCodeGenOptLevel(optimize ? CodeGenOptLevel::Default
                                      : CodeGenOptLevel::None);
-    // The same settings LLJIT picks for JITLink. Position-independent code
-    // reaches host symbols through GOT and PLT entries; non-PIC code would
+    // The same settings LLJIT picks for JITLink. Position-independent
+    // code reaches host symbols through GOT and PLT entries; non-PIC code would
     // instead need libc and the compiler's own globals (`environ`, for one)
     // within 32-bit reach of the JITed code, which nothing guarantees. The
     // small code model is spelled out because LLVM's default for a JIT on

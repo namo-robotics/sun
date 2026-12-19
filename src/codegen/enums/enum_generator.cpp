@@ -1,6 +1,11 @@
 #include "codegen/storage_access.h"
 // Enum definitions, variant construction, access, and matching.
 
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Casting.h>
+
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -8,10 +13,6 @@
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/enums/enum_generator.h"
-#include <llvm/IR/Constant.h>
-#include <llvm/IR/DerivedTypes.h>
-#include <llvm/IR/Value.h>
-#include <llvm/Support/Casting.h>
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/nodes/construct_node.h"
 #include "semantic_analysis/program/value_properties.h"

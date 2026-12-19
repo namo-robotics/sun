@@ -1,12 +1,14 @@
 // Function declarations map directly to their LLVM functions.
 
 #include "codegen/functions/function_registry.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/ids.h"
-#include "support/error.h"
+
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
+
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/ids.h"
+#include "support/error.h"
 
 using sun::support::logAndThrowError;
 

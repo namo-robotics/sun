@@ -1,7 +1,7 @@
 /** Provides focused checking services for one semantic analysis session. */
 #pragma once
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -11,13 +11,41 @@
 namespace sun::semantic_analysis {
 class SemanticAnalyzer;
 
-/** Checks declarations and signatures and tracks global initializer
- * dependencies. */
+/** Collects declarations before analyzing their definitions and initializers.
+ * For example, collection makes a later function's signature available to an
+ * earlier body. Type registration must precede collection; collection preserves
+ * its phase guard so specializations defer bodies until signatures are ready.
+ */
 class DeclarationAnalyzer {
  public:
   /** Borrows the session context and the cooperating analysis services. */
   DeclarationAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
+
+  /** Collect imported declarations before checking any imported bodies. */
+  void collectDeclarations(
+      const std::vector<sun::ast::MoonScopeAST *> &imports);
+
+  /**
+   * Bind imports and resolve class shapes and concrete function signatures
+   * in the scopes prepared by TypeRegistrationPass before checking bodies. This
+   * allows forward references between declarations at the same scope level,
+   * and lets a `using` anywhere in the block serve every declaration in it.
+   * Imported bundle wrappers are skipped; import preparation invokes this
+   * same operation directly on their contents.
+   */
+  void collectDeclarations(sun::ast::BlockExprAST &block);
+
+  /**
+   * Register a non-generic class's fields and method signatures on its
+   * ClassType so that any body analyzed afterwards — including bodies of
+   * generic specializations triggered from function signatures — can call
+   * its methods regardless of declaration order.
+   */
+  void registerClassShape(
+      sun::ast::ClassDefinitionAST &classDef,
+      const sun::semantic_analysis::QualifiedName &qualifiedClass,
+      std::shared_ptr<sun::types::ClassType> classType);
 
   /**
    * Extract function signature info (param types, captures, explicit return
@@ -52,7 +80,7 @@ class DeclarationAnalyzer {
    * active declared name nor the builtin 'this where 'this is legal.
    */
   void checkAnnotationLifetimes(const sun::ast::TypeAnnotation &annot,
-                                const sun::support::Position &location);
+                                const sun::support::SourceLocation &location);
 
   /**
    * Validate a signature's lifetime declarations (no duplicates, no
@@ -60,7 +88,7 @@ class DeclarationAnalyzer {
    * its parameter and return annotations use.
    */
   void checkSignatureLifetimes(const sun::ast::PrototypeAST &proto,
-                               const sun::support::Position &location);
+                               const sun::support::SourceLocation &location);
 
   /**
    * Resolves declarations and checks types in this function definition,
@@ -87,14 +115,50 @@ class DeclarationAnalyzer {
   void analyzeDeclareType(sun::ast::DeclareTypeAST &declareExpr);
 
   /**
-   * Bindings and assignments (analysis_statements.cpp)
+   * Analyze a source variable, resolving pending global dependencies first.
    */
   void analyzeVariableCreation(sun::ast::VariableCreationAST &varCreate);
 
   /**
-   * Analyzes a variable declaration that is not tracked as a pending global:
-   * resolves its type, checks its initializer and declares it in the current
-   * scope.
+   * Globals may be used before the line that declares them. If `name` refers
+   * to a global that has not been analyzed yet, analyzes its declaration now,
+   * in the scope it was declared in, so the lookup that follows finds it.
+   */
+  void ensureGlobalAnalyzed(const std::string &name);
+
+  /** The same, for a global named through its module: `module.name`. */
+  void ensureModuleGlobalAnalyzed(const std::string &modulePath,
+                                  const std::string &name);
+
+  /**
+   * Resolves declarations and checks types in this reference creation,
+   * recording the results on its syntax nodes.
+   */
+  void analyzeReferenceCreation(sun::ast::ReferenceCreationAST &refCreate);
+
+  /** Checks declaration nodes and returns false for other syntax. */
+  bool tryAnalyzeDeclaration(sun::ast::ExprAST &expr);
+
+ private:
+  /** Register one named function's signature in the current scope. */
+  void collectFunctionSignature(sun::ast::FunctionAST &func);
+
+  /**
+   * Register a module-level variable imported from a .moon bundle. The stub
+   * carries a type annotation and a content-hash-scoped qualified name, but
+   * no initializer — the storage is in the bundle.
+   */
+  void registerImportedVariable(sun::ast::VariableCreationAST &varCreate);
+
+  /** Register one C extern global before any function body is analyzed. */
+  void collectExternVariable(sun::ast::VariableCreationAST &varCreate);
+
+  /** Bind a `using` declaration in the current scope (idempotent). */
+  void registerUsing(sun::ast::UsingAST &usingDecl);
+
+  /**
+   * Resolve a source variable's type, check its initializer, and declare its
+   * binding. Used for both locals and tracked global definitions.
    */
   void analyzeVariableDeclaration(sun::ast::VariableCreationAST &varCreate);
 
@@ -116,18 +180,7 @@ class DeclarationAnalyzer {
       const sun::ast::VariableCreationAST &global) const;
 
   /**
-   * Globals may be used before the line that declares them. If `name` refers
-   * to a global that has not been analyzed yet, analyzes its declaration now,
-   * in the scope it was declared in, so the lookup that follows finds it.
-   */
-  void ensureGlobalAnalyzed(const std::string &name);
-
-  /** The same, for a global named through its module: `module.name`. */
-  void ensureModuleGlobalAnalyzed(const std::string &modulePath,
-                                  const std::string &name);
-
-  /**
-   * Reports whether the declaration table tracks this node as a global of
+   * Reports whether the declaration registry tracks this node as a global of
    * the current scope. A second declaration of a name is not tracked, and is
    * reported as a duplicate when it is declared.
    */
@@ -139,16 +192,23 @@ class DeclarationAnalyzer {
    */
   void registerModuleVariable(sun::ast::VariableCreationAST &varCreate);
 
-  /**
-   * Resolves declarations and checks types in this reference creation,
-   * recording the results on its syntax nodes.
-   */
-  void analyzeReferenceCreation(sun::ast::ReferenceCreationAST &refCreate);
+  /** Owns a native declaration's resolved signature and diagnostic origin. */
+  struct NativeFunctionSignature {
+    sun::types::TypePtr type;
+    std::string name;
+    sun::support::SourceLocation location;
+    bool variadic;
+  };
 
-  /** Checks declaration nodes and returns false for other syntax. */
-  bool tryAnalyzeDeclaration(sun::ast::ExprAST &expr);
+  /** Reject incompatible native call signatures across source and imports.
+   * Differences confined to ordinary pointer contracts produce a warning. */
+  void registerNativeFunction(const sun::ast::PrototypeAST &proto,
+                              const std::vector<sun::types::TypePtr> &params,
+                              sun::types::TypePtr returnType);
 
- private:
+  // Shared by source and imported declarations for this analysis session.
+  std::map<std::string, NativeFunctionSignature> nativeFunctions_;
+
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
   std::vector<const sun::ast::VariableCreationAST *> globalsInProgress_;
@@ -213,7 +273,7 @@ class DeclarationAnalyzer {
    * @param location Source location used for diagnostics.
    */
   void validateReferenceTarget(const sun::ast::ExprAST &target, bool isMutable,
-                               const sun::support::Position &location);
+                               const sun::support::SourceLocation &location);
 
   /**
    * Validate parameter names and resolve their types from prototype.
@@ -226,7 +286,7 @@ class DeclarationAnalyzer {
    */
   std::vector<sun::types::TypePtr> validateAndResolveParamTypes(
       sun::ast::PrototypeAST &proto,
-      std::optional<sun::support::Position> loc = std::nullopt,
+      std::optional<sun::support::SourceLocation> loc = std::nullopt,
       bool allowByValueObjects = false);
 
   /**

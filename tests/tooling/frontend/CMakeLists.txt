@@ -49,7 +49,7 @@ foreach(header IN ITEMS
         declarations/typed_declaration_record
         declarations/variable_declaration_record
         declarations/variant_declaration_record
-        declaration declaration_table type type_table
+        declaration ../declaration_registry ../declaration_kind type type_table
         nodes/assign_node
         nodes/block_node
         nodes/branch_node

@@ -15,7 +15,7 @@
 
 /** Provides shared diagnostics, source tracking, and compiler utilities. */
 namespace sun::support {
-struct Position;
+struct SourceLocation;
 }
 
 #include <map>
@@ -377,7 +377,7 @@ class SemanticContext : public AccessContext {
   std::optional<FunctionInfo> lookupFunction(
       const std::string &name,
       const std::vector<FunctionArgumentType> &argTypes,
-      std::optional<sun::support::Position> loc = std::nullopt) const;
+      std::optional<sun::support::SourceLocation> loc = std::nullopt) const;
 
   /** Every overload declared under the given name. */
   std::vector<FunctionInfo> getAllFunctions(const std::string &name) const;
@@ -518,7 +518,7 @@ class SemanticContext : public AccessContext {
 
     /** Changes the diagnostic source position and saves the previous position.
      */
-    LocationGuard(SemanticContext &c, const sun::support::Position &loc)
+    LocationGuard(SemanticContext &c, const sun::support::SourceLocation &loc)
         : ctx(c) {
       ctx.locationStack_.push_back(&loc);
     }
@@ -535,7 +535,7 @@ class SemanticContext : public AccessContext {
   };
 
   /** The innermost location a LocationGuard recorded, if any. */
-  std::optional<sun::support::Position> currentLocation() const;
+  std::optional<sun::support::SourceLocation> currentLocation() const;
 
   /**
    * The scope a generic template was declared in (nullptr if unknown, in
@@ -577,7 +577,7 @@ class SemanticContext : public AccessContext {
 
   /** Throw at `loc` unless `item` is reachable from the current module. */
   void requireAccessible(const sun::semantic_analysis::ItemRef &item,
-                         const sun::support::Position &loc) const {
+                         const sun::support::SourceLocation &loc) const {
     sun::semantic_analysis::requireAccessible(currentModuleId(), item, loc,
                                               declarationRegistry());
   }
@@ -601,35 +601,35 @@ class SemanticContext : public AccessContext {
    */
   const sun::types::ClassField *accessibleField(
       const sun::types::ClassType &cls, const std::string &name,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /** The same for a class method, taking the first overload of that name. */
   const sun::types::ClassMethod *accessibleMethod(
       const sun::types::ClassType &cls, const std::string &name,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /** The same, picking the overload that matches the argument types. */
   const sun::types::ClassMethod *accessibleMethodForArgs(
       const sun::types::ClassType &cls, const std::string &name,
       const std::vector<sun::types::TypePtr> &argTypes,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /** An interface field by name, with the same access rules as a class's. */
   const sun::types::InterfaceField *accessibleField(
       const sun::types::InterfaceType &iface, const std::string &name,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /** An interface method by name, with the same access rules as a class's. */
   const sun::types::InterfaceMethod *accessibleMethod(
       const sun::types::InterfaceType &iface, const std::string &name,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /**
    * A module named by user code (`a.b`, `using a.b;`, `b.f()`): every
    * module on its path must be visible from here.
    */
   void requireModuleAccessible(const SemanticScopeBase &moduleScope,
-                               const sun::support::Position &loc) const;
+                               const sun::support::SourceLocation &loc) const;
 
  private:
   /** Register built-in functions (print, println, file I/O, etc.). */
@@ -648,7 +648,7 @@ class SemanticContext : public AccessContext {
 
   // Locations of the expressions being analyzed (innermost last), so denials
   // raised inside lookups can still point at source.
-  std::vector<const sun::support::Position *> locationStack_;
+  std::vector<const sun::support::SourceLocation *> locationStack_;
 
   // How many MoonScopeAST wrappers we are inside (see isInMoonScope)
   int moonScopeDepth_ = 0;

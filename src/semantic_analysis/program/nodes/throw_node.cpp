@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for ThrowNode. */
 #include "semantic_analysis/program/nodes/throw_node.h"
+
 #include <memory>
 #include <vector>
 

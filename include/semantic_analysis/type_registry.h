@@ -57,7 +57,7 @@ class TypeRegistry {
   template <typename T>
   std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
     const auto& record = declarations_.getDeclarationRecord(id);
-    if (record.kind != kind) {
+    if (declarations_.getSourceKind(id) != kind) {
       sun::support::logAndThrowError(
           "Declaration kind does not match nominal type");
     }
@@ -166,9 +166,9 @@ class TypeRegistry {
     }
     const auto& source = declarations_.getDeclarationRecord(key.source);
     auto id = declarations_.registerDeclaration(
-        source.kind, source.name, key.enclosing ? key.enclosing : source.owner,
-        source.module, std::make_shared<const SpecializationKey>(key),
-        key.source);
+        declarations_.getSourceKind(key.source), source.name,
+        key.enclosing ? key.enclosing : source.owner, source.module,
+        std::make_shared<const SpecializationKey>(key), key.source);
     specializations_.emplace(key, id);
     return id;
   }

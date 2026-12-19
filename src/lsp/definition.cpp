@@ -1,6 +1,7 @@
 // definition.cpp — Go-to-definition for the language server
 
 #include "lsp/definition.h"
+
 #include <optional>
 #include <string>
 

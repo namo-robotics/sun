@@ -15,7 +15,7 @@
 #include "server.h"
 #include "support/content_hash.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "support/source_manager.h"
 
 using sun::driver::Driver;
@@ -71,7 +71,7 @@ static DiagnosticsCache diagnosticsCache;
 static void appendDiagnostic(
     llvm::json::Array& diagnostics, const OpenDocument& document,
     const std::string& message,
-    const std::optional<sun::support::Position>& location, int severity,
+    const std::optional<sun::support::SourceLocation>& location, int severity,
     const std::string& knownSourceLine = "") {
   bool isFromCurrentFile = true;
   if (location && location->filePath) {

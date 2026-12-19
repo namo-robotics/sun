@@ -5,7 +5,6 @@
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
-#include "support/position.h"
 
 /** Coordinates compilation and execution of program entrypoints. */
 namespace sun::driver {
@@ -24,10 +23,7 @@ void Driver::prepareMainEntry(
     }
     const auto& signature = program.types().get(declaration.getType());
     const auto& result = program.types().get(signature.result);
-    const auto& source = program.source(declaration.origins.front().syntax);
-    const sun::support::Position position(
-        static_cast<int>(source.line), static_cast<int>(source.column),
-        static_cast<int>(source.begin), source.file);
+    const auto& position = program.source(declaration.origins.front().syntax);
     if (signature.canThrow && !signature.parameters.empty()) {
       bool valid = signature.parameters.size() == 2;
       if (valid) {

@@ -116,7 +116,7 @@ TEST(Tooling_Diagnostics_Locations, relative_display_preserves_location) {
   const auto path = (base / "src" / "broken.sun").string();
   sun::support::SunError error(sun::support::SunError::Kind::Type,
                                "Unknown type",
-                               sun::support::Position(7, 12, 0, path));
+                               sun::support::SourceLocation(7, 12, 0, path));
   EXPECT_NE(std::string(error.what()).find("src/broken.sun:7:12"),
             std::string::npos);
   EXPECT_EQ(error.getLocation()->filePath, path);
@@ -197,7 +197,7 @@ TEST(Tooling_Diagnostics_Locations, anonymous_source_names_stay_synthetic) {
 TEST(Tooling_Diagnostics_Locations, offset_only_annotation_round_trip) {
   sun::ast::TypeAnnotation type;
   type.baseName = "i32";
-  type.span = sun::support::Position(1, 1, 12);
+  type.span = sun::support::SourceLocation(1, 1, 12);
   sun::ast::PrototypeAST prototype("value", {}, type);
   const auto encoded =
       sun::serialization::ASTSerializer().serializePrototype(prototype);

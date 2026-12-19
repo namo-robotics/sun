@@ -2,6 +2,7 @@
 // Tests for the Rust-style borrow checker
 
 #include <gtest/gtest.h>
+
 #include <exception>
 
 #include "driver/execution_utils.h"
@@ -1298,4 +1299,29 @@ return value; } catch { std.panic("unexpected test error");return 1; }
 }
 )");
   EXPECT_EQ(value, 4);
+}
+
+/** Indexed setup retains fields of globals and captures owned by another
+ * callable. */
+TEST(MemorySafety_BorrowChecker, indexed_global_and_captured_field_storage) {
+  auto value = executeString(R"(
+    class Counter {
+      var count: i32;
+      init(value: i32) { this.count = value; }
+    }
+    var shared = Counter(7);
+    function unrelated() i32 {
+      var local = Counter(100);
+      return local.count;
+    }
+    function main() i32 {
+      var local = Counter(5);
+      var tick = [ref local]() => void {
+        local.count += shared.count;
+      };
+      tick();
+      return local.count;
+    }
+  )");
+  EXPECT_EQ(value, 12);
 }

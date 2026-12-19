@@ -1,6 +1,7 @@
 // fmt_command.cpp — `sun fmt`, the source formatter command.
 
 #include "cli/commands/fmt_command.h"
+
 #include <llvm/Support/Error.h>
 
 #include <algorithm>

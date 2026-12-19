@@ -6,9 +6,10 @@
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
 #include <llvm/Linker/Linker.h>
-#include <cstddef>
 #include <llvm/Support/Casting.h>
 #include <llvm/TargetParser/Triple.h>
+
+#include <cstddef>
 #include <memory>
 #include <set>
 #include <string>

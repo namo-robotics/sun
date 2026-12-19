@@ -1,7 +1,8 @@
 /** @file Reads persistent identities retained in a published program. */
+#include <optional>
+
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/ids.h"
-#include <optional>
 #include "semantic_analysis/program/semantic_unit.h"
 #include "support/error.h"
 

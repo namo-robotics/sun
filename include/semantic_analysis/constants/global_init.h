@@ -8,7 +8,7 @@
 
 #include "ast/ast_fwd.h"
 #include "semantic_analysis/constants/constant_value.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
@@ -27,7 +27,7 @@ enum class GlobalInitKind {
  */
 struct StartupReason {
   std::string message;
-  sun::support::Position position;
+  sun::support::SourceLocation position;
 };
 
 /**

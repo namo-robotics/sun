@@ -1,14 +1,15 @@
 /** Checks analysis utils within the semantic session. */
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/expr_ast.h"
 #include "ast/index_ast.h"
 #include "ast/member_access_ast.h"
 #include "ast/ternary_expr_ast.h"
 #include "ast/variable_reference_ast.h"
-#include <cstddef>
-#include <memory>
-#include <string>
-#include <vector>
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -29,15 +30,14 @@ using sun::ast::ExprAST;
 using sun::ast::MemberAccessAST;
 using sun::ast::VariableReferenceAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-
 void ExpressionAnalyzer::checkCaptureWrite(const VariableInfo& variable,
                                            const std::string& name,
-                                           const Position& location) {
+                                           const SourceLocation& location) {
   if (variable.captureKind == CaptureKind::ByValue) {
     logAndThrowError("Cannot mutate by-value captured variable '" + name +
                          "': capture it by reference with '[ref " + name +
@@ -48,7 +48,7 @@ void ExpressionAnalyzer::checkCaptureWrite(const VariableInfo& variable,
 
 void ExpressionAnalyzer::checkVariableWrite(const VariableInfo& variable,
                                             const std::string& name,
-                                            const Position& location) {
+                                            const SourceLocation& location) {
   checkExternVariableAccessAllowed(variable, name, location);
   if (variable.isConst) {
     logAndThrowError("Cannot assign to constant '" + name +
@@ -147,7 +147,7 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
 
 void ExpressionAnalyzer::requireMutablePlace(const ExprAST& place,
                                              const std::string& action,
-                                             const Position& loc) {
+                                             const SourceLocation& loc) {
   std::string why = immutableBaseOf(place);
   if (!why.empty()) {
     logAndThrowError("Cannot " + action + " " + why, loc);
@@ -155,7 +155,7 @@ void ExpressionAnalyzer::requireMutablePlace(const ExprAST& place,
 }
 
 void ExpressionAnalyzer::checkMoveSource(const ExprAST& value,
-                                         const Position& loc) {
+                                         const SourceLocation& loc) {
   const ExprAST* source = &value;
   while (source->getType() == ASTNodeType::PAREN_EXPR) {
     source = static_cast<const sun::ast::ParenExprAST*>(source)->getInner();
@@ -191,7 +191,7 @@ void ExpressionAnalyzer::checkMoveSource(const ExprAST& value,
 void ExpressionAnalyzer::checkArgumentPlaces(
     const std::vector<std::unique_ptr<ExprAST>>& args,
     const std::vector<TypePtr>& paramTypes, const std::string& callee,
-    const Position& loc) {
+    const SourceLocation& loc) {
   for (size_t i = 0; i < args.size() && i < paramTypes.size(); ++i) {
     if (!args[i] || !paramTypes[i]) {
       continue;
@@ -219,7 +219,7 @@ void ExpressionAnalyzer::checkArgumentPlaces(
 
 void ExpressionAnalyzer::checkUnsafeCall(bool requiresUnsafe,
                                          const std::string& name,
-                                         const Position& loc) const {
+                                         const SourceLocation& loc) const {
   if (!requiresUnsafe || ctx_.isInUnsafeBlock()) {
     return;
   }
@@ -233,7 +233,7 @@ bool ExpressionAnalyzer::checkMethodReceiver(const ExprAST& receiver,
                                              const std::string& name,
                                              bool methodIsConst,
                                              bool isConstructor,
-                                             const Position& loc) {
+                                             const SourceLocation& loc) {
   std::string why = immutableBaseOf(receiver);
   if (why.empty()) {
     return false;

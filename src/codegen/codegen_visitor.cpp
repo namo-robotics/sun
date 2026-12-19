@@ -1,6 +1,7 @@
 /** @file Emits checked integer division through the shared backend helpers. */
 
 #include "codegen/codegen_visitor.h"
+
 #include <llvm/IR/Value.h>
 
 #include "codegen/codegen.h"

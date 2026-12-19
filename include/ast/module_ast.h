@@ -23,7 +23,7 @@ class ModuleAST : public ExprAST {
   std::string name;
   std::unique_ptr<BlockExprAST> body;
   std::string doc;
-  std::optional<sun::support::Position> nameLocation;
+  std::optional<sun::support::SourceLocation> nameLocation;
 
  public:
   /** Creates this syntax node and takes ownership of any supplied child
@@ -58,12 +58,12 @@ class ModuleAST : public ExprAST {
   void setDoc(std::string value) { doc = std::move(value); }
 
   /** Return the source span of this module's name, when available. */
-  const std::optional<sun::support::Position>& getNameLocation() const {
+  const std::optional<sun::support::SourceLocation>& getNameLocation() const {
     return nameLocation;
   }
 
   /** Record the source span of this module's name. */
-  void setNameLocation(sun::support::Position value) {
+  void setNameLocation(sun::support::SourceLocation value) {
     nameLocation = std::move(value);
   }
 

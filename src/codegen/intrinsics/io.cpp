@@ -21,7 +21,6 @@
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
 
-
 using namespace llvm;
 
 /** Provides the generator for built-in operations. */

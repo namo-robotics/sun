@@ -46,6 +46,14 @@
 
 /** Keeps migration fixtures local to this translation unit. */
 namespace {
+/** Makes a source range with byte offsets for semantic storage fixtures. */
+sun::support::SourceLocation sourceRange(const std::string& file, int begin,
+                                         int end) {
+  sun::support::SourceLocation position(1, 1, begin, file);
+  position.endOffset = end;
+  return position;
+}
+
 using namespace sun::semantic_analysis::program;
 
 /** Validate a fixture while leaving ownership with its test caller. */
@@ -587,7 +595,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUnboundLoopExits) {
 TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignLoopTarget) {
   SemanticUnitBuilder builder;
   auto unit = builder.internType(TypeRecord{});
-  SourceOrigin origin{builder.addSyntax({"loop.sun", 0, 1}), {}, {}};
+  SourceOrigin origin{builder.addSyntax(sourceRange("loop.sun", 0, 1)), {}, {}};
   auto first = builder.reserveNode(), second = builder.reserveNode();
   auto exit = builder.reserveNode();
   builder.complete(exit, LoopExitNode(unit, ValueCategory::Statement, origin,
@@ -613,7 +621,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignLoopTarget) {
   function.definition = DefinitionKind::Executable;
   function.body = body;
   function.origins = {origin};
-  builder.complete(builder.reserveDeclaration(), function);
+  builder.defineDeclaration(builder.reserveDeclaration(), function);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -652,7 +660,8 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsLoopValueBeforeCodegen) {
   integer.isSigned = true;
   auto number = builder.internType(integer);
   auto unit = builder.internType(TypeRecord{});
-  SourceOrigin origin{builder.addSyntax({"loop-value.sun", 0, 1}), {}, {}};
+  SourceOrigin origin{
+      builder.addSyntax(sourceRange("loop-value.sun", 0, 1)), {}, {}};
   auto loopBody = builder.reserveNode();
   builder.complete(loopBody,
                    BlockNode(unit, ValueCategory::Statement, origin, {}));
@@ -674,7 +683,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsLoopValueBeforeCodegen) {
   function.definition = DefinitionKind::Executable;
   function.body = body;
   function.origins = {origin};
-  builder.complete(builder.reserveDeclaration(), function);
+  builder.defineDeclaration(builder.reserveDeclaration(), function);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -853,7 +862,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
   integer.isSigned = true;
   auto type = builder.internType(integer);
   auto unit = builder.internType(TypeRecord{});
-  auto source = builder.addSyntax({"fixture.sun", 0, 1});
+  auto source = builder.addSyntax(sourceRange("fixture.sun", 0, 1));
   SourceOrigin origin{source, {}, {}};
   TypeRecord signature;
   signature.kind = TypeKind::Function;
@@ -865,7 +874,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
   variable.owner = function;
   variable.origins = {origin};
   auto local = builder.reserveDeclaration();
-  builder.complete(local, variable);
+  builder.defineDeclaration(local, variable);
   auto storage = builder.reserveNode();
   builder.complete(storage,
                    StorageNode(type, ValueCategory::Storage, origin, local));
@@ -883,7 +892,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
   record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.complete(function, record);
+  builder.defineDeclaration(function, record);
   auto program = builder.publish();
   EXPECT_THROW(checkProgram(std::move(program)), SunError);
 }
@@ -909,7 +918,7 @@ std::unique_ptr<const SemanticUnit> conversionFixture(
   const auto from = narrowing ? wide : narrow;
   const auto to = narrowing ? narrow : wide;
   auto unit = builder.internType(TypeRecord{});
-  auto source = builder.addSyntax({"fixture.sun", 0, 1});
+  auto source = builder.addSyntax(sourceRange("fixture.sun", 0, 1));
   SourceOrigin origin{source, {}, {}};
   auto literal = builder.reserveNode();
   ConstantNode constant(from, ValueCategory::Value, origin);
@@ -941,7 +950,7 @@ std::unique_ptr<const SemanticUnit> conversionFixture(
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
   auto function = builder.reserveDeclaration();
-  builder.complete(function, record);
+  builder.defineDeclaration(function, record);
   return builder.publish();
 }
 
@@ -1271,7 +1280,8 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
   integer.isSigned = true;
   auto type = builder.internType(integer);
   auto unit = builder.internType(TypeRecord{});
-  SourceOrigin origin{builder.addSyntax({"fixture.sun", 0, 1}), {}, {}};
+  SourceOrigin origin{
+      builder.addSyntax(sourceRange("fixture.sun", 0, 1)), {}, {}};
   auto function = builder.reserveDeclaration();
   VariableDeclarationRecord variable;
   variable.name = "x";
@@ -1280,7 +1290,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
   variable.isConst = true;
   variable.origins = {origin};
   auto local = builder.reserveDeclaration();
-  builder.complete(local, variable);
+  builder.defineDeclaration(local, variable);
   auto storage = builder.reserveNode();
   builder.complete(storage,
                    StorageNode(type, ValueCategory::Storage, origin, local));
@@ -1305,7 +1315,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
   record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.complete(function, record);
+  builder.defineDeclaration(function, record);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -1780,7 +1790,8 @@ TEST(Tooling_Frontend_ScalarPipeline, ExecutesUnsafeValues) {
 TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
   SemanticUnitBuilder builder;
   const auto unit = builder.internType(TypeRecord{});
-  const SourceOrigin origin{builder.addSyntax({"unsafe.sun", 0, 1}), {}, {}};
+  const SourceOrigin origin{
+      builder.addSyntax(sourceRange("unsafe.sun", 0, 1)), {}, {}};
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.result = unit;
@@ -1791,7 +1802,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
   foreign.externalSymbol = "foreign";
   foreign.origins = {origin};
   const auto callee = builder.reserveDeclaration();
-  builder.complete(callee, foreign);
+  builder.defineDeclaration(callee, foreign);
   const auto call = builder.reserveNode();
   builder.complete(call,
                    CallNode(unit, ValueCategory::Statement, origin, callee));
@@ -1804,7 +1815,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
   function.definition = DefinitionKind::Executable;
   function.body = body;
   function.origins = {origin};
-  builder.complete(builder.reserveDeclaration(), function);
+  builder.defineDeclaration(builder.reserveDeclaration(), function);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 

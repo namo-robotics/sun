@@ -2,7 +2,7 @@
 #pragma once
 
 #include "semantic_analysis/program/semantic_snapshot.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -35,18 +35,19 @@ class SemanticQueries {
   const semantic::DeclarationRecord* declaration(
       semantic::DeclarationId id) const;
   /** Read a source range retained by the selected analysis. */
-  const semantic::SourceSpan& source(semantic::SyntaxId id) const;
+  const sun::support::SourceLocation& source(semantic::SyntaxId id) const;
   /** Enumerate completed declarations in construction order. */
   std::vector<semantic::DeclarationId> declarations() const;
   /** Find the first analyzed instance of an expression with this exact span. */
   const semantic::SourceValue* valueAt(
-      const sun::support::Position& position) const;
+      const sun::support::SourceLocation& position) const;
   /** Find a declaration with this span and optional name, preferring a concrete
    * type. */
-  semantic::DeclarationId declarationAt(const sun::support::Position& position,
-                                        const std::string& name = "") const;
+  semantic::DeclarationId declarationAt(
+      const sun::support::SourceLocation& position,
+      const std::string& name = "") const;
   /** Read an expression result or a named declaration's type at this span. */
-  semantic::TypeId typeAt(const sun::support::Position& position,
+  semantic::TypeId typeAt(const sun::support::SourceLocation& position,
                           const std::string& name = "") const;
   /** Format a language type using the selected generic parameter bindings. */
   std::string renderType(semantic::TypeId id,

@@ -5,8 +5,9 @@
 #include <cstddef>
 #include <string>
 #include <unordered_set>
-#include "types/type.h"
 #include <vector>
+
+#include "types/type.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {

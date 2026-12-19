@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for CallNode. */
 #include "semantic_analysis/program/nodes/call_node.h"
+
 #include <memory>
 #include <vector>
 

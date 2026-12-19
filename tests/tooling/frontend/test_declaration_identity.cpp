@@ -31,6 +31,7 @@
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
@@ -411,9 +412,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
             instance);
   EXPECT_NE(types.specialize({otherTemplate, {}, {first}, std::nullopt}),
             instance);
-  ASSERT_TRUE(results.declarationRegistry.getDeclarationRecord(instance)
+  ASSERT_TRUE(results.declarationRegistry.getSourceDeclaration(instance)
                   .specialization);
-  EXPECT_EQ(results.declarationRegistry.getDeclarationRecord(instance)
+  EXPECT_EQ(results.declarationRegistry.getSourceDeclaration(instance)
                 .specialization->source,
             templateId);
   first->addField("recursive", Types::Reference(first));
@@ -479,7 +480,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_TRUE(result.semantic->declarations().get(id).specialization);
   EXPECT_EQ(result.semantic->declarations().get(id).specialization->origin,
             result.state->declarationRegistry.getDeclarationId(generic));
-  EXPECT_EQ(result.state->declarationRegistry.getDeclarationRecord(id)
+  EXPECT_EQ(result.state->declarationRegistry.getSourceDeclaration(id)
                 .specialization->source,
             result.state->declarationRegistry.getDeclarationId(generic));
   for (const auto& method : instance->getMethods()) {
@@ -610,15 +611,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   pass.run(*clone, {}, {}, &source);
   const auto& generated = static_cast<const FunctionAST&>(*clone);
   EXPECT_EQ(
-      table.getDeclarationRecord(table.getDeclarationId(generated)).origin,
+      table.getSourceDeclaration(table.getDeclarationId(generated)).origin,
       table.getDeclarationId(source));
   EXPECT_EQ(table
-                .getDeclarationRecord(
+                .getSourceDeclaration(
                     table.getDeclarationIdentity(generated).parameters[0])
                 .origin,
             table.getDeclarationIdentity(source).parameters[0]);
   EXPECT_EQ(table
-                .getDeclarationRecord(
+                .getSourceDeclaration(
                     table.getDeclarationIdentity(generated).typeParameters[0])
                 .origin,
             table.getDeclarationIdentity(source).typeParameters[0]);
@@ -628,11 +629,11 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       static_cast<const ClassDefinitionAST&>(*source.getBody().getBody()[0]);
   EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(local)).owner,
             table.getDeclarationId(generated));
-  EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(local)).origin,
+  EXPECT_EQ(table.getSourceDeclaration(table.getDeclarationId(local)).origin,
             table.getDeclarationId(originalLocal));
   EXPECT_EQ(
       table
-          .getDeclarationRecord(
+          .getSourceDeclaration(
               table.getDeclarationIdentity(local.getFields()[0].declaration).id)
           .origin,
       table.getDeclarationIdentity(originalLocal.getFields()[0].declaration)
@@ -736,8 +737,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   for (const auto id : result.state->declarationRegistry.getDeclarationIds()) {
     const auto& instance =
         result.state->declarationRegistry.getDeclarationRecord(id);
-    if (!instance.specialization ||
-        instance.specialization->source !=
+    if (!result.state->declarationRegistry.getSourceDeclaration(id)
+             .specialization ||
+        result.state->declarationRegistry.getSourceDeclaration(id)
+                .specialization->source !=
             result.state->declarationRegistry.getDeclarationId(generic)) {
       continue;
     }
@@ -749,10 +752,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       const auto& record =
           result.state->declarationRegistry.getDeclarationRecord(variantId);
       EXPECT_EQ(record.owner, id);
-      EXPECT_EQ(record.origin, result.state->declarationRegistry
-                                   .getDeclarationIdentity(
-                                       generic.getVariants()[i].declaration)
-                                   .id);
+      EXPECT_EQ(
+          result.state->declarationRegistry.getSourceDeclaration(variantId)
+              .origin,
+          result.state->declarationRegistry
+              .getDeclarationIdentity(generic.getVariants()[i].declaration)
+              .id);
     }
   }
   EXPECT_EQ(instances, 2u);
@@ -782,7 +787,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto lifetime = table.getDeclarationIdentity(method).lifetimeParameters[0];
   EXPECT_EQ(table.getDeclarationRecord(lifetime).owner,
             table.getDeclarationId(method));
-  EXPECT_EQ(table.getDeclarationRecord(lifetime).origin,
+  EXPECT_EQ(table.getSourceDeclaration(lifetime).origin,
             table.getDeclarationIdentity(sourceMethod).lifetimeParameters[0]);
   EXPECT_EQ(table.getDeclarationRecord(table.getDeclarationId(method)).owner,
             table.getDeclarationId(instance));
@@ -1048,8 +1053,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   };
   for (auto id : original.getDeclarationIds()) {
     const auto& record = original.getDeclarationRecord(id);
-    records.push_back({key(id), static_cast<uint32_t>(record.kind), record.name,
-                       key(record.owner), key(record.module)});
+    records.push_back({key(id),
+                       static_cast<uint32_t>(original.getSourceKind(id)),
+                       record.name, key(record.owner), key(record.module)});
   }
   DeclarationRegistry first;
   first.importLibraryDeclarationRecords(records);

@@ -1,4 +1,5 @@
 #include "semantic_analysis/passes/declaration_naming_pass.h"
+
 #include <string>
 #include <vector>
 

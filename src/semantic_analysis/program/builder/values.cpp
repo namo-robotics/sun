@@ -1,10 +1,11 @@
 /** @file Builds constants, arithmetic, comparisons and aggregate values. */
-#include "semantic_analysis/program/builder/expression_inputs.h"
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "semantic_analysis/program/builder/expression_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
 #include "semantic_analysis/program/ids.h"

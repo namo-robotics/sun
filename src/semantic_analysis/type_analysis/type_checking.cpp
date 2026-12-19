@@ -5,10 +5,12 @@
  * type_rules.
  */
 #include "semantic_analysis/type_analysis/type_checking.h"
+
+#include <cstdint>
+
 #include "types/class_type.h"
 #include "types/interface_type.h"
 #include "types/type.h"
-#include <cstdint>
 
 /** Pure type inference and compatibility rules used by semantic analysis. */
 namespace sun::semantic_analysis::type_analysis {

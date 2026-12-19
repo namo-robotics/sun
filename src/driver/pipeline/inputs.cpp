@@ -1,6 +1,7 @@
 /** Parses and merges compiler inputs and provides compilation entrypoints. */
-#include <cstddef>
 #include <llvm/Support/raw_ostream.h>
+
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <map>

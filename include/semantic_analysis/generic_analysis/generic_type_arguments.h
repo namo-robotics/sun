@@ -12,7 +12,7 @@
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/semantic_scope.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -29,7 +29,8 @@ namespace sun::semantic_analysis {
 std::vector<sun::types::TypePtr> resolveGenericTypeArguments(
     const sun::semantic_analysis::GenericFunctionInfo& genericInfo,
     const std::vector<sun::types::TypePtr>& argTypes,
-    const std::string& displayName, std::optional<sun::support::Position> loc,
+    const std::string& displayName,
+    std::optional<sun::support::SourceLocation> loc,
     const std::vector<sun::types::TypePtr>& explicitTypeArgs = {});
 
 /**
@@ -40,7 +41,8 @@ std::vector<sun::types::TypePtr> resolveGenericTypeArguments(
 std::vector<sun::types::TypePtr> resolveMethodTypeArguments(
     const sun::types::ClassMethod& method,
     const std::vector<sun::types::TypePtr>& argTypes,
-    const std::string& displayName, std::optional<sun::support::Position> loc,
+    const std::string& displayName,
+    std::optional<sun::support::SourceLocation> loc,
     const std::vector<sun::types::TypePtr>& explicitTypeArgs = {});
 
 /**
@@ -52,6 +54,7 @@ std::vector<sun::types::TypePtr> resolveMethodTypeArguments(
 std::optional<std::vector<sun::types::TypePtr>> splitPackArgTypes(
     const sun::ast::PrototypeAST& proto,
     const std::vector<sun::types::TypePtr>& argTypes,
-    const std::string& displayName, std::optional<sun::support::Position> loc);
+    const std::string& displayName,
+    std::optional<sun::support::SourceLocation> loc);
 
 }  // namespace sun::semantic_analysis

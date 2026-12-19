@@ -1,5 +1,6 @@
 /** @file Validates record references before accessing semantic storage. */
 #include "semantic_analysis/program/ids.h"
+
 #include <cstddef>
 
 #include "semantic_analysis/program/program_id.h"

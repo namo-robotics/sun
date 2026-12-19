@@ -1,7 +1,7 @@
 /** Exercises timing reports through actual compiler processes and artifacts. */
-#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
 #include <stdlib.h>
+#include <sys/wait.h>  // IWYU pragma: keep
 #include <unistd.h>
 
 #include <cstddef>

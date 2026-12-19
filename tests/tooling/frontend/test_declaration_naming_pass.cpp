@@ -263,8 +263,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   DeclarationNamingPass{analyzer.context().expressionFacts()}.run(*program);
   analyzer.prepareGenerated(*program);
 
-  auto& collection = analyzer.getDeclarationCollector();
-  EXPECT_NO_THROW(collection.run(*program));
+  EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*program));
   EXPECT_EQ(analyzer.context().getAllFunctions("answer").size(), 1u);
 
   EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.bodies().analyzeBlock(*program),

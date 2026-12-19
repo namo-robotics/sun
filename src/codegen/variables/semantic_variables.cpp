@@ -1,6 +1,4 @@
 /** @file Emits resolved storage operations through the variable generator. */
-#include <cstddef>
-#include <iterator>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
@@ -12,7 +10,11 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
+
+#include <cstddef>
+#include <iterator>
 #include <vector>
+
 #include "codegen/codegen_visitor.h"
 #include "codegen/storage_access.h"
 #include "codegen/variables/variable_generator.h"
@@ -86,11 +88,11 @@ void VariableGenerator::createFunctionStorage(
       program.declarations().get<CallableDeclarationRecord>(id);
   semanticStorage_.clear();
   semanticReceiver_ = nullptr;
-  for (auto local : program.declarations().ids()) {
+  for (auto local : program.declarations().ownedBy(id)) {
     const auto& record = program.declarations().get(local);
-    if (record.owner == id && (record.getKind() == DeclarationKind::Variable ||
-                               record.getKind() == DeclarationKind::Parameter ||
-                               record.getKind() == DeclarationKind::Binding)) {
+    if (record.getKind() == DeclarationKind::Variable ||
+        record.getKind() == DeclarationKind::Parameter ||
+        record.getKind() == DeclarationKind::Binding) {
       semanticStorage_[local.index()] = gen_.createEntryBlockAlloca(
           &function, record.name,
           typeResolver.resolveStorage(program, record.getType()));

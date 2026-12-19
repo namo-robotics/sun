@@ -33,7 +33,7 @@ static double putchard(double X) {
 
 /** Stores source comments and their positions for the formatter. */
 struct Comment {
-  sun::support::Position span;  // start + end{Line,Column,Offset}
+  sun::support::SourceLocation span;  // start + end{Line,Column,Offset}
   std::string text;  // raw text including delimiters ("// x", "/* x */")
   bool ownLine;      // nothing but whitespace/comments precede it on its line
   bool isBlock;      // /* */ vs //
@@ -67,7 +67,7 @@ class Parser {
 
   /** Retains a comment and its attachment position for source formatting. */
   void recordComment(const Token& tok, int lastEndLine) {
-    sun::support::Position span = tok.start;
+    sun::support::SourceLocation span = tok.start;
     if (!currentFilePath.empty()) {
       span.filePath = currentFilePath;
     }
@@ -98,7 +98,7 @@ class Parser {
     std::string sourceLine = lexer.getSourceLine(curTok.start.line);
     std::string prevLine =
         curTok.start.line > 1 ? lexer.getSourceLine(curTok.start.line - 1) : "";
-    sun::support::Position loc{
+    sun::support::SourceLocation loc{
         curTok.start.line, curTok.start.column, curTok.start.offset,
         currentFilePath.empty() ? std::nullopt
                                 : std::optional<std::string>(currentFilePath)};
@@ -160,7 +160,7 @@ class Parser {
           curTok.kind == TokenKind::RIGHT_SHIFT     ? TokenKind::GREATER
           : curTok.kind == TokenKind::GREATER_EQUAL ? TokenKind::EQUAL
                                                     : TokenKind::GREATER_EQUAL;
-      sun::support::Position mid = curTok.start;
+      sun::support::SourceLocation mid = curTok.start;
       mid.column += 1;
       mid.offset += 1;
       Token remainder = Token::make(remainderKind, mid, curTok.end);
@@ -181,7 +181,7 @@ class Parser {
     if (curTok.kind != TokenKind::LEFT_SHIFT) {
       return;
     }
-    sun::support::Position mid = curTok.start;
+    sun::support::SourceLocation mid = curTok.start;
     mid.column += 1;
     mid.offset += 1;
     Token remainder = Token::make(TokenKind::LESS, mid, curTok.end);
@@ -266,8 +266,8 @@ class Parser {
   /**
    * Start position of the node about to be parsed (curTok is its first token)
    */
-  sun::support::Position captureStart() const {
-    sun::support::Position p = curTok.start;
+  sun::support::SourceLocation captureStart() const {
+    sun::support::SourceLocation p = curTok.start;
     if (!currentFilePath.empty()) {
       p.filePath = currentFilePath;
     }
@@ -277,8 +277,9 @@ class Parser {
   /**
    * Move a node's span start back to `start` (e.g. over a leading modifier)
    */
-  static void extendSpanStart(ExprAST& node, sun::support::Position start) {
-    const sun::support::Position& cur = node.getLocation();
+  static void extendSpanStart(ExprAST& node,
+                              sun::support::SourceLocation start) {
+    const sun::support::SourceLocation& cur = node.getLocation();
     if (cur.hasEnd()) {
       start.setEnd(*cur.endLine, *cur.endColumn, cur.endOffset.value_or(0));
     }
@@ -290,7 +291,7 @@ class Parser {
    */
   template <typename NodeT>
   unique_ptr<NodeT> finishNode(unique_ptr<NodeT> node,
-                               sun::support::Position start) const {
+                               sun::support::SourceLocation start) const {
     if (node) {
       start.setEnd(prevTok_.end.line, prevTok_.end.column, prevTok_.end.offset);
       node->setLocation(std::move(start));
@@ -303,8 +304,9 @@ class Parser {
    * Span variant for left-recursive constructs: start comes from an
    * already-stamped sub-node's location
    */
-  void extendSpan(ExprAST& node, const sun::support::Position& start) const {
-    sun::support::Position loc = start;
+  void extendSpan(ExprAST& node,
+                  const sun::support::SourceLocation& start) const {
+    sun::support::SourceLocation loc = start;
     loc.setEnd(prevTok_.end.line, prevTok_.end.column, prevTok_.end.offset);
     node.setLocation(std::move(loc));
   }
@@ -332,7 +334,7 @@ class Parser {
    * `ref r = x;` (mutable) or, after `const`, `const ref r = x;`
    */
   unique_ptr<sun::ast::ReferenceCreationAST> parseRefStatement(
-      sun::support::Position start, bool isMutable);
+      sun::support::SourceLocation start, bool isMutable);
   /**
    * `const x = ...;` or `const ref r = x;`
    */
@@ -514,7 +516,7 @@ class Parser {
   unique_ptr<ExprAST> parseAssignmentOrExpression();
   /** Parses the value assigned to an already parsed variable name. */
   unique_ptr<ExprAST> finishVariableAssignment(
-      const std::string& name, const sun::support::Position& namePos);
+      const std::string& name, const sun::support::SourceLocation& namePos);
   /** Parses an assignment to an already parsed member expression. */
   unique_ptr<ExprAST> finishMemberAssignment(unique_ptr<ExprAST> lhs);
   /** Parses an assignment to an already parsed indexed expression. */

@@ -10,7 +10,7 @@
 #include "ast/type_annotation.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -20,7 +20,7 @@ namespace sun::semantic_analysis {
  * names what is being declared in the message, such as "Class name".
  */
 void validateNotReserved(const std::string& name, const std::string& kind,
-                         std::optional<sun::support::Position> location);
+                         std::optional<sun::support::SourceLocation> location);
 
 /**
  * Rejects extern signatures that have no C spelling. Primitives,
@@ -38,7 +38,7 @@ void validateExternSignature(const PrototypeFacts& prototypes,
  */
 void rejectRefEnvReturnType(
     const std::optional<sun::ast::TypeAnnotation>& returnType,
-    const sun::support::Position& location, bool allowNamed = false);
+    const sun::support::SourceLocation& location, bool allowNamed = false);
 
 /**
  * Throws if two lifetime parameters share a name, pointing at the first.

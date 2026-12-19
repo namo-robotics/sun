@@ -1,6 +1,7 @@
 // test_command.cpp — `sun test`, which runs a program's test functions.
 
 #include "cli/commands/test_command.h"
+
 #include <cstdint>
 #include <exception>
 #include <filesystem>

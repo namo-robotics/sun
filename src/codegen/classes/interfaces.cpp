@@ -1,6 +1,5 @@
 /** Builds borrowed interface views and static dispatch tables. */
 
-#include <algorithm>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -8,7 +7,10 @@
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+
+#include <algorithm>
 #include <vector>
+
 #include "codegen/classes/class_generator.h"
 #include "codegen/llvm_value_layouts.h"
 #include "semantic_analysis/program/declarations/class_declaration_record.h"

@@ -4,11 +4,13 @@
 // definition of CodegenVisitor and the header is included by it.
 
 #include "codegen/classes/class_generator.h"
+
 #include <llvm/ADT/StringRef.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+
 #include <string>
 
 #include "codegen/codegen_visitor.h"

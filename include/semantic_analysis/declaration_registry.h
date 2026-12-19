@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -14,6 +16,7 @@
 #include "ast/source_declaration.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "support/error.h"
 
@@ -22,49 +25,41 @@ namespace sun::ast {
 class ExprAST;
 }
 
+/** Owns published semantic data and its construction boundary. */
+namespace sun::semantic_analysis::program {
+class SemanticUnit;
+class SemanticUnitBuilder;
+class SemanticSnapshot;
+}  // namespace sun::semantic_analysis::program
+
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::support::logAndThrowError;
 
 struct SpecializationKey;
 
-/** The source role of a declaration, independent of its resolved type. */
-enum class DeclarationKind {
-  Module = 0,
-  Function = 1,
-  Lambda = 2,
-  Class = 3,
-  Interface = 4,
-  Enum = 5,
-  Variable = 6,
-  Reference = 7,
-  Parameter = 8,
-  TypeParameter = 9,
-  LifetimeParameter = 10,
-  Field = 11,
-  Variant = 12,
-  Binding = 13,
-  Alias = 14
-};
+/** Construction state is independent of whether source metadata exists. */
+enum class DeclarationDefinitionState { Reserved, Defined, Failed };
 
-/** A declaration record addressed by the shared identity, with source
- * ownership. */
-struct DeclarationRecord {
-  DeclarationKind kind;
-  std::string name;
-  DeclarationId owner;
-  DeclarationId module;
-  std::shared_ptr<const SpecializationKey> specialization;
+/** Frontend inputs whose lifetime ends with the analysis session.
+ * For example, an instance retains frontend arguments until semantic types
+ * have been constructed. These inputs never enter a published record.
+ */
+struct SourceDeclarationData {
+  /** Original declaration used to derive a generated declaration's identity. */
   DeclarationId origin;
+  /** Discriminator for a generated declaration's identity recipe. */
   std::string generatedRole;
+  /** Slot distinguishing generated declarations with the same role.
+   */
   uint64_t generatedSlot = 0;
-  // The syntax node that declares it, or null when no single node does: a
-  // builtin, a field or variant inside a node, a module opened in several
-  // places. The caller must keep the analyzed tree alive while inspecting
-  // source records through the analysis state.
-  const sun::ast::ExprAST* astNode = nullptr;
-  // Artifact ownership is metadata, independent of the persistent identifier.
-  std::string bundleHash;
+  /** Original source role when semantic storage uses a different record kind.
+   */
+  std::optional<DeclarationKind> kind;
+  /** Borrowed declaration syntax, when one node represents the declaration. */
+  const ast::ExprAST* astNode = nullptr;
+  /** Frontend generic arguments used while resolving a specialization. */
+  std::shared_ptr<const SpecializationKey> specialization;
 };
 
 /** A type identity recipe whose nominal declarations may resolve later.
@@ -100,22 +95,28 @@ struct IdentityType {
   bool operator==(const IdentityType&) const = default;
 };
 
-/** Registers source declarations and assigns their shared and persistent
- * identities. For example, Box<i32> retains its declaration record and identity
- * inputs in this registry until semantic publication copies the resolved
- * metadata.
+/** Owns declaration records and their local and persistent identities.
+ * For example, registering Box<i32> reserves a concrete class record; the
+ * semantic unit builder defines its fields before publishing an isolated copy.
+ * Frontend-only associations remain in the analysis session's registry.
  */
 class DeclarationRegistry {
+  friend class program::SemanticUnit;
+  friend class program::SemanticUnitBuilder;
+  friend class program::SemanticSnapshot;
+
  private:
-  /** One declaration's source information and artifact key.
-   * For example, a reserved generated declaration can receive source metadata
-   * later.
+  /** A local ID's concrete record, definition state, and pending artifact key.
+   * For example, a reservation can receive its persistent ID before its kind
+   * and concrete record are known.
    */
   struct DeclarationEntry {
-    /** Source metadata, absent while only the identity is reserved. */
-    std::optional<DeclarationRecord> declaration;
-    /** Artifact identity, absent until assigned or derived. */
-    std::optional<PersistentDeclarationId> persistentId;
+    /** Concrete record, absent while only the identity is reserved. */
+    std::unique_ptr<program::DeclarationRecord> declaration;
+    /** Reserved metadata is not a completed semantic definition. */
+    DeclarationDefinitionState state = DeclarationDefinitionState::Reserved;
+    /** Artifact identity retained only until a concrete record exists. */
+    std::optional<PersistentDeclarationId> reservedPersistentId;
   };
 
   /** Inputs for deriving an instance or generated member's artifact key.
@@ -135,7 +136,8 @@ class DeclarationRegistry {
     std::optional<std::vector<IdentityType>> variadic;
     /** Discriminator for a generated declaration's purpose. */
     std::string role;
-    /** Position distinguishing generated declarations with the same role. */
+    /** Slot distinguishing generated declarations with the same role.
+     */
     uint64_t slot = 0;
     /** Compare registrations before assigning an artifact key. */
     bool operator==(const Derivation&) const = default;
@@ -182,6 +184,24 @@ class DeclarationRegistry {
     return found->second;
   }
 
+  /** Construct the concrete record matching a registered language role. */
+  static std::unique_ptr<program::DeclarationRecord> createRecord(
+      DeclarationKind kind);
+  /** Build ownership and local-ID indexes after publication validation. */
+  void buildIndexes();
+  /** Copy a definition into canonical session storage without retaining
+   * aliases. */
+  void defineDeclaration(DeclarationId id,
+                         const program::DeclarationRecord& record);
+  /** Retain frontend-only syntax and type inputs separately from records. */
+  std::unordered_map<DeclarationId, SourceDeclarationData> sourceDeclarations_;
+  /** Direct children in semantic allocation order, built for published units.
+   */
+  std::unordered_map<DeclarationId, std::vector<DeclarationId>>
+      ownedDeclarations_;
+  /** Greatest local ID in the published registry, or zero when empty. */
+  size_t maximumLocalId_ = 0;
+
   /** Evaluate identity inputs without inspecting declaration bodies.
    * For example, Box<i32> requires Box's key and the primitive i32 encoding.
    * @param recipe Owned derivation inputs.
@@ -212,7 +232,8 @@ class DeclarationRegistry {
    * @param importedRecord Original declaration with registered ownership links.
    */
   void restoreImportedDeclarationRecord(
-      DeclarationId declarationId, const DeclarationRecord& importedRecord);
+      DeclarationId declarationId,
+      const program::DeclarationRecord& importedRecord);
   /** Reject an import that disagrees with an existing declaration record.
    * For example, the same persistent identity cannot name two functions.
    * @param declarationId Existing local handle to validate.
@@ -220,7 +241,7 @@ class DeclarationRegistry {
    */
   void validateImportedDeclarationRecord(
       DeclarationId declarationId,
-      const DeclarationRecord& importedRecord) const;
+      const program::DeclarationRecord& importedRecord) const;
   /** Register derivation inputs and reuse an imported identity when possible.
    * For example, regenerating an imported member returns its original handle.
    * @param id Provisional declaration handle.
@@ -315,7 +336,7 @@ class DeclarationRegistry {
   /** Links a declaration to the syntax node that declares it. */
   void bindAstNode(DeclarationId id, const sun::ast::ExprAST* astNode) {
     getDeclarationRecord(id);
-    entries_[getDeclarationPosition(id)].declaration->astNode = astNode;
+    sourceDeclarations_[id].astNode = astNode;
   }
 
   /**
@@ -349,45 +370,7 @@ class DeclarationRegistry {
       DeclarationId module = {},
       std::shared_ptr<const SpecializationKey> specialization = {},
       DeclarationId origin = {}, std::string generatedRole = {},
-      uint64_t generatedSlot = 0) {
-    if (owner) {
-      getDeclarationRecord(owner);
-    }
-    if (module) {
-      getDeclarationRecord(module);
-    }
-    if (origin) {
-      getDeclarationRecord(origin);
-    }
-    std::optional<GeneratedIdentity> generated;
-    if (!specialization && origin && owner) {
-      generated.emplace(origin, owner, generatedRole, generatedSlot);
-      if (auto existing = generatedDeclarations_.find(*generated);
-          existing != generatedDeclarations_.end()) {
-        const auto& record = getDeclarationRecord(existing->second);
-        if (record.kind != kind || record.name != name ||
-            record.module != module) {
-          logAndThrowError("Conflicting generated declaration identity");
-        }
-        return existing->second;
-      }
-    }
-    auto id = allocateDeclarationId();
-    entries_[getDeclarationPosition(id)].declaration =
-        DeclarationRecord{kind,
-                          std::move(name),
-                          owner,
-                          module,
-                          std::move(specialization),
-                          origin,
-                          std::move(generatedRole),
-                          generatedSlot};
-    id = initializePersistentId(id);
-    if (generated) {
-      generatedDeclarations_.emplace(std::move(*generated), id);
-    }
-    return id;
-  }
+      uint64_t generatedSlot = 0);
 
   /** Import an original library declaration, reusing its persistent identity.
    * For example, importing the same function twice returns the same handle.
@@ -420,21 +403,101 @@ class DeclarationRegistry {
       logAndThrowError("Imported syntax has no declaration record");
     }
     const auto& record = getDeclarationRecord(id);
-    if (record.specialization || record.origin || record.kind != kind ||
+    if (getSourceDeclaration(id).specialization ||
+        getSourceDeclaration(id).origin || getSourceKind(id) != kind ||
         (kind != DeclarationKind::Module && record.name != name)) {
       logAndThrowError("Imported syntax does not match its declaration record");
     }
     return id;
   }
 
-  /** Find a declaration in this session; unassigned identities are errors. */
-  const DeclarationRecord& getDeclarationRecord(DeclarationId id) const {
+  /** Read registered metadata without requiring a semantic definition.
+   * Appending declarations preserves references. Defining a catch parameter
+   * can refine its variable syntax into a binding record; callers must
+   * reacquire references after that definition.
+   */
+  const program::DeclarationRecord& getDeclarationRecord(
+      DeclarationId id) const {
     const auto& record = entries_[getDeclarationPosition(id)].declaration;
     if (!record) {
       logAndThrowError("Declaration source record is not registered");
     }
     return *record;
   }
+
+  /** Read the source role retained by imports and identity serialization.
+   * Reference declarations resolve to variable storage but retain their source
+   * role in the existing library format.
+   */
+  DeclarationKind getSourceKind(DeclarationId id) const {
+    const auto& source = getSourceDeclaration(id);
+    return source.kind.value_or(getDeclarationRecord(id).getKind());
+  }
+
+  /** Read frontend-only inputs; published registries have no such inputs. */
+  const SourceDeclarationData& getSourceDeclaration(DeclarationId id) const {
+    getDeclarationPosition(id);
+    static const SourceDeclarationData empty;
+    auto found = sourceDeclarations_.find(id);
+    return found == sourceDeclarations_.end() ? empty : found->second;
+  }
+
+  /** Read a defined record, rejecting reserved or failed declarations. */
+  const program::DeclarationRecord& get(DeclarationId id) const {
+    const auto& entry = entries_[getDeclarationPosition(id)];
+    if (entry.state != DeclarationDefinitionState::Defined ||
+        !entry.declaration) {
+      logAndThrowError("Semantic declaration is incomplete");
+    }
+    return *entry.declaration;
+  }
+
+  /** Read a defined record of the expected concrete kind. */
+  template <typename Record>
+  const Record& get(DeclarationId id) const {
+    const auto* record = dynamic_cast<const Record*>(&get(id));
+    if (!record) {
+      logAndThrowError("Unexpected semantic declaration record type");
+    }
+    return *record;
+  }
+
+  /** Read the construction state of a reserved local ID. */
+  DeclarationDefinitionState getDeclarationDefinitionState(
+      DeclarationId id) const {
+    return entries_[getDeclarationPosition(id)].state;
+  }
+
+  /** Enumerate selected declarations in allocation order. */
+  const std::vector<DeclarationId>& ids() const { return ids_; }
+
+  /** Report membership without implying that a definition exists. */
+  bool contains(DeclarationId id) const {
+    return declarationIdToEntryIndex_.contains(id);
+  }
+
+  /** Count reservations, including unfinished declarations. */
+  size_t size() const { return entries_.size(); }
+
+  /** Read direct children in published allocation order; reject foreign owners.
+   */
+  std::span<const DeclarationId> ownedBy(DeclarationId owner) const {
+    if (owner) {
+      get(owner);
+    }
+    auto found = ownedDeclarations_.find(owner);
+    return found == ownedDeclarations_.end()
+               ? std::span<const DeclarationId>{}
+               : std::span<const DeclarationId>{found->second};
+  }
+
+  /** Read a validated allocation position, which is not a declaration ID. */
+  size_t allocationPosition(DeclarationId id) const {
+    return getDeclarationPosition(id);
+  }
+
+  /** Read the greatest published local ID, or zero for an empty registry. */
+  size_t maximumLocalId() const { return maximumLocalId_; }
 
   /** Read an assigned artifact key, or no key for an unbound declaration. */
   const std::optional<PersistentDeclarationId>& getPersistentId(

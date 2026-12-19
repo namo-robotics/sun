@@ -18,7 +18,7 @@ namespace sun::ast {
 struct PatternBinding {
   std::string name;         // empty when isWildcard
   bool isWildcard = false;  // '_' in this position
-  sun::support::Position location;
+  sun::support::SourceLocation location;
   SourceDeclaration declaration{};
 };
 

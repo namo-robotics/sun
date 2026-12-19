@@ -1,5 +1,6 @@
 /** Implements the parsed resolve command. */
 #include "cli/commands/resolve_command.h"
+
 #include <string>
 #include <vector>
 

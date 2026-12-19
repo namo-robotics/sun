@@ -8,6 +8,7 @@
  */
 
 #include "semantic_analysis/type_analysis/type_traits.h"
+
 #include "types/class_type.h"
 #include "types/interface_type.h"
 #include "types/type.h"

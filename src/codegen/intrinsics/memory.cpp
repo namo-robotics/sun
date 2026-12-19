@@ -4,7 +4,6 @@
 // - _load_i64, _store_i64 (raw memory access)
 // - _malloc, _free (heap allocation via libc)
 
-#include <cstdint>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -13,6 +12,9 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
+
+#include <cstdint>
+
 #include "codegen/codegen_visitor.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "support/error.h"

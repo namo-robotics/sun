@@ -1,6 +1,5 @@
 /** @file Constructs semantic values, storage accesses and conversions during
  * analysis. */
-#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -68,22 +67,17 @@ program::SourceOrigin SemanticUnitBuilder::origin(const ExprAST& expression) {
 }
 
 program::SourceOrigin SemanticUnitBuilder::origin(
-    const sun::support::Position& p, bool shared) {
-  const program::SourceSpan span{
-      p.filePath, static_cast<size_t>(p.offset),
-      static_cast<size_t>(p.endOffset.value_or(p.offset)),
-      static_cast<unsigned>(std::max(p.line, 0)),
-      static_cast<unsigned>(std::max(p.column, 0))};
+    const sun::support::SourceLocation& p, bool shared) {
   if (shared) {
-    const auto key = std::make_tuple(span.file, span.begin, span.end, span.line,
-                                     span.column);
+    const auto key = std::make_tuple(p.filePath, p.offset, p.endOffset, p.line,
+                                     p.column, p.endLine, p.endColumn);
     auto [found, inserted] = construction_.instanceSources.try_emplace(key);
     if (inserted) {
-      found->second = this->addSyntax(span);
+      found->second = this->addSyntax(p);
     }
     return {found->second, {}, {}};
   }
-  return {this->addSyntax(span), {}, {}};
+  return {this->addSyntax(p), {}, {}};
 }
 
 std::vector<program::SemanticNodeId> SemanticUnitBuilder::indexArguments(
@@ -1089,7 +1083,7 @@ void SemanticUnitBuilder::constructVariable(
   construction_.declarationTypes.emplace(localId, record.type);
   const auto id = reserveSemanticDeclaration(localId);
   if (variable.isPrecompiled() || variable.isCExtern()) {
-    this->complete(id, record);
+    this->defineDeclaration(id, record);
     return;
   }
 
@@ -1106,10 +1100,8 @@ void SemanticUnitBuilder::constructVariable(
 bool SemanticUnitBuilder::isGlobalVariable(DeclarationId id) const {
   const auto owner =
       sourceContext().declarationRegistry().getDeclarationRecord(id).owner;
-  return !owner || sourceContext()
-                           .declarationRegistry()
-                           .getDeclarationRecord(owner)
-                           .kind == DeclarationKind::Module;
+  return !owner || sourceContext().declarationRegistry().getSourceKind(owner) ==
+                       DeclarationKind::Module;
 }
 
 program::VariableDeclarationRecord SemanticUnitBuilder::resolveSemanticVariable(

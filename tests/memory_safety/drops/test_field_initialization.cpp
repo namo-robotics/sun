@@ -5,6 +5,7 @@
 // the paths reaching it assigned the field, is rejected.
 
 #include <gtest/gtest.h>
+
 #include <string>
 
 #include "driver/execution_utils.h"

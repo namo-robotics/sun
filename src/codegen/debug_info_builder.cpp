@@ -36,10 +36,10 @@
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "support/source_path.h"
 
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -168,7 +168,7 @@ DIFile* DebugInfoBuilder::getFile(const std::optional<std::string>& path) {
 DISubprogram* DebugInfoBuilder::enterFunction(llvm::IRBuilderBase& builder,
                                               llvm::Function* func,
                                               const std::string& name,
-                                              const Position& loc) {
+                                              const SourceLocation& loc) {
   if (!di_ || !func) {
     return nullptr;
   }
@@ -212,7 +212,7 @@ void DebugInfoBuilder::exitFunction(llvm::Function* func) {
 }
 
 bool DebugInfoBuilder::pushLexicalBlock(llvm::IRBuilderBase& builder,
-                                        const Position& loc) {
+                                        const SourceLocation& loc) {
   if (!di_ || scopeStack_.empty() || !builder.GetInsertBlock()) {
     return false;
   }
@@ -238,7 +238,7 @@ void DebugInfoBuilder::popLexicalBlock() {
 }
 
 void DebugInfoBuilder::attachExpressionLocation(llvm::IRBuilderBase& builder,
-                                                const Position& loc) {
+                                                const SourceLocation& loc) {
   if (!di_) {
     return;
   }
@@ -280,7 +280,7 @@ DILocalScope* DebugInfoBuilder::currentLocalScope(llvm::Function* func) const {
 void DebugInfoBuilder::declareVariable(llvm::IRBuilderBase& builder,
                                        llvm::AllocaInst* alloca,
                                        llvm::DILocalVariable* var,
-                                       const Position& loc,
+                                       const SourceLocation& loc,
                                        llvm::DILocalScope* scope) {
   di_->insertDeclare(
       alloca, var, di_->createExpression(),
@@ -292,7 +292,7 @@ void DebugInfoBuilder::declareSemanticVariable(
     llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
     const std::string& name,
     const semantic_analysis::program::SemanticUnit& program,
-    semantic_analysis::program::TypeId type, const Position& loc,
+    semantic_analysis::program::TypeId type, const SourceLocation& loc,
     unsigned argument) {
   if (!fullDebug_ || !di_ || !alloca || !builder.GetInsertBlock()) {
     return;

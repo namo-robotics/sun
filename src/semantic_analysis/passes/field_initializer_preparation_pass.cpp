@@ -1,4 +1,5 @@
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+
 #include <vector>
 
 #include "ast/ast_children.h"

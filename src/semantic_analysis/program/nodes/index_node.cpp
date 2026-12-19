@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for IndexNode. */
 #include "semantic_analysis/program/nodes/index_node.h"
+
 #include <memory>
 #include <vector>
 

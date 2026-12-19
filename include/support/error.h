@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "support/display_path.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "support/source_manager.h"
 #include "support/terminal.h"
 
@@ -16,7 +16,7 @@ namespace sun::support {
 
 /** Formats a source location using display paths, preserving its stored value.
  */
-inline std::string displayPosition(Position position) {
+inline std::string displayPosition(SourceLocation position) {
   if (position.filePath) {
     position.filePath = displayPath(*position.filePath);
   }
@@ -37,12 +37,10 @@ constexpr const char* reset = "\033[0m";
  * caret under the column. Shared by SunError and multi-error passes like the
  * borrow checker, so every compiler error looks the same.
  */
-inline std::string formatDiagnostic(const std::string& label,
-                                    const std::string& labelColor,
-                                    const std::string& message,
-                                    const std::optional<Position>& location,
-                                    const std::string& sourceLine,
-                                    const std::string& prevSourceLine) {
+inline std::string formatDiagnostic(
+    const std::string& label, const std::string& labelColor,
+    const std::string& message, const std::optional<SourceLocation>& location,
+    const std::string& sourceLine, const std::string& prevSourceLine) {
   const bool colors = terminalColors(llvm::errs());
   const std::string reset = colors ? sun::support::reset : "";
   const std::string blue = colors ? sun::support::blue : "";
@@ -96,7 +94,7 @@ struct RelatedDiagnostic {
   };
 
   std::string message;
-  Position location;
+  SourceLocation location;
   Level level = Level::Error;
 };
 
@@ -117,7 +115,7 @@ class SunError : public std::exception {
   /** Creates a compiler exception with its diagnostic category and source
    * context. */
   SunError(Kind kind, const std::string& message,
-           std::optional<Position> loc = std::nullopt,
+           std::optional<SourceLocation> loc = std::nullopt,
            const std::string& sourceLine = "",
            const std::string& prevSourceLine = "")
       : kind_(kind),
@@ -139,7 +137,7 @@ class SunError : public std::exception {
   const std::string& getMessage() const { return message_; }
 
   /** Returns the source position used for diagnostics. */
-  const std::optional<Position>& getLocation() const { return location_; }
+  const std::optional<SourceLocation>& getLocation() const { return location_; }
 
   /** Returns the source line stored by this object. */
   const std::string& getSourceLine() const { return sourceLine_; }
@@ -148,7 +146,7 @@ class SunError : public std::exception {
    * Record another place this error points at. It joins the printed message,
    * rendered like any other diagnostic.
    */
-  void addRelated(const std::string& message, const Position& location,
+  void addRelated(const std::string& message, const SourceLocation& location,
                   RelatedDiagnostic::Level level) {
     related_.push_back({message, location, level});
     buildFullMessage();
@@ -204,7 +202,7 @@ class SunError : public std::exception {
 
   Kind kind_;
   std::string message_;
-  std::optional<Position> location_;
+  std::optional<SourceLocation> location_;
   std::string sourceLine_;
   std::string prevSourceLine_;
   std::string fullMessage_;
@@ -216,7 +214,7 @@ class SunError : public std::exception {
 /** Reports a compilation error and throws an exception to stop the current
  * operation. */
 [[noreturn]] inline void logAndThrowError(
-    const std::string& str, std::optional<Position> loc = std::nullopt) {
+    const std::string& str, std::optional<SourceLocation> loc = std::nullopt) {
   std::string sourceLine, prevLine;
   if (loc && loc->filePath) {
     auto [current, prev] = SourceManager::instance().getLineWithContext(*loc);
@@ -228,7 +226,7 @@ class SunError : public std::exception {
 
 /** Reports a type error with its optional source position. */
 [[noreturn]] inline void logTypeError(
-    const std::string& str, std::optional<Position> loc = std::nullopt) {
+    const std::string& str, std::optional<SourceLocation> loc = std::nullopt) {
   std::string sourceLine, prevLine;
   if (loc && loc->filePath) {
     auto [current, prev] = SourceManager::instance().getLineWithContext(*loc);
@@ -243,16 +241,16 @@ class SunError : public std::exception {
                                          const std::string& str,
                                          const std::string& sourceLine = "",
                                          const std::string& filePath = "") {
-  Position loc{
+  SourceLocation loc{
       line, column, 0,
       filePath.empty() ? std::nullopt : std::optional<std::string>(filePath)};
   throw SunError(SunError::Kind::Parse, str, loc, sourceLine);
 }
 
 /**
- * Overload accepting Position directly (preferred for new code)
+ * Overload accepting SourceLocation directly (preferred for new code)
  */
-[[noreturn]] inline void logParsingError(const Position& loc,
+[[noreturn]] inline void logParsingError(const SourceLocation& loc,
                                          const std::string& str,
                                          const std::string& sourceLine = "",
                                          const std::string& prevLine = "") {
@@ -261,7 +259,7 @@ class SunError : public std::exception {
 
 /** Reports a semantic error with its optional source position. */
 [[noreturn]] inline void logSemanticError(
-    const std::string& str, std::optional<Position> loc = std::nullopt) {
+    const std::string& str, std::optional<SourceLocation> loc = std::nullopt) {
   std::string sourceLine, prevLine;
   if (loc && loc->filePath) {
     auto [current, prev] = SourceManager::instance().getLineWithContext(*loc);
@@ -275,7 +273,7 @@ class SunError : public std::exception {
  * Log error without throwing - useful for non-fatal diagnostics
  */
 inline void logErrorNoThrow(const std::string& msg,
-                            std::optional<Position> loc = std::nullopt) {
+                            std::optional<SourceLocation> loc = std::nullopt) {
   if (loc) {
     messageStream("error") << displayPosition(*loc) << ": " << msg << "\n";
   } else {
@@ -287,7 +285,7 @@ inline void logErrorNoThrow(const std::string& msg,
  * Non-fatal diagnostic (e.g. unreachable match arms)
  */
 inline void logWarning(const std::string& msg,
-                       std::optional<Position> loc = std::nullopt) {
+                       std::optional<SourceLocation> loc = std::nullopt) {
   if (loc) {
     messageStream("warning") << displayPosition(*loc) << ": " << msg << "\n";
   } else {

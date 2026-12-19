@@ -96,7 +96,7 @@ const VariableInfo* BodyAnalyzer::resolveVariableAssignmentTarget(
 }
 
 TypePtr BodyAnalyzer::assignmentValueType(
-    const VariableInfo* varInfo, const sun::support::Position& location) {
+    const VariableInfo* varInfo, const sun::support::SourceLocation& location) {
   TypePtr expectedTargetType = nullptr;
   if (varInfo) {
     expectedTargetType = varInfo->type;

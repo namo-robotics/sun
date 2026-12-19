@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for AssignNode. */
 #include "semantic_analysis/program/nodes/assign_node.h"
+
 #include <memory>
 #include <vector>
 

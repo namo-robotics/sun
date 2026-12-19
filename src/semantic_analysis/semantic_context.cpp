@@ -20,6 +20,7 @@
 #include "intrinsics/declarations.h"
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/module_path.h"
@@ -41,7 +42,7 @@ using sun::types::InterfaceType;
 using sun::types::TypePtr;
 
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -59,7 +60,7 @@ SemanticContext::SemanticContext(
   registerBuiltinFunctions();
 }
 
-std::optional<Position> SemanticContext::currentLocation() const {
+std::optional<SourceLocation> SemanticContext::currentLocation() const {
   if (locationStack_.empty()) {
     return std::nullopt;
   }
@@ -683,7 +684,7 @@ std::vector<FunctionInfo> SemanticContext::getAllFunctions(
 
 std::optional<FunctionInfo> SemanticContext::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
-    std::optional<Position> loc) const {
+    std::optional<SourceLocation> loc) const {
   return currentScope_->lookupFunction(name, argTypes, loc);
 }
 
@@ -893,7 +894,8 @@ void SemanticContext::denyAccess(
 }
 
 const sun::types::ClassField* SemanticContext::accessibleField(
-    const ClassType& cls, const std::string& name, const Position& loc) const {
+    const ClassType& cls, const std::string& name,
+    const SourceLocation& loc) const {
   const auto* f = cls.getField(name);
   if (f) {
     requireAccessible(fieldRef(cls, *f), loc);
@@ -902,7 +904,8 @@ const sun::types::ClassField* SemanticContext::accessibleField(
 }
 
 const sun::types::ClassMethod* SemanticContext::accessibleMethod(
-    const ClassType& cls, const std::string& name, const Position& loc) const {
+    const ClassType& cls, const std::string& name,
+    const SourceLocation& loc) const {
   const auto* m = cls.getMethod(name);
   if (m) {
     requireAccessible(methodRef(cls, *m), loc);
@@ -912,7 +915,7 @@ const sun::types::ClassMethod* SemanticContext::accessibleMethod(
 
 const sun::types::ClassMethod* SemanticContext::accessibleMethodForArgs(
     const ClassType& cls, const std::string& name,
-    const std::vector<TypePtr>& argTypes, const Position& loc) const {
+    const std::vector<TypePtr>& argTypes, const SourceLocation& loc) const {
   const auto* m = cls.getMethodForArgs(name, argTypes);
   if (m) {
     requireAccessible(methodRef(cls, *m), loc);
@@ -922,7 +925,7 @@ const sun::types::ClassMethod* SemanticContext::accessibleMethodForArgs(
 
 const sun::types::InterfaceField* SemanticContext::accessibleField(
     const InterfaceType& iface, const std::string& name,
-    const Position& loc) const {
+    const SourceLocation& loc) const {
   const auto* f = iface.getField(name);
   if (f) {
     requireAccessible(fieldRef(iface, *f), loc);
@@ -932,7 +935,7 @@ const sun::types::InterfaceField* SemanticContext::accessibleField(
 
 const sun::types::InterfaceMethod* SemanticContext::accessibleMethod(
     const InterfaceType& iface, const std::string& name,
-    const Position& loc) const {
+    const SourceLocation& loc) const {
   const auto* m = iface.getMethod(name);
   if (m) {
     requireAccessible(methodRef(iface, *m), loc);
@@ -941,7 +944,7 @@ const sun::types::InterfaceMethod* SemanticContext::accessibleMethod(
 }
 
 void SemanticContext::requireModuleAccessible(
-    const SemanticScopeBase& moduleScope, const Position& loc) const {
+    const SemanticScopeBase& moduleScope, const SourceLocation& loc) const {
   for (auto* s = &moduleScope; s && s->getType() == ScopeType::Module;
        s = s->parent) {
     if (isLibraryScope(s->scopeName)) {
@@ -957,7 +960,7 @@ SemanticScopeBase* SemanticContext::lookupModuleScope(DeclarationId id) const {
         "Imported module identity is missing; import the required exact "
         "bundle");
   }
-  if (state_->declarationRegistry.getDeclarationRecord(id).kind !=
+  if (state_->declarationRegistry.getSourceKind(id) !=
       DeclarationKind::Module) {
     logAndThrowError(
         "Imported module reference has the wrong declaration kind");
@@ -994,7 +997,7 @@ DeclarationId SemanticContext::requireDeclaration(
   auto id = state_->declarationRegistry.findDeclarationByPersistentId(key);
   bool wrongKind = false;
   if (id) {
-    auto kind = state_->declarationRegistry.getDeclarationRecord(id).kind;
+    auto kind = state_->declarationRegistry.getSourceKind(id);
     auto actual =
         kind == DeclarationKind::Class       ? sun::types::Type::Kind::Class
         : kind == DeclarationKind::Interface ? sun::types::Type::Kind::Interface

@@ -1,6 +1,7 @@
 // ast_serializer.cpp — Implementation of AST to protobuf serialization
 
 #include "serialization/ast_serializer.h"
+
 #include <cstdint>
 
 #include "ast.pb.h"
@@ -57,7 +58,7 @@
 #include "semantic_analysis/declaration_id.h"
 #include "serialization/token_kind_proto_map.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types.pb.h"
 
 using sun::ast::ASTNodeType;
@@ -120,7 +121,7 @@ void ASTSerializer::serializeConstantValue(
 }
 
 pbc::Position ASTSerializer::serializePosition(
-    const sun::support::Position& pos) const {
+    const sun::support::SourceLocation& pos) const {
   pbc::Position proto;
   proto.set_line(pos.line);
   proto.set_column(pos.column);
