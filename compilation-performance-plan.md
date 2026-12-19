@@ -12,12 +12,8 @@ semantic unit separates analysis from borrow checking and code generation, but
 those stages still run sequentially. Native workers start only after combined
 LLVM IR generation, import linking, pruning, partitioning, and import planning.
 
-Use the December 18, 2026 investigation in
-[compilation-performance-profile.md](compilation-performance-profile.md) as the
-evidence base. It records the pre-fix Release baseline and controlled follow-ups
-for the declaration-index optimization, using fixed inputs and library artifacts.
-Use those follow-ups for post-fix timings. Keep the older measurements below as
-historical evidence, not current timings.
+Measure the current compiler with fixed inputs and library artifacts. Keep the
+older measurements below as historical evidence, not current timings.
 
 Prioritize the remaining serial partition preparation: whole-module cloning,
 bitcode round trips, and ThinLTO import planning. Keep measurement instrumentation

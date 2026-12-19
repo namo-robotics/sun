@@ -144,33 +144,19 @@ metadata remain shared because they cross declaration categories.
 `declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
 type and returns a read-only reference. The builder's `getDeclaration(id)` returns
 an owned clone, preserving the concrete type and excluding aliases to stored data.
-The session's `DeclarationRegistry` owns the same concrete record classes used
-by the published unit. It also provides local ID allocation, import lookup, and
-persistent identity derivation. `SemanticAnalysisState` keeps that registry at a
-stable address for frontend type objects. Source AST associations and frontend
-generic arguments live separately from declaration records.
+The session and published unit use the same [declaration registry](../README.md#declarationrecord)
+implementation. Registration creates `Reserved` metadata; only
+`SemanticUnitBuilder` defines a record. `getDeclarationRecord` accepts registered
+metadata, while `get` requires a `Defined` record. Reference and catch bindings
+retain their original source kind for library compatibility.
 
-A registry entry is explicitly `Reserved`, `Defined`, or `Failed`. Registration
-can create a concrete record while it remains reserved: knowing a function's name
-and owner does not mean its signature or body has been checked.
-`getDeclarationRecord` reads registered metadata; `get` requires a defined record.
-Reference syntax retains its original source role in frontend metadata for
-library compatibility, while its concrete semantic storage record is a
-`VariableDeclarationRecord`. `getSourceKind` reads that source role.
-Only `SemanticUnitBuilder` defines semantic records. Its pending source selections
-store local IDs rather than separate copies of the records.
-
-First use constructs an imported contract and its dependencies. Unused source
-registrations remain outside the selected semantic unit. Imports, contracts,
-foreign functions, and templates do not require executable bodies to be defined.
-
-The builder clones selected definitions into its unit-owned registry, retaining
-matching type and node storage. Publication resolves persistent IDs, validates the
-unit, finishes ownership effects, and builds the ownership index before returning
-const access. The published registry and interrupted editor snapshots outlive the
-analysis session without retaining its syntax or mutable record aliases. The
-ownership index supplies direct children in allocation order to borrow checking
-and function-storage code generation. Record copies alone cannot transfer semantic type or node local IDs between units.
+The builder copies selected definitions into the unit's own registry. Unused
+source registrations stay outside it; imported contracts and templates need no
+executable body. Publication validates the graph and builds the ownership index,
+which supplies children in allocation order to borrow checking and codegen.
+Published units and editor snapshots outlive analysis without retaining borrowed
+syntax or mutable record aliases. Copying a declaration alone does not transfer
+its type or node local IDs between units.
 
 `SyntaxId`, `SemanticNodeId` and `TypeId` address records in one semantic unit.
 `DeclarationId` stays the same across frontend lookup, semantic construction,

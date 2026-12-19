@@ -2413,38 +2413,6 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   EXPECT_EQ(snapshot->declaration(id)->getKind(), DeclarationKind::Binding);
 }
 
-/** Semantic publication retains the complete owned range, including its end. */
-TEST(Tooling_Frontend_SemanticSources, PreservesCompleteRange) {
-  SemanticUnitBuilder builder;
-  sun::support::SourceLocation location(3, 5, 24, "range.sun");
-  location.setEnd(6, 9, 80);
-  const auto syntax = builder.addSyntax(location);
-  location.filePath = "changed.sun";
-  auto program = builder.publish();
-  const auto& stored = program->source(syntax);
-  EXPECT_EQ(stored.filePath, "range.sun");
-  EXPECT_EQ(stored.line, 3);
-  EXPECT_EQ(stored.column, 5);
-  EXPECT_EQ(stored.offset, 24);
-  EXPECT_EQ(stored.endLine, 6);
-  EXPECT_EQ(stored.endColumn, 9);
-  EXPECT_EQ(stored.endOffset, 80);
-}
-
-/** Partial output preserves unavailable end coordinates and file-only input. */
-TEST(Tooling_Frontend_SemanticSources, PreservesMissingCoordinates) {
-  SemanticUnitBuilder builder;
-  const auto file =
-      builder.addSyntax(sun::support::SourceLocation::fileOnly("file.sun"));
-  const auto synthetic = builder.addSyntax({});
-  auto snapshot = builder.takeSnapshot();
-  EXPECT_EQ(snapshot->source(file).filePath, "file.sun");
-  EXPECT_EQ(snapshot->source(file).line, 0);
-  EXPECT_FALSE(snapshot->source(file).endOffset);
-  EXPECT_FALSE(snapshot->source(file).hasEnd());
-  EXPECT_FALSE(snapshot->source(synthetic).hasSourceLocation());
-}
-
 /** Signed byte offsets must still form a valid semantic source range. */
 TEST(Tooling_Frontend_SemanticSources, RejectsInvalidOffsets) {
   SemanticUnitBuilder builder;

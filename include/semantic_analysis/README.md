@@ -33,19 +33,11 @@ flowchart LR
 
 ## Whole-program order
 
-[`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) owns both
-collection and definition analysis. `collectDeclarations()` runs after type
-registration and makes imports, class shapes, and concrete function signatures
-available before bodies are checked. The declaration-collection guard still
-restricts global initializer calls and defers specialization bodies during this
-phase. Definition analysis then checks bodies and initializers using those
-registered declarations.
-
-Imported variable contracts and `using` bindings live in
-`declaration_analysis/imported_declarations.cpp`; collection lives in
-`declaration_analysis/declaration_collection.cpp`. Source and imported variables
-share scope-binding validation. Registering the same imported declaration again
-is allowed by its local ID; a different declaration cannot replace that binding.
+[`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) collects
+imports, class shapes, and signatures after type registration, then checks
+bodies and initializers. Collection defers specialization bodies until signatures
+are ready. Source and imported variables share binding checks; only the same
+imported declaration ID may be registered repeatedly.
 
 Solid arrows show the normal execution order and data flow. Dashed arrows
 show conditional paths. Three operations can trigger `prepareGenerated()` on
@@ -206,7 +198,7 @@ the unit. Published units own isolated records in another instance of
 | `arguments` | `std::vector<IdentityType>` | Ordered structural type arguments. |
 | `variadic` | `std::optional<std::vector<IdentityType>>` | Optional parameter-pack recipes; absence differs from an empty pack. |
 | `role` | `std::string` | Generated declaration discriminator. |
-| `slot` | `uint64_t` | SourceLocation within the generated role. |
+| `slot` | `uint64_t` | Position within the generated role. |
 
 ### IdentityType
 

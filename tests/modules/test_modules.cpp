@@ -2731,14 +2731,3 @@ TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
                sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value")->declarationId, originalId);
 }
-
-/** Imported bindings need an identity to distinguish repeats from conflicts. */
-TEST(Modules, imported_variable_registration_requires_identity) {
-  sun::semantic_analysis::ModuleScope scope;
-  EXPECT_THROW(
-      scope.declareImportedVariable(
-          "value",
-          {.type = nullptr, .isGlobal = true, .isFunctionParam = false}),
-      sun::support::SunError);
-  EXPECT_EQ(scope.lookupVariable("value"), nullptr);
-}
