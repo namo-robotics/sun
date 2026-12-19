@@ -7,7 +7,6 @@
 #include "ast/expr_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
-#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/semantic_unit.h"
@@ -48,13 +47,19 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
     partial->reset();
   }
   try {
-    prepareImports(block);
-    analyzePreparedProgram(block, artifactHash);
-    // Expanded interface defaults retain derived identities in exported syntax.
-    PersistentDeclarationId::assignOriginals(
-        block, ctx_.state().declarationRegistry, artifactHash);
-    return builder().finishProgramConstruction();
+    runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::ResolveTypesAndSignatures, block,
+             artifactHash);
+    runPhase(SemanticAnalysisPhase::PrepareConstructionInputs, block,
+             artifactHash);
+    runPhase(SemanticAnalysisPhase::ConstructDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
+             artifactHash);
+    return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
   } catch (...) {
+    generics_.discardPendingBodies();
     if (partial) {
       *partial = builder().takeConstructionSnapshot();
     }

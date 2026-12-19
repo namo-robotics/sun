@@ -125,7 +125,8 @@ class BodyAnalyzer {
   /** Validate the signature and decide whether its body can be checked now.
    * For example, an extern signature is checked without entering a body scope.
    * @param function Declaration supplying signature and diagnostic location.
-   * @return False for extern declarations and unspecialized variadic bodies.
+   * @return False for extern declarations, imported stubs and unspecialized
+   * variadic bodies.
    */
   bool requiresFunctionBodyAnalysis(const sun::ast::FunctionAST &function);
   /** Resolve the return type visible inside a function body.

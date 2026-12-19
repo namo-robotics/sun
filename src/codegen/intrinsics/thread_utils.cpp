@@ -1,6 +1,6 @@
 // thread_utils.cpp — Thread support utilities for code generation
 //
-// Threads are pthreads (see include/codegen/intrinsics/libc.h). The
+// Threads are pthreads (see src/codegen/intrinsics/libc.h). The
 // wait-on-address primitive Mutex builds on differs per OS: Linux's futex
 // has no libc wrapper, so it goes through libc's syscall() with a per-target
 // syscall number; macOS has no futex at all, so there the same intrinsics

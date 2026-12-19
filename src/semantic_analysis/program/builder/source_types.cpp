@@ -4,11 +4,11 @@
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/declarations/lifetime_contract.h"
 #include "semantic_analysis/program/declarations/lifetime_kind.h"
 #include "semantic_analysis/program/declarations/lifetime_use.h"
-#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
 #include "semantic_analysis/program/declarations/specialization.h"
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
@@ -246,8 +246,7 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
 }
 
 program::LifetimeUse SemanticUnitBuilder::lifetimeUse(
-    const std::string& name,
-    const program::ScopedDeclarationRecord& owner) const {
+    const std::string& name, const program::DeclarationRecord& owner) const {
   program::LifetimeUse use;
   if (name.empty()) {
     return use;
@@ -265,7 +264,7 @@ program::LifetimeUse SemanticUnitBuilder::lifetimeUse(
     return use;
   }
   use.kind = program::LifetimeKind::Parameter;
-  for (auto parameter : owner.lifetimeParameters) {
+  for (auto parameter : owner.getLifetimeParameters()) {
     if (this->getDeclaration(parameter)->name == name) {
       use.parameter = parameter;
       return use;
@@ -285,7 +284,7 @@ program::LifetimeUse SemanticUnitBuilder::lifetimeUse(
 
 program::LifetimeContract SemanticUnitBuilder::lifetimeContract(
     const sun::types::TypePtr& resolved,
-    const program::ScopedDeclarationRecord& owner) const {
+    const program::DeclarationRecord& owner) const {
   program::LifetimeContract contract;
   if (resolved->isFunction()) {
     const auto& function =

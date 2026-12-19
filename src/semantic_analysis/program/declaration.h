@@ -23,11 +23,9 @@
 #include "semantic_analysis/program/declarations/module_declaration_record.h"
 #include "semantic_analysis/program/declarations/parameter_declaration_record.h"
 #include "semantic_analysis/program/declarations/reference_declaration_record.h"
-#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
 #include "semantic_analysis/program/declarations/specialization.h"
 #include "semantic_analysis/program/declarations/template_record.h"
 #include "semantic_analysis/program/declarations/type_parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/typed_declaration_record.h"
 #include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 // IWYU pragma: end_exports

@@ -92,6 +92,56 @@ constinit const StageDefinition SemanticAnalysis =
         "semantic analysis", Category::Compiler,
         "Resolves names and types and checks program semantics.");
 
+constinit const StageDefinition SemanticImports =
+    detail::DefinitionFactory::make(
+        "semantic import preparation", Category::Compiler,
+        "Registers and completes imported declarations on the serial frontend "
+        "path.");
+
+constinit const StageDefinition SemanticDeclarations =
+    detail::DefinitionFactory::make(
+        "semantic declaration registration", Category::Compiler,
+        "Assigns source identities, names, and global registrations.");
+
+constinit const StageDefinition SemanticSignatures =
+    detail::DefinitionFactory::make(
+        "semantic type and signature resolution", Category::Compiler,
+        "Resolves source types, class shapes, and callable signatures.");
+
+constinit const StageDefinition SemanticConstructionInputs =
+    detail::DefinitionFactory::make(
+        "semantic construction input preparation", Category::Compiler,
+        "Resolves interface shapes and checks imported target assertions.");
+
+constinit const StageDefinition SemanticDeclarationConstruction =
+    detail::DefinitionFactory::make("semantic declaration construction",
+                                    Category::Compiler,
+                                    "Constructs semantic declaration records "
+                                    "from prepared frontend facts.");
+
+constinit const StageDefinition SemanticBodies =
+    detail::DefinitionFactory::make(
+        "semantic body analysis", Category::Compiler,
+        "Checks source bodies and runtime initializers and drains "
+        "specialization bodies.");
+
+constinit const StageDefinition SemanticSpecializationBodies =
+    detail::DefinitionFactory::make(
+        "semantic specialization body analysis", Category::Compiler,
+        "Drains prepared specialization bodies, including recursively "
+        "discovered requests.");
+
+constinit const StageDefinition SemanticInitializers =
+    detail::DefinitionFactory::make(
+        "semantic global initializer evaluation", Category::Compiler,
+        "Classifies global initialization and constructs startup decisions.");
+
+constinit const StageDefinition SemanticPublication =
+    detail::DefinitionFactory::make("semantic program publication",
+                                    Category::Compiler,
+                                    "Finalizes persistent identities and "
+                                    "validates and publishes semantic output.");
+
 constinit const StageDefinition BorrowCheck = detail::DefinitionFactory::make(
     "borrow checking", Category::Compiler,
     "Checks ownership, borrowing, and reference lifetimes.");
@@ -351,6 +401,15 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &Lowering,
       &MoonImports,
       &SemanticAnalysis,
+      &SemanticImports,
+      &SemanticDeclarations,
+      &SemanticSignatures,
+      &SemanticConstructionInputs,
+      &SemanticDeclarationConstruction,
+      &SemanticBodies,
+      &SemanticSpecializationBodies,
+      &SemanticInitializers,
+      &SemanticPublication,
       &BorrowCheck,
       &BorrowCheckSetup,
       &IRGeneration,

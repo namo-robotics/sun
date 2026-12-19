@@ -1,14 +1,34 @@
 /** @file Semantic declaration metadata and records. */
 #pragma once
 
-#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
 
-/** Resolved metadata for a enum declaration. */
-class EnumDeclarationRecord final : public ScopedDeclarationRecord {
+/** Resolved metadata for an enum declaration. */
+class EnumDeclarationRecord final : public DeclarationRecord {
  public:
+  /** Resolved language type or callable signature. */
+  TypeId type;
+  /** Resolved lifetimes at this type use; excluded from persistent type
+   * identity. */
+  LifetimeContract lifetimes;
+
+  /** Read this declaration's resolved type. */
+  TypeId getType() const override { return type; }
+
+  /** Read this declaration's lifetime contract. */
+  const LifetimeContract& getLifetimes() const override { return lifetimes; }
+
+  /** Lifetime parameter declarations owned by this scope. */
+  std::vector<DeclarationId> lifetimeParameters;
+
+  /** Read the lifetime parameters introduced by this declaration. */
+  std::span<const DeclarationId> getLifetimeParameters() const override {
+    return lifetimeParameters;
+  }
+
   /** Integer representation of every variant tag. */
   TypeId underlyingType;
 

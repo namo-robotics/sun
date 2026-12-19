@@ -13,7 +13,7 @@
 //      call site.
 //
 // RULE: where a name is also declared by the compiler's own intrinsics
-// (include/intrinsics/libc.h), the signature here must match that one exactly
+// (src/codegen/intrinsics/libc.h), the signature here must match that one exactly
 // or the extern declaration is rejected. `open` is C-variadic there, so it is
 // C-variadic here.
 

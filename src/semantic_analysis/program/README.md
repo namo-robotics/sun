@@ -131,16 +131,19 @@ an enum value.
 
 | Record base or concrete type | Additional data |
 | --- | --- |
-| `TypedDeclarationRecord` | Type and its lifetime contract |
-| `ScopedDeclarationRecord` | Declared lifetime parameters for callables and nominal declarations |
+| `DeclarationRecord` | Common identity, provenance and definition metadata |
 | `CallableDeclarationRecord` | Body, ordered parameters and closure captures |
 | `EnumDeclarationRecord` | Declared integer representation |
 | `VariantDeclarationRecord` | Enum tag and payload types |
 | `ModuleDeclarationRecord`, `LifetimeParameterDeclarationRecord` | Common metadata only |
 
 For example, `FunctionDeclarationRecord` inherits callable data, while
-`FieldDeclarationRecord` inherits only typed data. Template and specialization
-metadata remain shared because they cross declaration categories.
+`FieldDeclarationRecord` inherits directly from `DeclarationRecord`. Each typed
+record declares its own type and lifetime contract fields. Callable, class, enum
+and interface records also declare their lifetime parameter fields. Shared
+consumers read this data through the base accessors, which return empty values
+when the fields do not apply. Template and specialization metadata remain shared
+because they cross declaration categories.
 `declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
 type and returns a read-only reference. The builder's `getDeclaration(id)` returns
 an owned clone, preserving the concrete type and excluding aliases to stored data.

@@ -120,7 +120,7 @@ def main():
             if len(checks) != len(entries) or any(int(x) != 8192 for x in checks):
                 raise RuntimeError(f"incorrect retained string lengths for {label}: {checks}")
     rows.sort(key=lambda row: row["ns_per_string"])
-    implementation_files = [ROOT / "stdlib/std/string.sun", ROOT / "include/codegen/codegen.h"]
+    implementation_files = [ROOT / "stdlib/std/string.sun", ROOT / "src/codegen/codegen.h"]
     implementation_files.extend(path for path in sorted((ROOT / "src/driver/pipeline").iterdir())
                                 if path.suffix in {".cpp", ".h"})
     metadata = {"measured_at_utc": datetime.now(timezone.utc).isoformat(),

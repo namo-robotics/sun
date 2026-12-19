@@ -28,6 +28,7 @@
 #include "semantic_analysis/program/declarations/callable_declaration_record.h"
 #include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
 #include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/declarations/field_declaration_record.h"
@@ -38,7 +39,6 @@
 #include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
 #include "semantic_analysis/program/declarations/module_declaration_record.h"
 #include "semantic_analysis/program/declarations/parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
 #include "semantic_analysis/program/declarations/specialization.h"
 #include "semantic_analysis/program/declarations/template_record.h"
 #include "semantic_analysis/program/ids.h"
@@ -133,10 +133,9 @@ void SemanticUnitBuilder::lifetimeParameters(
   }
 }
 
-template <typename Syntax>
-void SemanticUnitBuilder::classLifetimes(
-    const Syntax& syntax, program::ScopedDeclarationRecord& record,
-    DeclarationId owner) {
+template <typename Syntax, typename Record>
+void SemanticUnitBuilder::classLifetimes(const Syntax& syntax, Record& record,
+                                         DeclarationId owner) {
   if (auto found = construction_.classLifetimeScopes.find(owner.index());
       found != construction_.classLifetimeScopes.end()) {
     record.lifetimeParameters = found->second;

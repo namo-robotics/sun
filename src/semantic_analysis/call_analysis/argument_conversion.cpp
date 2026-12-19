@@ -1,6 +1,6 @@
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 // The one place that says how a call argument reaches its parameter. See
-// include/semantic_analysis/call_analysis/argument_conversion.h.
+// src/semantic_analysis/call_analysis/argument_conversion.h.
 
 #include <cstddef>
 #include <optional>

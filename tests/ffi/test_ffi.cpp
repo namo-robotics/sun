@@ -1336,7 +1336,7 @@ TEST(Ffi, extern_symbol_survives_moon_bundling) {
 
 TEST(Ffi, extern_coexists_with_intrinsic_of_same_symbol) {
   // The compiler's own intrinsics declare libc symbols (see
-  // include/codegen/intrinsics/libc.h). An extern naming one of them must agree
+  // src/codegen/intrinsics/libc.h). An extern naming one of them must agree
   // on the signature — `open` is C-variadic there, so it must be here too.
   auto value = executeString(R"(
     extern "C" function c_close(fd: i32) i32 as "close";

@@ -487,8 +487,8 @@ remain necessary before recommending a production default.
 
 Add opt-in pass profiling to the actual compiler pipeline rather than relying
 on exported IR replays. Build on the existing `PassInstrumentationCallbacks`
-and `StandardInstrumentations` in `include/codegen/codegen.h`. Cover the legacy
-machine-code pass manager in `include/driver/compiler.h` as well as the new
+and `StandardInstrumentations` in `src/codegen/codegen.h`. Cover the legacy
+machine-code pass manager in `src/driver/compiler.h` as well as the new
 pass manager used for IR optimization.
 
 Record pass identity, invocation count, total elapsed time, and the most expensive

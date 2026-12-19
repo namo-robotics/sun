@@ -1,0 +1,597 @@
+# Parallel compilation of Sun modules
+
+## Goal and evidence
+
+Reduce clean compilation time by compiling each logical Sun module separately
+on a worker, producing its own LLVM module and object file directly. Preserve
+language semantics, borrow checking, deterministic output, diagnostics, and
+cross-module optimization.
+This is an implementation plan, not a claim that the proposed speedups have
+already been achieved.
+
+This plan follows the December 19, 2026 local benchmark and complements
+[the earlier compilation performance plan](compilation-performance-plan.md).
+That document contains the native backend prototype and historical measurements;
+do not repeat its already implemented backend parallelization.
+
+Evidence is in the workspace-local
+[report](../../build/sun_benchmarks/ci-rerun/full/run-1797702378395-455495/results.md),
+[raw results](../../build/sun_benchmarks/ci-rerun/full/run-1797702378395-455495/results.json),
+and adjacent timing JSON files. These are retained investigation artifacts, not
+repository dependencies. The run used Sun `3fa953397ad8`, LLVM 20.1.8, a Ryzen 9
+7950X, and logical CPUs 0–7. Source inspection for this plan used `55b7c17d5be9`;
+rebuild and remeasure the current revision before attributing changes to this plan.
+
+The diagnostic builds below hold CPU affinity and the 10,000-instruction
+partition budget fixed, changing only the worker limit. Each cell is a median
+of five measured builds after one preparation build. These differ slightly from
+the report's ordinary language comparisons, which also change CPU affinity.
+
+| Diagnostic workload | Native units | 1 worker | 8 workers | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline, O0 | 27 | 6.297 s | 4.831 s | 1.30× |
+| Baseline, optimized | 27 | 13.789 s | 6.983 s | 1.97× |
+| Generics, O0 | 10 | 2.309 s | 1.957 s | 1.18× |
+| Generics, optimized | 10 | 3.908 s | 2.329 s | 1.68× |
+
+The baseline has 256 source modules and 8,192 concrete transforms. Generics has
+32 generated modules and 2,048 specializations. Eight native workers were
+actually used in every measured eight-worker diagnostic build.
+
+| Selected stage, 8 workers | Baseline O0 | Baseline optimized | Generics optimized |
+| --- | ---: | ---: | ---: |
+| Source parsing | 0.144 s | 0.143 s | 0.006 s |
+| Semantic analysis | 1.602 s | 1.601 s | 0.901 s |
+| Borrow checking | 0.141 s | 0.139 s | 0.037 s |
+| Initial LLVM IR generation | 0.262 s | 0.260 s | 0.059 s |
+| Partition preparation and serialization | 1.234 s | 2.373 s | 0.382 s |
+| LLVM optimization | 0 s | 1.014 s | 0.280 s |
+| Machine-code generation | 0.225 s | 1.002 s | 0.251 s |
+
+Stage bars measure unions of active intervals and can overlap or nest. Do not
+add them to reconstruct total build time. In the optimized baseline's serial
+partition preparation, raw nested records show approximately 0.405 s cloning,
+0.405 s bitcode serialization, and 1.140 s ThinLTO import planning. These are
+included in the partition-preparation row, not additional costs.
+
+The priority is therefore semantic analysis and preparation of native units.
+Parallel parsing alone cannot produce a large improvement, and parallel IR
+emission alone saves little unless it also removes combined-module partitioning.
+Keep ThinLTO planning visible: direct module emission does not automatically
+eliminate its cost. Input hashing is another roughly 0.28 s, but changing it is
+outside this workstream.
+
+## Architecture and invariants
+
+### Current implementation
+
+- `Driver::parseAndMergeFiles` parses source files and merges same-named module
+  fragments. A source file is not an independent semantic compilation unit.
+- `SemanticAnalyzer` prepares imports, registers declarations, resolves types and
+  signatures, checks bodies and generated specializations, and evaluates global
+  initializers. Its scopes, registries, syntax preparation, and builder are mutable.
+- `SemanticUnitBuilder` publishes one immutable `SemanticUnit`. Borrow checking
+  and code generation read it without retaining frontend state.
+- `BorrowChecker::check` checks initializers and function bodies sequentially,
+  sharing a visited-operation set and finally checking whole-unit coverage.
+- `CodegenVisitor::codegen` declares symbols and emits every body into one LLVM
+  module. The driver links required Moon definitions before native preparation.
+- `partitionCompilationUnits` assigns definitions, promotes cross-unit symbols,
+  clones and serializes units, and prepares ThinLTO imports. Only afterward do
+  isolated LLVM workers optimize and emit objects.
+
+Implementation entry points are `src/driver/pipeline/`,
+`src/semantic_analysis/`, `src/borrow_checker/semantic_unit_checker.cpp`,
+`src/codegen/expressions/semantic_expressions.cpp`, and
+`src/driver/parallel_compilation/native_compilation.cpp`. Consult the semantic
+program and driver READMEs for ownership contracts, but verify concurrency claims
+against implementation; some overview diagrams predate the native worker path.
+
+### Target flow
+
+The first compiler stage resolves top-level declarations, including
+specializations required outside bodies, without analyzing function or method
+bodies. The second stage compiles logical modules on worker threads. Workers
+share thread-safe declaration and type registries and request generated
+specializations through a thread-safe service.
+
+```mermaid
+flowchart TD
+    Driver[Driver owns session, worker pool, and stage coordination]
+    Driver --> Inputs[Discover inputs, parse files, and load import contracts]
+    Inputs --> Contracts[Resolve top-level declarations and specializations outside bodies]
+    Contracts --> Modules[Assign logical modules and definition owners]
+    Modules --> Workers[Run synchronous module analysis and borrow checking on workers]
+    Workers <-->|reserve and read published contracts| Registries[Thread-safe declaration and type registries]
+    Workers <-->|prepare missing contracts on requesting thread| Specializer[Thread-safe specializer]
+    Specializer --> Pending[Pending specialization bodies by owner module]
+    Workers --> Drain[Driver joins the batch and dispatches pending bodies]
+    Pending --> Drain
+    Drain -->|more bodies discovered| Workers
+    Drain -->|all work complete| Complete[Freeze module definition sets]
+    Complete --> IR[Emit one LLVM module per logical Sun module in parallel]
+    IR --> Summaries[Resolve imports and prepare ThinLTO summaries]
+    Summaries --> Native[Optimize and emit one object per module in parallel]
+    Native --> Link[Driver validates results and links once]
+```
+
+A logical module is the compilation boundary, not a source file or a group of
+LLVM functions. Merge reopened fragments in existing source order, preserving
+file-local imports. Give each nested logical module its own task; its declarations
+retain their parent namespace and visibility. Top-level declarations outside an
+explicit module belong to one synthetic root module. A Moon package is an
+artifact boundary and may contain several logical modules.
+
+Start with one LLVM module and one object per logical Sun module. Do not combine
+small modules or split large ones by instruction count in this design. Measure
+uneven workloads and tiny-module overhead before proposing a different policy.
+A small, explicit support module owns program-wide startup and runtime helpers.
+Imported native archives remain native linker inputs.
+
+Ordinary cross-module calls require the callee's published contract, not its
+completed body. Mutually calling modules can therefore compile concurrently.
+Track genuine dependencies on unresolved layout, constants, inferred results,
+and specialization contracts separately; a call graph is not the scheduling
+DAG. Preserve valid recursion and report actual semantic dependency cycles.
+
+### Scope ownership and name lookup
+
+The compilation session owns the published module hierarchy and top-level
+name bindings. Each module analysis context owns a separate private scope
+subtree rooted at a module-analysis scope. Function, block, and other temporary
+analysis scopes live beneath that private root. Do not attach these private
+scopes to a shared module scope's `children` collection.
+
+For example, the `graphics` context owns the scopes for `draw` and `resize`,
+while the separate `graphics.text` context owns the scope for `layout`:
+
+```text
+Shared published module hierarchy
+  graphics: Color, draw, resize, text
+    graphics.text: layout
+
+graphics analysis context
+  private module-analysis scope -> shared graphics scope
+    draw function scope
+    resize function scope
+
+graphics.text analysis context
+  private module-analysis scope -> shared graphics.text scope
+    layout function scope
+```
+
+`SemanticContext::currentScope_` always points into its context's private
+subtree, starting at its private module-analysis root. Entering and leaving
+scopes updates only that context. The subtree belongs to the module analysis
+task, not to an operating-system thread. A later body batch for that module may
+run on a different worker, but its context is used by only one task at a time.
+Function-body analysis runs synchronously without suspension or continuations.
+
+Lookup searches private lexical bindings and then follows a read-only reference
+to the published module scope and its enclosing scopes, preserving current
+shadowing, visibility, and import precedence. Scope bindings identify declarations;
+the shared registries supply their ready contracts. A child module can therefore
+look up an outer module's type without accessing the outer context's private
+subtree or waiting for the outer worker to finish its bodies.
+
+Preserve the lexical/file import context of each reopened module fragment and
+each template definition. Visibility checks receive the requesting context;
+shared scope records must not retain one worker's mutable access context.
+Published module bindings and parent links are read-only to workers. Generated
+declarations/types go through the synchronized publication APIs; publishing a
+registry entry does not automatically add a source-visible name to a module.
+Publish any required synthetic module records through the session before use.
+
+### Debug scope dumps
+
+Build a unified debug view at dump time rather than maintaining a globally
+mutable analysis-scope tree. When dumping is enabled, retain module analysis
+contexts, source mappings, and any separate specialization contexts until the
+dump completes. Each context records its owning module declaration local ID,
+private scope root, source information, and completion/failure status.
+
+After successful analysis, or after cancellation and joining workers on an
+error, pass the published module hierarchy and retained contexts to the dumper.
+Walk modules in stable order, associate contexts by module declaration local ID,
+and render their private scopes beneath the corresponding module. Render nested
+modules from the shared hierarchy once. Render outer-scope and declaration
+references as links, without recursively copying their targets or duplicating
+top-level declarations already represented by a private body scope.
+
+Sort private scopes and specialization contexts by stable source/owner identity,
+not worker number, completion order, or local ID allocation order. Mark failed,
+cancelled, incomplete, and unstarted work explicitly; do not require a fully
+published semantic program to render valid retained scope information. Release
+the retained contexts after rendering, keeping the shared session alive until
+all referenced data is no longer needed.
+
+The combined hierarchy exists only in the rendered output. The dumper never
+reparents private scopes or changes their ownership. The first implementation
+does not inspect live mutable scopes; live dumps would require explicit
+snapshots as a separate feature.
+
+### Shared state and publication
+
+Introduce a compilation session that owns concurrent declaration and type
+registries, specialization requests, and module results. Each module task owns
+its scope stack, expression facts, temporary syntax, semantic body construction,
+borrow-checker state, and LLVM state. Do not make the entire existing
+`SemanticAnalysisState` shared by placing a mutex around it.
+
+Registry APIs must separate identity reservation, contract publication, and body
+publication. For executable declarations the lifecycle is:
+
+`Reserved → Contract ready → Body ready`, with a terminal `Failed` state.
+
+A type has a reserved identity followed by a published complete type description
+or failure; imported/foreign declarations need no local body. Recursive type
+references may retain reserved handles, but consumers requiring layout must wait
+for a complete contract. Never return mutable or half-initialized records to readers.
+
+Published contracts and bodies are immutable and stored separately. Publishing
+an analyzed body does not mutate its callable contract. Every entry has stable
+storage or an opaque stable handle, and backing-container growth cannot invalidate
+readers. Publish with synchronization that makes the completed record visible
+before its ready state. Retain records until all tasks using the session finish.
+
+Use short, sharded registry locks for lookup, interning, reservation, and state
+transitions. Construct records and perform analysis outside those locks. Do not
+hold a registry or specializer lock while requesting another service, analyzing
+code, or waiting for a dependency. Concurrent insertion of an equivalent type or
+declaration must return the same canonical identity and one publication owner.
+A failed publisher wakes all dependents with the same underlying failure.
+
+Declaration and type local IDs belong to the shared compilation session. Body
+operation local IDs belong to their owning module/body and require an explicit
+owner when referenced elsewhere. These identities must not be conflated. Local
+allocation order may vary with scheduling, but persistent IDs, linker symbols,
+serialized ordering, diagnostics, and output filenames must not depend on it.
+Canonicalize output traversal using existing persistent identities and stable
+source order, never raw allocation order.
+
+The published contract layer is incrementally extended with immutable entries.
+Workers can read existing entries while other workers safely publish new
+declarations and types, without rebuilding a whole-program contract snapshot.
+
+### Driver coordination and completion
+
+`Driver` owns the compilation session and one bounded compilation worker pool.
+The session owns published scopes, registries, specialization request records,
+pending body queues, and retained module contexts/results. The driver prepares
+contracts, submits module batches, drains generated work, advances to native
+compilation, validates results, links, and invokes debug dumping. Workers never
+recursively invoke the driver's whole compilation pipeline.
+
+The pool only executes submitted tasks within `--jobs`, affinity, quotas, and
+memory limits, and supports cancellation and joining. It does not suspend body
+analysis, manage continuations, or maintain a ready queue of paused callers.
+Do not introduce a separate `CompilationScheduler` abstraction or nested pools.
+
+Each module analysis task runs synchronously to completion or failure. Missing
+specialization contracts are prepared directly on the requesting thread through
+the specializer, outside registry locks. A caller finding an in-progress contract
+owned by another thread may wait for publication without holding registry locks;
+the producing thread must already be executing contract preparation, not be a
+queued job behind waiting module tasks. Contract preparation never waits for a
+queued body. Record these waits and detect invalid dependency cycles explicitly.
+
+After the initial module batch joins, the driver takes the pending specialization
+bodies and submits batches grouped by owner module. At most one body-analysis
+task may use a module context at once. New contracts are still prepared inline;
+newly discovered bodies are recorded for the next batch. Each specialization body
+is claimed exactly once. This preserves the existing recursive body analyzer
+without saving its call stack or adding resumable analysis.
+
+Use synchronized request/queue accounting: reserve a request before construction,
+register any required body before the request is settled, and join all producers
+before testing for completion. Completion requires an empty pending-body queue,
+no active producers, and no unresolved or failed contract requests. An empty queue
+while workers are active is not completion. Cancelled or failed work cannot count
+as successful completion. `--jobs 1` follows the same algorithm with inline
+contract preparation and later body batches, without waiting for itself.
+
+Freeze module definition sets only after all recursively discovered bodies and
+initializer work finish. This barrier prevents a late specialization request from
+adding a definition to an already emitted module. Body tasks publish results to
+their owner; synchronous contract preparation on another module's worker never
+mutates that owner's private analysis context. On error, the driver cancels work,
+wakes contract waiters, joins workers, and retains valid contexts for a requested
+partial debug dump. No final artifact is published.
+
+Batch boundaries and publication waits may leave workers idle. Measure their
+cost before proposing incremental work dispatch or resumable analysis. A
+module-call topological sort is unnecessary because ordinary calls consume ready
+contracts. Use dependency ordering for actual contract/layout requirements and
+cycle detection for synchronous specialization requests.
+
+## Implementation sequence
+
+### 1. Resolve top-level contracts without body analysis
+
+Split the current analyzer's declaration preparation from body analysis. Register
+source and imported names, visibility, generic parameters, callable signatures,
+nominal shapes, and required layouts. Resolve specialization contracts reached
+through top-level signatures, fields, aliases, and other declaration expressions
+to a fixed point. Preserve dependency order for top-level constants and layouts.
+
+Do not invoke function, method, or specialized body analysis during this stage.
+Creating a specialization contract reserves its identity and resolves its shape
+and signatures; it schedules the body for the module phase. Refactor current
+on-demand paths that conflate signature preparation with body construction.
+
+Identify contracts that genuinely require body-derived information before
+worker dispatch. Resolve them through an explicit driver-controlled prerequisite
+path before dependent module tasks, never by blocking a worker on a queued body.
+Until such a feature has a covered prerequisite path, select the existing serial
+compiler path for that input before starting parallel body analysis and record
+why. Preserve accepted programs and diagnostics; do not silently analyze bodies
+during top-level contract preparation or treat a worker error as a retry signal.
+Ordinary runtime global initializer expressions are analyzed in their owner
+modules later; their names and declared types are registered now. Preserve
+language rules for compile-time expressions and expose unresolved evaluation
+dependencies explicitly.
+
+Add a test seam that records any attempted body analysis during this stage.
+Exercise source, imported, and specialized declarations through it. The milestone
+is a complete usable top-level contract layer, not merely concurrent traversal
+of the current whole-program analyzer.
+
+### 2. Implement concurrent registries and specialization coordination
+
+Introduce explicit APIs for `reserve`, `lookup`, `publishContract`, `publishBody`,
+and `publishFailure`, plus type interning, contract readiness waits, and pending
+body registration. Express readiness explicitly rather than returning an
+unfinished object. Preserve existing persistent identity recipes, scope lookup,
+and visibility rules.
+Workers may add generated or body-local declarations and types through these
+APIs; body-local names remain in their owner's scope, not global module lookup.
+Snapshot registry iteration or use stable work lists; never iterate a container
+concurrently with unsynchronized insertion.
+
+Build on `GenericSpecializer`'s existing distinction between preparing signatures
+and queuing bodies for `analyzePendingBodies()`. Keep the body analyzer recursive
+and synchronous. Separate the shared request table from private construction
+contexts; the service is not one thread or a global lock around all specialization.
+
+Canonical requests include the existing origin, enclosing instance, type arguments,
+and variadic arguments. A request follows these rules:
+
+1. If its contract is ready, return the canonical declaration local ID immediately.
+2. If absent, atomically reserve the entry and become its construction owner.
+   Prepare the contract on this same thread in a private context using the
+   template's definition-site scope. Release registry locks before construction.
+3. Register its specialized body in the owner's pending queue exactly once and
+   publish the completed immutable contract. Continue analyzing the caller using
+   that contract; do not analyze the specialized body recursively at the call site.
+4. If another thread owns construction, wait for that entry to become ready or
+   failed, releasing locks while waiting. Publication/failure/cancellation wakes
+   all waiters. Never queue contract preparation behind potentially blocked callers.
+
+Track active contract-construction dependencies, including same-thread recursion
+and cross-thread waits. A legal recursive reference can use a reserved identity
+where a complete layout is not required; it must not wait on itself. When a
+complete contract is required, detect dependency cycles before waiting and preserve
+existing cycle diagnostics. Do not expose partial records or reject legal
+recursive references solely because another thread owns them. Body-dependent
+contracts use the driver prerequisite policy above, never this blocking path.
+
+Nested contract requests execute synchronously under the same rules. Each owns
+its temporary syntax and scope state. Mutually recursive calls in specialized
+bodies use already-published callable contracts; no caller waits for a callee's
+body to finish. Measure cross-thread publication waits before adding more complex
+suspension or work-stealing behavior.
+
+Assign source specializations to their generic origin's logical module, regardless
+of which caller first requests them. For imported generic origins, create a
+synthetic specialization module per imported module identity in this compilation.
+Generated methods, lambdas, and cleanup helpers follow their owning declaration.
+The specializer reserves the owner and records its body once; worker assignment
+never determines ownership. The driver dispatches pending bodies in owner-module
+batches after current tasks join. Module results accept these additions until
+discovery closure, then become immutable.
+
+A reservation loser reuses the canonical entry and does not start duplicate
+contract construction or enqueue another body. Type interning likewise discards
+unneeded private candidates. Test publication failure, repeated requests, recursive
+requests, and concurrent container growth before enabling module workers.
+
+### 3. Compile module bodies with isolated worker state
+
+Dispatch logical modules after top-level contract preparation. Each task reads
+published contracts and builds owned semantic bodies without mutating another
+module's syntax, scopes, type descriptions, or body records. Newly discovered
+specializations are requests to the shared service, not direct calls into another
+worker's analyzer. Buffer diagnostics and report them in stable source order.
+
+Refactor scope entry/exit so private scopes are owned by the module analysis
+context, with a read-only lookup boundary to published module scopes. Adapt the
+scope-tree dumper to the retained-context interface above. Keep specialization
+construction scopes private to their task and associate them with the owning
+module for rendering; they never become shared mutable scope-tree branches.
+
+Replace the downstream assumption that every consumer needs a complete, immutable
+whole-program `SemanticUnit`. Add an immutable module-body view referencing the
+session's published contracts; codegen and borrow checking may only request ready
+records. Keep the existing whole-unit adapter for legacy/compiler-tooling paths
+until separately migrated. This requires changes to builders and consumers, not
+concurrent writes into today's `SemanticUnitBuilder`.
+
+Run borrow checking on completed bodies with private loan/move state and coverage
+sets. Preserve declaration, initializer, target-assertion, and nested callable
+checks. Before native emission, combine coverage and validate that every semantic
+operation is accounted for. Publish immutable global initialization summaries,
+then resolve program-wide ordering and cycle checks without changing existing
+startup/destruction behavior. Any semantic or borrow failure prevents emission.
+
+Keep parsing serial initially: it is only about 0.14 s of the baseline. Parallel
+parsing is an optional later optimization with independent parsers and ordered
+AST merging, not a prerequisite for module compilation.
+
+### 4. Emit one LLVM module per Sun module
+
+Give each native task a private LLVM context, module, type resolver, function
+registry, debug metadata, and target state. Construct these lazily within the
+memory budget. Emit only the logical module's definitions and declarations for
+referenced definitions owned elsewhere. Types and declaration contracts may be
+shared read-only; LLVM objects may not.
+
+Define ownership for globals, aliases, vtables, constants, specializations,
+initializers, and generated helpers before emission. Preserve distinct addresses
+for distinct constants and globals. Put program-wide startup/shutdown orchestration,
+entry wrappers, and exactly-once exception storage in the support module. Emit
+module initialization helpers separately and invoke them in the validated global
+order, including any finer-grained ordering required by existing semantics.
+
+Feed these LLVM modules directly to the native backend. Do not merge application
+IR into one large LLVM module, clone it per partition, or split it by instruction
+count. Keep legacy partitioning only in the reference path. While the new mode
+is experimental, reject an explicitly supplied `--partition-size` together with
+`--parallel-modules`; the implicit legacy default does not apply to module mode.
+Document this distinction in CLI help and timing metadata.
+
+Resolve required Moon definitions once with existing reachability and symbol
+rules, preserving entry points, exports, initialization, vtables, address-taken
+functions, foreign references, and exception helpers. Stage immutable metadata
+and bitcode buffers rather than concurrently mutating `LibraryCache` or
+`MoonReader`. Use imported module boundaries where the artifact retains them;
+otherwise keep its available bitcode module as a separate backend input without
+inventing or requiring a new Moon format. Measure imported-unit costs separately.
+
+Retain ThinLTO for optimized builds: summarize each LLVM module once, construct
+the global index/import plan, then optimize and emit each module on the shared
+pool. This creates a required barrier for cross-module optimization; it does not
+require shared mutable LLVM modules. O0 omits ThinLTO. Keep serialization and
+summary work explicit, and do not assume eliminating partition cloning removes
+the measured ThinLTO planning cost.
+
+Keep source indexing, unwind metadata, native archives, and target flags correct
+for every object. Link once after all module tasks and global checks succeed.
+Clean partial outputs on failure and publish the executable atomically. Version
+the artifact cache policy for this new compilation strategy; worker count stays
+out of cache identity. Persistent incremental module caching remains follow-up
+work, not an implied benefit already delivered by separate compilation.
+
+### 5. Instrument, integrate, and choose the default from evidence
+
+Implement driver/pool timing with the initial worker infrastructure, before
+performance comparisons. Propagate `TimingBinding` and record logical module
+identity, requested/effective workers, queue delay, contract publication waits,
+inline contract preparation, body analysis, specialization batches, registry
+contention, batch idle time, completion barriers, borrow checking, IR emission,
+summary/import planning, and object emission.
+Preserve aggregate stage labels and version metadata if needed. Record critical
+path, total CPU work, memory, object counts, and module size distribution.
+
+Keep the original path as the reference and introduce `--parallel-modules`, off
+by default during development. `--jobs 1` must exercise the new module pipeline
+serially. Initially support native executables; keep Moon serialization, JIT,
+editor analysis, debug emission, and other output modes on existing paths until
+explicitly covered. Reject an explicitly requested unsupported experimental mode
+with a useful diagnostic. No language-level module interface change is required.
+
+Update CLI help, build-system documentation, driver and semantic ownership
+contracts, and benchmark metadata/readers. Benchmark results must label legacy
+instruction partitions versus Sun module units; do not silently compare them as
+identical partition layouts. Promote the new mode only after concrete and generic
+module compilation and the validation gates pass. Changes to package scheduling,
+distributed compilation, LLVM pass tuning, and module grouping/splitting are
+separate proposals driven by later measurements.
+
+## Validation and acceptance
+
+### Correctness
+
+Add focused coverage alongside the existing module, semantic-unit, borrow-checker,
+native-compilation, and Moon/ABI suites. Each test should prove one behavior:
+
+- Reopened and nested modules across files, file-local imports, root declarations,
+  forward references, mutual calls, and actual type/constant dependency cycles.
+- Inner-module lookup of outer types while the outer module's body task is
+  unfinished, preserving private-name access rules, shadowing, and per-file imports.
+- Private scope ownership and independent `currentScope_` values, including
+  successive module batches on different threads with no concurrent context use
+  and no private children attached to shared scopes.
+- Deterministic combined scope dumps after workers join, covering nested and
+  reopened modules, specialization contexts, and links without duplicate nodes.
+- Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
+  source/scope references alive until rendering finishes.
+- No body analysis during top-level preparation, including specializations in
+  signatures and fields; body-dependent contracts use the covered prerequisite
+  path or documented pre-dispatch serial fallback.
+- Cached specialization contracts return immediately; new contracts are prepared
+  inline and bodies run only in later owner-module batches, including `--jobs 1`.
+- A specialization requested from several modules, recursive and imported
+  generics, nested lambdas, generated methods, and deterministic persistent IDs.
+- Cross-thread publication waits, same-thread recursion, actual contract cycles,
+  and failure/cancellation wakeups without registry locks held while waiting.
+- Driver completion accounting with late body registration and multiple rounds
+  of discovered bodies, with one analysis and emission owner per definition.
+- Concurrent registry growth, canonical type interning, contract visibility,
+  publication failures waking dependents, and no observation of partial records.
+- Late specialization requests targeting an otherwise completed module; freeze
+  and emission occur only after discovery closure, with one definition per owner.
+- One LLVM module/object per logical source module, reopened fragments sharing
+  one owner, nested modules remaining distinct, and explicit support/import units.
+- Cross-module moves, loans, destructors, throwing calls, initializer ordering,
+  orphan semantic operations, and errors in more than one worker.
+- Imported globals, aliases, vtables, distinct constant addresses, native archives,
+  exception identity, stack traces, and exactly-once runtime storage definitions.
+- Identical diagnostics and normalized semantic output at 1, 2, 4, and 8 workers;
+  identical artifacts across worker counts under the same module strategy.
+  Legacy partitions versus Sun modules need ABI/runtime equivalence, not
+  identical bytes.
+- Cancellation, failed tasks, partial output cleanup, bounded-memory scheduling,
+  one worker, more requested workers than tasks, and concurrent specialization
+  requests without deadlock. Use ThreadSanitizer for isolated frontend/worker-pool
+  tests where supported and repeated shuffled scheduling for determinism checks.
+
+Run the relevant existing tests before broad validation. Build and run CTest
+from the Sun repository root according to `AGENTS.md`, using at most half the
+available cores. Do not run an unfiltered `sun_tests` directly. This plan itself
+only changes documentation and does not require a compiler rebuild.
+
+### Performance
+
+Rebuild a matching compiler and standard library, then finish all compiler builds
+and tests before timing. Retain fixed generated inputs and library artifacts.
+Compare legacy versus new mode at 1, 2, 4, and 8 workers with fixed affinity, at
+O0 and the normal optimized profile. Keep the legacy partition budget fixed and
+the new mode at one unit per logical module. Report both unit counts: this
+changes optimization boundaries as well as scheduling. Within the new mode,
+worker-count comparisons must use exactly the same module layout. Alternate mode
+order between rounds; collect one preparation build plus five measured builds for
+acceptance. Use one sample and small fixtures during development, reserving the
+full 288-build cross-language suite for milestones.
+
+Report elapsed medians/ranges, CPU time, peak memory, semantic task counts,
+effective workers, serial contract work, specialization requests/deduplication,
+registry contention, contract publication waits, batch idle time, serial fallback
+counts, native-unit counts, preparation time,
+executable size, and runtime checks. Include a large module, many tiny modules,
+and skewed module sizes to expose the limits of module-level concurrency. Include
+small programs, `sun_ui`, `sun_plot`, and the benchmark runner as real-program checks.
+Measure sustained runtime workloads as well as tiny generated checksum programs.
+
+Use these initial engineering gates for promotion to the default; they are
+targets to validate, not predictions:
+
+- At least 20% lower eight-worker total time for both optimized baseline and
+  optimized generics against a freshly measured legacy build on the same host.
+- No repeatable regression above 5% for one-worker or small-program compilation;
+  retain serial task execution for workloads where dispatch overhead dominates.
+- No peak-memory growth above 25% at the same worker limit, and no executable-size
+  growth above 5%, without a separately documented and approved tradeoff.
+- No repeatable sustained-runtime regression above 3%; investigate differences
+  with additional samples before accepting a changed optimization scope.
+- No correctness, ABI, diagnostic determinism, or artifact-determinism failures.
+
+If the timing range overlaps a proposed gain or regression, collect more samples
+on an otherwise idle machine. Do not install performance thresholds on variable
+hosted CI runners. CI should test correctness at available worker counts and
+record them; an eight-worker performance claim requires eight available CPUs.
+
+Deliver each numbered phase as reviewable changes with before/after evidence.
+Revisit priorities after the first semantic substage profile: a large serial
+import/contract cost needs its own reduction and cannot be fixed merely by
+adding body workers. The final deliverable is faster measured module compilation,
+not a larger thread count or an unverified claim of eightfold scaling.

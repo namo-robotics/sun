@@ -624,9 +624,8 @@ class SemanticUnitChecker {
             found != callableTargets.end()) {
           return found->second;
         }
-        return {&program.declarations()
-                     .get<TypedDeclarationRecord>(storage->declaration)
-                     .lifetimes};
+        return {
+            &program.declarations().get(storage->declaration).getLifetimes()};
       }
     }
     return {};
@@ -663,12 +662,10 @@ class SemanticUnitChecker {
     if (allowed && externalTarget) {
       allowed = externalSource;
       if (allowed) {
-        const auto& from = program.declarations().get<TypedDeclarationRecord>(
-            source.declaration);
-        const auto& to = program.declarations().get<TypedDeclarationRecord>(
-            target.declaration);
-        const auto first = from.lifetimes.lifetime;
-        const auto second = to.lifetimes.lifetime;
+        const auto& from = program.declarations().get(source.declaration);
+        const auto& to = program.declarations().get(target.declaration);
+        const auto first = from.getLifetimes().lifetime;
+        const auto second = to.getLifetimes().lifetime;
         allowed = initializing || source.declaration == target.declaration ||
                   first.kind == LifetimeKind::Static ||
                   (first.kind == LifetimeKind::Parameter &&
@@ -676,7 +673,7 @@ class SemanticUnitChecker {
                    first.parameter == second.parameter) ||
                   (to.name == "this" && first.kind == LifetimeKind::Receiver);
         if (!allowed) {
-          for (const auto& bound : to.lifetimes.arguments) {
+          for (const auto& bound : to.getLifetimes().arguments) {
             allowed |=
                 (from.name == "this" && bound.kind == LifetimeKind::Receiver) ||
                 (first.kind == LifetimeKind::Parameter &&

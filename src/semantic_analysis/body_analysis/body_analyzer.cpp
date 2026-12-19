@@ -75,6 +75,8 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
     return;
   }
 
+  sema_.requireBodyAnalysisAllowed(func);
+
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
       ctx_.expressionFacts().name(proto).display(),
@@ -143,6 +145,12 @@ bool BodyAnalyzer::requiresFunctionBodyAnalysis(
     if (func.isCExtern()) {
       validateExternSignature(ctx_.state().prototypes, func);
     }
+    return false;
+  }
+
+  // Compiled declarations may carry an empty block instead of a null body.
+  // There are no statements or return paths to recheck in an imported stub.
+  if (ctx_.isInMoonScope() && func.getBody().getBody().empty()) {
     return false;
   }
 
@@ -278,6 +286,7 @@ void BodyAnalyzer::analyzeFunctionStatements(
 }
 
 void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
+  sema_.requireBodyAnalysisAllowed(lambda);
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
 
   // Enter function scope (empty signature - lambdas are anonymous)
@@ -319,6 +328,7 @@ void BodyAnalyzer::analyzeMethodWithBindings(
     std::shared_ptr<sun::types::ClassType> classType,
     const std::vector<std::string>& typeParams,
     const std::vector<TypePtr>& typeArgs) {
+  sema_.requireBodyAnalysisAllowed(methodFunc);
   SemanticContext::SourceFileGuard sourceFile(ctx_,
                                               methodFunc.getSourceFileId());
   // Step 2: Set up scope with type parameter bindings (only if needed)

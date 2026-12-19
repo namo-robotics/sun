@@ -42,11 +42,9 @@ foreach(header IN ITEMS
         declarations/module_declaration_record
         declarations/parameter_declaration_record
         declarations/reference_declaration_record
-        declarations/scoped_declaration_record
         declarations/specialization
         declarations/template_record
         declarations/type_parameter_declaration_record
-        declarations/typed_declaration_record
         declarations/variable_declaration_record
         declarations/variant_declaration_record
         declaration ../declaration_registry ../declaration_kind type type_table
