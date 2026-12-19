@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/types.h"
 
 /** Applies type rules to syntax and reports source-located semantic errors. */
@@ -27,7 +27,7 @@ bool isStaticPtrMethod(const std::string &name);
  */
 sun::types::TypePtr resolveStaticPtrMethodType(
     const sun::types::StaticPointerType &ptrType, const std::string &name,
-    size_t argCount, const sun::support::Position &loc);
+    size_t argCount, const sun::support::SourceLocation &loc);
 
 /** True for a builtin array method name: ndims() or dim(i). */
 bool isArrayMethod(const std::string &name);
@@ -38,6 +38,6 @@ bool isArrayMethod(const std::string &name);
  */
 sun::types::TypePtr resolveArrayMethodType(
     const std::string &name, const std::vector<sun::types::TypePtr> &argTypes,
-    const sun::support::Position &loc);
+    const sun::support::SourceLocation &loc);
 
 }  // namespace sun::semantic_analysis::type_analysis

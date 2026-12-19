@@ -7,7 +7,7 @@
 
 #include "ast/block_expr_ast.h"
 #include "lsp/semantic_queries.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -17,7 +17,8 @@ namespace sun::lsp {
 struct Hover {
   std::string code;           // Sun-syntax text shown to the user
   std::string documentation;  // Comment written above the symbol's declaration
-  sun::support::Position range;  // Span of the hovered construct (byte offsets)
+  sun::support::SourceLocation
+      range;  // Span of the hovered construct (byte offsets)
 };
 
 /**

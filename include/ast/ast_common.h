@@ -121,13 +121,13 @@ struct TypeParameter {
  */
 struct LifetimeParameter {
   std::string name;
-  sun::support::Position span;
+  sun::support::SourceLocation span;
 
   /** Creates a named lifetime parameter retaining its source position. */
   LifetimeParameter() = default;
 
   /** Creates a named lifetime parameter retaining its source position. */
-  explicit LifetimeParameter(std::string n, sun::support::Position s = {})
+  explicit LifetimeParameter(std::string n, sun::support::SourceLocation s = {})
       : name(std::move(n)), span(std::move(s)) {}
 
   /** Compares the stored values for equality. */

@@ -5,7 +5,6 @@
 // Integer formatting is emitted IR (portable); the final write goes through
 // libc (see include/codegen/intrinsics/libc.h).
 
-#include <cstdint>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -16,10 +15,12 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+
+#include <cstdint>
+
 #include "codegen/codegen.h"
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/libc.h"
-
 
 using namespace llvm;
 

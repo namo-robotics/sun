@@ -24,7 +24,7 @@
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/enum_type.h"
 #include "types/type.h"
@@ -174,7 +174,7 @@ void checkCharOperands(const ExpressionFacts& expressionFacts,
 }
 
 TypePtr unifyTernaryTypes(const TypePtr& thenType, const TypePtr& elseType,
-                          std::optional<sun::support::Position> loc) {
+                          std::optional<sun::support::SourceLocation> loc) {
   auto result = TypeInferer::branches(thenType, elseType,
                                       isAssignableTo(thenType, elseType),
                                       isAssignableTo(elseType, thenType));
@@ -221,7 +221,7 @@ TypePtr resolveArrayLiteralType(ExpressionFacts& expressionFacts,
 void validateEnumPayloadType(const TypePtr& type,
                              const sun::types::EnumType& enumType,
                              const std::string& variantName,
-                             const sun::support::Position& location) {
+                             const sun::support::SourceLocation& location) {
   const std::string context = "Payload of variant '" + variantName +
                               "' in enum '" + enumType.getDisplayName() + "'";
   if (!type || type->isVoid()) {

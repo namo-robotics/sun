@@ -44,7 +44,7 @@ std::vector<TestItem> collectTests(const sun::ast::BlockExprAST& ast,
 struct TestSpan {
   std::string id;
   std::string label;
-  sun::support::Position span;
+  sun::support::SourceLocation span;
   std::string filePath;  // normalized
 };
 

@@ -87,8 +87,8 @@
 #include "serialization/metadata_references.h"
 #include "serialization/source_file_ids.h"
 #include "support/error.h"
-#include "support/position.h"
 #include "support/source_file.h"
+#include "support/source_location.h"
 #include "support/sun_path.h"
 #include "support/target_os.h"
 #include "support/timing/stage_definitions.h"
@@ -130,7 +130,7 @@ using sun::ast::VariableCreationAST;
 using sun::ast::VariableReferenceAST;
 using sun::ast::VariadicParam;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -147,7 +147,7 @@ namespace sun::parsing {
 // === Implement all parsing functions ===
 
 std::unique_ptr<ExprAST> Parser::parseNumberExpr() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::unique_ptr<ExprAST> result;
   if (curTok.kind == TokenKind::INTEGER ||
       curTok.kind == TokenKind::TYPED_INTEGER) {
@@ -164,7 +164,7 @@ std::unique_ptr<ExprAST> Parser::parseNumberExpr() {
 
 // 'a' (a char) and b'a' (a u8); the lexer has already decoded the escape.
 std::unique_ptr<ExprAST> Parser::parseCharLiteral() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   bool isByte = curTok.kind == TokenKind::BYTE_LITERAL;
   auto result = std::make_unique<sun::ast::CharLiteralAST>(
       static_cast<uint32_t>(curTok.getCharValue().value()), isByte);
@@ -173,7 +173,7 @@ std::unique_ptr<ExprAST> Parser::parseCharLiteral() {
 }
 
 std::unique_ptr<ExprAST> Parser::parseStringLiteral() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   auto result =
       std::make_unique<sun::ast::StringLiteralAST>(curTok.getString().value());
   getNextToken();  // consume the string
@@ -182,7 +182,7 @@ std::unique_ptr<ExprAST> Parser::parseStringLiteral() {
 
 std::unique_ptr<ExprAST> Parser::parseArrayLiteral() {
   assert(curTok.kind == TokenKind::BRACKET_OPEN);
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat '['
 
   std::vector<std::unique_ptr<ExprAST>> elements;
@@ -221,7 +221,7 @@ std::unique_ptr<ExprAST> Parser::parseArrayLiteral() {
 
 std::unique_ptr<ExprAST> Parser::parseParenExpr() {
   assert(curTok.kind == TokenKind::PAREN_OPEN);
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat (
   auto v = parseExpression();
   if (!v) {
@@ -235,7 +235,7 @@ std::unique_ptr<ExprAST> Parser::parseParenExpr() {
 }
 
 unique_ptr<sun::ast::IfExprAST> Parser::parseIfStatement() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat the 'if'
 
   auto Cond = parseExpression();
@@ -296,7 +296,7 @@ Parser::ParsedPattern Parser::parsePattern() {
     Token savedPrevTok = prevTok_;
     auto savedLexerPos = lexer.getPosition();
     auto savedTokenStack = tokenStack;
-    Position start = captureStart();
+    SourceLocation start = captureStart();
     getNextToken();
     if (curTok.kind == TokenKind::IDENTIFIER ||
         curTok.kind == TokenKind::UNDERSCORE) {
@@ -346,8 +346,8 @@ Parser::ParsedPattern Parser::parsePattern() {
     auto savedLexerPos = lexer.getPosition();
     auto savedTokenStack = tokenStack;
 
-    Position start = captureStart();
-    Position idLoc = start;
+    SourceLocation start = captureStart();
+    SourceLocation idLoc = start;
     idLoc.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
     std::string firstName = curTok.getIdentifier().value();
     getNextToken();  // eat identifier
@@ -425,7 +425,7 @@ Parser::ParsedPattern Parser::parsePattern() {
 
 // Parse match expression: match value { pattern => expr, ... }
 unique_ptr<sun::ast::MatchExprAST> Parser::parseMatchExpression() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'match'
 
   // Parse the discriminant expression
@@ -500,7 +500,7 @@ unique_ptr<sun::ast::MatchExprAST> Parser::parseMatchExpression() {
 // spelled the same way but opens with 'test_function' and takes no
 // parameters, no return type and no type parameters.
 unique_ptr<FunctionAST> Parser::parseFunction(bool isClassMethod, bool isTest) {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'function' / 'method' / 'test_function'
 
   // Allow both regular identifiers and intrinsic identifiers (e.g., __index__)
@@ -558,7 +558,7 @@ unique_ptr<FunctionAST> Parser::parseFunction(bool isClassMethod, bool isTest) {
 // Neither takes 'public' or 'method', declares a return type, or has type
 // parameters; both are always public. deinit takes no parameters.
 unique_ptr<FunctionAST> Parser::parseLifecycleMethod() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::string name = curTok.getIdentifier().value();
   getNextToken();  // eat 'init' / 'deinit'
 
@@ -711,7 +711,7 @@ bool Parser::isLambdaLiteralStart() {
 // value moves in, a scalar copies. Names left out of the list entirely are
 // captured by value, and compound types may not be.
 unique_ptr<LambdaAST> Parser::parseLambda() {
-  Position lambdaLoc = captureStart();
+  SourceLocation lambdaLoc = captureStart();
 
   std::vector<sun::ast::LifetimeParameter> lifetimeParameters;
   auto typeParameters = parseTypeParameterList(&lifetimeParameters);
@@ -792,7 +792,7 @@ unique_ptr<ExprAST> Parser::parseFunctionLiteral(
     bool isLifecycleMethod,
     std::vector<sun::ast::LifetimeParameter> lifetimeParameters,
     bool isTestFunction) {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   expectCurrentTokenKind(TokenKind::PAREN_OPEN,
                          "Expected '(' in function literal");
 
@@ -918,7 +918,7 @@ unique_ptr<ExprAST> Parser::parseFunctionLiteral(
   }
 
   // Signature span ends at the last token before the body
-  Position protoLoc = start;
+  SourceLocation protoLoc = start;
   protoLoc.setEnd(prevTok_.end.line, prevTok_.end.column, prevTok_.end.offset);
 
   // Parse function body
@@ -950,7 +950,7 @@ unique_ptr<ExprAST> Parser::parseFunctionLiteral(
 // Only reachable where an initializer is expected, so there is no ambiguity
 // with a block: a bare block is not a value.
 unique_ptr<StructLiteralAST> Parser::parseStructLiteral() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat '{'
 
   std::vector<sun::ast::StructLiteralAST::FieldInit> fields;
@@ -961,7 +961,7 @@ unique_ptr<StructLiteralAST> Parser::parseStructLiteral() {
       throwIdentifierError("expected a field name in struct literal");
       return nullptr;
     }
-    Position fieldLoc = captureStart();
+    SourceLocation fieldLoc = captureStart();
     std::string fieldName = curTok.getIdentifier().value();
     getNextToken();  // eat field name
 
@@ -1004,7 +1004,7 @@ unique_ptr<StructLiteralAST> Parser::parseStructLiteral() {
 // Internal helper that parses var declaration without consuming trailing
 // semicolon
 unique_ptr<VariableCreationAST> Parser::parseVarDeclaration() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   bool isConst = curTok.kind == TokenKind::CONST;
   getNextToken();  // eat 'var' / 'const'
 
@@ -1057,7 +1057,7 @@ unique_ptr<VariableCreationAST> Parser::parseVarStatement() {
 }
 
 unique_ptr<sun::ast::ReferenceCreationAST> Parser::parseRefStatement(
-    Position refLoc, bool isMutable) {
+    SourceLocation refLoc, bool isMutable) {
   getNextToken();  // eat the 'ref'
 
   // Require identifier
@@ -1087,7 +1087,7 @@ unique_ptr<sun::ast::ReferenceCreationAST> Parser::parseRefStatement(
 }
 
 unique_ptr<ExprAST> Parser::parseConstStatement() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   Token constTok = curTok;
   getNextToken();  // eat 'const'
 
@@ -1110,7 +1110,7 @@ unique_ptr<ExprAST> Parser::parseConstStatement() {
 unique_ptr<ExprAST> Parser::parseIdentifierExpr() {
   std::string idName = std::get<std::string>(curTok.value);
   // Create position with file path and end position
-  Position idLoc = captureStart();
+  SourceLocation idLoc = captureStart();
   idLoc.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
 
   getNextToken();  // eat identifier
@@ -1245,7 +1245,7 @@ unique_ptr<ExprAST> Parser::parseUnary() {
 
   if (curTok.kind == TokenKind::MINUS || curTok.kind == TokenKind::NOT ||
       curTok.kind == TokenKind::TILDE) {
-    Position start = captureStart();
+    SourceLocation start = captureStart();
     Token opTok = curTok;
     getNextToken();  // eat the operator
 
@@ -1307,8 +1307,8 @@ unique_ptr<ExprAST> Parser::parsePrimary() {
     case TokenKind::TEMPLATE_STRING: {
       // Parse interpolated template string: `Hello ${name}!`
       std::string content = curTok.getTemplateString().value();
-      Position tokStart = curTok.start;
-      Position tokEnd = curTok.end;
+      SourceLocation tokStart = curTok.start;
+      SourceLocation tokEnd = curTok.end;
       getNextToken();  // consume the template string token
       usesStringInterpolation_ = true;
       base = InterpolatedStringParser::parseToAst(
@@ -1331,7 +1331,7 @@ unique_ptr<ExprAST> Parser::parsePrimary() {
       base = parseConstStatement();
       break;
     case TokenKind::THIS: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       base = std::make_unique<sun::ast::ThisExprAST>();
       getNextToken();  // eat 'this'
       base = finishNode(std::move(base), start);
@@ -1343,7 +1343,7 @@ unique_ptr<ExprAST> Parser::parsePrimary() {
           "such as '() => i32 { return 0; }' instead");
       break;
     case TokenKind::TRY: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       getNextToken();
       if (curTok.kind != TokenKind::BRACE_OPEN) {
         parsingError(
@@ -1391,21 +1391,21 @@ unique_ptr<ExprAST> Parser::parsePrimary() {
       base = parseUnsafeBlock();
       break;
     case TokenKind::NULL_LITERAL: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       base = std::make_unique<sun::ast::NullLiteralAST>();
       getNextToken();  // eat 'null'
       base = finishNode(std::move(base), start);
       break;
     }
     case TokenKind::TRUE_LITERAL: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       base = std::make_unique<sun::ast::BoolLiteralAST>(true);
       getNextToken();  // eat 'true'
       base = finishNode(std::move(base), start);
       break;
     }
     case TokenKind::FALSE_LITERAL: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       base = std::make_unique<sun::ast::BoolLiteralAST>(false);
       getNextToken();  // eat 'false'
       base = finishNode(std::move(base), start);
@@ -1438,7 +1438,7 @@ unique_ptr<ExprAST> Parser::parsePostfixExpr(unique_ptr<ExprAST> base) {
         while (true) {
           // Parse slice component: either single index or range slice
           // Cases: expr, :, :expr, expr:, expr:expr
-          Position compStart = captureStart();
+          SourceLocation compStart = captureStart();
           std::unique_ptr<ExprAST> start = nullptr;
           std::unique_ptr<ExprAST> end = nullptr;
           bool isRange = false;
@@ -1508,7 +1508,7 @@ unique_ptr<ExprAST> Parser::parsePostfixExpr(unique_ptr<ExprAST> base) {
         return nullptr;
       }
 
-      Position baseStart = base->getLocation();
+      SourceLocation baseStart = base->getLocation();
       base = std::make_unique<sun::ast::IndexAST>(std::move(base),
                                                   std::move(indices));
       extendSpan(*base, baseStart);
@@ -1575,7 +1575,7 @@ unique_ptr<ExprAST> Parser::parsePostfixExpr(unique_ptr<ExprAST> base) {
         }
       }
 
-      Position baseStart = base->getLocation();
+      SourceLocation baseStart = base->getLocation();
       base = std::make_unique<MemberAccessAST>(
           std::move(base), std::move(memberName), std::move(typeArgs));
       extendSpan(*base, baseStart);
@@ -1609,7 +1609,7 @@ unique_ptr<ExprAST> Parser::parsePostfixExpr(unique_ptr<ExprAST> base) {
 
       // Create a unified call expression (callee is an expression)
       // The call spans from the callee's start to the closing ')'
-      Position callLoc = base->getLocation();
+      SourceLocation callLoc = base->getLocation();
       base = std::make_unique<sun::ast::CallExprAST>(std::move(base),
                                                      std::move(args));
       extendSpan(*base, callLoc);
@@ -1667,7 +1667,7 @@ void Parser::parseQualifiedNameTail(std::string& name) {
 // semantic analysis, not here.
 sun::ast::TypeConstraint Parser::parseTypeConstraint(
     const std::string& paramName) {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
 
   if (curTok.kind == TokenKind::INTERFACE) {
     getNextToken();
@@ -1736,7 +1736,7 @@ std::vector<sun::ast::TypeParameter> Parser::parseTypeParameterList(
     if (!lifetimesOut) {
       parsingError("lifetime parameters are not supported here");
     }
-    Position span = captureStart();
+    SourceLocation span = captureStart();
     span.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
     std::string name = curTok.getLifetimeName().value();
     if (name == "this") {
@@ -1795,7 +1795,7 @@ std::vector<sun::ast::TypeParameter> Parser::parseTypeParameterList(
 
 // Parse a type annotation, including function and lambda callable types.
 sun::ast::TypeAnnotation Parser::parseTypeAnnotation() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   sun::ast::TypeAnnotation type = parseTypeAnnotationImpl();
   start.setEnd(prevTok_.end.line, prevTok_.end.column, prevTok_.end.offset);
   type.span = std::move(start);
@@ -2039,7 +2039,7 @@ sun::ast::TypeAnnotation Parser::parseTypeAnnotationImpl() {
       getNextToken();  // eat ','
 
       sun::ast::ArrayDimension dimension;
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       if (curTok.kind == TokenKind::INTEGER) {
         dimension.size = static_cast<size_t>(curTok.getInteger().value());
         getNextToken();  // eat integer
@@ -2190,8 +2190,8 @@ static bool isAssignmentOp(TokenKind kind) {
 // Shared tail for `name = rhs` / `name op= rhs` once the target identifier
 // has been consumed and curTok is the assignment operator. Does not consume
 // the trailing ';' (the for-loop increment has none).
-unique_ptr<ExprAST> Parser::finishVariableAssignment(const std::string& name,
-                                                     const Position& namePos) {
+unique_ptr<ExprAST> Parser::finishVariableAssignment(
+    const std::string& name, const SourceLocation& namePos) {
   Token opTok = curTok;
   getNextToken();  // eat '=' or 'op='
   auto value = parseExpression();
@@ -2228,7 +2228,7 @@ unique_ptr<ExprAST> Parser::finishMemberAssignment(unique_ptr<ExprAST> lhs) {
     parsingError("expected ';' after member assignment");
   }
 
-  Position start = lhs->getLocation();
+  SourceLocation start = lhs->getLocation();
   if (compoundToBinaryOp(opTok.kind)) {
     // Compound: keep the whole member access as the assignment target
     return finishNode(std::make_unique<CompoundAssignmentAST>(
@@ -2264,7 +2264,7 @@ unique_ptr<ExprAST> Parser::finishIndexedAssignment(unique_ptr<ExprAST> expr) {
     parsingError("expected ';' after indexed assignment");
   }
 
-  Position start = expr->getLocation();
+  SourceLocation start = expr->getLocation();
   if (compoundToBinaryOp(opTok.kind)) {
     return finishNode(std::make_unique<CompoundAssignmentAST>(
                           std::move(expr), opTok, std::move(value)),
@@ -2344,7 +2344,7 @@ unique_ptr<ExprAST> Parser::parseExpression() {
 
   // Ternary conditional: cond ? then : else (right-associative)
   if (curTok.kind == TokenKind::QUESTION) {
-    Position qLoc = curTok.start;
+    SourceLocation qLoc = curTok.start;
     getNextToken();  // eat '?'
     auto thenExpr = parseExpression();
     if (!thenExpr) {
@@ -2358,7 +2358,7 @@ unique_ptr<ExprAST> Parser::parseExpression() {
     if (!elseExpr) {
       return nullptr;
     }
-    Position start = expr->getLocation();
+    SourceLocation start = expr->getLocation();
     auto ternary = std::make_unique<sun::ast::TernaryExprAST>(
         std::move(expr), std::move(thenExpr), std::move(elseExpr), qLoc);
     extendSpan(*ternary, start);
@@ -2398,7 +2398,7 @@ std::unique_ptr<ExprAST> Parser::parseBinOpRhs(int exprPrec,
       }
     }
 
-    Position start = lhs->getLocation();
+    SourceLocation start = lhs->getLocation();
     lhs = std::make_unique<sun::ast::BinaryExprAST>(binOp, std::move(lhs),
                                                     std::move(rhs));
     extendSpan(*lhs, start);
@@ -2406,7 +2406,7 @@ std::unique_ptr<ExprAST> Parser::parseBinOpRhs(int exprPrec,
 }
 
 std::unique_ptr<PrototypeAST> Parser::parsePrototype() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::string fnName;
 
   // Allow both regular identifiers and intrinsic identifiers (e.g., __index__)
@@ -2516,7 +2516,7 @@ std::unique_ptr<PrototypeAST> Parser::parsePrototype() {
 }
 
 unique_ptr<BlockExprAST> Parser::parseBlock(BlockKind kind, bool itemLevel) {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::vector<unique_ptr<ExprAST>> body;
 
   expectCurrentTokenKind(TokenKind::BRACE_OPEN, "expected '{'");
@@ -2545,7 +2545,7 @@ unique_ptr<BlockExprAST> Parser::parseBlock(BlockKind kind, bool itemLevel) {
 
 unique_ptr<BlockExprAST> Parser::parseProgram() {
   TimingStage parseTiming(TimingStages::Parse);
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::vector<unique_ptr<ExprAST>> body;
 
   atItemLevel_ = true;
@@ -2623,7 +2623,7 @@ unique_ptr<ExprAST> Parser::parseStatement() {
     return parseStatementCore();
   }
 
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   parsePublic();
   if (!atItemLevel_) {
     parsingError("'public' is only allowed on module-level declarations");
@@ -2806,7 +2806,7 @@ unique_ptr<ExprAST> Parser::parseStatementCore() {
     }
     case TokenKind::THIS: {
       // Handle this.field = value; or this.method(...);
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       auto thisExpr = std::make_unique<sun::ast::ThisExprAST>();
       getNextToken();  // eat 'this'
       thisExpr = finishNode(std::move(thisExpr), start);
@@ -2843,7 +2843,7 @@ unique_ptr<ExprAST> Parser::parseStatementCore() {
     }
     case TokenKind::RETURN: {
       // parse return <expr>; or return;
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       getNextToken();  // eat 'return'
       {
         std::unique_ptr<ExprAST> expr;
@@ -2873,7 +2873,7 @@ unique_ptr<ExprAST> Parser::parseStatementCore() {
       return tryExpr;
     }
     case TokenKind::THROW: {
-      Position start = captureStart();
+      SourceLocation start = captureStart();
       getNextToken();
       auto value =
           curTok.kind == TokenKind::SEMI_COLON ? nullptr : parseExpression();
@@ -2903,7 +2903,7 @@ unique_ptr<ExprAST> Parser::parseStatementCore() {
 }
 
 unique_ptr<ExprAST> Parser::parseForLoop() {
-  Position forStart = captureStart();
+  SourceLocation forStart = captureStart();
   getNextToken();  // eat 'for'
 
   expectCurrentTokenKind(TokenKind::PAREN_OPEN, "Expected '(' after 'for'");
@@ -3058,7 +3058,7 @@ unique_ptr<ExprAST> Parser::parseForLoop() {
 }
 
 unique_ptr<sun::ast::WhileExprAST> Parser::parseWhileLoop() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'while'
 
   expectCurrentTokenKind(TokenKind::PAREN_OPEN, "Expected '(' after 'while'");
@@ -3091,7 +3091,7 @@ unique_ptr<sun::ast::WhileExprAST> Parser::parseWhileLoop() {
 }
 
 unique_ptr<sun::ast::BreakAST> Parser::parseBreak() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'break'
 
   // Expect semicolon after break
@@ -3103,7 +3103,7 @@ unique_ptr<sun::ast::BreakAST> Parser::parseBreak() {
 }
 
 unique_ptr<sun::ast::ContinueAST> Parser::parseContinue() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'continue'
 
   // Expect semicolon after continue
@@ -3115,7 +3115,7 @@ unique_ptr<sun::ast::ContinueAST> Parser::parseContinue() {
 }
 
 std::unique_ptr<ExprAST> Parser::parseExtern() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'extern'
 
   // Only the C ABI exists today. The spelling is optional.
@@ -3190,7 +3190,7 @@ std::unique_ptr<ExprAST> Parser::parseExtern() {
 
 /** Parses source dependencies and target-specific manifest settings. */
 unique_ptr<sun::ast::ManifestAST> Parser::parseManifest() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'manifest'
 
   expectCurrentTokenKind(TokenKind::BRACE_OPEN,
@@ -3589,7 +3589,7 @@ std::vector<ManifestMoonDependency> Parser::parseManifestMoons() {
 // - Forward function declaration: declare function name(args) RetType;
 // - Type declaration: declare [Alias =] Type<Args>;
 unique_ptr<ExprAST> Parser::parseDeclareStatement() {
-  Position declStart = captureStart();
+  SourceLocation declStart = captureStart();
   getNextToken();  // eat 'declare'
 
   // Check for forward function declaration: declare function name(args)
@@ -3676,7 +3676,7 @@ unique_ptr<ExprAST> Parser::parseDeclareStatement() {
 //   module std.io { } expands to module std { module io { } }
 // Supports both 'module' (preferred) and 'namespace' (legacy) keywords
 unique_ptr<ModuleAST> Parser::parseModuleDecl() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'module' or 'namespace'
 
   expectCurrentTokenKind(TokenKind::IDENTIFIER, "expected module name");
@@ -3684,12 +3684,12 @@ unique_ptr<ModuleAST> Parser::parseModuleDecl() {
   /** A module-path component and its source position. */
   struct Segment {
     std::string name;
-    Position location;
+    SourceLocation location;
   };
 
   std::vector<Segment> segments;
   while (true) {
-    Position location = captureStart();
+    SourceLocation location = captureStart();
     location.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
     segments.push_back({curTok.getIdentifier().value(), std::move(location)});
     getNextToken();  // eat identifier
@@ -3731,7 +3731,7 @@ unique_ptr<ModuleAST> Parser::parseModuleDecl() {
 //   using std;           -> import all from std
 //   using std.Vec;       -> import specific symbol Vec from std
 unique_ptr<UsingAST> Parser::parseUsingStatement() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'using'
 
   std::vector<std::string> namespacePath;
@@ -3801,7 +3801,7 @@ unique_ptr<ExprAST> Parser::parseQualifiedOrSimpleName() {
     return nullptr;
   }
 
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   std::string firstName = curTok.getIdentifier().value();
   getNextToken();  // eat first identifier
 
@@ -4305,7 +4305,7 @@ std::unique_ptr<BlockExprAST> Parser::parseString(const std::string& source) {
 // Parse class definition: class ClassName implements Interface1, Interface2 {
 // fields and methods }
 unique_ptr<ClassDefinitionAST> Parser::parseClassDefinition() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   const bool exception = curTok.kind == TokenKind::EXCEPTION;
   const bool packed = curTok.kind == TokenKind::PACKED_CLASS;
   getNextToken();  // eat 'class' or 'packed_class'
@@ -4411,7 +4411,7 @@ unique_ptr<ClassDefinitionAST> Parser::parseClassDefinition() {
       getNextToken();
       continue;
     }
-    Position memberStart = captureStart();
+    SourceLocation memberStart = captureStart();
     Visibility memberVis =
         parsePublic() ? Visibility::Public : Visibility::Private;
     bool isConstMethod = parseConstModifier();
@@ -4435,7 +4435,7 @@ unique_ptr<ClassDefinitionAST> Parser::parseClassDefinition() {
       expectCurrentTokenKind(TokenKind::IDENTIFIER,
                              "expected field name in class definition");
 
-      Position fieldLoc = captureStart();  // Location before eating token
+      SourceLocation fieldLoc = captureStart();  // Location before eating token
       fieldLoc.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
       std::string fieldName = curTok.getIdentifier().value();
       getNextToken();  // eat field name
@@ -4571,7 +4571,7 @@ unique_ptr<ClassDefinitionAST> Parser::parseClassDefinition() {
 // Parse interface definition: interface InterfaceName<T, U> { fields and
 // methods } Methods can have optional default implementations
 unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'interface'
 
   expectCurrentTokenKind(TokenKind::IDENTIFIER,
@@ -4605,7 +4605,7 @@ unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
   // Parse interface body (fields and methods)
   while (curTok.kind != TokenKind::BRACE_CLOSE &&
          curTok.kind != TokenKind::TOK_EOF) {
-    Position memberStart = captureStart();
+    SourceLocation memberStart = captureStart();
     Visibility memberVis =
         parsePublic() ? Visibility::Public : Visibility::Private;
     bool isConstMethod = parseConstModifier();
@@ -4630,7 +4630,7 @@ unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
         return nullptr;
       }
 
-      Position fieldLoc = captureStart();  // Location before eating token
+      SourceLocation fieldLoc = captureStart();  // Location before eating token
       fieldLoc.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
       std::string fieldName = curTok.getIdentifier().value();
       getNextToken();  // eat field name
@@ -4658,7 +4658,7 @@ unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
       // 1. Just a signature: method name(args) returnType;
       // 2. Full method with default impl: method name(args) returnType { body }
 
-      Position methodStart = captureStart();
+      SourceLocation methodStart = captureStart();
       getNextToken();  // eat 'method'
 
       // Allow both regular identifiers and intrinsic identifiers
@@ -4746,7 +4746,7 @@ unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
       }
 
       // Signature span ends at the last token before the body/semicolon
-      Position protoLoc = methodStart;
+      SourceLocation protoLoc = methodStart;
       protoLoc.setEnd(prevTok_.end.line, prevTok_.end.column,
                       prevTok_.end.offset);
 
@@ -4826,7 +4826,7 @@ unique_ptr<InterfaceDefinitionAST> Parser::parseInterfaceDefinition() {
 // Parse enum definition: enum Name { Variant1, Variant2, ... }
 // Syntax: enum ColorName { Red, Green, Blue }
 unique_ptr<EnumDefinitionAST> Parser::parseEnumDefinition() {
-  Position start = captureStart();
+  SourceLocation start = captureStart();
   getNextToken();  // eat 'enum'
 
   expectCurrentTokenKind(TokenKind::IDENTIFIER,
@@ -4870,7 +4870,7 @@ unique_ptr<EnumDefinitionAST> Parser::parseEnumDefinition() {
     expectCurrentTokenKind(TokenKind::IDENTIFIER,
                            "expected variant name in enum definition");
 
-    Position variantLoc = captureStart();
+    SourceLocation variantLoc = captureStart();
     variantLoc.setEnd(curTok.end.line, curTok.end.column, curTok.end.offset);
     std::string variantName = curTok.getIdentifier().value();
     getNextToken();  // eat variant name
@@ -4959,7 +4959,7 @@ unique_ptr<EnumDefinitionAST> Parser::parseEnumDefinition() {
 
 // Parse an unsafe block or a single unary expression.
 unique_ptr<ExprAST> Parser::parseUnsafeBlock() {
-  Position loc = captureStart();
+  SourceLocation loc = captureStart();
   getNextToken();  // eat 'unsafe'
 
   if (curTok.kind != TokenKind::BRACE_OPEN) {

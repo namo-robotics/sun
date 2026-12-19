@@ -35,6 +35,34 @@ class SemanticUnitBuilder {
   SemanticContext *context_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
+
+  /** Access the canonical session record while constructing its semantic
+   * fields. For example, a function signature and body update the same
+   * registered function. The caller must not expose this reference after
+   * publication.
+   */
+  template <typename Record>
+  Record &mutableDeclaration(DeclarationId id) {
+    auto &entry = registry_->entries_[registry_->getDeclarationPosition(id)];
+    if (!entry.declaration) {
+      support::logAndThrowError("Declaration source record is not registered");
+    }
+    auto *record = dynamic_cast<Record *>(entry.declaration.get());
+    if (!record) {
+      support::logAndThrowError("Unexpected registered declaration kind");
+    }
+    return *record;
+  }
+
+  /** Select a source declaration and return its canonical construction record.
+   */
+  template <typename Record>
+  Record &selectDeclaration(std::set<DeclarationId> &selected,
+                            DeclarationId id) {
+    selected.insert(id);
+    return mutableDeclaration<Record>(id);
+  }
+
   /** Read the explicitly supplied context of checked source facts. */
   SemanticContext &sourceContext() const;
   /** Associate a completed result with its source expression.
@@ -70,7 +98,7 @@ class SemanticUnitBuilder {
   void ensureImportedDeclaration(DeclarationId id);
   /** Read a callable record, completing an imported signature when necessary.
    */
-  program::FunctionDeclarationRecord &semanticFunction(DeclarationId id);
+  program::CallableDeclarationRecord &semanticFunction(DeclarationId id);
   /** Construct one prepared declaration in its existing frontend scope. */
   void beginDeclarationConstruction(const ExprAST &expression, bool imported);
   /** Read a selected declaration from already constructed semantic operations.
@@ -99,7 +127,7 @@ class SemanticUnitBuilder {
    * @param shared Whether concrete clones reuse the same syntax identity.
    * @return Owned origin before its concrete instance is attached.
    */
-  program::SourceOrigin origin(const sun::support::Position &p,
+  program::SourceOrigin origin(const sun::support::SourceLocation &p,
                                bool shared = false);
 
   /** Intern the description of an already resolved scalar language type.
@@ -129,7 +157,7 @@ class SemanticUnitBuilder {
    * @param owner Program identity of the declaring function.
    */
   void lifetimeParameters(const ast::PrototypeAST &proto,
-                          program::FunctionDeclarationRecord &record,
+                          program::CallableDeclarationRecord &record,
                           DeclarationId owner);
 
   /** Publish the lifetime binders owned by a class or class template.
@@ -258,7 +286,7 @@ class SemanticUnitBuilder {
   DeclarationRegistry *registry_;
   std::set<DeclarationId> resolvedDeclarations_;
   std::unique_ptr<SemanticUnit> program_{new SemanticUnit};
-  std::vector<RecordState> nodes_, types_, declarations_;
+  std::vector<RecordState> nodes_, types_;
   /** Identity inputs for reservations that do not yet have concrete records. */
   std::vector<DeclarationIdentity> reservedDeclarationIdentities_;
   /** Access identity metadata before or after a concrete record is completed.
@@ -774,7 +802,7 @@ class SemanticUnitBuilder {
    * analysis.
    */
   LambdaConstruction beginLambdaConstruction(
-      DeclarationId id, FunctionDeclarationRecord &record,
+      DeclarationId id, LambdaDeclarationRecord &record,
       const std::vector<ResolvedCapture> &captures, DeclarationId environment);
   /** Complete a lambda declaration and produce its closure expression.
    * For example, a captured lambda evaluates its environment initialization
@@ -785,11 +813,11 @@ class SemanticUnitBuilder {
    * @return Closure value, including any required environment initialization.
    */
   SemanticNodeId finishLambdaConstruction(
-      const LambdaConstruction &construction, FunctionDeclarationRecord &record,
+      const LambdaConstruction &construction, LambdaDeclarationRecord &record,
       SemanticNodeId body);
   /** Complete a resolved function after its body has been analyzed. */
   void finishFunctionConstruction(DeclarationId id,
-                                  FunctionDeclarationRecord &record,
+                                  CallableDeclarationRecord &record,
                                   SemanticNodeId body);
   /** Complete a reserved loop with its resolved condition, body and optional
    * step. */
@@ -1028,7 +1056,7 @@ class SemanticUnitBuilder {
   /** Prevent duplicate builder ownership. */
   SemanticUnitBuilder &operator=(const SemanticUnitBuilder &) = delete;
   /** Register a prepared source node without taking a mutable AST pointer. */
-  SyntaxId addSyntax(const SourceSpan &source);
+  SyntaxId addSyntax(const sun::support::SourceLocation &source);
   /** Retain an analyzed expression's type and selected declaration for queries.
    */
   void addSourceValue(const SourceValue &value);
@@ -1044,7 +1072,7 @@ class SemanticUnitBuilder {
   std::unique_ptr<SemanticNode> getNode(SemanticNodeId id) const;
   /** Return a detached source range without exposing mutable builder storage.
    */
-  SourceSpan source(SyntaxId id) const;
+  sun::support::SourceLocation source(SyntaxId id) const;
   /** Return a detached completed type description for further analysis. */
   TypeRecord type(TypeId id) const;
   /** Return a detached completed declaration for further analysis. */
@@ -1096,7 +1124,7 @@ class SemanticUnitBuilder {
   /** Complete a type once, copying its value-owned description. */
   void complete(TypeId id, const TypeRecord &record);
   /** Complete a declaration once, preserving existing persistent identities. */
-  void complete(DeclarationId id, const DeclarationRecord &record);
+  void defineDeclaration(DeclarationId id, const DeclarationRecord &record);
   /** Mark a reserved operation as failed; it can never be published. */
   void fail(SemanticNodeId id);
   /** Mark a reserved type as failed. */

@@ -5,6 +5,7 @@
  */
 
 #include "semantic_analysis/type_analysis/type_resolver.h"
+
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -16,6 +17,7 @@
 #include "ast/type_constraint.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/prototype_facts.h"
@@ -48,15 +50,14 @@ using sun::support::logAndThrowError;
 namespace sun::semantic_analysis::type_analysis {
 using sun::types::Type;
 
-
 /** Keeps the implementation helpers in this file private to this translation
  * unit. */
 namespace {
 
 /** Uses enclosing source context when a synthesized annotation has no span. */
-std::optional<sun::support::Position> annotationLocation(
-    const sun::support::Position& span,
-    const std::optional<sun::support::Position>& enclosing) {
+std::optional<sun::support::SourceLocation> annotationLocation(
+    const sun::support::SourceLocation& span,
+    const std::optional<sun::support::SourceLocation>& enclosing) {
   if (span.hasSourceLocation()) {
     return span;
   }
@@ -72,7 +73,7 @@ std::optional<sun::support::Position> annotationLocation(
  * keeps the question open, carried as the parameter plus the projection.
  */
 TypePtr returnTypeOf(const TypePtr& target,
-                     std::optional<sun::support::Position> at) {
+                     std::optional<sun::support::SourceLocation> at) {
   if (!target) {
     return nullptr;
   }
@@ -295,7 +296,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
 std::vector<TypePtr> TypeResolver::resolveTypeArguments(
     const std::vector<std::unique_ptr<sun::ast::TypeAnnotation>>&
         typeAnnotations,
-    const std::optional<sun::support::Position>& location,
+    const std::optional<sun::support::SourceLocation>& location,
     const std::string& context) {
   std::vector<TypePtr> typeArgs;
   for (const auto& typeArg : typeAnnotations) {
@@ -396,7 +397,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.state().declarationRegistry.getDeclarationRecord(id).kind;
+    auto kind = ctx_.state().declarationRegistry.getSourceKind(id);
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
         auto* info = ctx_.lookupGenericClass(id);

@@ -1,4 +1,5 @@
 #include "semantic_analysis/passes/declaration_identity_pass.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "ast/match_expr_ast.h"
 #include "ast/moon_scope_ast.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/module_path.h"
 #include "support/error.h"

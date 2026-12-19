@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for IterateNode. */
 #include "semantic_analysis/program/nodes/iterate_node.h"
+
 #include <memory>
 #include <vector>
 

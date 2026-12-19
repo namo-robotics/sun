@@ -1,5 +1,6 @@
 /** Routes value expressions to checking and resolution helpers. */
 #include <vector>
+
 #include "ast/array_literal_ast.h"
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
@@ -34,8 +35,8 @@ using sun::ast::ExprAST;
 using sun::ast::IndexAST;
 using sun::ast::MemberAccessAST;
 using sun::ast::TernaryExprAST;
-using sun::types::isAssignableTo;
 using sun::support::logAndThrowError;
+using sun::types::isAssignableTo;
 using sun::types::TypePtr;
 using sun::types::Types;
 

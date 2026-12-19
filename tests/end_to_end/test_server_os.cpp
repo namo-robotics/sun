@@ -171,10 +171,10 @@ return 0; } catch (error: Error) { return 1; } catch (error: AllocationError) { 
 #include <linux/bpf_common.h>
 #include <linux/filter.h>
 #include <linux/prctl.h>
-#include <sched.h>
 #include <linux/seccomp.h>
+#include <sched.h>
 #include <sys/prctl.h>
-#include <sys/syscall.h> // IWYU pragma: keep
+#include <sys/syscall.h>  // IWYU pragma: keep
 
 #include <cstddef>
 

@@ -1,8 +1,9 @@
 // tests/builtins/test_intrinsics.cpp - Tests for compiler intrinsics
 
 #include <gtest/gtest.h>
-#include <exception>
 #include <gtest/internal/gtest-port.h>
+
+#include <exception>
 
 #include "driver/execution_utils.h"
 #include "support/error.h"

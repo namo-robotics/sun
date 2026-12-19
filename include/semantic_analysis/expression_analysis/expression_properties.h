@@ -118,6 +118,6 @@ std::optional<IsGuard> matchIsGuard(const ExprAST& cond);
  */
 void rejectPartialMove(const ExpressionFacts& expressionFacts,
                        const ExprAST& source,
-                       const sun::support::Position& loc);
+                       const sun::support::SourceLocation& loc);
 
 }  // namespace sun::semantic_analysis

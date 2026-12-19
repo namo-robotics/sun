@@ -66,7 +66,7 @@
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/type_utils.h"
 
@@ -80,7 +80,7 @@ using sun::ast::FunctionAST;
 using sun::ast::MemberAccessAST;
 using sun::ast::MemberAssignmentAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -285,7 +285,8 @@ class BodyWalk {
    * Reports the fields still without a value where a constructor body ends.
    * Nothing is reported when control cannot get there.
    */
-  void requireEveryFieldAtEnd(const ExprAST& body, std::optional<Position> loc);
+  void requireEveryFieldAtEnd(const ExprAST& body,
+                              std::optional<SourceLocation> loc);
 
  private:
   ClassInitInfo& info_;
@@ -319,13 +320,14 @@ class BodyWalk {
    * unless the field certainly has one.
    */
   void noteFieldRead(const std::string& field, const std::string& what,
-                     std::optional<Position> loc);
+                     std::optional<SourceLocation> loc);
 
   /**
    * Records that the body reaches the whole object here, which needs every
    * field to hold a value.
    */
-  void noteObjectUse(const std::string& what, std::optional<Position> loc);
+  void noteObjectUse(const std::string& what,
+                     std::optional<SourceLocation> loc);
 
   /**
    * Tags one write to a field and moves the field to Initialized.
@@ -343,7 +345,7 @@ class BodyWalk {
    * assigned, so whether it holds a value is not known.
    */
   void rejectUncertainAssignment(const std::string& field,
-                                 std::optional<Position> loc);
+                                 std::optional<SourceLocation> loc);
 
   /** Checks child expressions for reads and writes affecting field
    * initialization. */
@@ -380,7 +382,7 @@ std::string BodyWalk::firstFieldWithoutValue() const {
 }
 
 void BodyWalk::noteFieldRead(const std::string& field, const std::string& what,
-                             std::optional<Position> loc) {
+                             std::optional<SourceLocation> loc) {
   if (statusOf(field) == FieldStatus::Initialized) {
     return;
   }
@@ -391,7 +393,7 @@ void BodyWalk::noteFieldRead(const std::string& field, const std::string& what,
 }
 
 void BodyWalk::noteObjectUse(const std::string& what,
-                             std::optional<Position> loc) {
+                             std::optional<SourceLocation> loc) {
   std::string missing = firstFieldWithoutValue();
   if (missing.empty()) {
     return;
@@ -405,7 +407,7 @@ void BodyWalk::noteObjectUse(const std::string& what,
 }
 
 void BodyWalk::rejectUncertainAssignment(const std::string& field,
-                                         std::optional<Position> loc) {
+                                         std::optional<SourceLocation> loc) {
   logAndThrowError(
       "Constructor of '" + className() + "' cannot tell whether field '" +
           field +
@@ -498,7 +500,7 @@ void BodyWalk::walkCallOnThis(const CallExprAST& call,
 }
 
 void BodyWalk::requireEveryFieldAtEnd(const ExprAST& body,
-                                      std::optional<Position> loc) {
+                                      std::optional<SourceLocation> loc) {
   if (exprDiverges(body)) {
     return;
   }

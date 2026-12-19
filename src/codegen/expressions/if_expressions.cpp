@@ -2,6 +2,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
+
 #include "codegen/storage_access.h"
 // if_expressions.cpp - If expression codegen
 
@@ -11,7 +12,6 @@
 #include "semantic_analysis/program/nodes/value_category.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
-
 
 using namespace llvm;
 

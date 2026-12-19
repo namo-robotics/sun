@@ -95,6 +95,12 @@ constinit const StageDefinition SemanticAnalysis =
 constinit const StageDefinition BorrowCheck = detail::DefinitionFactory::make(
     "borrow checking", Category::Compiler,
     "Checks ownership, borrowing, and reference lifetimes.");
+constinit const StageDefinition BorrowCheckSetup =
+    detail::DefinitionFactory::make(
+        "borrow checker storage setup", Category::Compiler,
+        "Selects global storage, then builds field storage and initializes "
+        "globals, captures, and parameters for each checked function or "
+        "initializer.");
 
 constinit const StageDefinition IRGeneration = detail::DefinitionFactory::make(
     "LLVM IR generation", Category::Compiler,
@@ -113,6 +119,20 @@ constinit const StageDefinition PartitionCompilationUnits =
     detail::DefinitionFactory::make(
         "compilation unit partitioning and serialization", Category::Compiler,
         "Assigns definitions, serializes modules, and plans ThinLTO imports.");
+constinit const StageDefinition CloneCompilationUnit =
+    detail::DefinitionFactory::make("compilation unit cloning",
+                                    Category::Compiler,
+                                    "Clones the combined module while "
+                                    "retaining a unit's owned definitions.");
+constinit const StageDefinition SerializeCompilationUnit =
+    detail::DefinitionFactory::make(
+        "compilation unit bitcode serialization", Category::Compiler,
+        "Writes module bitcode for isolation or the cross-unit symbol digest.");
+constinit const StageDefinition PlanThinLTOImports =
+    detail::DefinitionFactory::make("ThinLTO import planning",
+                                    Category::Compiler,
+                                    "Reads units, writes summarized bitcode, "
+                                    "and selects cross-unit imports.");
 constinit const StageDefinition DeserializeCompilationUnit =
     detail::DefinitionFactory::make(
         "compilation unit deserialization", Category::Compiler,
@@ -332,10 +352,14 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &MoonImports,
       &SemanticAnalysis,
       &BorrowCheck,
+      &BorrowCheckSetup,
       &IRGeneration,
       &MoonLink,
       &PruneUnreachable,
       &PartitionCompilationUnits,
+      &CloneCompilationUnit,
+      &SerializeCompilationUnit,
+      &PlanThinLTOImports,
       &DeserializeCompilationUnit,
       &ImportThinLTOFunctions,
       &ParallelNativeCompilation,

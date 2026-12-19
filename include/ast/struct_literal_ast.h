@@ -29,7 +29,8 @@ class StructLiteralAST : public ExprAST {
   struct FieldInit {
     std::string name;
     std::unique_ptr<ExprAST> value;
-    sun::support::Position location;  // the field name, for error reporting
+    sun::support::SourceLocation
+        location;  // the field name, for error reporting
   };
 
  private:

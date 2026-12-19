@@ -1,4 +1,5 @@
 #include "semantic_analysis/passes/import_completion_pass.h"
+
 #include <vector>
 
 #include "ast/moon_scope_ast.h"

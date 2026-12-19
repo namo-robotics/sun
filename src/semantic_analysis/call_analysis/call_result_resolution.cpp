@@ -1,7 +1,8 @@
 /** Resolves call results and validates builtin call contracts. */
+#include <string>
+
 #include "ast/ast_common.h"
 #include "ast/number_expr_ast.h"
-#include <string>
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/semantic_analyzer.h"

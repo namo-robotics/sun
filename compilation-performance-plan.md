@@ -1,8 +1,35 @@
 # Reduce Sun compilation time
 
-Remaining implementation plan for parallel compilation units and profiling LLVM
-passes inside Sun. Follow `AGENTS.md` when implementing.
+Remaining investigation and implementation plan for reducing compilation time.
+The parallel native backend prototype is implemented; its acceptance work and
+in-process LLVM pass profiling are not complete. Follow `AGENTS.md` when implementing.
 This plan does not change language semantics, ownership checks, or runtime safety.
+
+## Current priority after stage decoupling
+
+Re-profile the current compiler before extending partitioning. The published
+semantic unit separates analysis from borrow checking and code generation, but
+those stages still run sequentially. Native workers start only after combined
+LLVM IR generation, import linking, pruning, partitioning, and import planning.
+
+Use the December 18, 2026 investigation in
+[compilation-performance-profile.md](compilation-performance-profile.md) as the
+evidence base. It records the pre-fix Release baseline and controlled follow-ups
+for the declaration-index optimization, using fixed inputs and library artifacts.
+Use those follow-ups for post-fix timings. Keep the older measurements below as
+historical evidence, not current timings.
+
+Prioritize the remaining serial partition preparation: whole-module cloning,
+bitcode round trips, and ThinLTO import planning. Keep measurement instrumentation
+separate from optimization changes and validate each optimization against the
+same inputs and ownership checks.
+
+The declaration-index fix reduced optimized baseline borrow checking from 4.247
+to 0.141 seconds and total compilation from 11.831 to 7.675 seconds in a controlled
+before/after comparison. See the profile's storage-index follow-up for the exact
+method and results. The original partition-preparation measurements (about 2.42
+seconds, including 1.18 seconds of ThinLTO import planning) identify the next
+candidate; recheck those costs on the fixed compiler before changing that path.
 
 ## Evidence and scope
 
@@ -45,7 +72,9 @@ These paths are investigation artifacts, not repository dependencies.
 
 ## Delivery order
 
-Investigate item 2 using the stage timings established by item 1. Keep item 3's
+Refresh stage timings and investigate the largest current costs first. The
+prototype described in item 2 already exists; its remaining acceptance work is
+listed separately below. Keep item 3's
 detailed LLVM pass profiling as independent follow-up work, not a prerequisite
 for the partitioning investigation. Keep instrumentation and changes to generated
 code or compilation defaults as separate, reviewable changes.

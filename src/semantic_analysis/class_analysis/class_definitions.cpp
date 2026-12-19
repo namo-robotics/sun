@@ -147,8 +147,8 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   bool shapeRegistered = ctx_.declarations().hasClassShape(
       ctx_.declarationRegistry().getDeclarationId(classDef));
   if (!shapeRegistered) {
-    sema_.getDeclarationCollector().registerClassShape(classDef, qualifiedClass,
-                                                       classType);
+    sema_.declarations().registerClassShape(classDef, qualifiedClass,
+                                            classType);
   }
 
   // Inherit interface fields BEFORE analyzing methods

@@ -37,18 +37,17 @@ using sun::ast::ExprAST;
 using sun::ast::FunctionAST;
 using sun::ast::PrototypeAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-
 
 // -------------------------------------------------------------------
 // Signature validation
 // -------------------------------------------------------------------
 
 std::vector<TypePtr> DeclarationAnalyzer::validateAndResolveParamTypes(
-    PrototypeAST& proto, std::optional<Position> loc,
+    PrototypeAST& proto, std::optional<SourceLocation> loc,
     bool allowByValueObjects) {
   // Validate parameter names
   for (const auto& argName : proto.getArgNames()) {
@@ -154,7 +153,7 @@ void DeclarationAnalyzer::applyFunctionInfoToProto(PrototypeAST& proto,
 }
 
 void DeclarationAnalyzer::checkAnnotationLifetimes(
-    const sun::ast::TypeAnnotation& annot, const Position& location) {
+    const sun::ast::TypeAnnotation& annot, const SourceLocation& location) {
   auto checkName = [&](const std::string& name) {
     if (name == "_") {
       return;
@@ -199,8 +198,8 @@ void DeclarationAnalyzer::checkAnnotationLifetimes(
   }
 }
 
-void DeclarationAnalyzer::checkSignatureLifetimes(const PrototypeAST& proto,
-                                                  const Position& location) {
+void DeclarationAnalyzer::checkSignatureLifetimes(
+    const PrototypeAST& proto, const SourceLocation& location) {
   rejectDuplicateLifetimes(proto.getLifetimeParameters(), "");
   for (const auto& lp : proto.getLifetimeParameters()) {
     if (std::find(ctx_.activeLifetimeNames().begin(),
@@ -264,7 +263,7 @@ void DeclarationAnalyzer::validateTypeParameter(const TypePtr& type,
 
   TypePtr found = ctx_.findTypeParameter(typeParam->getName());
   if (!found) {
-    const Position& loc = node.getLocation();
+    const SourceLocation& loc = node.getLocation();
     std::string msg = "Unknown type parameter '" + typeParam->getName() +
                       "' at " + std::to_string(loc.line) + ":" +
                       std::to_string(loc.column) + " in '" + node.toString() +

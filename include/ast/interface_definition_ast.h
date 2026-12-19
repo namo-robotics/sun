@@ -22,7 +22,8 @@ using sun::semantic_analysis::Visibility;
 struct InterfaceFieldDecl {
   std::string name;
   TypeAnnotation type;
-  sun::support::Position location;  // Source location of field declaration
+  sun::support::SourceLocation
+      location;  // Source location of field declaration
   Visibility visibility = Visibility::Private;
   std::string doc;  // Comment written above the field
   SourceDeclaration declaration{};

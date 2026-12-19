@@ -60,7 +60,9 @@
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
+#include "support/timing/stage_definitions.h"
+#include "support/timing/timing_stage.h"
 
 /** Checks ownership without modifying the published semantic unit. */
 namespace sun::borrow_checker {
@@ -223,6 +225,61 @@ bool globalVariable(const SemanticUnit& program, DeclarationId id) {
           program.declarations().get(declaration.owner).getKind() ==
               DeclarationKind::Module);
 }
+
+/** Select borrow-checker storage using the published declaration ownership
+ * index. For example, a function combines its own storage with captured storage
+ * and globals. Only the global selection is retained here; mutable checking
+ * state belongs to each checker.
+ */
+struct BorrowStorageSelection {
+  const semantic_analysis::DeclarationRegistry& declarations;
+  std::vector<size_t> globalPositions;
+
+  /** Collect global storage positions once for this borrow-checking invocation.
+   */
+  explicit BorrowStorageSelection(const SemanticUnit& program)
+      : declarations(program.declarations()) {
+    support::TimingStage setupTiming(support::timing_stages::BorrowCheckSetup);
+    const auto& ids = declarations.ids();
+    for (size_t position = 0; position < ids.size(); ++position) {
+      if (globalVariable(program, ids[position])) {
+        globalPositions.push_back(position);
+      }
+    }
+  }
+
+  /** Select owned, captured, and global storage in original table order.
+   * @param function Current callable, or an absent local ID for an initializer
+   * or assertion.
+   * @return Unique table positions of storage relevant to this checker.
+   */
+  std::vector<size_t> selectStoragePositions(DeclarationId function) const {
+    auto positions = globalPositions;
+    /** Add storage declarations while excluding nested callables and type
+     * declarations. */
+    const auto addStorage = [&](DeclarationId id) {
+      const auto kind = declarations.get(id).getKind();
+      if (kind == DeclarationKind::Variable ||
+          kind == DeclarationKind::Parameter ||
+          kind == DeclarationKind::Binding) {
+        positions.push_back(declarations.allocationPosition(id));
+      }
+    };
+    for (auto id : declarations.ownedBy(function)) {
+      addStorage(id);
+    }
+    if (function) {
+      for (const auto& capture :
+           declarations.get<CallableDeclarationRecord>(function).captures) {
+        addStorage(capture.declaration);
+      }
+    }
+    std::sort(positions.begin(), positions.end());
+    positions.erase(std::unique(positions.begin(), positions.end()),
+                    positions.end());
+    return positions;
+  }
+};
 
 /** Check a semantic function body with fresh storage state.
  * For example, reject a local read before initialization. Each callable has
@@ -460,10 +517,9 @@ class SemanticUnitChecker {
   }
 
   /** Map a source operation to the existing diagnostic position format. */
-  support::Position position(SemanticNodeId id) const {
+  support::SourceLocation position(SemanticNodeId id) const {
     const auto& span = program.source(program.tree().node(id).origin.syntax);
-    return {static_cast<int>(span.line), static_cast<int>(span.column),
-            static_cast<int>(span.begin), span.file};
+    return span;
   }
 
   /** Keep loan identities distinct when nested scopes reuse a source name. */
@@ -1006,9 +1062,7 @@ class SemanticUnitChecker {
     const auto& record = program.declarations().get(declaration);
     const auto& span =
         program.source(program.tree().node(operation).origin.syntax);
-    const support::Position location(static_cast<int>(span.line),
-                                     static_cast<int>(span.column),
-                                     static_cast<int>(span.begin), span.file);
+    const auto& location = span;
     if (ownedAggregate(program, record.getType())) {
       throw buildBorrowCheckError(
           {{"use of moved variable '" + record.name + "'", location, {}}});
@@ -1348,40 +1402,25 @@ class SemanticUnitChecker {
 
  public:
   /** Start with initialized parameters and no initialized local variables. */
-  SemanticUnitChecker(const SemanticUnit& program, DeclarationId function,
-                      std::set<size_t>& visited,
+  SemanticUnitChecker(const SemanticUnit& program,
+                      const BorrowStorageSelection& storageSelection,
+                      DeclarationId function, std::set<size_t>& visited,
                       DeclarationId initializing = {})
       : program(program), function(function), visited(visited) {
-    for (auto id : program.declarations().ids()) {
-      nextFieldKey = std::max(nextFieldKey, static_cast<size_t>(id.index()));
-    }
-    std::set<size_t> captures;
-    if (function) {
-      for (const auto& capture : program.declarations()
-                                     .get<CallableDeclarationRecord>(function)
-                                     .captures) {
-        captures.insert(capture.declaration.index());
-      }
-    }
-    for (auto id : program.declarations().ids()) {
+    support::TimingStage setupTiming(support::timing_stages::BorrowCheckSetup);
+    nextFieldKey = program.declarations().maximumLocalId();
+    for (auto position : storageSelection.selectStoragePositions(function)) {
+      const auto id = program.declarations().ids()[position];
       const auto& declaration = program.declarations().get(id);
-      if (declaration.getKind() != DeclarationKind::Variable &&
-          declaration.getKind() != DeclarationKind::Parameter &&
-          declaration.getKind() != DeclarationKind::Binding) {
-        continue;
-      }
-      if (declaration.owner != function && !globalVariable(program, id) &&
-          !captures.contains(id.index())) {
-        continue;
-      }
       auto type = declaration.getType();
       if (program.types().get(type).kind == TypeKind::Reference) {
         type = program.types().get(type).element;
       }
       collectFieldStorage(id, type, {}, declaration.name);
     }
-    for (auto id : program.declarations().ids()) {
-      if (globalVariable(program, id) && id != initializing) {
+    for (auto position : storageSelection.globalPositions) {
+      const auto id = program.declarations().ids()[position];
+      if (id != initializing) {
         initializeStorage({id, {}});
       }
     }
@@ -2864,9 +2903,11 @@ class SemanticUnitChecker {
 void BorrowChecker::check(
     const semantic_analysis::program::SemanticUnit& input) const {
   const auto* program = &input;
+  const BorrowStorageSelection storageSelection(input);
   std::set<size_t> visited, initializedGlobals;
   for (auto assertion : program->targetAssertions()) {
-    SemanticUnitChecker(*program, {}, visited).check(assertion);
+    SemanticUnitChecker(*program, storageSelection, {}, visited)
+        .check(assertion);
   }
   for (const auto& initialization : program->initializationOrder()) {
     const auto& record = program->declarations().get<VariableDeclarationRecord>(
@@ -2879,7 +2920,8 @@ void BorrowChecker::check(
           "Global initialization must retain its checked source operation");
     }
     initializedGlobals.insert(initialization.declaration.index());
-    SemanticUnitChecker(*program, {}, visited, initialization.declaration)
+    SemanticUnitChecker(*program, storageSelection, {}, visited,
+                        initialization.declaration)
         .check(record.initializer);
   }
   for (auto id : program->declarations().ids()) {
@@ -2924,7 +2966,8 @@ void BorrowChecker::check(
         continue;
       }
       const bool returns =
-          SemanticUnitChecker(*program, id, visited).check(function.body);
+          SemanticUnitChecker(*program, storageSelection, id, visited)
+              .check(function.body);
       if (!returns &&
           program->types().get(signature.result).kind != TypeKind::Void) {
         logAndThrowError(
@@ -3022,7 +3065,7 @@ void BorrowChecker::check(
             "Semantic unit contains an operation outside checked function "
             "bodies: " +
                 std::to_string(static_cast<unsigned>(node.kind())),
-            support::Position(span.line, span.column, span.begin, span.file));
+            span);
       }
     }
   }

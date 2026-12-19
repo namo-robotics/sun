@@ -6,7 +6,7 @@
 #include <string>
 
 #include "borrow_checker/lifetime.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Checks ownership and lifetimes so references cannot outlive their values. */
 namespace sun::borrow_checker {
@@ -29,7 +29,7 @@ struct Loan {
   std::string refName;      // The reference variable name (e.g., "r")
   BorrowKind kind;          // Shared or Mutable
   size_t scopeDepth;        // Scope level where borrow was created
-  sun::support::Position
+  sun::support::SourceLocation
       location;          // Where the borrow occurred (for error messages)
   Lifetime lifetime;     // Lifetime of the borrowed reference
   bool isActive = true;  // False when ref goes out of scope
@@ -39,7 +39,7 @@ struct Loan {
 
   /** Records a borrow, its reference binding, access mode, and lifetime. */
   Loan(std::string borrowed, std::string ref, BorrowKind k, size_t depth,
-       sun::support::Position loc, Lifetime lt = Lifetime())
+       sun::support::SourceLocation loc, Lifetime lt = Lifetime())
       : borrowedVar(std::move(borrowed)),
         refName(std::move(ref)),
         kind(k),

@@ -7,6 +7,7 @@
 #include "support/timing/timing_stage.h"
 /** Implements the parsed build compile command. */
 #include <llvm/Support/JSON.h>
+
 #include <exception>
 #include <string>
 #include <vector>

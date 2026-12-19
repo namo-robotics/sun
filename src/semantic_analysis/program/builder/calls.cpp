@@ -1,13 +1,14 @@
 /** @file Builds calls, compiler operations and callable closure environments.
  */
-#include "intrinsics/intrinsic.h"
-#include "semantic_analysis/program/builder/call_inputs.h"
 #include <cstddef>
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/builder/call_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
 #include "semantic_analysis/program/declarations/lambda_declaration_record.h"
 #include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
@@ -78,7 +79,7 @@ SemanticNodeId SemanticUnitBuilder::buildIntrinsic(
 }
 
 LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
-    DeclarationId id, FunctionDeclarationRecord& record,
+    DeclarationId id, LambdaDeclarationRecord& record,
     const std::vector<ResolvedCapture>& captures, DeclarationId anchor) {
   LambdaConstruction construction;
   construction.declaration = id;
@@ -115,7 +116,7 @@ LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
     environment.owner = record.owner;
     environment.module = record.module;
     environment.origins = record.origins;
-    complete(reserveDeclaration(anchor), environment);
+    defineDeclaration(reserveDeclaration(anchor), environment);
     construction.environment = anchor;
     construction.initialization =
         buildAssign(internType(TypeRecord{}), ValueCategory::Statement, source,
@@ -126,12 +127,10 @@ LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
 }
 
 SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
-    const LambdaConstruction& construction, FunctionDeclarationRecord& record,
+    const LambdaConstruction& construction, LambdaDeclarationRecord& record,
     SemanticNodeId body) {
   record.body = body;
-  LambdaDeclarationRecord published;
-  static_cast<CallableDeclarationRecord&>(published) = record;
-  complete(construction.declaration, published);
+  defineDeclaration(construction.declaration, record);
   const auto source = record.origins.front();
   const auto closure = buildClosure(
       record.type, ValueCategory::Value, source, construction.declaration,
@@ -143,9 +142,9 @@ SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
 }
 
 void SemanticUnitBuilder::finishFunctionConstruction(
-    DeclarationId id, FunctionDeclarationRecord& record, SemanticNodeId body) {
+    DeclarationId id, CallableDeclarationRecord& record, SemanticNodeId body) {
   record.body = body;
-  complete(id, record);
+  defineDeclaration(id, record);
 }
 
 }  // namespace sun::semantic_analysis::program

@@ -10,6 +10,7 @@
 #include "ast/variable_reference_ast.h"
 #include "intrinsics/intrinsic.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/expression_facts.h"
@@ -64,16 +65,16 @@ using sun::ast::GenericCallAST;
 using sun::ast::MemberAccessAST;
 using sun::ast::VariableReferenceAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::types::FunctionType;
 using sun::types::Type;
 
-using sun::types::isAssignableTo;
 using sun::semantic_analysis::type_analysis::tryCoerceIntegerLiteral;
 using sun::types::formatTypeList;
+using sun::types::isAssignableTo;
 using sun::types::unwrapRef;
 
 /** Keeps the implementation helpers in this file private to this translation
@@ -250,7 +251,7 @@ void CallAnalyzer::checkResolvedCallArguments(CallExprAST& callExpr,
 
 void CallAnalyzer::checkCallableSafety(const TypePtr& callableType,
                                        const std::string& funcName,
-                                       const Position& location) {
+                                       const SourceLocation& location) {
   bool requiresUnsafe = false;
   if (auto* fn =
           sun::types::tryGetType<sun::types::FunctionType>(callableType)) {
@@ -392,10 +393,9 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveCallee(
       sema_.analyzeExpr(callee);
       if (callee.getType() == ASTNodeType::QUALIFIED_NAME &&
           ctx_.expressionFacts().target(callee) &&
-          ctx_.state()
-                  .declarationRegistry
-                  .getDeclarationRecord(ctx_.expressionFacts().target(callee))
-                  .kind == sun::semantic_analysis::DeclarationKind::Function) {
+          ctx_.state().declarationRegistry.getSourceKind(
+              ctx_.expressionFacts().target(callee)) ==
+              sun::semantic_analysis::DeclarationKind::Function) {
         ctx_.expressionFacts().setTarget(callExpr,
                                          ctx_.expressionFacts().target(callee));
       }
@@ -641,7 +641,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   CalleeResolution out;
   const auto* classType = static_cast<const ClassType*>(objectType.get());
   const std::string& methodName = memberAccess.getMemberName();
-  const Position& loc = memberAccess.getLocation();
+  const SourceLocation& loc = memberAccess.getLocation();
 
   // A non-const method needs a mutable receiver, and a constant one makes
   // any `ref T` result read-only.
@@ -1141,7 +1141,7 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
     const GenericFunctionInfo& genericInfo,
     const std::vector<TypePtr>& argTypes,
     const std::vector<TypePtr>& writtenTypeArgs, const std::string& displayName,
-    std::optional<Position> loc) {
+    std::optional<SourceLocation> loc) {
   GenericCallTarget target;
   if (genericInfo.intrinsicPrototype) {
     target.calleeType = resolveDeclaredIntrinsicSignature(genericInfo, argTypes,
@@ -1178,7 +1178,7 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
 
 void CallAnalyzer::reportNoMethodForArgCount(
     const ClassType& cls, const std::string& name,
-    const std::vector<TypePtr>& argTypes, const Position& loc) const {
+    const std::vector<TypePtr>& argTypes, const SourceLocation& loc) const {
   std::vector<std::vector<TypePtr>> candidates;
   for (const auto& method : cls.getMethods()) {
     if (method.name != name) {
@@ -1207,7 +1207,7 @@ void CallAnalyzer::reportNoMethodForArgCount(
 
 void CallAnalyzer::checkExternCallAllowed(const FunctionInfo& info,
                                           const std::string& displayName,
-                                          const Position& loc) const {
+                                          const SourceLocation& loc) const {
   if (!info.isCExtern || ctx_.isInUnsafeBlock()) {
     return;
   }
@@ -1220,7 +1220,7 @@ void CallAnalyzer::checkExternCallAllowed(const FunctionInfo& info,
 }
 
 void CallAnalyzer::checkRequiresUnsafeBlock(const std::string& name,
-                                            const Position& loc) const {
+                                            const SourceLocation& loc) const {
   if (ctx_.isInUnsafeBlock() ||
       !sun::codegen::intrinsics::requiresUnsafeBlock(name)) {
     return;

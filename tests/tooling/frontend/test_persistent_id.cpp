@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
@@ -520,7 +522,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
                                              owner, {}, {}, origin);
   EXPECT_EQ(generated, imported);
   EXPECT_EQ(table.getDeclarationCount(), count);
-  EXPECT_EQ(table.getDeclarationRecord(generated).origin, origin);
+  EXPECT_EQ(table.getSourceDeclaration(generated).origin, origin);
   EXPECT_EQ(table.getDeclarationRecord(generated).bundleHash, bundle);
   EXPECT_EQ(table.registerDeclaration(DeclarationKind::Function, "read", owner,
                                       {}, {}, origin),
@@ -547,7 +549,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   program::ModuleDeclarationRecord record;
   record.name = "example";
   record.definition = program::DefinitionKind::Imported;
-  builder.complete(id, record);
+  builder.defineDeclaration(id, record);
   auto published = builder.publish();
   registry.bindSourceIdentity(id, bundle, 2);
   EXPECT_FALSE(published->declarations().get(id).persistentId);
@@ -569,7 +571,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, EditorSnapshotOwnsDeclarationKeys) {
     builder.reserveDeclaration(id);
     program::ModuleDeclarationRecord record;
     record.definition = program::DefinitionKind::Imported;
-    builder.complete(id, record);
+    builder.defineDeclaration(id, record);
     snapshot = builder.takeSnapshot();
   }
   ASSERT_NE(snapshot->declaration(id), nullptr);
@@ -615,7 +617,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
     program::ModuleDeclarationRecord record;
     record.name = "example";
     record.definition = program::DefinitionKind::Imported;
-    builder.complete(id, record);
+    builder.defineDeclaration(id, record);
     results.declarationRegistry.bindSourceIdentity(id, bundle, 2);
     EXPECT_EQ(builder.declarationRegistry().getPersistentId(id),
               results.declarationRegistry.getPersistentId(id));
@@ -662,7 +664,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   record.name = "Person";
   record.definition = program::DefinitionKind::Imported;
   record.type = type;
-  builder.complete(id, record);
+  builder.defineDeclaration(id, record);
   results.declarationRegistry.bindSourceIdentity(id, bundle, 2);
   auto published = builder.publish();
   EXPECT_EQ(published->persistentId(ref),
@@ -684,7 +686,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, PublicationUsesRegistryKey) {
   program::ModuleDeclarationRecord record;
   record.definition = program::DefinitionKind::Imported;
   record.persistentId = PersistentDeclarationId::original(bundle, 3);
-  builder.complete(id, record);
+  builder.defineDeclaration(id, record);
   auto published = builder.publish();
   EXPECT_EQ(published->persistentId(id), registry.requirePersistentId(id));
 }
@@ -733,7 +735,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   EXPECT_EQ(registry.registerDeclaration(DeclarationKind::Function, "read",
                                          owner, {}, {}, origin),
             id);
-  EXPECT_EQ(registry.getDeclarationRecord(id).origin, origin);
+  EXPECT_EQ(registry.getSourceDeclaration(id).origin, origin);
   EXPECT_EQ(registry.getDeclarationCount(), 3u);
 }
 

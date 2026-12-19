@@ -1,7 +1,7 @@
 /** @file Semantic declaration metadata and records. */
 #pragma once
 
-#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/declaration_kind.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {

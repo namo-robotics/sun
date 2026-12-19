@@ -10,7 +10,7 @@
 
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/visibility.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -38,12 +38,12 @@ bool isAccessible(DeclarationId from, const ItemRef& item,
 
 /** Report an inaccessible declaration at its use site. */
 [[noreturn]] void denyAccess(const ItemRef& item,
-                             const sun::support::Position& loc,
+                             const sun::support::SourceLocation& loc,
                              const DeclarationRegistry& table);
 
 /** Reject a use outside the declaration's allowed module scope. */
 void requireAccessible(DeclarationId from, const ItemRef& item,
-                       const sun::support::Position& loc,
+                       const sun::support::SourceLocation& loc,
                        const DeclarationRegistry& table);
 
 }  // namespace sun::semantic_analysis

@@ -33,7 +33,7 @@ class BorrowState {
   BorrowCheckResult addBorrow(const std::string& borrowedVar,
                               const std::string& refName, BorrowKind kind,
                               size_t scopeDepth,
-                              const sun::support::Position& loc);
+                              const sun::support::SourceLocation& loc);
 
   /**
    * Check if we can mutate a variable directly (not through a reference)

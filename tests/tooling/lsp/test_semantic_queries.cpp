@@ -4,7 +4,7 @@
 #include "driver/driver.h"
 #include "driver/execution_utils.h"
 #include "lsp/semantic_queries.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Editor analysis retains its syntax when preparation fails after lowering. */
 TEST(Tooling_Lsp_SemanticQueries, preserves_syntax_after_preparation_error) {
@@ -35,8 +35,8 @@ TEST(Tooling_Lsp_SemanticQueries, survives_frontend_destruction) {
   output.ast.reset();
   output.state.reset();
   driver.reset();
-  sun::support::Position position(1, 1, source.rfind("value"),
-                                  "/semantic_queries.sun");
+  sun::support::SourceLocation position(1, 1, source.rfind("value"),
+                                        "/semantic_queries.sun");
   position.endOffset = position.offset + 5;
   sun::lsp::SemanticQueries queries(output.semantic.get(),
                                     output.partial.get());
@@ -64,8 +64,8 @@ TEST(Tooling_Lsp_SemanticQueries, preserves_results_before_error) {
   output.ast.reset();
   output.state.reset();
   driver.reset();
-  sun::support::Position position(1, 1, source.rfind("value"),
-                                  "/semantic_queries.sun");
+  sun::support::SourceLocation position(1, 1, source.rfind("value"),
+                                        "/semantic_queries.sun");
   position.endOffset = position.offset + 5;
   sun::lsp::SemanticQueries queries(nullptr, output.partial.get());
   EXPECT_EQ(queries.renderType(queries.typeAt(position)), "i32");

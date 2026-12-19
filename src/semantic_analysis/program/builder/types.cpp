@@ -1,5 +1,6 @@
 /** @file Builds and queries resolved type descriptions and representations. */
 #include <cstddef>
+
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/ids.h"

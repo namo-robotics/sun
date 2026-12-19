@@ -1,10 +1,12 @@
 /** Checks trace extraction, borrowing, reporting, and independent runtime
  * depths. */
-#include "driver/driver.h"
-#include <cstdint>
 #include <gtest/gtest-param-test.h>
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-port.h>
+
+#include <cstdint>
+
+#include "driver/driver.h"
 #include "source_exception_test.h"
 #include "support/error.h"
 

@@ -11,7 +11,7 @@
 #include "ast/prototype_ast.h"
 #include "lsp/declarations.h"
 #include "lsp/symbol_location.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -26,8 +26,8 @@ int findWord(const std::string& text, const std::string& name, size_t from,
 /**
  * `length` bytes at `offset` in the file of `base`
  */
-sun::support::Position rangeAt(const sun::support::Position& base, int offset,
-                               int length);
+sun::support::SourceLocation rangeAt(const sun::support::SourceLocation& base,
+                                     int offset, int length);
 
 /**
  * True when `word` is written at `offset`
@@ -40,9 +40,9 @@ bool textHas(const std::string& text, int offset, const std::string& word);
  * before it (a signature span starts at its parenthesis). Falls back to an
  * empty range at the start of the span.
  */
-sun::support::Position nameRange(const sun::support::Position& span,
-                                 const std::string& name,
-                                 const std::string& text);
+sun::support::SourceLocation nameRange(const sun::support::SourceLocation& span,
+                                       const std::string& name,
+                                       const std::string& text);
 
 /**
  * Signature of a function or lambda; null for other nodes
@@ -57,7 +57,7 @@ bool declaresParameter(const sun::ast::PrototypeAST& proto,
  * Where `name` is declared in a signature: `name:` or `name...` after the
  * opening parenthesis
  */
-std::optional<sun::support::Position> parameterRange(
+std::optional<sun::support::SourceLocation> parameterRange(
     const sun::ast::ExprAST& owner, const std::string& name,
     const std::string& text);
 
@@ -65,14 +65,14 @@ std::optional<sun::support::Position> parameterRange(
  * Text of the file holding a location: the document, a file of the same
  * manifest, or a library source read from disk
  */
-std::optional<std::string> textOf(const sun::support::Position& location,
+std::optional<std::string> textOf(const sun::support::SourceLocation& location,
                                   const std::string& documentPath,
                                   const std::string& source);
 
 /**
  * The declared name's range, in the declaration's own file
  */
-sun::support::Position nameRangeOf(const Declaration& declaration,
-                                   const std::string& text);
+sun::support::SourceLocation nameRangeOf(const Declaration& declaration,
+                                         const std::string& text);
 
 }  // namespace sun::lsp

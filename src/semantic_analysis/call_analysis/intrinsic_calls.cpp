@@ -1,3 +1,10 @@
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/expr_ast.h"
 #include "ast/variable_reference_ast.h"
@@ -10,12 +17,6 @@
 #include "types/function_type.h"
 #include "types/lambda_type.h"
 #include "types/type.h"
-#include <cstddef>
-#include <memory>
-#include <optional>
-#include <string>
-#include <variant>
-#include <vector>
 #include "types/type_cast.h"
 /** Resolves compiler intrinsics without putting their special rules in ordinary
  * call analysis. */
@@ -42,9 +43,9 @@ using sun::types::TypePtr;
 using sun::types::Types;
 using sun::types::unwrapRef;
 
-using sun::types::isAssignableTo;
 using sun::types::ClassMethod;
 using sun::types::ClassType;
+using sun::types::isAssignableTo;
 using sun::types::LambdaType;
 
 bool CallAnalyzer::analyzeSpecialIntrinsicCall(CallExprAST& callExpr) {
@@ -130,7 +131,7 @@ bool CallAnalyzer::analyzeSpecialIntrinsicCall(CallExprAST& callExpr) {
 TypePtr CallAnalyzer::resolveDeclaredIntrinsicSignature(
     const GenericFunctionInfo& intrinsic, const std::vector<TypePtr>& arguments,
     const std::vector<TypePtr>& explicitTypes,
-    std::optional<sun::support::Position> location) {
+    std::optional<sun::support::SourceLocation> location) {
   const auto& declaration = *intrinsic.intrinsicPrototype;
   const auto fixed = declaration.getArgs().size();
   if ((!declaration.hasVariadicParam() && arguments.size() != fixed) ||

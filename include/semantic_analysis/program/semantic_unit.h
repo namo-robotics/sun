@@ -6,7 +6,8 @@
 #include <set>
 #include <vector>
 
-#include "semantic_analysis/program/declaration_table.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/program/declaration.h"
 #include "semantic_analysis/program/initialization.h"
 #include "semantic_analysis/program/semantic_tree.h"
 #include "semantic_analysis/program/type_table.h"
@@ -24,8 +25,8 @@ class SemanticUnit {
   ProgramId programId_ = createProgramId();
   SemanticTree tree_{programId_};
   TypeTable types_{programId_};
-  DeclarationTable declarations_;
-  std::vector<SourceSpan> syntax_;
+  DeclarationRegistry declarations_;
+  std::vector<sun::support::SourceLocation> syntax_;
   std::vector<SourceValue> sourceValues_;
   std::vector<Initialization> initialization_;
   /** Target-dependent assertions evaluated before emitting executable bodies.
@@ -79,7 +80,7 @@ class SemanticUnit {
   const TypeTable& types() const { return types_; }
 
   /** Read the unit's resolved declaration table. */
-  const DeclarationTable& declarations() const { return declarations_; }
+  const DeclarationRegistry& declarations() const { return declarations_; }
 
   /** Read a declaration's immutable artifact identity for ABI metadata. */
   const std::string& artifactIdentity(DeclarationId id) const;
@@ -94,7 +95,7 @@ class SemanticUnit {
   const std::vector<SourceValue>& sourceValues() const { return sourceValues_; }
 
   /** Read the owned source range for prepared syntax. */
-  const SourceSpan& source(SyntaxId id) const {
+  const sun::support::SourceLocation& source(SyntaxId id) const {
     return syntax_[id.checkedIndex(programId_, syntax_.size())];
   }
 

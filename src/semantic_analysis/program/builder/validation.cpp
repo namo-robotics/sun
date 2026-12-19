@@ -11,6 +11,7 @@
 #include "construction_checks.h"
 #include "google/protobuf/message.h"
 #include "intrinsics/intrinsic.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
@@ -376,16 +377,21 @@ void validateTemplate(const DeclarationRecord& declaration) {
 
 void SemanticUnitBuilder::validate() const {
   const auto& p = active();
-  for (const auto* states : {&nodes_, &types_, &declarations_}) {
+  for (const auto* states : {&nodes_, &types_}) {
     for (auto state : *states) {
       require(state == RecordState::Complete,
               "Cannot publish incomplete or failed semantic records");
     }
   }
+  for (auto id : p.declarations_.ids()) {
+    require(p.declarations_.getDeclarationDefinitionState(id) ==
+                DeclarationDefinitionState::Defined,
+            "Cannot publish incomplete or failed semantic declarations");
+  }
   // Identity dependencies must terminate even when no artifact ID was supplied.
   // Nominal member recursion is allowed: members are not identity inputs.
   std::vector<unsigned char> identityVisits(
-      types_.size() + declarations_.size(), 0);
+      types_.size() + p.declarations_.size(), 0);
   for (size_t root = 0; root < identityVisits.size(); ++root) {
     std::vector<std::pair<size_t, bool>> pending{{root, false}};
     while (!pending.empty()) {
@@ -616,8 +622,8 @@ void SemanticUnitBuilder::validate() const {
     }
   }
   std::set<semantic_analysis::PersistentDeclarationId> persistentIds;
-  for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
-    const auto& d = *p.declarations_.records_[i];
+  for (size_t i = 0; i < p.declarations_.entries_.size(); ++i) {
+    const auto& d = *p.declarations_.entries_[i].declaration;
     const auto* callableRecord =
         dynamic_cast<const CallableDeclarationRecord*>(&d);
     if (d.owner) {
@@ -886,7 +892,8 @@ void SemanticUnitBuilder::validate() const {
         }
       }
       for (size_t j = 0; j < i; ++j) {
-        const auto& previous = p.declarations_.records_[j]->specialization;
+        const auto& previous =
+            p.declarations_.entries_[j].declaration->specialization;
         require(!previous || *previous != s,
                 "Duplicate semantic specialization");
       }

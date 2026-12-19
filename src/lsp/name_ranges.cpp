@@ -15,12 +15,12 @@
 #include "lsp/declarations.h"
 #include "lsp/symbol_location.h"
 #include "lsp/text_positions.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ExprAST;
 using sun::ast::PrototypeAST;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -39,12 +39,12 @@ bool isIdentifierChar(char c) {
  * The signature text of a function or lambda: the prototype span, or the
  * node up to its body when the prototype has none
  */
-std::optional<Position> signatureSpan(const ExprAST& owner) {
+std::optional<SourceLocation> signatureSpan(const ExprAST& owner) {
   const PrototypeAST* proto = prototypeOf(owner);
   if (!proto) {
     return std::nullopt;
   }
-  Position span = proto->getLocation();
+  SourceLocation span = proto->getLocation();
   if (span.endOffset) {
     return span;
   }
@@ -84,8 +84,8 @@ int findWord(const std::string& text, const std::string& name, size_t from,
 }
 
 /** Creates a source span from an offset and length within a base position. */
-Position rangeAt(const Position& base, int offset, int length) {
-  Position range = base;
+SourceLocation rangeAt(const SourceLocation& base, int offset, int length) {
+  SourceLocation range = base;
   range.offset = offset;
   range.endOffset = offset + length;
   return range;
@@ -99,10 +99,10 @@ bool textHas(const std::string& text, int offset, const std::string& word) {
 }
 
 /** Finds the identifier's exact range within its declaration span. */
-Position nameRange(const Position& span, const std::string& name,
-                   const std::string& text) {
+SourceLocation nameRange(const SourceLocation& span, const std::string& name,
+                         const std::string& text) {
   if (name.empty()) {
-    Position range = span;
+    SourceLocation range = span;
     if (!range.endOffset) {
       range.endOffset = range.offset;
     }
@@ -148,10 +148,10 @@ bool declaresParameter(const PrototypeAST& proto, const std::string& name) {
 }
 
 /** Finds the source range of a named function parameter. */
-std::optional<Position> parameterRange(const ExprAST& owner,
-                                       const std::string& name,
-                                       const std::string& text) {
-  std::optional<Position> span = signatureSpan(owner);
+std::optional<SourceLocation> parameterRange(const ExprAST& owner,
+                                             const std::string& name,
+                                             const std::string& text) {
+  std::optional<SourceLocation> span = signatureSpan(owner);
   if (!span || !span->endOffset) {
     return std::nullopt;
   }
@@ -176,7 +176,7 @@ std::optional<Position> parameterRange(const ExprAST& owner,
 
 /** Retrieves source text for a location, reusing the open document when
  * possible. */
-std::optional<std::string> textOf(const Position& location,
+std::optional<std::string> textOf(const SourceLocation& location,
                                   const std::string& documentPath,
                                   const std::string& source) {
   std::string text = sourceFor(location, documentPath, source);
@@ -196,7 +196,8 @@ std::optional<std::string> textOf(const Position& location,
 }
 
 /** Finds the exact name range of a resolved declaration. */
-Position nameRangeOf(const Declaration& declaration, const std::string& text) {
+SourceLocation nameRangeOf(const Declaration& declaration,
+                           const std::string& text) {
   const PrototypeAST* proto =
       declaration.node ? prototypeOf(*declaration.node) : nullptr;
   if (proto && (declaration.node->getType() == ASTNodeType::LAMBDA ||
@@ -211,7 +212,7 @@ Position nameRangeOf(const Declaration& declaration, const std::string& text) {
 
 /** Converts a source span to an editor navigation location. */
 SymbolLocation makeSymbolLocation(const std::string& filePath,
-                                  const Position& range,
+                                  const SourceLocation& range,
                                   const std::string& text) {
   SymbolLocation location;
   location.filePath = filePath;

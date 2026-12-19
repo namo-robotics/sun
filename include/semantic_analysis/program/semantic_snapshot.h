@@ -21,22 +21,22 @@ enum class RecordState { Reserved, Complete, Failed };
 class SemanticSnapshot {
   friend class SemanticUnitBuilder;
   std::unique_ptr<const SemanticUnit> program_;
-  std::vector<RecordState> nodes_, types_, declarations_;
+  std::vector<RecordState> nodes_, types_;
 
   /** Take ownership of interrupted construction without publishing it. */
   SemanticSnapshot(std::unique_ptr<const SemanticUnit> program,
                    std::vector<RecordState> nodes,
-                   std::vector<RecordState> types,
-                   std::vector<RecordState> declarations)
+                   std::vector<RecordState> types)
       : program_(std::move(program)),
         nodes_(std::move(nodes)),
-        types_(std::move(types)),
-        declarations_(std::move(declarations)) {}
+        types_(std::move(types)) {}
 
  public:
   /** Read an owned source range using the same identity checks as publication.
    */
-  const SourceSpan& source(SyntaxId id) const { return program_->source(id); }
+  const sun::support::SourceLocation& source(SyntaxId id) const {
+    return program_->source(id);
+  }
 
   /** Read source results selected before analysis stopped. */
   const std::vector<SourceValue>& sourceValues() const {

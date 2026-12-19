@@ -13,12 +13,12 @@
 //
 //   echo '<decls>' | clang --target=aarch64-linux-gnu -S -emit-llvm -o - -x c -
 
-#include <sys/wait.h> // IWYU pragma: keep
 #include <gtest/gtest.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <stdlib.h>
+#include <sys/wait.h>  // IWYU pragma: keep
 
 #include <cstdint>
 #include <cstdlib>

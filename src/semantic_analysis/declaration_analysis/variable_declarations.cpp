@@ -189,6 +189,38 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
   sema_.builder().constructVariable(varCreate, type);
 }
 
+void DeclarationAnalyzer::collectExternVariable(
+    sun::ast::VariableCreationAST& varCreate) {
+  if (!varCreate.hasTypeAnnotation()) {
+    logAndThrowError("Extern variable '" + varCreate.getName() +
+                         "' requires an explicit type",
+                     varCreate.getLocation());
+  }
+
+  TypePtr type =
+      sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
+  QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
+  ctx_.expressionFacts().set(varCreate, type);
+
+  auto found = ctx_.scope()->variables.find(varCreate.getName());
+  if (found != ctx_.scope()->variables.end()) {
+    if (!found->second.isCExtern || !found->second.type || !type ||
+        !found->second.type->equals(*type)) {
+      logAndThrowError("Conflicting declaration of extern variable '" +
+                           varCreate.getName() + "'",
+                       varCreate.getLocation());
+    }
+    return;
+  }
+
+  ctx_.currentScope().declareVariable(
+      varCreate.getName(), type, false, false,
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
+  ctx_.currentScope().declareModuleVariable(
+      qualified, type, varCreate.getVisibility(), false, true,
+      ctx_.declarationRegistry().getDeclarationId(varCreate));
+}
+
 void DeclarationAnalyzer::analyzeExternVariable(
     sun::ast::VariableCreationAST& varCreate) {
   if (!ctx_.isAtModuleLevel()) {
@@ -313,7 +345,7 @@ void DeclarationAnalyzer::validateVariableStorageType(
 
 void DeclarationAnalyzer::validateReferenceTarget(
     const ExprAST& target, bool isMutable,
-    const sun::support::Position& location) {
+    const sun::support::SourceLocation& location) {
   sema_.expressions().validateBorrowTarget(target, location);
   if (isMutable) {
     sema_.expressions().requireMutablePlace(

@@ -12,6 +12,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/AtomicOrdering.h>
+
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "support/error.h"
 #include "support/target_os.h"

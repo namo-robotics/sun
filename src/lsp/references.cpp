@@ -32,14 +32,14 @@
 #include "lsp/name_ranges.h"
 #include "lsp/semantic_queries.h"
 #include "lsp/symbol_location.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
 using sun::ast::ClassDefinitionAST;
 using sun::ast::ExprAST;
 using sun::ast::forEachChild;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -126,7 +126,7 @@ class Collector {
   const std::string* text(const std::string& file) {
     auto cached = texts_.find(file);
     if (cached == texts_.end()) {
-      Position location;
+      SourceLocation location;
       location.filePath = file;
       cached =
           texts_.emplace(file, textOf(location, documentPath_, source_)).first;
@@ -160,7 +160,7 @@ class Collector {
       if (!source) {
         continue;
       }
-      Position range;
+      SourceLocation range;
       range.filePath = file;
       range.offset = offset;
       range.endOffset = end;
@@ -246,7 +246,7 @@ class DeclaredNameFinder {
     if (node.getType() == ASTNodeType::MOON_SCOPE) {
       return;
     }
-    const Position& loc = node.getLocation();
+    const SourceLocation& loc = node.getLocation();
     const std::string& file = loc.filePath ? *loc.filePath : inheritedFile;
     const std::string* text = file.empty() ? nullptr : out_.text(file);
     if (text) {
@@ -297,7 +297,7 @@ class DeclaredNameFinder {
     if (cls.getImplementedInterfaces().empty()) {
       return;
     }
-    const Position& span = cls.getLocation();
+    const SourceLocation& span = cls.getLocation();
     if (!span.endOffset) {
       return;
     }
@@ -330,7 +330,7 @@ class DeclaredNameFinder {
       if (index < 0) {
         return;
       }
-      Position range = nameRangeOf(declaration, text);
+      SourceLocation range = nameRangeOf(declaration, text);
       out_.add(file, range.offset, range.endOffset.value_or(range.offset),
                true);
       found_.insert(index);
@@ -424,7 +424,7 @@ class UseFinder {
     if (node.getType() == ASTNodeType::MOON_SCOPE) {
       return;
     }
-    const Position& loc = node.getLocation();
+    const SourceLocation& loc = node.getLocation();
     const std::string& file = loc.filePath ? *loc.filePath : inheritedFile;
 
     // The chain holds the spanned ancestors from the node's own file, as the
@@ -459,9 +459,9 @@ class UseFinder {
    * The name's own range: the span when it is exactly the name, else the
    * name at the span's start
    */
-  static std::optional<Position> identifierRange(const Position& loc,
-                                                 const std::string& name,
-                                                 const std::string& text) {
+  static std::optional<SourceLocation> identifierRange(
+      const SourceLocation& loc, const std::string& name,
+      const std::string& text) {
     if (loc.endOffset && sliceSpan(text, loc) == name) {
       return loc;
     }
@@ -474,10 +474,10 @@ class UseFinder {
   /**
    * The member name after the object in `object.member`
    */
-  static std::optional<Position> memberRange(const ExprAST& object,
-                                             const std::string& member,
-                                             const Position& loc,
-                                             const std::string& text) {
+  static std::optional<SourceLocation> memberRange(const ExprAST& object,
+                                                   const std::string& member,
+                                                   const SourceLocation& loc,
+                                                   const std::string& text) {
     if (!loc.endOffset) {
       return std::nullopt;
     }
@@ -491,7 +491,7 @@ class UseFinder {
 
   /** Collects a resolved reference within an optional source range. */
   void considerRange(const ExprAST& node, const std::string& file,
-                     const std::optional<Position>& range) {
+                     const std::optional<SourceLocation>& range) {
     if (!range) {
       return;
     }
@@ -509,7 +509,7 @@ class UseFinder {
     if (!text) {
       return;
     }
-    const Position& loc = node.getLocation();
+    const SourceLocation& loc = node.getLocation();
     switch (node.getType()) {
       case ASTNodeType::VARIABLE_REFERENCE:
         considerRange(
@@ -776,11 +776,11 @@ std::vector<SymbolLocation> computeReferences(const BlockExprAST& program,
   if (includeDeclaration && !occurrences.allDeclared &&
       declaration->location.filePath) {
     const std::string& file = *declaration->location.filePath;
-    Position location;
+    SourceLocation location;
     location.filePath = file;
     std::optional<std::string> text = textOf(location, documentPath, source);
     if (text) {
-      Position range = nameRangeOf(*declaration, *text);
+      SourceLocation range = nameRangeOf(*declaration, *text);
       if (range.endOffset.value_or(range.offset) > range.offset) {
         locations.push_back(
             makeSymbolLocation(normalizePath(file), range, *text));

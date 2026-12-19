@@ -1,5 +1,6 @@
 /** Implements raw pointer compatibility without implicit ownership changes. */
 #include "types/pointer_types.h"
+
 #include "types/type.h"
 
 /** Implements shared type descriptions and queries. */

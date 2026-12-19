@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for FieldNode. */
 #include "semantic_analysis/program/nodes/field_node.h"
+
 #include <memory>
 #include <vector>
 

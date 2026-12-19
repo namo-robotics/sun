@@ -27,6 +27,8 @@
 #include "moon_bundling/moon_builder.h"
 #include "moon_bundling/moon_import.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
@@ -2622,4 +2624,121 @@ TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
         record.specialization.has_value();
   }
   EXPECT_TRUE(specialized);
+}
+
+/** A second local with the same name reports the new declaration's location. */
+TEST(Modules, duplicate_local_variables_are_rejected) {
+  const std::string source =
+      "function main() i32 {\n"
+      "  var value: i32 = 1;\n"
+      "  var value: i32 = 2;\n"
+      "  return value;\n"
+      "}\n";
+  try {
+    executeString(source);
+    FAIL() << "Accepted two local variables with the same name";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(error.getMessage().find(
+                  "Variable 'value' is already declared in this scope"),
+              std::string::npos);
+    ASSERT_TRUE(error.getLocation().has_value());
+    EXPECT_EQ(error.getLocation()->line, 3);
+  }
+}
+
+/** Reference bindings cannot replace an existing variable in their scope. */
+TEST(Modules, duplicate_reference_bindings_are_rejected) {
+  EXPECT_NE(globalCompileError(R"(
+    function main() i32 {
+      var source: i32 = 1;
+      var value: i32 = 2;
+      ref value = source;
+      return value;
+    }
+  )")
+                .find("Variable 'value' is already declared in this scope"),
+            std::string::npos);
+}
+
+/** Duplicate function parameters are rejected in the function's own scope. */
+TEST(Modules, duplicate_parameter_names_are_rejected) {
+  EXPECT_NE(globalCompileError(R"(
+    function pick(value: i32, value: i32) i32 { return value; }
+    function main() i32 { return pick(1, 2); }
+  )")
+                .find("Variable 'value' is already declared in this scope"),
+            std::string::npos);
+}
+
+/** Rejecting a duplicate leaves the original binding and its flags intact. */
+TEST(Modules, duplicate_registration_preserves_existing_binding) {
+  sun::semantic_analysis::BlockScope scope;
+  const auto id = sun::semantic_analysis::createDeclarationId();
+  scope.declareVariable("value", nullptr, true, true, id);
+  const auto* original = scope.lookupVariable("value");
+  ASSERT_NE(original, nullptr);
+  EXPECT_THROW(scope.declareVariable("value", nullptr, false, false, id),
+               sun::support::SunError);
+  EXPECT_EQ(scope.lookupVariable("value"), original);
+  EXPECT_TRUE(original->isFunctionParam);
+  EXPECT_TRUE(original->isConst);
+}
+
+/** Single-statement branches retain lexical scopes after AST lowering. */
+TEST(Modules, single_statement_branches_allow_local_shadowing) {
+  auto value = executeString(R"(
+    function main() i32 {
+      var value = 7;
+      if (true) { var value = 1; } else { var value = 2; }
+      if (false) { var value = 3; } else { var value = 4; }
+      return value;
+    }
+  )");
+  EXPECT_EQ(value, 7);
+}
+
+/** Repeated import registration retains the original binding and metadata. */
+TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
+  sun::semantic_analysis::ModuleScope scope;
+  sun::semantic_analysis::VariableInfo info{
+      .type = nullptr,
+      .isGlobal = true,
+      .isFunctionParam = false,
+      .isConst = true,
+      .declarationId = sun::semantic_analysis::createDeclarationId()};
+  scope.declareImportedVariable("value", info);
+  auto* original = scope.lookupVariable("value");
+  ASSERT_NE(original, nullptr);
+  original->isMoved = true;
+  scope.declareImportedVariable("value", info);
+  EXPECT_EQ(scope.lookupVariable("value"), original);
+  EXPECT_TRUE(original->isMoved);
+  EXPECT_TRUE(original->isConst);
+}
+
+/** Different imported declarations must not silently overwrite each other. */
+TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
+  sun::semantic_analysis::ModuleScope scope;
+  sun::semantic_analysis::VariableInfo info{
+      .type = nullptr,
+      .isGlobal = true,
+      .isFunctionParam = false,
+      .declarationId = sun::semantic_analysis::createDeclarationId()};
+  scope.declareImportedVariable("value", info);
+  const auto originalId = info.declarationId;
+  info.declarationId = sun::semantic_analysis::createDeclarationId();
+  EXPECT_THROW(scope.declareImportedVariable("value", info),
+               sun::support::SunError);
+  EXPECT_EQ(scope.lookupVariable("value")->declarationId, originalId);
+}
+
+/** Imported bindings need an identity to distinguish repeats from conflicts. */
+TEST(Modules, imported_variable_registration_requires_identity) {
+  sun::semantic_analysis::ModuleScope scope;
+  EXPECT_THROW(
+      scope.declareImportedVariable(
+          "value",
+          {.type = nullptr, .isGlobal = true, .isFunctionParam = false}),
+      sun::support::SunError);
+  EXPECT_EQ(scope.lookupVariable("value"), nullptr);
 }

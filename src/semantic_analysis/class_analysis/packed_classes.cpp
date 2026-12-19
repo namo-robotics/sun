@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/class_definition_ast.h"
 #include "ast/expr_ast.h"
@@ -10,7 +11,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/type.h"
 
 using sun::support::logAndThrowError;
@@ -22,7 +23,7 @@ namespace sun::semantic_analysis {
 // type's natural alignment, which a packed field does not satisfy.
 void checkPackedFieldNotBorrowed(const ExpressionFacts& expressionFacts,
                                  const sun::ast::ExprAST& target,
-                                 const sun::support::Position& loc) {
+                                 const sun::support::SourceLocation& loc) {
   if (target.getType() != sun::ast::ASTNodeType::MEMBER_ACCESS) {
     return;
   }

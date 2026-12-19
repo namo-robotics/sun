@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "semantic_analysis/persistent_id.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
@@ -24,7 +24,7 @@ struct ArrayDimension {
   // The constant as written, with dots; empty when a number was written.
   std::string constantName;
   // Where the size is written; not serialized
-  sun::support::Position position{};
+  sun::support::SourceLocation position{};
 
   /** True when the size was written as the name of a constant. */
   bool isNamed() const { return !constantName.empty(); }
@@ -87,7 +87,7 @@ struct TypeAnnotation {
   std::vector<std::string> lifetimeArguments;
 
   // Source span, retained when serialization includes diagnostic locations.
-  sun::support::Position span{};
+  sun::support::SourceLocation span{};
 
   /** Creates a type annotation from a name or an existing annotation. */
   TypeAnnotation() = default;

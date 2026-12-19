@@ -1,8 +1,9 @@
 /** @file Checks class field storage through the semantic compiler pipeline. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
+
 #include <cstdint>
 #include <exception>
-#include <gtest/internal/gtest-port.h>
 
 #include "driver/driver.h"
 

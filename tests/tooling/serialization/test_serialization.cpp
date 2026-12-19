@@ -52,7 +52,7 @@
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "serialization/token_kind_proto_map.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::serialization::ASTDeserializer;
 using sun::serialization::ASTSerializer;
@@ -75,7 +75,7 @@ using sun::ast::VariableCreationAST;
 using sun::ast::VariableReferenceAST;
 using sun::parsing::Token;
 using sun::parsing::TokenKind;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 using namespace sun::serialization;
 
@@ -385,7 +385,7 @@ TEST(Tooling_Serialization, MappedOpTokenKindsRoundtrip) {
   for (const auto& [kind, protoKind] : sun::serialization::kTokenKindProtoMap) {
     auto lhs = std::make_unique<NumberExprAST>(static_cast<int64_t>(10));
     auto rhs = std::make_unique<NumberExprAST>(static_cast<int64_t>(3));
-    Token op = Token::make(kind, Position{}, Position{});
+    Token op = Token::make(kind, SourceLocation{}, SourceLocation{});
     auto ast =
         std::make_unique<BinaryExprAST>(op, std::move(lhs), std::move(rhs));
 
@@ -406,7 +406,8 @@ TEST(Tooling_Serialization, MappedOpTokenKindsRoundtrip) {
 TEST(Tooling_Serialization, CompoundAssignmentRoundtrip) {
   auto target = std::make_unique<VariableReferenceAST>("x");
   auto value = std::make_unique<NumberExprAST>(static_cast<int64_t>(5));
-  Token op = Token::make(TokenKind::PLUS_ASSIGN, Position{}, Position{});
+  Token op =
+      Token::make(TokenKind::PLUS_ASSIGN, SourceLocation{}, SourceLocation{});
   auto ast = std::make_unique<sun::ast::CompoundAssignmentAST>(
       std::move(target), op, std::move(value));
 
@@ -431,7 +432,8 @@ TEST(Tooling_Serialization, TernaryExprRoundtrip) {
   auto thenExpr = std::make_unique<NumberExprAST>(static_cast<int64_t>(1));
   auto elseExpr = std::make_unique<NumberExprAST>(static_cast<int64_t>(2));
   auto ast = std::make_unique<sun::ast::TernaryExprAST>(
-      std::move(cond), std::move(thenExpr), std::move(elseExpr), Position{});
+      std::move(cond), std::move(thenExpr), std::move(elseExpr),
+      SourceLocation{});
 
   ASTSerializer serializer;
   std::string data = serializer.serializeToString(*ast);
@@ -932,7 +934,7 @@ TEST(Tooling_Serialization, InterpolatedStringRoundtrip) {
 
 TEST(Tooling_Serialization, LocationPreservation) {
   auto ast = std::make_unique<NumberExprAST>(static_cast<int64_t>(42));
-  Position pos{10, 5, 0, "test.sun"};
+  SourceLocation pos{10, 5, 0, "test.sun"};
   pos.setEnd(10, 7, 2);
   ast->setLocation(pos);
 
@@ -1000,7 +1002,7 @@ TEST(Tooling_Serialization, CloneComplexExpression) {
 
 TEST(Tooling_Serialization, ClonePreservesLocation) {
   auto original = std::make_unique<NumberExprAST>(static_cast<int64_t>(42));
-  Position pos{20, 15, 0, "clone_test.sun"};
+  SourceLocation pos{20, 15, 0, "clone_test.sun"};
   pos.setEnd(20, 17, 2);
   original->setLocation(pos);
 
@@ -1197,12 +1199,12 @@ TEST(Tooling_Serialization, UnicodeStringLiteral) {
 
 TEST(Tooling_Serialization, EnumPayloadRoundtrip) {
   std::vector<EnumVariantDecl> variants;
-  variants.push_back({"Circle", 0, Position{}, {}});
+  variants.push_back({"Circle", 0, SourceLocation{}, {}});
   variants.back().payloadTypes.push_back(sun::ast::TypeAnnotation("f64"));
-  variants.push_back({"Rect", 1, Position{}, {}});
+  variants.push_back({"Rect", 1, SourceLocation{}, {}});
   variants.back().payloadTypes.push_back(sun::ast::TypeAnnotation("f64"));
   variants.back().payloadTypes.push_back(sun::ast::TypeAnnotation("f64"));
-  variants.push_back({"Empty", 2, Position{}, {}});
+  variants.push_back({"Empty", 2, SourceLocation{}, {}});
   auto ast = std::make_unique<EnumDefinitionAST>("Shape", std::move(variants));
 
   ASTSerializer serializer;
@@ -1268,9 +1270,9 @@ TEST(Tooling_Serialization, MatchBindingsRoundtrip) {
 
 TEST(Tooling_Serialization, GenericEnumTypeParamsRoundtrip) {
   std::vector<EnumVariantDecl> variants;
-  variants.push_back({"Some", 0, Position{}, {}});
+  variants.push_back({"Some", 0, SourceLocation{}, {}});
   variants.back().payloadTypes.push_back(sun::ast::TypeAnnotation("T"));
-  variants.push_back({"None", 1, Position{}, {}});
+  variants.push_back({"None", 1, SourceLocation{}, {}});
   auto ast = std::make_unique<EnumDefinitionAST>(
       "Option", std::move(variants),
       /*precompiled=*/false,
@@ -1299,9 +1301,9 @@ TEST(Tooling_Serialization, GenericEnumTypeParamsRoundtrip) {
 // would vanish from every specialization without any error.
 TEST(Tooling_Serialization, TypeParameterConstraintRoundtrip) {
   std::vector<EnumVariantDecl> variants;
-  variants.push_back({"Some", 0, Position{}, {}});
+  variants.push_back({"Some", 0, SourceLocation{}, {}});
   variants.back().payloadTypes.push_back(sun::ast::TypeAnnotation("T"));
-  variants.push_back({"None", 1, Position{}, {}});
+  variants.push_back({"None", 1, SourceLocation{}, {}});
   auto ast = std::make_unique<EnumDefinitionAST>(
       "Maybe", std::move(variants), /*precompiled=*/false,
       std::vector<sun::ast::TypeParameter>{
@@ -1325,7 +1327,7 @@ TEST(Tooling_Serialization, TypeParameterConstraintRoundtrip) {
 // carrying an empty constraint.
 TEST(Tooling_Serialization, UnconstrainedTypeParameterStaysUnconstrained) {
   std::vector<EnumVariantDecl> variants;
-  variants.push_back({"None", 0, Position{}, {}});
+  variants.push_back({"None", 0, SourceLocation{}, {}});
   auto ast = std::make_unique<EnumDefinitionAST>(
       "Plain", std::move(variants), /*precompiled=*/false,
       std::vector<sun::ast::TypeParameter>{sun::ast::TypeParameter("T")});

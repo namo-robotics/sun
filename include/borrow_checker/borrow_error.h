@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Checks ownership and lifetimes without changing published input. */
 namespace sun::borrow_checker {
@@ -17,8 +17,8 @@ namespace sun::borrow_checker {
  */
 struct BorrowError {
   std::string message;
-  sun::support::Position location;
-  std::vector<sun::support::Position>
+  sun::support::SourceLocation location;
+  std::vector<sun::support::SourceLocation>
       relatedLocations;  // Where conflicting borrows occurred
 };
 

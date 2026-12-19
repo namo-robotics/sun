@@ -495,7 +495,8 @@ std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
       const auto& record = declarations.getDeclarationRecord(id);
       auto* out = result.front().add_declarations();
       out->set_persistent_id(persistent.encoding());
-      out->set_kind(static_cast<sun::moon::DeclarationKind>(record.kind));
+      out->set_kind(static_cast<sun::moon::DeclarationKind>(
+          declarations.getSourceKind(id)));
       out->set_name(record.name);
       out->set_owner(key(record.owner));
       out->set_module(key(record.module));

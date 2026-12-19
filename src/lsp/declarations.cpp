@@ -35,7 +35,7 @@
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "support/source_manager.h"
 #include "support/sun_path.h"
 
@@ -51,7 +51,7 @@ using sun::ast::InterfaceDefinitionAST;
 using sun::ast::PrototypeAST;
 using sun::ast::VariableCreationAST;
 using sun::ast::VariableReferenceAST;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -84,13 +84,13 @@ std::string normalizePath(const std::string& path) {
 }
 
 /** Reports whether a source span contains the requested byte offset. */
-bool spanContains(const Position& loc, int offset) {
+bool spanContains(const SourceLocation& loc, int offset) {
   return loc.endOffset.has_value() && loc.offset <= offset &&
          offset < *loc.endOffset;
 }
 
 /** Returns the source text covered by a recorded span. */
-std::string sliceSpan(const std::string& source, const Position& loc) {
+std::string sliceSpan(const std::string& source, const SourceLocation& loc) {
   if (!loc.endOffset || loc.offset < 0 || *loc.endOffset < loc.offset ||
       static_cast<size_t>(*loc.endOffset) > source.size()) {
     return "";
@@ -106,7 +106,7 @@ bool NodeFinder::visit(const ExprAST& node) {
   if (node.getType() == ASTNodeType::MOON_SCOPE) {
     return false;
   }
-  const Position& loc = node.getLocation();
+  const SourceLocation& loc = node.getLocation();
   // A merged module keeps its first declaration's location, but its children
   // can come from other files or later declarations in the same file.
   bool isModule = node.getType() == ASTNodeType::MODULE;
@@ -145,7 +145,7 @@ bool NodeFinder::visit(const ExprAST& node) {
   return hasSpan || found;
 }
 
-bool NodeFinder::isDocumentFile(const Position& loc) {
+bool NodeFinder::isDocumentFile(const SourceLocation& loc) {
   if (!loc.filePath) {
     return true;
   }
@@ -261,10 +261,12 @@ void forEachDeclaration(const ExprAST& node,
 /** Find original syntax by source location without consulting analysis
  * annotations. */
 const ExprAST* syntaxAt(const ExprAST& node,
-                        const semantic::SourceSpan& source) {
+                        const sun::support::SourceLocation& source) {
   const auto& position = node.getLocation();
-  if (position.filePath == source.file && position.offset == source.begin &&
-      position.endOffset.value_or(position.offset) == source.end) {
+  if (position.filePath == source.filePath &&
+      position.offset == source.offset &&
+      position.endOffset.value_or(position.offset) ==
+          source.endOffset.value_or(source.offset)) {
     return &node;
   }
   const ExprAST* found = nullptr;
@@ -286,7 +288,7 @@ Declaration declarationOf(const ExprAST& node) {
   // signature's
   if (node.getType() == ASTNodeType::FUNCTION &&
       !declaration.location.endOffset) {
-    const Position& proto =
+    const SourceLocation& proto =
         static_cast<const FunctionAST&>(node).getProto().getLocation();
     if (proto.endOffset) {
       declaration.location = proto;
@@ -352,9 +354,7 @@ std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
   if (syntax && declarationName(*syntax) == record->name) {
     return declarationOf(*syntax);
   }
-  Position position(source.line, source.column, source.begin, source.file);
-  position.endOffset = source.end;
-  return Declaration{position, "", syntax, record->name};
+  return Declaration{source, "", syntax, record->name};
 }
 
 const ExprAST* findTypeDefinition(const BlockExprAST& program,
@@ -589,7 +589,7 @@ std::optional<Declaration> findDeclarationOf(
 }
 
 /** Loads declaration source, reusing the open document text when possible. */
-std::string sourceFor(const Position& declaration,
+std::string sourceFor(const SourceLocation& declaration,
                       const std::string& documentPath,
                       const std::string& documentSource) {
   if (!declaration.filePath) {
@@ -831,7 +831,7 @@ std::optional<Declaration> parameterUnder(const ExprAST& owner, int offset,
     names.push_back(proto->getVariadicParamName());
   }
   for (const auto& name : names) {
-    std::optional<Position> range = parameterRange(owner, name, source);
+    std::optional<SourceLocation> range = parameterRange(owner, name, source);
     if (range && spanContains(*range, offset)) {
       return Declaration{owner.getLocation(), "", &owner, name};
     }

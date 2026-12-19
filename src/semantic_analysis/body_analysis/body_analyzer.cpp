@@ -1,6 +1,7 @@
 /** @file Checks callable bodies after establishing their parameter and lifetime
  * scopes. */
 #include "semantic_analysis/body_analysis/body_analyzer.h"
+
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -51,7 +52,7 @@ static void checkAllPathsReturn(const ExpressionFacts& expressionFacts,
                                 const PrototypeAST& proto,
                                 const BlockExprAST& body,
                                 const TypePtr& returnType,
-                                const sun::support::Position& loc) {
+                                const sun::support::SourceLocation& loc) {
   if (!returnType || returnType->isVoid()) {
     return;
   }

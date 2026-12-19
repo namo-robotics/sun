@@ -480,8 +480,8 @@ struct Token {
                double           // FLOAT
                >
       value;
-  sun::support::Position start;
-  sun::support::Position end;
+  sun::support::SourceLocation start;
+  sun::support::SourceLocation end;
   std::string text;
   int precedence = -1;
   // Type suffix of a TYPED_INTEGER/TYPED_FLOAT literal ("u8", "f32"); empty
@@ -494,8 +494,8 @@ struct Token {
    * this runs once per operator/keyword/punctuation token, and a red-black
    * tree walk per token was measurable in the lexer's profile.
    */
-  static Token make(TokenKind k, const sun::support::Position& s,
-                    const sun::support::Position& e) {
+  static Token make(TokenKind k, const sun::support::SourceLocation& s,
+                    const sun::support::SourceLocation& e) {
     static const std::array<const TokenInfo*,
                             static_cast<size_t>(TokenKind::COUNT)>
         byKind = [] {
@@ -518,32 +518,33 @@ struct Token {
   /**
    * Factories for value-carrying tokens
    */
-  static Token eof(const sun::support::Position& pos) {
+  static Token eof(const sun::support::SourceLocation& pos) {
     return make(TokenKind::TOK_EOF, pos, pos);
   }
 
   /** Creates an identifier token with its spelling and source range. */
-  static Token identifier(std::string id, const sun::support::Position& s,
-                          const sun::support::Position& e) {
+  static Token identifier(std::string id, const sun::support::SourceLocation& s,
+                          const sun::support::SourceLocation& e) {
     return {TokenKind::IDENTIFIER, id, s, e, std::move(id)};
   }
 
   /** Creates a built-in identifier token with its source range. */
   static Token intrinsicIdentifier(std::string id,
-                                   const sun::support::Position& s,
-                                   const sun::support::Position& e) {
+                                   const sun::support::SourceLocation& s,
+                                   const sun::support::SourceLocation& e) {
     return {TokenKind::INTRINSIC_IDENTIFIER, id, s, e, std::move(id)};
   }
 
   /** Creates an integer token retaining its value and original spelling. */
-  static Token integer(uint64_t num, const sun::support::Position& s,
-                       const sun::support::Position& e, std::string txt) {
+  static Token integer(uint64_t num, const sun::support::SourceLocation& s,
+                       const sun::support::SourceLocation& e, std::string txt) {
     return {TokenKind::INTEGER, num, s, e, std::move(txt)};
   }
 
   /** Creates a floating-point token retaining its value and spelling. */
-  static Token floatNum(double num, const sun::support::Position& s,
-                        const sun::support::Position& e, std::string txt) {
+  static Token floatNum(double num, const sun::support::SourceLocation& s,
+                        const sun::support::SourceLocation& e,
+                        std::string txt) {
     return {TokenKind::FLOAT, num, s, e, std::move(txt)};
   }
 
@@ -552,8 +553,9 @@ struct Token {
    * already validated the suffix.
    */
   static Token typedInteger(uint64_t num, std::string suffix,
-                            const sun::support::Position& s,
-                            const sun::support::Position& e, std::string txt) {
+                            const sun::support::SourceLocation& s,
+                            const sun::support::SourceLocation& e,
+                            std::string txt) {
     Token t{TokenKind::TYPED_INTEGER, num, s, e, std::move(txt)};
     t.suffix = std::move(suffix);
     return t;
@@ -561,16 +563,18 @@ struct Token {
 
   /** Creates a floating-point token with an explicit numeric type suffix. */
   static Token typedFloat(double num, std::string suffix,
-                          const sun::support::Position& s,
-                          const sun::support::Position& e, std::string txt) {
+                          const sun::support::SourceLocation& s,
+                          const sun::support::SourceLocation& e,
+                          std::string txt) {
     Token t{TokenKind::TYPED_FLOAT, num, s, e, std::move(txt)};
     t.suffix = std::move(suffix);
     return t;
   }
 
   /** Creates a string token with its decoded contents and source range. */
-  static Token stringLiteral(std::string str, const sun::support::Position& s,
-                             const sun::support::Position& e) {
+  static Token stringLiteral(std::string str,
+                             const sun::support::SourceLocation& s,
+                             const sun::support::SourceLocation& e) {
     return {TokenKind::STRING, std::move(str), s, e, ""};
   }
 
@@ -579,8 +583,9 @@ struct Token {
    * Unicode scalar value or byte.
    */
   static Token charLiteral(TokenKind k, uint64_t value,
-                           const sun::support::Position& s,
-                           const sun::support::Position& e, std::string txt) {
+                           const sun::support::SourceLocation& s,
+                           const sun::support::SourceLocation& e,
+                           std::string txt) {
     return {k, value, s, e, std::move(txt)};
   }
 
@@ -588,8 +593,8 @@ struct Token {
    * Lifetime name factory; `name` carries the bare name without the
    * apostrophe ('a lexes as LIFETIME with name "a").
    */
-  static Token lifetime(std::string name, const sun::support::Position& s,
-                        const sun::support::Position& e) {
+  static Token lifetime(std::string name, const sun::support::SourceLocation& s,
+                        const sun::support::SourceLocation& e) {
     return {TokenKind::LIFETIME, name, s, e, "'" + std::move(name)};
   }
 
@@ -598,16 +603,17 @@ struct Token {
    * comment including delimiters
    */
   static Token comment(TokenKind k, std::string txt,
-                       const sun::support::Position& s,
-                       const sun::support::Position& e) {
+                       const sun::support::SourceLocation& s,
+                       const sun::support::SourceLocation& e) {
     return {k, txt, s, e, std::move(txt)};
   }
 
   /**
    * Template string token factory
    */
-  static Token templateString(std::string str, const sun::support::Position& s,
-                              const sun::support::Position& e) {
+  static Token templateString(std::string str,
+                              const sun::support::SourceLocation& s,
+                              const sun::support::SourceLocation& e) {
     return {TokenKind::TEMPLATE_STRING, std::move(str), s, e, ""};
   }
 
@@ -700,7 +706,7 @@ class Lexer {
   // char at a time); a slurped buffer makes advance() a load and two adds.
   int currentChar = ' ';
   const TokenTable* dfa_ = &getTokenTable();
-  sun::support::Position currentPos{1, 1, 0};
+  sun::support::SourceLocation currentPos{1, 1, 0};
   // When set, comments are returned as tokens instead of skipped
   // (deliberately preserved across resetInput)
   bool emitComments_ = false;
@@ -727,7 +733,7 @@ class Lexer {
   }
 
   /** Reports a malformed literal at its source position. */
-  [[noreturn]] void literalError(const sun::support::Position& at,
+  [[noreturn]] void literalError(const sun::support::SourceLocation& at,
                                  const std::string& message) const {
     sun::support::logParsingError(
         at, message, getSourceLine(at.line),
@@ -744,7 +750,7 @@ class Lexer {
    * 00..FF.
    */
   uint64_t decodeLiteralBody(std::string_view body, bool isByte,
-                             const sun::support::Position& at) const {
+                             const sun::support::SourceLocation& at) const {
     const std::string what = isByte ? "byte literal" : "character literal";
     const std::string quoted = isByte ? "b'...'" : "'...'";
 
@@ -867,8 +873,8 @@ class Lexer {
    * Decode an integer body while checking separators and overflow.
    */
   uint64_t decodeIntegerDigits(const std::string& digits,
-                               const sun::support::Position& at, int base = 10,
-                               size_t start = 0) const {
+                               const sun::support::SourceLocation& at,
+                               int base = 10, size_t start = 0) const {
     uint64_t value = 0;
     bool previousDigit = false;
     for (size_t i = start; i < digits.size(); ++i) {
@@ -917,8 +923,8 @@ class Lexer {
    * for control-character and backslash escapes comes from
    * sun::parsing::simple.
    */
-  std::string processStringEscapes(std::string_view raw,
-                                   const sun::support::Position& at) const {
+  std::string processStringEscapes(
+      std::string_view raw, const sun::support::SourceLocation& at) const {
     std::string result;
     result.reserve(raw.size());
     for (size_t i = 0; i < raw.size(); i++) {
@@ -995,10 +1001,11 @@ class Lexer {
   }
 
   /**
-   * Commit a scan position without a whole-Position copy-assign. Position
-   * carries an optional<std::string> filePath and three optional<int>s that
-   * the lexer never sets, and assigning them cost one optional<string>
-   * copy-assignment per token. Only the three coordinates actually change.
+   * Commit a scan position without a whole-SourceLocation copy-assign.
+   * SourceLocation carries an optional<std::string> filePath and three
+   * optional<int>s that the lexer never sets, and assigning them cost one
+   * optional<string> copy-assignment per token. Only the three coordinates
+   * actually change.
    */
   void commitPosition(int line, int col, int off) {
     currentPos.line = line;
@@ -1009,7 +1016,7 @@ class Lexer {
 
  public:
   /** Updates the position stored by this object. */
-  void setPosition(const sun::support::Position& pos) {
+  void setPosition(const sun::support::SourceLocation& pos) {
     currentPos = pos;
     // pos.offset == buffer.size() is routine (rewinding to the end of the last
     // token at EOF); indexing the terminating null there is well-defined.
@@ -1017,7 +1024,7 @@ class Lexer {
   }
 
   /** Returns the position stored by this object. */
-  sun::support::Position getPosition() const { return currentPos; }
+  sun::support::SourceLocation getPosition() const { return currentPos; }
 
   /**
    * Extract source text substring from buffer (for storing generic method
@@ -1123,7 +1130,7 @@ class Lexer {
    */
   void resetInput(std::istream& in) {
     currentChar = ' ';
-    currentPos = sun::support::Position{1, 1, 0};
+    currentPos = sun::support::SourceLocation{1, 1, 0};
     slurp(in);
   }
 
@@ -1202,8 +1209,9 @@ class Lexer {
       if (nameEnd >= size || data[nameEnd] != '\'') {
         std::string name(data + off + 1,
                          static_cast<size_t>(nameEnd - off - 1));
-        sun::support::Position startPos{line, col, off};
-        sun::support::Position endPos{line, col + (nameEnd - off), nameEnd};
+        sun::support::SourceLocation startPos{line, col, off};
+        sun::support::SourceLocation endPos{line, col + (nameEnd - off),
+                                            nameEnd};
         commitPosition(line, col + (nameEnd - off), nameEnd);
         return Token::lifetime(std::move(name), startPos, endPos);
       }
@@ -1243,7 +1251,7 @@ class Lexer {
     }
 
     if (bestKind < 0 || bestOffset == startOffset) {
-      sun::support::Position at{startLine, startCol, startOffset};
+      sun::support::SourceLocation at{startLine, startCol, startOffset};
       commitPosition(startLine, startCol, startOffset);
       std::string sourceLine = getSourceLine(at.line);
       sun::support::logParsingError(
@@ -1252,8 +1260,8 @@ class Lexer {
           sourceLine, at.line > 1 ? getSourceLine(at.line - 1) : "");
     }
 
-    sun::support::Position startPos{startLine, startCol, startOffset};
-    sun::support::Position endPos{bestLine, bestCol, bestOffset};
+    sun::support::SourceLocation startPos{startLine, startCol, startOffset};
+    sun::support::SourceLocation endPos{bestLine, bestCol, bestOffset};
     TokenKind kind = static_cast<TokenKind>(bestKind);
     commitPosition(bestLine, bestCol, bestOffset);
 

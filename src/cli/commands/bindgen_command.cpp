@@ -1,5 +1,6 @@
 /** Generates explicit C bindings from a parsed command. */
 #include "cli/commands/bindgen_command.h"
+
 #include <exception>
 #include <string>
 #include <vector>

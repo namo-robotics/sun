@@ -1,13 +1,15 @@
 #include "semantic_analysis/access_checker.h"
+
 #include <cstddef>
 
 #include "ast/function_ast.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/class_type.h"
 #include "types/interface_type.h"
 
@@ -32,7 +34,7 @@ ModulePath ownerPath(const ItemRef& item, const DeclarationRegistry& table) {
   for (auto module = ownerModule(item, table); module;
        module = table.getDeclarationRecord(module).owner) {
     const auto& record = table.getDeclarationRecord(module);
-    if (record.kind != DeclarationKind::Module) {
+    if (table.getSourceKind(module) != DeclarationKind::Module) {
       sun::support::logAndThrowError(
           "Visibility ownership must refer to a module");
     }
@@ -94,7 +96,7 @@ bool isAccessible(DeclarationId from, const ItemRef& item,
 }
 
 /** Reports why the current scope cannot access the supplied declaration. */
-void denyAccess(const ItemRef& item, const sun::support::Position& loc,
+void denyAccess(const ItemRef& item, const sun::support::SourceLocation& loc,
                 const DeclarationRegistry& table) {
   sun::support::logSemanticError(denialMessage(item, table), loc);
 }
@@ -102,7 +104,7 @@ void denyAccess(const ItemRef& item, const sun::support::Position& loc,
 /** Reports a compiler error when the requesting declaration cannot access the
  * target. */
 void requireAccessible(DeclarationId from, const ItemRef& item,
-                       const sun::support::Position& loc,
+                       const sun::support::SourceLocation& loc,
                        const DeclarationRegistry& table) {
   if (!isAccessible(from, item, table)) {
     denyAccess(item, loc, table);

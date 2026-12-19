@@ -58,7 +58,7 @@
 #include "parsing/parser.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
@@ -67,7 +67,7 @@ using sun::ast::ExprAST;
 using sun::ast::FunctionAST;
 using sun::ast::IfExprAST;
 using sun::ast::ModuleAST;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Turns source text into syntax trees and provides source formatting. */
 namespace sun::parsing {
@@ -189,15 +189,17 @@ class Formatter {
   // --- small helpers -----------------------------------------------------
 
   /** Returns the last source line covered by a position span. */
-  static int endLineOf(const Position& p) { return p.endLine.value_or(p.line); }
+  static int endLineOf(const SourceLocation& p) {
+    return p.endLine.value_or(p.line);
+  }
 
   /** Reports whether a source span crosses a line boundary. */
-  static bool isMultiLine(const Position& p) {
+  static bool isMultiLine(const SourceLocation& p) {
     return p.endLine.has_value() && *p.endLine > p.line;
   }
 
   /** Returns the original source text within a position span. */
-  std::string slice(const Position& p) const {
+  std::string slice(const SourceLocation& p) const {
     if (!p.endOffset.has_value()) {
       return "";
     }
@@ -423,7 +425,7 @@ class Formatter {
   /** Reindents manifest lines using delimiters outside strings and comments.
    * Expands lists and preserves token contents, including multiline literals.
    */
-  void printManifest(const Position& location) {
+  void printManifest(const SourceLocation& location) {
     const std::string source =
         expandManifestLayout(orderManifest(slice(location)));
     const auto tokens = manifestTokens(source);
@@ -555,7 +557,7 @@ class Formatter {
       if (!stmt || stmt->isPrecompiled()) {
         continue;
       }
-      const Position& loc = stmt->getLocation();
+      const SourceLocation& loc = stmt->getLocation();
       const bool isDeclaration = isSpacedDeclaration(*stmt);
       if (separateNextDeclaration && isDeclaration) {
         ensureBlankLine();
@@ -636,7 +638,7 @@ class Formatter {
    */
   void printBlockML(const BlockExprAST& b, size_t start = 0,
                     bool blankAfterOpening = false) {
-    const Position& loc = b.getLocation();
+    const SourceLocation& loc = b.getLocation();
     int endOffset = loc.endOffset.value_or(static_cast<int>(src_.size()));
     if (b.getBody().size() == start && !hasCommentBefore(endOffset)) {
       out_ += "{}";
@@ -659,7 +661,7 @@ class Formatter {
    * (lambda and unsafe bodies); comments force the multiline form
    */
   void printBlockAuto(const BlockExprAST& b) {
-    const Position& loc = b.getLocation();
+    const SourceLocation& loc = b.getLocation();
     int endOffset = loc.endOffset.value_or(static_cast<int>(src_.size()));
     if (!isMultiLine(loc) && !hasCommentBefore(endOffset) && tryInline([&] {
           if (b.isEmpty()) {
@@ -879,7 +881,7 @@ class Formatter {
    * one element per line, with the closing bracket at the parent indent.
    */
   void printExprList(const std::vector<std::unique_ptr<ExprAST>>& items,
-                     char open, char close, const Position& constructSpan,
+                     char open, char close, const SourceLocation& constructSpan,
                      bool forceMultiline = false) {
     if (items.empty()) {
       out_ += open;
@@ -902,7 +904,7 @@ class Formatter {
     out_ += '\n';
     ++indent_;
     for (size_t i = 0; i < items.size(); ++i) {
-      const Position& loc = items[i]->getLocation();
+      const SourceLocation& loc = items[i]->getLocation();
       flushCommentsBefore(loc.offset);
       writeIndent();
       printExpr(*items[i]);
@@ -1007,7 +1009,7 @@ class Formatter {
       if (m.function->isSynthesizedConstructor()) {
         continue;
       }
-      const Position& loc = m.function->getLocation();
+      const SourceLocation& loc = m.function->getLocation();
       members.push_back(
           {loc.offset, loc.line, endLineOf(loc), nullptr, m.function.get()});
     }
@@ -1084,7 +1086,7 @@ class Formatter {
                          endLineOf(f.location), &f, nullptr});
     }
     for (const auto& m : n.getMethods()) {
-      const Position& loc = m.function->getLocation();
+      const SourceLocation& loc = m.function->getLocation();
       members.push_back({loc.offset, loc.line, endLineOf(loc), nullptr, &m});
     }
     printMembers(members, [this](const auto& m) {
@@ -1323,7 +1325,7 @@ class Formatter {
 
   /** Writes an expression using formatted Sun source syntax. */
   void printExpr(const ExprAST& e) {
-    const Position& loc = e.getLocation();
+    const SourceLocation& loc = e.getLocation();
     switch (e.getType()) {
       // Literals: verbatim source slice (escapes, float spellings preserved)
       case ASTNodeType::NUMBER:

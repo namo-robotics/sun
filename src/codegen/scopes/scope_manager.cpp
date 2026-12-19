@@ -13,12 +13,13 @@
 #include <llvm/IR/Dominators.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Operator.h>
+#include <llvm/IR/Type.h>
+#include <llvm/Support/Casting.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <llvm/IR/Type.h>
-#include <llvm/Support/Casting.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,7 +32,7 @@
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using namespace llvm;
 
@@ -42,7 +43,7 @@ namespace sun::codegen::scopes {
 // The stack itself
 // -------------------------------------------------------------------
 
-CodegenScope& ScopeManager::push(const sun::support::Position& loc) {
+CodegenScope& ScopeManager::push(const sun::support::SourceLocation& loc) {
   auto& scope = push();
   scope.hasDebugScope = state_.debugInfo.pushLexicalBlock(*ctx.builder, loc);
   return scope;

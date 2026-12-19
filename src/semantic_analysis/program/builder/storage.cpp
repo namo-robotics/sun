@@ -1,5 +1,6 @@
 /** @file Reserves, completes and reads program-owned operation storage. */
 #include <memory>
+
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/ids.h"

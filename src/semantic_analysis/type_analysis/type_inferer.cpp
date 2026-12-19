@@ -8,16 +8,18 @@
  * Contextual work belongs in type_resolver, type_rules, or semantic handlers.
  */
 #include "semantic_analysis/type_analysis/type_inferer.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 #include "types/array_type.h"
 #include "types/function_type.h"
 #include "types/lambda_type.h"
 #include "types/type.h"
 #include "types/type_factory.h"
 #include "types/type_utils.h"
-#include <cstddef>
-#include <cstdint>
-#include <utility>
-#include <vector>
 
 /** Pure type computations; no semantic session is available here. */
 namespace sun::semantic_analysis::type_analysis {

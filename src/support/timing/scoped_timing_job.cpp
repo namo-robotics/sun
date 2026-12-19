@@ -1,10 +1,12 @@
 /** Records compilation product identity, cache status, and completion. */
 #include "support/timing/scoped_timing_job.h"
+
+#include <optional>
+#include <string_view>
+
 #include "support/timing/stage_definitions.h"
 #include "support/timing/timing_session.h"
 #include "support/timing/timing_stage.h"
-#include <optional>
-#include <string_view>
 
 /** Short name for the centrally defined timing stages. */
 namespace TimingStages = sun::support::timing_stages;

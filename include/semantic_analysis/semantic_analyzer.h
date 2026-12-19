@@ -10,7 +10,7 @@
 
 /** Provides shared diagnostics, source tracking, and compiler utilities. */
 namespace sun::support {
-struct Position;
+struct SourceLocation;
 }
 
 #include <map>
@@ -34,7 +34,6 @@ struct Position;
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analysis/interface_analyzer.h"
 #include "semantic_analysis/library_analysis_output.h"
-#include "semantic_analysis/passes/declaration_collection_pass.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/semantic_analysis_state.h"
@@ -71,9 +70,6 @@ class SemanticAnalyzer {
    * @param block Registered declarations in their prepared source scopes.
    */
   void prepareConstructionInputs(const ast::BlockExprAST &block);
-  // Native signatures must be shared across imports, source and generated code.
-  passes::DeclarationCollectionPass collector_{ctx_, *this};
-
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodies_{ctx_, *this};
 
@@ -166,11 +162,6 @@ class SemanticAnalyzer {
                         const std::vector<std::string> &scope,
                         DeclarationId owner = {},
                         const ExprAST *origin = nullptr);
-
-  /** Share declaration registration with on-demand and generated code. */
-  passes::DeclarationCollectionPass &getDeclarationCollector() {
-    return collector_;
-  }
 
   /** Recursive statement and function-body checking. */
   BodyAnalyzer &bodies() { return bodies_; }

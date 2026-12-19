@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <vector>
+
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
@@ -19,16 +20,23 @@
 #include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/capture.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/builder/call_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/declarations/alias_declaration_record.h"
+#include "semantic_analysis/program/declarations/callable_declaration_record.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/declarations/field_declaration_record.h"
 #include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
 #include "semantic_analysis/program/declarations/lifetime_kind.h"
 #include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
 #include "semantic_analysis/program/declarations/parameter_declaration_record.h"
 #include "semantic_analysis/program/declarations/scoped_declaration_record.h"
 #include "semantic_analysis/program/declarations/specialization.h"
@@ -57,11 +65,13 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
   if (inserted) {
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(id);
+    const auto& identitySource =
+        sourceContext().declarationRegistry().getSourceDeclaration(id);
     // Recursive type arguments may refer to this declaration while its
     // specialization metadata is still being constructed.
     this->reserveDeclaration(id);
-    if (identity.specialization) {
-      const auto& selected = *identity.specialization;
+    if (identitySource.specialization) {
+      const auto& selected = *identitySource.specialization;
       program::Specialization key;
       ensureImportedDeclaration(selected.source);
       key.origin = reserveSemanticDeclaration(selected.source);
@@ -81,10 +91,12 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     } else {
       this->reserveDeclaration(id);
     }
-    if (identity.kind == semantic_analysis::DeclarationKind::Module) {
+    if (sourceContext().declarationRegistry().getSourceKind(id) ==
+        semantic_analysis::DeclarationKind::Module) {
       // An imported nested module can retain a canonical parent that is not
       // present in the syntax exposed under the caller's import alias.
-      auto& record = construction_.modules[id];
+      auto& record = selectDeclaration<program::ModuleDeclarationRecord>(
+          construction_.modules, id);
       record.name = identity.name;
       record.bundleHash = identity.bundleHash;
       record.owner = identity.owner ? reserveSemanticDeclaration(identity.owner)
@@ -92,8 +104,8 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
       record.module = identity.module
                           ? reserveSemanticDeclaration(identity.module)
                           : DeclarationId{};
-      if (identity.astNode) {
-        record.origins = {origin(identity.astNode->getLocation())};
+      if (identitySource.astNode) {
+        record.origins = {origin(identitySource.astNode->getLocation())};
       } else {
         record.definition = program::DefinitionKind::Imported;
       }
@@ -103,7 +115,7 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
 }
 
 void SemanticUnitBuilder::lifetimeParameters(
-    const ast::PrototypeAST& proto, program::FunctionDeclarationRecord& record,
+    const ast::PrototypeAST& proto, program::CallableDeclarationRecord& record,
     DeclarationId owner) {
   for (size_t i = 0; i < proto.getLifetimeParameters().size(); ++i) {
     program::LifetimeParameterDeclarationRecord parameter;
@@ -116,7 +128,7 @@ void SemanticUnitBuilder::lifetimeParameters(
                                        .declarationRegistry()
                                        .getDeclarationIdentity(proto)
                                        .lifetimeParameters.at(i));
-    this->complete(id, parameter);
+    this->defineDeclaration(id, parameter);
     record.lifetimeParameters.push_back(id);
   }
 }
@@ -142,7 +154,7 @@ void SemanticUnitBuilder::classLifetimes(
                                        .declarationRegistry()
                                        .getDeclarationIdentity(syntax)
                                        .lifetimeParameters.at(index));
-    this->complete(id, parameter);
+    this->defineDeclaration(id, parameter);
     record.lifetimeParameters.push_back(id);
   }
   construction_.classLifetimeScopes.emplace(owner.index(),
@@ -180,7 +192,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(localId);
     this->reserveSemanticDeclaration(localId);
-    auto& record = construction_.modules[localId];
+    auto& record = selectDeclaration<program::ModuleDeclarationRecord>(
+        construction_.modules, localId);
     record.definition =
         moon->isOwnBundle() ? DefinitionKind::Data : DefinitionKind::Imported;
     record.name = identity.name;
@@ -206,7 +219,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(localId);
     this->reserveSemanticDeclaration(localId);
-    auto& record = construction_.modules[localId];
+    auto& record = selectDeclaration<program::ModuleDeclarationRecord>(
+        construction_.modules, localId);
     record.definition =
         imported ? DefinitionKind::Imported : DefinitionKind::Data;
     record.name = identity.name;
@@ -237,7 +251,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
       const auto& identity =
           sourceContext().declarationRegistry().getDeclarationRecord(local);
       this->reserveSemanticDeclaration(local);
-      auto& record = construction_.classTemplates[local];
+      auto& record = selectDeclaration<program::ClassDeclarationRecord>(
+          construction_.classTemplates, local);
       record.name = definition->getName();
       record.definition = DefinitionKind::Template;
       record.owner = identity.owner
@@ -306,7 +321,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
           sourceContext().declarationRegistry().getDeclarationId(*(definition));
       const auto& identity =
           sourceContext().declarationRegistry().getDeclarationRecord(local);
-      auto& record = construction_.interfaceTemplates[local];
+      auto& record = selectDeclaration<program::InterfaceDeclarationRecord>(
+          construction_.interfaceTemplates, local);
       record.name = definition->getName();
       record.definition = DefinitionKind::Template;
       record.owner = identity.owner
@@ -340,7 +356,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
       const auto& identity =
           sourceContext().declarationRegistry().getDeclarationRecord(local);
       this->reserveSemanticDeclaration(local);
-      auto& record = construction_.enumTemplates[local];
+      auto& record = selectDeclaration<program::EnumDeclarationRecord>(
+          construction_.enumTemplates, local);
       record.name = enumeration->getName();
       record.definition = DefinitionKind::Template;
       record.owner = identity.owner
@@ -395,7 +412,8 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(localId);
     this->reserveSemanticDeclaration(localId);
-    auto& record = construction_.functions[localId];
+    auto& record = selectDeclaration<program::FunctionDeclarationRecord>(
+        construction_.functions, localId);
     record.name = proto.getName();
     record.definition = DefinitionKind::Template;
     record.templateCanThrow = proto.canThrow();
@@ -438,7 +456,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   const auto localId =
       sourceContext().declarationRegistry().getDeclarationId(function);
   const auto id = this->reserveSemanticDeclaration(localId);
-  auto& record = construction_.functions[localId];
+  auto& record = selectDeclaration<program::FunctionDeclarationRecord>(
+      construction_.functions, localId);
   record.name = proto.getName();
   record.definition = function.isCExtern()       ? DefinitionKind::Foreign
                       : function.isPrecompiled() ? DefinitionKind::Imported
@@ -446,26 +465,28 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   record.origins = {this->origin(function)};
   if (sourceContext()
           .declarationRegistry()
-          .getDeclarationRecord(localId)
+          .getSourceDeclaration(localId)
           .specialization) {
     record.origins.front() = this->origin(function.getLocation(), true);
     record.origins.front().instance = id;
   }
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(localId);
+  const auto& identitySource =
+      sourceContext().declarationRegistry().getSourceDeclaration(localId);
   record.bundleHash = identity.bundleHash;
   const auto* ownerSyntax = identity.owner
                                 ? dynamic_cast<const ast::ClassDefinitionAST*>(
                                       sourceContext()
                                           .declarationRegistry()
-                                          .getDeclarationRecord(identity.owner)
+                                          .getSourceDeclaration(identity.owner)
                                           .astNode)
                                 : nullptr;
   if (ownerSyntax && ownerSyntax->isPrecompiled() && !function.isCExtern() &&
-      !identity.specialization &&
+      !identitySource.specialization &&
       !sourceContext()
            .declarationRegistry()
-           .getDeclarationRecord(identity.owner)
+           .getSourceDeclaration(identity.owner)
            .specialization) {
     record.definition = DefinitionKind::Imported;
   }
@@ -486,10 +507,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
           : sourceContext().state().declarationRegistry.getLinkerSymbol(
                 id, "function");
   if (methodOwner &&
-      sourceContext()
-              .declarationRegistry()
-              .getDeclarationRecord(methodOwner)
-              .kind == semantic_analysis::DeclarationKind::Class) {
+      sourceContext().declarationRegistry().getSourceKind(methodOwner) ==
+          semantic_analysis::DeclarationKind::Class) {
     for (const auto& member :
          sourceContext().types()->getClass(methodOwner)->getMethods()) {
       if (member.declarationId == localId) {
@@ -515,10 +534,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   }
   auto ownerClass =
       identity.owner &&
-              sourceContext()
-                      .declarationRegistry()
-                      .getDeclarationRecord(identity.owner)
-                      .kind == semantic_analysis::DeclarationKind::Class
+              sourceContext().declarationRegistry().getSourceKind(
+                  identity.owner) == semantic_analysis::DeclarationKind::Class
           ? sourceContext().types()->getClass(methodOwner)
           : nullptr;
   if (ownerClass) {
@@ -526,11 +543,9 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
         this->reserveSemanticDeclaration(ownerClass->getDeclarationId());
   }
   auto ownerInterface =
-      identity.owner &&
-              sourceContext()
-                      .declarationRegistry()
-                      .getDeclarationRecord(identity.owner)
-                      .kind == semantic_analysis::DeclarationKind::Interface
+      identity.owner && sourceContext().declarationRegistry().getSourceKind(
+                            identity.owner) ==
+                            semantic_analysis::DeclarationKind::Interface
           ? sourceContext().types()->getInterface(identity.owner)
           : nullptr;
   if (ownerInterface) {
@@ -539,10 +554,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   record.isConstMethod = proto.isConstMethod();
   record.isConstructor =
       identity.owner &&
-      sourceContext()
-              .declarationRegistry()
-              .getDeclarationRecord(identity.owner)
-              .kind == semantic_analysis::DeclarationKind::Class &&
+      sourceContext().declarationRegistry().getSourceKind(identity.owner) ==
+          semantic_analysis::DeclarationKind::Class &&
       proto.getName() == "init";
   this->lifetimeParameters(proto, record, id);
   record.lifetimes.results.push_back(
@@ -572,7 +585,7 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     parameter.type = this->internType(reference);
     parameter.origins = record.origins;
     const auto published = this->reserveSemanticDeclaration(receiver);
-    this->complete(published, parameter);
+    this->defineDeclaration(published, parameter);
     construction_.declarationTypes.emplace(receiver, parameter.type);
     record.parameters.push_back(published);
     record.lifetimes.parameters.push_back({});
@@ -606,14 +619,14 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     record.lifetimes.parameters.push_back(parameter.lifetimes);
     parameter.origins = record.origins;
     const auto parameterOutput = this->reserveSemanticDeclaration(parameterId);
-    this->complete(parameterOutput, parameter);
+    this->defineDeclaration(parameterOutput, parameter);
     construction_.declarationTypes.emplace(parameterId, parameter.type);
     record.parameters.push_back(parameterOutput);
     signature.parameters.push_back(parameter.type);
   }
   record.type = this->internType(signature);
-  if (identity.specialization) {
-    const auto& selected = *identity.specialization;
+  if (identitySource.specialization) {
+    const auto& selected = *identitySource.specialization;
     Specialization key;
     key.origin = this->reserveSemanticDeclaration(selected.source);
     key.enclosing = selected.enclosing
@@ -643,7 +656,8 @@ program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
   const auto id = this->reserveSemanticDeclaration(local);
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(local);
-  auto& record = construction_.functions[local];
+  auto& record = selectDeclaration<program::LambdaDeclarationRecord>(
+      construction_.functions, local);
   record.name = "lambda";
   record.type = this->type(type);
   record.definition = program::DefinitionKind::Executable;
@@ -699,7 +713,7 @@ program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
         this->lifetimeContract(signature.paramTypes[i], record);
     record.lifetimes.parameters.push_back(parameter.lifetimes);
     const auto published = this->reserveSemanticDeclaration(parameterId);
-    this->complete(published, parameter);
+    this->defineDeclaration(published, parameter);
     construction_.declarationTypes.emplace(parameterId, parameter.type);
     record.parameters.push_back(published);
   }
@@ -712,7 +726,8 @@ void SemanticUnitBuilder::finishLambdaConstruction(
   if (!constructionEnabled()) {
     return;
   }
-  auto& record = semanticFunction(pending.declaration);
+  auto& record =
+      mutableDeclaration<LambdaDeclarationRecord>(pending.declaration);
   const auto value = this->finishLambdaConstruction(
       pending, record, this->node(lambda.getBody()));
   construction_.activeFunctions.pop_back();
@@ -761,7 +776,8 @@ void SemanticUnitBuilder::beginFunctionConstruction(
     const auto found = construction_.functions.find(
         sourceContext().declarationRegistry().getDeclarationId(function));
     if (found != construction_.functions.end() &&
-        found->second.definition == program::DefinitionKind::Imported) {
+        mutableDeclaration<FunctionDeclarationRecord>(*found).definition ==
+            program::DefinitionKind::Imported) {
       return;
     }
     construction_.activeFunctions.push_back(
@@ -770,7 +786,7 @@ void SemanticUnitBuilder::beginFunctionConstruction(
         sourceContext()
                 .state()
                 .declarationRegistry
-                .getDeclarationRecord(
+                .getSourceDeclaration(
                     sourceContext().declarationRegistry().getDeclarationId(
                         function))
                 .specialization
@@ -794,6 +810,8 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
   }
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(local);
+  const auto& identitySource =
+      sourceContext().declarationRegistry().getSourceDeclaration(local);
   const auto owner = this->reserveSemanticDeclaration(local);
   InterfaceDeclarationRecord record;
   record.name = definition.getName();
@@ -806,8 +824,8 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
                       : DeclarationId{};
   record.bundleHash = identity.bundleHash;
   record.origins = {this->origin(definition)};
-  if (identity.specialization) {
-    const auto& instance = *identity.specialization;
+  if (identitySource.specialization) {
+    const auto& instance = *identitySource.specialization;
     Specialization key;
     key.origin = this->reserveSemanticDeclaration(instance.source);
     key.enclosing = instance.enclosing
@@ -835,7 +853,7 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
       parameter.module = record.module;
       parameter.origins = record.origins;
       const auto id = this->reserveSemanticDeclaration(generated);
-      this->complete(id, parameter);
+      this->defineDeclaration(id, parameter);
       record.lifetimeParameters.push_back(id);
     }
     construction_.classLifetimeScopes.emplace(owner.index(),
@@ -859,10 +877,10 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
     requirement.module = record.module;
     requirement.origins = record.origins;
     requirement.lifetimes = this->lifetimeContract(field.type, record);
-    this->complete(this->reserveSemanticDeclaration(field.declarationId),
-                   requirement);
+    this->defineDeclaration(
+        this->reserveSemanticDeclaration(field.declarationId), requirement);
   }
-  this->complete(owner, record);
+  this->defineDeclaration(owner, record);
   for (const auto& member : selected.getMethods()) {
     if (sourceContext()
             .declarationRegistry()
@@ -873,7 +891,7 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
     const auto* function = dynamic_cast<const ast::FunctionAST*>(
         sourceContext()
             .declarationRegistry()
-            .getDeclarationRecord(member.declarationId)
+            .getSourceDeclaration(member.declarationId)
             .astNode);
     if (!function) {
       support::logAndThrowError(
@@ -895,6 +913,9 @@ void SemanticUnitBuilder::constructClassDefinition(
   const auto& selected = static_cast<const sun::types::ClassType&>(*type);
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(
+          selected.getDeclarationId());
+  const auto& identitySource =
+      sourceContext().declarationRegistry().getSourceDeclaration(
           selected.getDeclarationId());
   const auto local = selected.getDeclarationId();
   const bool entered = construction_.completingImports.insert(local).second;
@@ -934,7 +955,7 @@ void SemanticUnitBuilder::constructClassDefinition(
     prepareImportedMethods();
     return;
   }
-  program::ClassDeclarationRecord record;
+  auto& record = mutableDeclaration<ClassDeclarationRecord>(local);
   record.type = this->type(type);
   record.isException = selected.isException();
   if (record.isException) {
@@ -957,12 +978,12 @@ void SemanticUnitBuilder::constructClassDefinition(
   record.module = identity.module
                       ? this->reserveSemanticDeclaration(identity.module)
                       : DeclarationId{};
-  const auto* syntax = identity.astNode;
-  if (identity.specialization) {
-    const auto& instance = *identity.specialization;
+  const auto* syntax = identitySource.astNode;
+  if (identitySource.specialization) {
+    const auto& instance = *identitySource.specialization;
     syntax = sourceContext()
                  .declarationRegistry()
-                 .getDeclarationRecord(instance.source)
+                 .getSourceDeclaration(instance.source)
                  .astNode;
     program::Specialization key;
     key.origin = this->reserveSemanticDeclaration(instance.source);
@@ -978,7 +999,7 @@ void SemanticUnitBuilder::constructClassDefinition(
   record.bundleHash = identity.bundleHash;
   const auto owner =
       this->reserveSemanticDeclaration(selected.getDeclarationId());
-  if (identity.specialization) {
+  if (identitySource.specialization) {
     record.origins.front().instance = owner;
   }
   const auto* classSyntax =
@@ -991,7 +1012,7 @@ void SemanticUnitBuilder::constructClassDefinition(
     record.fields.push_back(
         this->reserveSemanticDeclaration(field.declarationId));
   }
-  construction_.classDefinitions.emplace(selected.getDeclarationId(), record);
+  construction_.classDefinitions.insert(local);
   for (const auto& field : selected.getFields()) {
     program::FieldDeclarationRecord member;
     member.name = field.name;
@@ -1000,8 +1021,8 @@ void SemanticUnitBuilder::constructClassDefinition(
     member.module = record.module;
     member.origins = record.origins;
     member.lifetimes = this->lifetimeContract(field.type, record);
-    this->complete(this->reserveSemanticDeclaration(field.declarationId),
-                   member);
+    this->defineDeclaration(
+        this->reserveSemanticDeclaration(field.declarationId), member);
   }
   prepareImportedMethods();
 }
@@ -1034,7 +1055,7 @@ void SemanticUnitBuilder::constructTypeDeclaration(
                       : DeclarationId{};
   record.bundleHash = identity.bundleHash;
   record.origins = {this->origin(declaration)};
-  this->complete(id, record);
+  this->defineDeclaration(id, record);
 }
 
 void SemanticUnitBuilder::constructEnumDefinition(sun::types::TypePtr type) {
@@ -1065,7 +1086,7 @@ void SemanticUnitBuilder::finishFunctionConstruction(
   }
   construction_.currentInstance = {};
   if (record.definition == DefinitionKind::Foreign) {
-    this->complete(
+    this->defineDeclaration(
         this->reserveSemanticDeclaration(
             sourceContext().declarationRegistry().getDeclarationId(function)),
         record);

@@ -27,7 +27,7 @@
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/symbol_names.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/argument_compatibility.h"
 #include "types/class_type.h"
 #include "types/enum_type.h"
@@ -587,7 +587,7 @@ std::vector<FunctionInfo> SemanticScopeBase::getAllFunctions(
 std::optional<FunctionInfo> SemanticScopeBase::lookupFunctionLocal(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
     AccessFilter* filter, bool matchAlternatives,
-    std::optional<sun::support::Position> loc) const {
+    std::optional<sun::support::SourceLocation> loc) const {
   const FunctionTable& funcs = functions;
   auto admit = [&](const FunctionInfo& info) {
     return !filter || filter->admit(info);
@@ -678,7 +678,7 @@ std::optional<FunctionInfo> SemanticScopeBase::lookupFunctionLocal(
 
 std::optional<FunctionInfo> SemanticScopeBase::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
-    std::optional<sun::support::Position> loc) const {
+    std::optional<sun::support::SourceLocation> loc) const {
   AccessFilter filter(this);
   bool matchAlternatives = false;
   auto findInScope =

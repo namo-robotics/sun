@@ -1,6 +1,7 @@
 /** @file Assembles resolved representation conversions and borrow
  * compatibility. */
 #include <utility>
+
 #include "construction_checks.h"
 #include "semantic_analysis/program/builder/expression_inputs.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"

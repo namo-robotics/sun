@@ -1,11 +1,12 @@
 /** @file Assign persistent IDs during construction, then expose stored IDs. */
-#include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/persistent_id.h"
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/program_id.h"
@@ -32,7 +33,7 @@ void SemanticUnitBuilder::trackPersistentIdDependencies(TypeId id) {
   PersistentIdTarget target{false, id.index() - 1};
   if (type.kind == TypeKind::Nominal) {
     if (p.declarations_.contains(type.declaration)) {
-      declarationIdDependents_[active().declarations_.position(
+      declarationIdDependents_[active().declarations_.getDeclarationPosition(
                                    type.declaration)]
           .push_back(target);
     }
@@ -59,10 +60,12 @@ void SemanticUnitBuilder::trackPersistentIdDependencies(DeclarationId id) {
     return;
   }
   const auto& s = *declaration.specialization;
-  PersistentIdTarget target{true, active().declarations_.position(id)};
+  PersistentIdTarget target{true,
+                            active().declarations_.getDeclarationPosition(id)};
   for (auto input : {s.origin, s.enclosing}) {
     if (p.declarations_.contains(input)) {
-      declarationIdDependents_[active().declarations_.position(input)]
+      declarationIdDependents_[active().declarations_.getDeclarationPosition(
+                                   input)]
           .push_back(target);
     }
   }
@@ -250,7 +253,7 @@ void SemanticUnitBuilder::bindPersistentId(
     DeclarationId id,
     const semantic_analysis::PersistentDeclarationId& persistentId) {
   auto& p = active();
-  auto index = p.declarations_.position(id);
+  auto index = p.declarations_.getDeclarationPosition(id);
   if (getDeclarationIdentity(id).specialization) {
     support::logAndThrowError(
         "Specialization persistent IDs are assigned from their inputs");

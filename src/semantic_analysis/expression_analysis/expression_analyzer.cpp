@@ -1,6 +1,7 @@
 /** Checks borrows, struct literals, and bound methods and resets analyzed
  * syntax. */
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
+
 #include <cassert>
 #include <set>
 #include <string>
@@ -42,7 +43,7 @@ using sun::ast::IndexAST;
 using sun::ast::MemberAccessAST;
 using sun::ast::TernaryExprAST;
 using sun::support::logAndThrowError;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -55,8 +56,8 @@ using sun::types::unwrapRef;
 // Borrow targets
 // -------------------------------------------------------------------
 
-void ExpressionAnalyzer::rejectBorrowOfByValueCapture(const ExprAST& target,
-                                                      const Position& loc) {
+void ExpressionAnalyzer::rejectBorrowOfByValueCapture(
+    const ExprAST& target, const SourceLocation& loc) {
   if (target.getType() != ASTNodeType::VARIABLE_REFERENCE) {
     return;
   }
@@ -79,7 +80,7 @@ void ExpressionAnalyzer::rejectBorrowOfByValueCapture(const ExprAST& target,
 }
 
 void ExpressionAnalyzer::validateBorrowTarget(const ExprAST& target,
-                                              const Position& loc) {
+                                              const SourceLocation& loc) {
   if (!isBorrowableLvalue(target)) {
     logAndThrowError(
         "Reference target must be a variable, field, or array element", loc);
@@ -192,7 +193,7 @@ void ExpressionAnalyzer::analyzeStructLiteral(
 
 void ExpressionAnalyzer::checkExternVariableAccessAllowed(
     const VariableInfo& info, const std::string& displayName,
-    const Position& loc) const {
+    const SourceLocation& loc) const {
   if (!info.isCExtern || ctx_.isInUnsafeBlock()) {
     return;
   }

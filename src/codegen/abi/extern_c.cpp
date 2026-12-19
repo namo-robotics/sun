@@ -18,9 +18,10 @@
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <llvm/TargetParser/Triple.h>
 #include <string>
 #include <vector>
 

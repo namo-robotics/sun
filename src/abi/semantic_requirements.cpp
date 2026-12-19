@@ -194,7 +194,8 @@ const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
       }
       auto& record = records.emplace_back();
       record.set_persistent_id(persistentId->encoding());
-      record.set_kind(static_cast<moon::DeclarationKind>(source.kind));
+      record.set_kind(
+          static_cast<moon::DeclarationKind>(table.getSourceKind(id)));
       record.set_name(source.name);
     }
     return records;

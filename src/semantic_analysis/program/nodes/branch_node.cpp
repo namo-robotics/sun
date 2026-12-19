@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for BranchNode. */
 #include "semantic_analysis/program/nodes/branch_node.h"
+
 #include <memory>
 #include <vector>
 

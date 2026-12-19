@@ -1,5 +1,6 @@
 /** @file Source and type queries independent of annotated syntax. */
 #include "lsp/semantic_queries.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -10,7 +11,7 @@
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -19,14 +20,14 @@ namespace sun::lsp {
 namespace {
 /** Match a source expression without relying on pointer or frontend identities.
  */
-bool matches(const semantic::SourceSpan& span,
-             const sun::support::Position& position) {
-  return span.begin == static_cast<size_t>(position.offset) &&
-         span.end == static_cast<size_t>(
-                         position.endOffset.value_or(position.offset)) &&
-         (span.file == position.filePath ||
-          (span.file && position.filePath &&
-           normalizePath(*span.file) == normalizePath(*position.filePath)));
+bool matches(const sun::support::SourceLocation& span,
+             const sun::support::SourceLocation& position) {
+  return span.offset == position.offset &&
+         span.endOffset.value_or(span.offset) ==
+             position.endOffset.value_or(position.offset) &&
+         (span.filePath == position.filePath ||
+          (span.filePath && position.filePath &&
+           normalizePath(*span.filePath) == normalizePath(*position.filePath)));
 }
 }  // namespace
 
@@ -51,7 +52,7 @@ const semantic::DeclarationRecord* SemanticQueries::declaration(
   return partial_ ? partial_->declaration(id) : nullptr;
 }
 
-const semantic::SourceSpan& SemanticQueries::source(
+const sun::support::SourceLocation& SemanticQueries::source(
     semantic::SyntaxId id) const {
   if (program_) {
     return program_->source(id);
@@ -71,7 +72,7 @@ std::vector<semantic::DeclarationId> SemanticQueries::declarations() const {
 }
 
 const semantic::SourceValue* SemanticQueries::valueAt(
-    const sun::support::Position& position) const {
+    const sun::support::SourceLocation& position) const {
   if (!program_ && !partial_) {
     return nullptr;
   }
@@ -91,7 +92,8 @@ const semantic::SourceValue* SemanticQueries::valueAt(
 }
 
 semantic::DeclarationId SemanticQueries::declarationAt(
-    const sun::support::Position& position, const std::string& name) const {
+    const sun::support::SourceLocation& position,
+    const std::string& name) const {
   semantic::DeclarationId selected;
   for (auto id : declarations()) {
     const auto* record = declaration(id);
@@ -112,8 +114,9 @@ semantic::DeclarationId SemanticQueries::declarationAt(
   return selected;
 }
 
-semantic::TypeId SemanticQueries::typeAt(const sun::support::Position& position,
-                                         const std::string& name) const {
+semantic::TypeId SemanticQueries::typeAt(
+    const sun::support::SourceLocation& position,
+    const std::string& name) const {
   if (!name.empty()) {
     if (const auto* record = declaration(declarationAt(position, name))) {
       if (type(record->getType())) {

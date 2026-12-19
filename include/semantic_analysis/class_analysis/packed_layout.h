@@ -137,7 +137,7 @@ inline std::string borrowRejection(const std::string& what,
  */
 void checkPackedFieldNotBorrowed(const ExpressionFacts& expressionFacts,
                                  const ExprAST& target,
-                                 const sun::support::Position& loc);
+                                 const sun::support::SourceLocation& loc);
 
 /** The same rule for an argument passed to a `ref T` parameter. */
 void checkPackedRefArguments(

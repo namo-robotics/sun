@@ -4,6 +4,7 @@
 // silently left zero.
 
 #include <gtest/gtest.h>
+
 #include <exception>
 #include <string>
 

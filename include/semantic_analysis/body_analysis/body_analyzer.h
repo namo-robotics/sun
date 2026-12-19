@@ -119,7 +119,8 @@ class BodyAnalyzer {
    * @return Referent type, ordinary variable type, or an absent type.
    */
   sun::types::TypePtr assignmentValueType(
-      const VariableInfo *variable, const sun::support::Position &location);
+      const VariableInfo *variable,
+      const sun::support::SourceLocation &location);
 
   /** Validate the signature and decide whether its body can be checked now.
    * For example, an extern signature is checked without entering a body scope.

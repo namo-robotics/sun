@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for LoadNode. */
 #include "semantic_analysis/program/nodes/load_node.h"
+
 #include <memory>
 #include <vector>
 

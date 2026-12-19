@@ -40,8 +40,8 @@ class ExprAST {
    * diagnostics.
    */
   std::optional<PersistentDeclarationId> moduleDeclaration_;
-  sun::support::Position location_;  // Original source location
-  bool precompiled_ = false;         // True if from precompiled library
+  sun::support::SourceLocation location_;  // Original source location
+  bool precompiled_ = false;               // True if from precompiled library
   Visibility visibility_ = Visibility::Private;  // Declaration visibility
 
  public:
@@ -141,7 +141,7 @@ class ExprAST {
   /**
    * Source location tracking
    */
-  void setLocation(sun::support::Position loc) { location_ = loc; }
+  void setLocation(sun::support::SourceLocation loc) { location_ = loc; }
 
   /** Sets the source position used for diagnostics. */
   void setLocation(int line, int column) {
@@ -150,7 +150,7 @@ class ExprAST {
   }
 
   /** Returns the source position used for diagnostics. */
-  const sun::support::Position& getLocation() const { return location_; }
+  const sun::support::SourceLocation& getLocation() const { return location_; }
 
   /** Returns the source line used to report this node in diagnostics. */
   int getLine() const { return location_.line; }
@@ -203,7 +203,7 @@ class ExprAST {
   ExprAST() = default;
 
   /** Creates a base syntax node at the supplied source position. */
-  explicit ExprAST(sun::support::Position loc) : location_(loc) {}
+  explicit ExprAST(sun::support::SourceLocation loc) : location_(loc) {}
 };
 
 }  // namespace sun::ast

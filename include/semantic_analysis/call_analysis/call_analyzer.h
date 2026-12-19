@@ -22,7 +22,7 @@
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -108,7 +108,7 @@ class CallAnalyzer {
       const GenericFunctionInfo &intrinsic,
       const std::vector<sun::types::TypePtr> &arguments,
       const std::vector<sun::types::TypePtr> &explicitTypes,
-      std::optional<sun::support::Position> location);
+      std::optional<sun::support::SourceLocation> location);
   /** Checks an explicit generic intrinsic that needs no custom signature rules.
    */
   void analyzeDeclaredIntrinsicCall(GenericCallAST &call,
@@ -176,7 +176,7 @@ class CallAnalyzer {
    * @param location Source call location. */
   void checkCallableSafety(const sun::types::TypePtr &callableType,
                            const std::string &funcName,
-                           const sun::support::Position &location);
+                           const sun::support::SourceLocation &location);
   /** Select the result type, applying an immutable receiver's const view.
    * For example, a constructor yields its selected class type.
    * @param callExpr Call syntax supplying the source location.
@@ -359,7 +359,7 @@ class CallAnalyzer {
       const std::vector<sun::types::TypePtr> &argTypes,
       const std::vector<sun::types::TypePtr> &writtenTypeArgs,
       const std::string &displayName,
-      std::optional<sun::support::Position> loc);
+      std::optional<sun::support::SourceLocation> loc);
 
   /**
    * Throws "No matching overload" when the class has methods called `name`
@@ -369,7 +369,7 @@ class CallAnalyzer {
   void reportNoMethodForArgCount(
       const sun::types::ClassType &cls, const std::string &name,
       const std::vector<sun::types::TypePtr> &argTypes,
-      const sun::support::Position &loc) const;
+      const sun::support::SourceLocation &loc) const;
 
   /**
    * Calling into C leaves everything the borrow checker and type system
@@ -379,7 +379,7 @@ class CallAnalyzer {
    */
   void checkExternCallAllowed(const FunctionInfo &info,
                               const std::string &displayName,
-                              const sun::support::Position &loc) const;
+                              const sun::support::SourceLocation &loc) const;
 
   /**
    * The same rule for intrinsics: those that read or write unchecked memory
@@ -389,7 +389,7 @@ class CallAnalyzer {
    * site is not inside a block.
    */
   void checkRequiresUnsafeBlock(const std::string &name,
-                                const sun::support::Position &loc) const;
+                                const sun::support::SourceLocation &loc) const;
 
   // ---- `name<T>(args)` -----------------------------------------------------
 

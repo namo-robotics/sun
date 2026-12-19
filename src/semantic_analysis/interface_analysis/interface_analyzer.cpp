@@ -2,6 +2,7 @@
 #include "ast/class_definition_ast.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_scope.h"
@@ -625,7 +626,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
           const auto* original = dynamic_cast<const sun::ast::FunctionAST*>(
               ctx_.state()
                   .declarationRegistry
-                  .getDeclarationRecord(interfaceMethod.declarationId)
+                  .getSourceDeclaration(interfaceMethod.declarationId)
                   .astNode);
           if (original && original->hasBody() &&
               (!classDef.isPrecompiled() || interfaceMethod.isGeneric())) {

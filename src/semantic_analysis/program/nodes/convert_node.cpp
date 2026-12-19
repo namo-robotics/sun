@@ -1,5 +1,6 @@
 /** @file Copying and structural traversal for ConvertNode. */
 #include "semantic_analysis/program/nodes/convert_node.h"
+
 #include <memory>
 #include <vector>
 

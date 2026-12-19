@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "codegen/llvm_type_resolver.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
@@ -68,7 +68,7 @@ class DebugInfoBuilder {
   llvm::DISubprogram* enterFunction(llvm::IRBuilderBase& builder,
                                     llvm::Function* func,
                                     const std::string& name,
-                                    const sun::support::Position& loc);
+                                    const sun::support::SourceLocation& loc);
   /**
    * Pop scopes down through this function's subprogram and finalize it.
    */
@@ -82,7 +82,7 @@ class DebugInfoBuilder {
    * function without a subprogram.
    */
   bool pushLexicalBlock(llvm::IRBuilderBase& builder,
-                        const sun::support::Position& loc);
+                        const sun::support::SourceLocation& loc);
   /** Leaves the current lexical block in debug metadata. */
   void popLexicalBlock();
 
@@ -92,7 +92,7 @@ class DebugInfoBuilder {
    * function has none. Call once per expression dispatch.
    */
   void attachExpressionLocation(llvm::IRBuilderBase& builder,
-                                const sun::support::Position& loc);
+                                const sun::support::SourceLocation& loc);
 
   /**
    * Drop the builder's debug location. Required when switching the insert
@@ -116,7 +116,7 @@ class DebugInfoBuilder {
       const std::string& name,
       const semantic_analysis::program::SemanticUnit& program,
       semantic_analysis::program::TypeId type,
-      const sun::support::Position& loc, unsigned argument = 0);
+      const sun::support::SourceLocation& loc, unsigned argument = 0);
 
   /** Resolve debug metadata from immutable semantic types, including array
    * elements. */
@@ -155,7 +155,7 @@ class DebugInfoBuilder {
    */
   void declareVariable(llvm::IRBuilderBase& builder, llvm::AllocaInst* alloca,
                        llvm::DILocalVariable* var,
-                       const sun::support::Position& loc,
+                       const sun::support::SourceLocation& loc,
                        llvm::DILocalScope* scope);
 };
 

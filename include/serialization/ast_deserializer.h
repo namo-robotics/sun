@@ -96,9 +96,10 @@ class ASTDeserializer {
       const pbc::ConstantValue& proto) const;
 
   /**
-   * Position deserialization
+   * SourceLocation deserialization
    */
-  sun::support::Position deserializePosition(const pbc::Position& pos) const;
+  sun::support::SourceLocation deserializePosition(
+      const pbc::Position& pos) const;
 
   /**
    * Token deserialization

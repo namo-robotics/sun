@@ -2,6 +2,7 @@
 // See abi/sysv_x86_64.h.
 
 #include "codegen/abi/sysv/sysv_x86_64.h"
+
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -10,8 +11,9 @@
 #include <llvm/Support/Casting.h>
 
 #include <algorithm>
-#include "codegen/abi/c_abi.h"
 #include <cstdint>
+
+#include "codegen/abi/c_abi.h"
 
 using sun::codegen::abi::ArgLowering;
 

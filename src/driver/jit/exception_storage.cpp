@@ -1,7 +1,8 @@
 /** Supplies default exception storage for the compiler and native runtime
  * tests. */
-#include "abi/exception_layout.h"
 #include <cstdint>
+
+#include "abi/exception_layout.h"
 #include "runtime/exceptions.h"
 
 extern "C" {

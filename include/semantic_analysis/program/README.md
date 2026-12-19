@@ -23,7 +23,7 @@ flowchart TD
     Publish --> Program
     subgraph Program["SemanticUnit"]
         Tree["SemanticTree"]
-        Declarations["DeclarationTable"]
+        Declarations["DeclarationRegistry"]
         Types["TypeTable"]
         Sources["Source mappings"]
         Initialization["Initialization order"]
@@ -88,6 +88,11 @@ records independently of syntax and the analyzer, but cannot release a program
 to the borrow checker or code generator. Successful compilation still requires
 validated publication.
 
+Syntax, semantic units, and diagnostics share the owned
+[`support::SourceLocation`](../../support/source_location.h) source range. Semantic storage
+preserves its optional end coordinates without converting to another range type.
+`SourceOrigin` associates that range with a semantic instance or generated role.
+
 `sourceValues()` retains the type and selected declaration produced for each
 source expression instance. Editor queries use this mapping instead of choosing
 an arbitrary load or conversion that happens to share the expression's span.
@@ -139,22 +144,33 @@ metadata remain shared because they cross declaration categories.
 `declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
 type and returns a read-only reference. The builder's `getDeclaration(id)` returns
 an owned clone, preserving the concrete type and excluding aliases to stored data.
-The session's `DeclarationRegistry` owns source declaration records, ID allocation,
-import lookup and persistent identity derivation. `SemanticAnalysisState` owns this
-single registry, and semantic construction uses it directly. Each registry entry
-holds its source record and optional persistent key together. Reservations made
-by standalone builders can have no frontend source record.
+The session's `DeclarationRegistry` owns the same concrete record classes used
+by the published unit. It also provides local ID allocation, import lookup, and
+persistent identity derivation. `SemanticAnalysisState` keeps that registry at a
+stable address for frontend type objects. Source AST associations and frontend
+generic arguments live separately from declaration records.
 
-An imported registry entry does not imply a semantic declaration exists. First use
-constructs the imported contract and its required type and declaration records.
-Recursive references reuse reserved IDs, and completed contracts are reused.
-Unused imports stay in the frontend registry without appearing in this table.
+A registry entry is explicitly `Reserved`, `Defined`, or `Failed`. Registration
+can create a concrete record while it remains reserved: knowing a function's name
+and owner does not mean its signature or body has been checked.
+`getDeclarationRecord` reads registered metadata; `get` requires a defined record.
+Reference syntax retains its original source role in frontend metadata for
+library compatibility, while its concrete semantic storage record is a
+`VariableDeclarationRecord`. `getSourceKind` reads that source role.
+Only `SemanticUnitBuilder` defines semantic records. Its pending source selections
+store local IDs rather than separate copies of the records.
 
-At publication, the builder copies persistent keys onto the semantic declaration
-records. The published `DeclarationTable` is only an immutable collection of those
-semantic records; it does not allocate IDs or assign keys. Programs and interrupted
-editor snapshots remain independent of the registry's lifetime. There is no
-separate identity registry or identity table.
+First use constructs an imported contract and its dependencies. Unused source
+registrations remain outside the selected semantic unit. Imports, contracts,
+foreign functions, and templates do not require executable bodies to be defined.
+
+The builder clones selected definitions into its unit-owned registry, retaining
+matching type and node storage. Publication resolves persistent IDs, validates the
+unit, finishes ownership effects, and builds the ownership index before returning
+const access. The published registry and interrupted editor snapshots outlive the
+analysis session without retaining its syntax or mutable record aliases. The
+ownership index supplies direct children in allocation order to borrow checking
+and function-storage code generation. Record copies alone cannot transfer semantic type or node local IDs between units.
 
 `SyntaxId`, `SemanticNodeId` and `TypeId` address records in one semantic unit.
 `DeclarationId` stays the same across frontend lookup, semantic construction,

@@ -1,6 +1,7 @@
 /** @file Prepares library syntax bindings before releasing the analysis
  * session. */
 #include <string>
+
 #include "moon_bundling/metadata_extractor.h"
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/semantic_analyzer.h"

@@ -1,4 +1,6 @@
 /** Checks analysis control flow within the semantic session. */
+#include <memory>
+
 #include "ast/ast_common.h"
 #include "ast/expr_ast.h"
 #include "ast/for_expr_ast.h"
@@ -9,7 +11,6 @@
 #include "ast/unsafe_block_ast.h"
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
-#include <memory>
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
@@ -39,18 +40,20 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
 
   // Check for type guard pattern: _is<T>(var)
   auto typeGuard = extractTypeGuard(*ifExpr.getCond());
+  // Lowering may unwrap single-statement bodies; each branch still owns a
+  // scope.
+  ctx_.enterScope();
   if (typeGuard) {
     // Apply type narrowing in the then-block
-    ctx_.enterScope();
     ctx_.narrowVariable(typeGuard->first, typeGuard->second);
-    sema_.analyzeExpr(*ifExpr.getThen());
-    ctx_.exitScope();
-  } else {
-    sema_.analyzeExpr(*ifExpr.getThen());
   }
+  sema_.analyzeExpr(*ifExpr.getThen());
+  ctx_.exitScope();
 
   if (ifExpr.getElse()) {
+    ctx_.enterScope();
     sema_.analyzeExpr(*ifExpr.getElse());
+    ctx_.exitScope();
   }
 
   ctx_.expressionFacts().set(ifExpr, Types::Void());
@@ -207,13 +210,11 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   bool implementsIterable = false;
   // The iteration protocols are recognized by their declarations' source names.
   for (auto interfaceId : classType->getImplementedInterfaces()) {
-    const auto& instance =
-        ctx_.state().declarationRegistry.getDeclarationRecord(interfaceId);
-    const auto& source =
-        instance.specialization
-            ? ctx_.state().declarationRegistry.getDeclarationRecord(
-                  instance.specialization->source)
-            : instance;
+    const auto& declarations = ctx_.declarationRegistry();
+    const auto& specialization =
+        declarations.getSourceDeclaration(interfaceId).specialization;
+    const auto& source = declarations.getDeclarationRecord(
+        specialization ? specialization->source : interfaceId);
     if (source.name == "IIterator") {
       implementsIterator = true;
     }

@@ -4,7 +4,9 @@
 #include <optional>
 #include <string>
 #include <utility>
+
 #include "construction_checks.h"
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/declarations/declaration_identity.h"
@@ -17,10 +19,10 @@
 #include "semantic_analysis/program/nodes/value_category.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/type.h"
+#include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
-using builder_detail::markFailed;
 using builder_detail::require;
 
 SemanticNodeId SemanticUnitBuilder::completeVariable(
@@ -35,16 +37,16 @@ SemanticNodeId SemanticUnitBuilder::completeVariable(
     operation = buildBlock(unit, ValueCategory::Statement, source, {operation});
     record.initializer = operation;
   }
-  complete(id, record);
+  defineDeclaration(id, record);
   return operation;
 }
 
 const DeclarationIdentity& SemanticUnitBuilder::getDeclarationIdentity(
     DeclarationId id) const {
   auto& p = active();
-  auto index = p.declarations_.position(id);
-  if (p.declarations_.records_[index]) {
-    return *p.declarations_.records_[index];
+  auto index = p.declarations_.getDeclarationPosition(id);
+  if (p.declarations_.entries_[index].declaration) {
+    return *p.declarations_.entries_[index].declaration;
   }
   return reservedDeclarationIdentities_[index];
 }
@@ -52,9 +54,9 @@ const DeclarationIdentity& SemanticUnitBuilder::getDeclarationIdentity(
 DeclarationIdentity& SemanticUnitBuilder::getDeclarationIdentity(
     DeclarationId id) {
   auto& p = active();
-  auto index = p.declarations_.position(id);
-  if (p.declarations_.records_[index]) {
-    return *p.declarations_.records_[index];
+  auto index = p.declarations_.getDeclarationPosition(id);
+  if (p.declarations_.entries_[index].declaration) {
+    return *p.declarations_.entries_[index].declaration;
   }
   return reservedDeclarationIdentities_[index];
 }
@@ -81,7 +83,7 @@ DeclarationId SemanticUnitBuilder::findSpecialization(
       p.types().get(arg);
     }
   }
-  for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
+  for (size_t i = 0; i < p.declarations_.entries_.size(); ++i) {
     const auto& s =
         getDeclarationIdentity(p.declarations_.ids_[i]).specialization;
     if (s && *s == key) {
@@ -101,7 +103,8 @@ DeclarationId SemanticUnitBuilder::reserveSpecialization(
   auto id = identity ? reserveDeclaration(identity) : reserveDeclaration();
   getDeclarationIdentity(id).specialization = key;
   trackPersistentIdDependencies(id);
-  resolvePersistentIds({true, active().declarations_.position(id)});
+  resolvePersistentIds(
+      {true, active().declarations_.getDeclarationPosition(id)});
   return id;
 }
 
@@ -124,32 +127,31 @@ DeclarationId SemanticUnitBuilder::reserveDeclaration(
     }
     return id;
   }
-  p.declarations_.records_.emplace_back();
-  declarations_.push_back(RecordState::Reserved);
+  p.declarations_.reserveDeclarationId(id);
   reservedDeclarationIdentities_.emplace_back();
   declarationIdDependents_.emplace_back();
-  p.declarations_.positions_.emplace(id, p.declarations_.records_.size() - 1);
-  p.declarations_.ids_.push_back(id);
   if (persistentId) {
     bindPersistentId(id, *persistentId);
   }
   return id;
 }
 
-void SemanticUnitBuilder::complete(DeclarationId id,
-                                   const DeclarationRecord& record) {
+void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
+                                            const DeclarationRecord& record) {
   auto& p = active();
-  auto index = p.declarations_.position(id);
-  require(declarations_[index] == RecordState::Reserved,
+  auto index = p.declarations_.getDeclarationPosition(id);
+  require(p.declarations_.entries_[index].state ==
+              DeclarationDefinitionState::Reserved,
           ("Semantic record is not reserved: " + record.name).c_str());
   const auto& reserved = getDeclarationIdentity(id).specialization;
   require(!reserved || record.specialization == reserved,
           "Specialization completion changed its reserved identity");
-  auto description = record.clone();
+  registry_->defineDeclaration(id, record);
+  auto description = registry_->getDeclarationRecord(id).clone();
   description->persistentId.reset();
   const bool tracked = reserved.has_value();
-  p.declarations_.records_[index] = std::move(description);
-  declarations_[index] = RecordState::Complete;
+  p.declarations_.entries_[index].declaration = std::move(description);
+  p.declarations_.entries_[index].state = DeclarationDefinitionState::Defined;
   reservedDeclarationIdentities_[index] = {};
   if (!tracked) {
     trackPersistentIdDependencies(id);
@@ -158,11 +160,27 @@ void SemanticUnitBuilder::complete(DeclarationId id,
 }
 
 void SemanticUnitBuilder::fail(DeclarationId id) {
-  markFailed(declarations_, active().declarations_.position(id));
+  auto& entry =
+      active()
+          .declarations_
+          .entries_[active().declarations_.getDeclarationPosition(id)];
+  require(entry.state == DeclarationDefinitionState::Reserved,
+          "Semantic record is not reserved");
+  entry.state = DeclarationDefinitionState::Failed;
+  registry_->entries_[registry_->getDeclarationPosition(id)].state =
+      DeclarationDefinitionState::Failed;
 }
 
 RecordState SemanticUnitBuilder::state(DeclarationId id) const {
-  return declarations_[active().declarations_.position(id)];
+  switch (active().declarations_.getDeclarationDefinitionState(id)) {
+    case DeclarationDefinitionState::Reserved:
+      return RecordState::Reserved;
+    case DeclarationDefinitionState::Defined:
+      return RecordState::Complete;
+    case DeclarationDefinitionState::Failed:
+      return RecordState::Failed;
+  }
+  support::logAndThrowError("Unknown declaration state");
 }
 
 DeclarationId SemanticUnitBuilder::module(const std::string& name,
@@ -176,9 +194,10 @@ DeclarationId SemanticUnitBuilder::module(const std::string& name,
             p.declarations().get(owner).getKind() == DeclarationKind::Module,
         "Module owner must be a completed module");
   }
-  for (size_t i = 0; i < p.declarations_.records_.size(); ++i) {
-    auto* d = p.declarations_.records_[i].get();
-    if (declarations_[i] == RecordState::Complete &&
+  for (size_t i = 0; i < p.declarations_.entries_.size(); ++i) {
+    auto* d = p.declarations_.entries_[i].declaration.get();
+    if (p.declarations_.entries_[i].state ==
+            DeclarationDefinitionState::Defined &&
         d->getKind() == DeclarationKind::Module && d->name == name &&
         d->owner == owner) {
       d->origins.push_back(fragment);
@@ -191,7 +210,7 @@ DeclarationId SemanticUnitBuilder::module(const std::string& name,
   record.owner = owner;
   record.module = owner;
   record.origins.push_back(fragment);
-  complete(id, record);
+  defineDeclaration(id, record);
   return id;
 }
 

@@ -54,7 +54,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
         .run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
-    analyzer.getDeclarationCollector().run(*tree);
+    analyzer.declarations().collectDeclarations(*tree);
   }
 
   /** Prepare one concrete function specialization without checking its body. */

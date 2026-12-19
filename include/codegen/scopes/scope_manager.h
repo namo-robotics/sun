@@ -36,7 +36,7 @@ class CodegenVisitor;
 #include <vector>
 
 #include "codegen/codegen_state.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Provides the scope manager responsible for variable storage and cleanup. */
 namespace sun::codegen::scopes {
@@ -137,7 +137,7 @@ class ScopeManager {
    * DILexicalBlock so debuggers see block-accurate variable visibility (no-op
    * without -g); pop() closes it symmetrically.
    */
-  CodegenScope& push(const sun::support::Position& loc);
+  CodegenScope& push(const sun::support::SourceLocation& loc);
 
   /**
    * Close the innermost scope, dropping whatever it still owns

@@ -1,6 +1,7 @@
 // ast_deserializer.cpp — Implementation of protobuf to AST deserialization
 
 #include "serialization/ast_deserializer.h"
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,7 +68,7 @@
 #include "semantic_analysis/persistent_id.h"
 #include "serialization/token_kind_proto_map.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types.pb.h"
 
 using sun::semantic_analysis::PersistentDeclarationId;
@@ -80,7 +81,7 @@ using sun::ast::NumberExprAST;
 using sun::ast::SliceExprAST;
 using sun::ast::StructLiteralAST;
 using sun::parsing::Token;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Converts syntax trees to and from the compiler protobuf representation. */
 namespace sun::serialization {
@@ -188,8 +189,9 @@ ASTDeserializer::deserializeConstantValue(
   return ConstantValue{nullptr, std::move(elements)};
 }
 
-Position ASTDeserializer::deserializePosition(const pbc::Position& pos) const {
-  Position result;
+SourceLocation ASTDeserializer::deserializePosition(
+    const pbc::Position& pos) const {
+  SourceLocation result;
   result.line = pos.line();
   result.column = pos.column();
   result.offset = pos.offset();
@@ -224,7 +226,7 @@ sun::ast::TypeAnnotation ASTDeserializer::deserializeTypeAnnotation(
   if (type.has_location()) {
     result.span = deserializePosition(type.location());
   } else if (!config_.default_file_path.empty()) {
-    result.span = Position::fileOnly(config_.default_file_path);
+    result.span = SourceLocation::fileOnly(config_.default_file_path);
   }
   if (type.has_declaration_persistent_id()) {
     result.declarationPersistentId =
@@ -279,7 +281,7 @@ void ASTDeserializer::deserializeExprBase(const pbc::ASTNode& node,
   if (node.has_location()) {
     expr->setLocation(deserializePosition(node.location()));
   } else if (!config_.default_file_path.empty()) {
-    expr->setLocation(Position::fileOnly(config_.default_file_path));
+    expr->setLocation(SourceLocation::fileOnly(config_.default_file_path));
   }
   if (node.has_declaration_identity()) {
     deserializeIdentity(node.declaration_identity(), expr->sourceDeclaration());
@@ -739,7 +741,7 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserializeTernary(
     const pbc::TernaryExpr& proto) const {
   return std::make_unique<sun::ast::TernaryExprAST>(
       deserialize(proto.cond()), deserialize(proto.then_expr()),
-      deserialize(proto.else_expr()), Position{});
+      deserialize(proto.else_expr()), SourceLocation{});
 }
 
 std::unique_ptr<ExprAST> ASTDeserializer::deserializeParen(

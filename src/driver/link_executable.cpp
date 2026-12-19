@@ -1,5 +1,4 @@
 /** Links native Sun executables and collects driver diagnostics. */
-#include <sys/wait.h> // IWYU pragma: keep
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
@@ -8,6 +7,8 @@
 #include <llvm/TargetParser/Triple.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>  // IWYU pragma: keep
+
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>

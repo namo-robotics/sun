@@ -1,4 +1,5 @@
-#include <sys/wait.h> // IWYU pragma: keep
+#include <sys/wait.h>  // IWYU pragma: keep
+
 #include "support/timing/stage_definitions.h"
 #include "support/timing/timing_stage.h"
 // moon_cache.cpp — see moon_cache.h

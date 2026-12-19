@@ -1,15 +1,35 @@
 /** @file Central declaration identity registration and artifact derivation. */
 #include "semantic_analysis/declaration_registry.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program/declarations/alias_declaration_record.h"
+#include "semantic_analysis/program/declarations/binding_declaration_record.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/field_declaration_record.h"
+#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
+#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/module_declaration_record.h"
+#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/reference_declaration_record.h"
+#include "semantic_analysis/program/declarations/type_parameter_declaration_record.h"
+#include "semantic_analysis/program/declarations/variable_declaration_record.h"
+#include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
@@ -17,7 +37,9 @@
 namespace sun::semantic_analysis {
 const std::optional<PersistentDeclarationId>&
 DeclarationRegistry::getPersistentId(DeclarationId id) const {
-  return entries_[getDeclarationPosition(id)].persistentId;
+  const auto& entry = entries_[getDeclarationPosition(id)];
+  return entry.declaration ? entry.declaration->persistentId
+                           : entry.reservedPersistentId;
 }
 
 const PersistentDeclarationId& DeclarationRegistry::requirePersistentId(
@@ -74,7 +96,9 @@ void DeclarationRegistry::assignPersistentId(
     support::logAndThrowError("Cannot bind an empty persistent ID");
   }
   reserveDeclarationId(id);
-  auto& previous = entries_[getDeclarationPosition(id)].persistentId;
+  auto& entry = entries_[getDeclarationPosition(id)];
+  auto& previous = entry.declaration ? entry.declaration->persistentId
+                                     : entry.reservedPersistentId;
   if (previous && *previous != key) {
     support::logAndThrowError(
         "Declaration already has another persistent identity");
@@ -380,15 +404,29 @@ DeclarationId DeclarationRegistry::importLibraryDeclaration(
     return declarationId;
   }
 
-  DeclarationRecord importedRecord{kind, name, owner, module};
-  importedRecord.bundleHash = bundleHash;
-  restoreImportedDeclarationRecord(existingDeclarationId, importedRecord);
-  validateImportedDeclarationRecord(existingDeclarationId, importedRecord);
+  const auto& existingEntry =
+      entries_[getDeclarationPosition(existingDeclarationId)];
+  if (existingEntry.declaration &&
+      getSourceKind(existingDeclarationId) != kind) {
+    logAndThrowError("Conflicting imported declaration identity");
+  }
+  auto importedRecord = createRecord(
+      kind == DeclarationKind::Reference ? DeclarationKind::Variable : kind);
+  if (kind == DeclarationKind::Reference) {
+    sourceDeclarations_[existingDeclarationId].kind = kind;
+  }
+  importedRecord->name = name;
+  importedRecord->owner = owner;
+  importedRecord->module = module;
+  importedRecord->bundleHash = bundleHash;
+  restoreImportedDeclarationRecord(existingDeclarationId, *importedRecord);
+  validateImportedDeclarationRecord(existingDeclarationId, *importedRecord);
   return existingDeclarationId;
 }
 
 void DeclarationRegistry::restoreImportedDeclarationRecord(
-    DeclarationId declarationId, const DeclarationRecord& importedRecord) {
+    DeclarationId declarationId,
+    const program::DeclarationRecord& importedRecord) {
   const auto declarationPosition = getDeclarationPosition(declarationId);
   auto& storedRecord = entries_[declarationPosition].declaration;
   if (storedRecord) {
@@ -401,7 +439,7 @@ void DeclarationRegistry::restoreImportedDeclarationRecord(
   if (importedRecord.module) {
     getDeclarationRecord(importedRecord.module);
   }
-  if (importedRecord.kind == DeclarationKind::Module) {
+  if (importedRecord.getKind() == DeclarationKind::Module) {
     const auto moduleKey = std::pair{importedRecord.owner, importedRecord.name};
     const auto [moduleEntry, inserted] =
         modules_.try_emplace(moduleKey, declarationId);
@@ -410,22 +448,26 @@ void DeclarationRegistry::restoreImportedDeclarationRecord(
           "Imported module already has another declaration identity");
     }
   }
-  storedRecord = importedRecord;
+  const auto key = getPersistentId(declarationId);
+  storedRecord = importedRecord.clone();
+  storedRecord->persistentId = key;
+  entries_[declarationPosition].reservedPersistentId.reset();
 }
 
 void DeclarationRegistry::validateImportedDeclarationRecord(
     DeclarationId declarationId,
-    const DeclarationRecord& importedRecord) const {
+    const program::DeclarationRecord& importedRecord) const {
   const auto& storedRecord = getDeclarationRecord(declarationId);
   const bool hasMatchingNameAndKind =
-      storedRecord.kind == importedRecord.kind &&
+      storedRecord.getKind() == importedRecord.getKind() &&
       storedRecord.name == importedRecord.name;
   const bool hasMatchingOwnership =
       storedRecord.owner == importedRecord.owner &&
       storedRecord.module == importedRecord.module &&
       storedRecord.bundleHash == importedRecord.bundleHash;
   const bool isOriginalDeclaration =
-      !storedRecord.specialization && !storedRecord.origin;
+      !getSourceDeclaration(declarationId).specialization &&
+      !getSourceDeclaration(declarationId).origin;
   if (!hasMatchingNameAndKind || !hasMatchingOwnership ||
       !isOriginalDeclaration) {
     logAndThrowError("Conflicting imported declaration identity");
@@ -465,6 +507,210 @@ void DeclarationRegistry::importLibraryDeclarationRecords(
   for (const auto i : order) {
     const auto& record = records[i];
     importLibraryDeclarationRecord(record);
+  }
+}
+
+std::unique_ptr<program::DeclarationRecord> DeclarationRegistry::createRecord(
+    DeclarationKind kind) {
+  switch (kind) {
+    case DeclarationKind::Module:
+      return std::make_unique<program::ModuleDeclarationRecord>();
+    case DeclarationKind::Function:
+      return std::make_unique<program::FunctionDeclarationRecord>();
+    case DeclarationKind::Lambda:
+      return std::make_unique<program::LambdaDeclarationRecord>();
+    case DeclarationKind::Class:
+      return std::make_unique<program::ClassDeclarationRecord>();
+    case DeclarationKind::Interface:
+      return std::make_unique<program::InterfaceDeclarationRecord>();
+    case DeclarationKind::Enum:
+      return std::make_unique<program::EnumDeclarationRecord>();
+    case DeclarationKind::Variable:
+      return std::make_unique<program::VariableDeclarationRecord>();
+    case DeclarationKind::Reference:
+      return std::make_unique<program::ReferenceDeclarationRecord>();
+    case DeclarationKind::Parameter:
+      return std::make_unique<program::ParameterDeclarationRecord>();
+    case DeclarationKind::TypeParameter:
+      return std::make_unique<program::TypeParameterDeclarationRecord>();
+    case DeclarationKind::LifetimeParameter:
+      return std::make_unique<program::LifetimeParameterDeclarationRecord>();
+    case DeclarationKind::Field:
+      return std::make_unique<program::FieldDeclarationRecord>();
+    case DeclarationKind::Variant:
+      return std::make_unique<program::VariantDeclarationRecord>();
+    case DeclarationKind::Binding:
+      return std::make_unique<program::BindingDeclarationRecord>();
+    case DeclarationKind::Alias:
+      return std::make_unique<program::AliasDeclarationRecord>();
+  }
+  logAndThrowError("Unknown declaration kind");
+}
+
+DeclarationId DeclarationRegistry::registerDeclaration(
+    DeclarationKind kind, std::string name, DeclarationId owner,
+    DeclarationId module,
+    std::shared_ptr<const SpecializationKey> specialization,
+    DeclarationId origin, std::string generatedRole, uint64_t generatedSlot) {
+  for (auto dependency : {owner, module, origin}) {
+    if (dependency) {
+      getDeclarationRecord(dependency);
+    }
+  }
+  std::optional<GeneratedIdentity> generated;
+  if (!specialization && origin && owner) {
+    generated.emplace(origin, owner, generatedRole, generatedSlot);
+    if (auto existing = generatedDeclarations_.find(*generated);
+        existing != generatedDeclarations_.end()) {
+      const auto& record = getDeclarationRecord(existing->second);
+      if (getSourceKind(existing->second) != kind || record.name != name ||
+          record.module != module) {
+        logAndThrowError("Conflicting generated declaration identity");
+      }
+      return existing->second;
+    }
+  }
+  auto id = allocateDeclarationId();
+  auto record = createRecord(
+      kind == DeclarationKind::Reference ? DeclarationKind::Variable : kind);
+  record->name = std::move(name);
+  record->owner = owner;
+  record->module = module;
+  if (origin) {
+    auto& source = sourceDeclarations_[id];
+    source.origin = origin;
+    source.generatedRole = std::move(generatedRole);
+    source.generatedSlot = generatedSlot;
+  }
+  entries_[getDeclarationPosition(id)].declaration = std::move(record);
+  if (kind == DeclarationKind::Reference) {
+    sourceDeclarations_[id].kind = kind;
+  }
+  if (specialization) {
+    sourceDeclarations_[id].specialization = std::move(specialization);
+  }
+  id = initializePersistentId(id);
+  if (generated) {
+    generatedDeclarations_.emplace(std::move(*generated), id);
+  }
+  return id;
+}
+
+void DeclarationRegistry::defineDeclaration(
+    DeclarationId id, const program::DeclarationRecord& record) {
+  auto& entry = entries_[getDeclarationPosition(id)];
+  const auto key = getPersistentId(id);
+  const auto bundleHash =
+      entry.declaration ? entry.declaration->bundleHash : std::string{};
+  if (!bundleHash.empty() && !record.bundleHash.empty() &&
+      bundleHash != record.bundleHash) {
+    logAndThrowError("Definition changed the declaration's artifact ownership");
+  }
+  // Assign within the existing concrete object so recursive registration does
+  // not invalidate references held by frontend callers.
+  if (!entry.declaration) {
+    entry.declaration = record.clone();
+  } else if (entry.declaration.get() != &record) {
+    if (entry.declaration->getKind() == DeclarationKind::Variable &&
+        record.getKind() == DeclarationKind::Binding &&
+        entry.state == DeclarationDefinitionState::Reserved) {
+      // Catch parameters use variable syntax. Once their semantic role is
+      // known, replace the unfinished storage record with a binding record.
+      // Keep the original role for existing library identity metadata.
+      sourceDeclarations_[id].kind = getSourceKind(id);
+      entry.declaration = createRecord(DeclarationKind::Binding);
+    }
+    if (entry.declaration->getKind() != record.getKind()) {
+      logAndThrowError(
+          "Definition changed the registered declaration kind for " +
+          entry.declaration->name + " (" +
+          std::to_string(static_cast<int>(entry.declaration->getKind())) +
+          " to " + std::to_string(static_cast<int>(record.getKind())) + ")");
+    }
+
+    switch (record.getKind()) {
+      case DeclarationKind::Module:
+        static_cast<program::ModuleDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::ModuleDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Function:
+        static_cast<program::FunctionDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::FunctionDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Lambda:
+        static_cast<program::LambdaDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::LambdaDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Class:
+        static_cast<program::ClassDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::ClassDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Interface:
+        static_cast<program::InterfaceDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::InterfaceDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Enum:
+        static_cast<program::EnumDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::EnumDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Variable:
+        static_cast<program::VariableDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::VariableDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Reference:
+        static_cast<program::ReferenceDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::ReferenceDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Parameter:
+        static_cast<program::ParameterDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::ParameterDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::TypeParameter:
+        static_cast<program::TypeParameterDeclarationRecord&>(
+            *entry.declaration) =
+            static_cast<const program::TypeParameterDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::LifetimeParameter:
+        static_cast<program::LifetimeParameterDeclarationRecord&>(
+            *entry.declaration) =
+            static_cast<const program::LifetimeParameterDeclarationRecord&>(
+                record);
+        break;
+      case DeclarationKind::Field:
+        static_cast<program::FieldDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::FieldDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Variant:
+        static_cast<program::VariantDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::VariantDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Binding:
+        static_cast<program::BindingDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::BindingDeclarationRecord&>(record);
+        break;
+      case DeclarationKind::Alias:
+        static_cast<program::AliasDeclarationRecord&>(*entry.declaration) =
+            static_cast<const program::AliasDeclarationRecord&>(record);
+        break;
+    }
+  }
+  entry.declaration->persistentId = key;
+  if (entry.declaration->bundleHash.empty()) {
+    entry.declaration->bundleHash = bundleHash;
+  }
+  entry.reservedPersistentId.reset();
+  entry.state = DeclarationDefinitionState::Defined;
+}
+
+void DeclarationRegistry::buildIndexes() {
+  ownedDeclarations_.clear();
+  maximumLocalId_ = 0;
+  for (size_t index = 0; index < ids_.size(); ++index) {
+    const auto id = ids_[index];
+    const auto& record = *entries_[index].declaration;
+    ownedDeclarations_[record.owner].push_back(id);
+    maximumLocalId_ =
+        std::max(maximumLocalId_, static_cast<size_t>(id.index()));
   }
 }
 

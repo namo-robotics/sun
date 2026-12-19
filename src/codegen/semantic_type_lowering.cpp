@@ -1,10 +1,12 @@
 /** @file Context-local lowering of published semantic scalar types. */
-#include <algorithm>
-#include <cstddef>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Type.h>
+
+#include <algorithm>
+#include <cstddef>
 #include <utility>
 #include <vector>
+
 #include "abi/lowering_descriptors.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"

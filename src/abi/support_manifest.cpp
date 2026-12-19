@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+
 #include "compatibility.pb.h"
 
 /** Validates compiler capabilities against concrete implementation bindings. */

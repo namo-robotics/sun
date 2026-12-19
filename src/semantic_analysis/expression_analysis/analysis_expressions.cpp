@@ -1,4 +1,8 @@
 /** Checks analysis expressions within the semantic session. */
+#include <algorithm>
+#include <utility>
+#include <variant>
+
 #include "ast/array_literal_ast.h"
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
@@ -10,9 +14,6 @@
 #include "ast/unary_expr_ast.h"
 #include "ast/variable_reference_ast.h"
 #include "parsing/lexer.h"
-#include <algorithm>
-#include <utility>
-#include <variant>
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -282,7 +283,7 @@ void ExpressionAnalyzer::analyzeSliceExpr(ExprAST& expr) {
 
 void ExpressionAnalyzer::checkNumericOperands(
     const ExprAST& lhs, const ExprAST& rhs, TokenKind op,
-    const sun::support::Position& location) {
+    const sun::support::SourceLocation& location) {
   auto left = unwrapRef(ctx_.expressionFacts().get(lhs));
   auto right = unwrapRef(ctx_.expressionFacts().get(rhs));
   if (!left || !right) {
@@ -327,7 +328,7 @@ void ExpressionAnalyzer::checkNumericOperands(
 
 void ExpressionAnalyzer::checkIntegerDivision(
     const ExprAST& lhs, const ExprAST& rhs, TokenKind op,
-    const sun::support::Position& location) {
+    const sun::support::SourceLocation& location) {
   if (op != TokenKind::SLASH && op != TokenKind::PERCENT &&
       op != TokenKind::SLASH_ASSIGN && op != TokenKind::PERCENT_ASSIGN) {
     return;

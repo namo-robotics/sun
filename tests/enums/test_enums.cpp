@@ -1,6 +1,7 @@
 // tests/enums/test_enums.cpp - Tests for enum types
 
 #include <gtest/gtest.h>
+
 #include <exception>
 #include <string>
 

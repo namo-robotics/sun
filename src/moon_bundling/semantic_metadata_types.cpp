@@ -1,5 +1,6 @@
 /** @file Exports language metadata from the published semantic unit. */
 #include "moon_bundling/semantic_metadata_types.h"
+
 #include <cstddef>
 #include <string>
 

@@ -48,8 +48,7 @@ bool DeclarationAnalyzer::tryAnalyzeDeclaration(ExprAST& expr) {
       break;
 
     case ASTNodeType::USING: {
-      sema_.getDeclarationCollector().registerUsing(
-          static_cast<sun::ast::UsingAST&>(expr));
+      registerUsing(static_cast<sun::ast::UsingAST&>(expr));
       ctx_.expressionFacts().set(expr, Types::Void());
       break;
     }

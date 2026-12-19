@@ -1,5 +1,3 @@
-#include <cstddef>
-#include <cstdint>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -8,9 +6,13 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
+
 #include "codegen/storage_access.h"
 // src/codegen/arrays.cpp - Array type codegen
 //

@@ -1,9 +1,3 @@
-#include "intrinsics/intrinsic.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
@@ -11,8 +5,16 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
+
+#include "intrinsics/intrinsic.h"
+#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/value_properties.h"
 // src/codegen/intrinsics/generic.cpp - Generic intrinsic function codegen
 //

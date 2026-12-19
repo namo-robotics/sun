@@ -60,7 +60,7 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::DeclarationNamingPass(ctx_.expressionFacts())
       .run(imports, ctx_.getCurrentScopePath());
   passes::TypeRegistrationPass(ctx_).run(imports);
-  collector_.run(imports);
+  declarations_.collectDeclarations(imports);
   passes::ImportCompletionPass(*this).run(imports);
 }
 
@@ -81,7 +81,7 @@ void SemanticAnalyzer::prepareDeclarations(sun::ast::BlockExprAST& block,
 void SemanticAnalyzer::resolveTypesAndSignatures(
     sun::ast::BlockExprAST& block) {
   passes::TypeRegistrationPass(ctx_).run(block);
-  collector_.run(block);
+  declarations_.collectDeclarations(block);
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {

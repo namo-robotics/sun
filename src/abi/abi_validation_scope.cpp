@@ -1,6 +1,7 @@
 #include "abi/abi_validation_scope.h"
 
 #include <utility>
+
 #include "abi/abi_compatibility_checker.h"
 
 /** Manages the lifetime of ABI validation state for a compilation. */

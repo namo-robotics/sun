@@ -1,8 +1,9 @@
 /** Tests pure type computations without constructing a semantic session. */
 #include <gtest/gtest.h>
+#include <gtest/internal/gtest-port.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <gtest/internal/gtest-port.h>
 #include <variant>
 #include <vector>
 

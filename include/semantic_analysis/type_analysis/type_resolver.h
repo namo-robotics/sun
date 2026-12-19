@@ -49,7 +49,7 @@ class TypeResolver {
   std::vector<sun::types::TypePtr> resolveTypeArguments(
       const std::vector<std::unique_ptr<sun::ast::TypeAnnotation>>
           &typeAnnotations,
-      const std::optional<sun::support::Position> &location,
+      const std::optional<sun::support::SourceLocation> &location,
       const std::string &context);
 
   /**

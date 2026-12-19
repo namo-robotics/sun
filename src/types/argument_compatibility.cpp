@@ -1,6 +1,7 @@
 // argument_compatibility.cpp — Which values may stand in for which types
 
 #include "types/argument_compatibility.h"
+
 #include <cstddef>
 
 #include "abi/abi_compatibility_checker.h"

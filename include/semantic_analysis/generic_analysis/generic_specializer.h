@@ -105,7 +105,8 @@ class GenericSpecializer {
   SpecializedFunctionInfo requireGenericSpecialization(
       const GenericFunctionInfo &genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs,
-      const std::string &displayName, std::optional<sun::support::Position> loc,
+      const std::string &displayName,
+      std::optional<sun::support::SourceLocation> loc,
       const std::optional<std::vector<sun::types::TypePtr>> &variadicArgTypes =
           std::nullopt);
 
@@ -199,7 +200,7 @@ class GenericSpecializer {
       const std::vector<sun::ast::TypeParameter> &typeParams,
       const std::vector<sun::types::TypePtr> &typeArgs, const std::string &what,
       const std::string &name,
-      std::optional<sun::support::Position> loc = std::nullopt);
+      std::optional<sun::support::SourceLocation> loc = std::nullopt);
 
   /**
    * Bring a specialization's `args...` pack into scope for body analysis: the
@@ -219,7 +220,7 @@ class GenericSpecializer {
   void applyVariadicParamTypes(
       PrototypeAST &clonedProto, const PrototypeAST &proto,
       const std::vector<sun::types::TypePtr> &variadicArgTypes,
-      std::optional<sun::support::Position> loc);
+      std::optional<sun::support::SourceLocation> loc);
 
  private:
   SemanticContext &ctx_;

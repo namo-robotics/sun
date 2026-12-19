@@ -7,7 +7,7 @@
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/persistent_id.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 /** Defines Sun source syntax and persistent import metadata. */
 namespace sun::ast {
@@ -32,7 +32,7 @@ struct TypeConstraint {
   std::optional<sun::semantic_analysis::PersistentDeclarationId>
       declarationPersistentId;
   std::vector<TypeAnnotation> typeArguments;
-  sun::support::Position span{};  // where it was written, for diagnostics
+  sun::support::SourceLocation span{};  // where it was written, for diagnostics
 
   /** Creates a named constraint on the types accepted by a generic parameter.
    */

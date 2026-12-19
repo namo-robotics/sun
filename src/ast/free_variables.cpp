@@ -1,6 +1,7 @@
 // free_variables.cpp — Names an expression uses but does not declare
 
 #include "ast/free_variables.h"
+
 #include <set>
 #include <string>
 

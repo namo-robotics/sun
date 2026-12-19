@@ -1,5 +1,6 @@
 /** Starts and closes stage records while preserving thread-local nesting. */
 #include "support/timing/timing_stage.h"
+
 #include "support/timing/stage_definitions.h"
 #include "support/timing/timing_binding.h"
 

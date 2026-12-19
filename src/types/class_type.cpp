@@ -1,6 +1,7 @@
 /** Implements class relationships that require complete interface definitions.
  */
 #include "types/class_type.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <vector>

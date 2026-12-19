@@ -76,11 +76,10 @@ class CodegenState {
   }
 
   /** Recover source coordinates from the active semantic unit. */
-  sun::support::Position position(
+  sun::support::SourceLocation position(
       const semantic_analysis::program::SourceOrigin& origin) const {
     const auto& span = semanticUnit().source(origin.syntax);
-    return {static_cast<int>(span.line), static_cast<int>(span.column),
-            static_cast<int>(span.begin), span.file};
+    return span;
   }
 
   /** Program type lowering and LLVM caches owned by this backend. */

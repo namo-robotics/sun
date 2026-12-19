@@ -38,14 +38,14 @@
 #include "semantic_analysis/program/declarations/typed_declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/visibility.h"
-#include "support/position.h"
+#include "support/source_location.h"
 
 using sun::ast::ASTNodeType;
 using sun::ast::ClassDefinitionAST;
 using sun::ast::EnumDefinitionAST;
 using sun::ast::ExprAST;
 using sun::ast::InterfaceDefinitionAST;
-using sun::support::Position;
+using sun::support::SourceLocation;
 
 /** Provides compiler-backed editor features through the language server
  * protocol. */
@@ -184,7 +184,7 @@ std::optional<Hover> hoverClass(const ClassDefinitionAST& cls, int offset,
       dynamic_cast<const semantic::ClassDeclarationRecord*>(queries.declaration(
           queries.declarationAt(cls.getLocation(), cls.getName())));
   for (const auto& field : cls.getFields()) {
-    Position span = field.location;
+    SourceLocation span = field.location;
     if (field.type.span.endOffset) {
       span.endOffset = field.type.span.endOffset;
     }
@@ -239,7 +239,7 @@ std::optional<Hover> hoverClass(const ClassDefinitionAST& cls, int offset,
 std::optional<Hover> hoverInterface(const InterfaceDefinitionAST& iface,
                                     int offset, const std::string& source) {
   for (const auto& field : iface.getFields()) {
-    Position span = field.location;
+    SourceLocation span = field.location;
     if (field.type.span.endOffset) {
       span.endOffset = field.type.span.endOffset;
     }
@@ -346,7 +346,8 @@ std::string writtenReferenceType(const Target& target, const std::string& name,
 
 /** Render the named lifetime attached to a value's declared callable type. */
 std::string renderSourceType(const SemanticQueries& queries,
-                             semantic::TypeId type, const Position& position,
+                             semantic::TypeId type,
+                             const SourceLocation& position,
                              const SemanticBindings& bindings) {
   std::string result = queries.renderType(type, bindings);
   const auto* value = queries.valueAt(position);
@@ -374,7 +375,7 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
                                const SemanticQueries& queries,
                                const SemanticBindings& bindings) {
   const ExprAST& node = target.node();
-  const Position& range = node.getLocation();
+  const SourceLocation& range = node.getLocation();
   auto type = queries.typeAt(range, declarationName(node));
 
   // `prefix` followed by the node's own type, when it has one
@@ -653,7 +654,7 @@ std::optional<Hover> hoverIntrinsic(const Target& target, int byteOffset,
   for (auto it = target.chain.rbegin(); it != target.chain.rend(); ++it) {
     const ExprAST* node = *it;
     std::string name;
-    Position location = node->getLocation();
+    SourceLocation location = node->getLocation();
     if (node->getType() == ASTNodeType::GENERIC_CALL) {
       name =
           static_cast<const sun::ast::GenericCallAST&>(*node).getFunctionName();
@@ -769,7 +770,7 @@ std::optional<Hover> computeHover(const sun::ast::BlockExprAST& program,
   if (!declaration) {
     ASTNodeType kind = target->node().getType();
     if (isDefinition(kind) || kind == ASTNodeType::ENUM_DEFINITION) {
-      const Position& own = target->node().getLocation();
+      const SourceLocation& own = target->node().getLocation();
       // A field or variant on the definition's header line has no comment
       // line of its own; the one above belongs to the definition
       bool memberOnHeaderLine =

@@ -1,5 +1,6 @@
 /** @file Checked structural traversal of the semantic tree. */
 #include "semantic_analysis/program/semantic_tree.h"
+
 #include <vector>
 
 #include "semantic_analysis/program/ids.h"

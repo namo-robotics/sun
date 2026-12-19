@@ -1,6 +1,7 @@
 /** @file Checks nested enum ownership through the semantic compiler pipeline.
  */
 #include <gtest/gtest.h>
+
 #include <cstdint>
 #include <exception>
 

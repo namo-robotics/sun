@@ -21,7 +21,7 @@
 #include "stdlib_support.h"
 #include "support/display_path.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "support/source_manager.h"
 #include "support/terminal.h"
 
@@ -47,7 +47,7 @@ namespace {
 struct TestEntry {
   std::string name;
   std::string runner;
-  sun::support::Position location;
+  sun::support::SourceLocation location;
   std::string label;
 };
 

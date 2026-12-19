@@ -1,4 +1,5 @@
 #include <llvm/IR/Constant.h>
+
 #include "codegen/storage_access.h"
 #include "semantic_analysis/program/nodes/construct_node.h"
 #include "semantic_analysis/program/value_properties.h"
@@ -20,7 +21,6 @@ using namespace llvm;
 
 /** Provides the generator for class storage and method operations. */
 namespace sun::codegen::classes {
-
 
 // -------------------------------------------------------------------
 // Method prologue: unwrap the receiver from the closure arg

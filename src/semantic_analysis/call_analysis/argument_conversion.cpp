@@ -2,13 +2,14 @@
 // The one place that says how a call argument reaches its parameter. See
 // include/semantic_analysis/call_analysis/argument_conversion.h.
 
-#include "semantic_analysis/call_analysis/argument_conversion.h"
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "semantic_analysis/call_analysis/argument_conversion.h"
 #include "support/error.h"
-#include "support/position.h"
+#include "support/source_location.h"
 #include "types/array_type.h"
 #include "types/pointer_types.h"
 #include "types/type.h"
@@ -170,7 +171,7 @@ std::optional<ArgConversion> classifyArgument(const TypePtr& argType,
 void validateArguments(const std::vector<TypePtr>& argTypes,
                        const std::vector<TypePtr>& paramTypes, bool cVariadic,
                        const std::string& calleeName,
-                       std::optional<sun::support::Position> loc) {
+                       std::optional<sun::support::SourceLocation> loc) {
   for (size_t i = 0; i < argTypes.size(); ++i) {
     TypePtr paramType = i < paramTypes.size() ? paramTypes[i] : nullptr;
     bool tail = !paramType && cVariadic;

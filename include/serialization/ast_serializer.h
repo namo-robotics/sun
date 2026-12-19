@@ -90,9 +90,10 @@ class ASTSerializer {
       const sun::ast::TypeAnnotation& type) const;
 
   /**
-   * Position serialization
+   * SourceLocation serialization
    */
-  pbc::Position serializePosition(const sun::support::Position& pos) const;
+  pbc::Position serializePosition(
+      const sun::support::SourceLocation& pos) const;
 
   /**
    * Token serialization (for operators)

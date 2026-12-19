@@ -1,6 +1,7 @@
 /** Checks the bounded exception payload and handler contracts. */
 #include <memory>
 #include <vector>
+
 #include "ast/exception_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "semantic_analysis/body_analysis/body_analyzer.h"

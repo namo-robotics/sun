@@ -1,6 +1,7 @@
 // lowering_pass.cpp — Post-parse, pre-semantic AST lowering
 
 #include "parsing/lowering_pass.h"
+
 #include <memory>
 #include <utility>
 

@@ -9,9 +9,9 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/AtomicOrdering.h>
+
 #include "codegen/intrinsics/intrinsics_generator.h"
 #include "codegen/intrinsics/thread_utils.h"
-
 
 using namespace llvm;
 
