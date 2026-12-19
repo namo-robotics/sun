@@ -52,7 +52,7 @@ results become executable code.
 
 ## Implementation layout
 
-The public compiler driver remains declared in `include/driver/driver.h`.
+The public compiler driver remains declared in `src/driver/driver.h`.
 Its implementation lives in `src/driver/pipeline/`:
 
 - `construction.cpp` creates drivers and manages JIT exit handlers.
@@ -70,4 +70,4 @@ document updates, cached analysis, semantic tokens, formatting, navigation, and
 test requests each have their own implementation file. `test_suites.cpp`
 inventories binaries and checks freshness independently of semantic analysis.
 The private `server.h` declares the interfaces shared by these files. Reusable
-language features remain in `include/lsp/` and `src/lsp/`.
+language features remain in `src/lsp/`.

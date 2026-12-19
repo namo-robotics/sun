@@ -31,7 +31,7 @@
 #include "ast/variable_reference_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/lexer.h"  // If needed for Token checks
-#include "parsing/parser.h"  // This should be in include/ (or include/SunCompiler/)
+#include "parsing/parser.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"  // For SunError exception type
 

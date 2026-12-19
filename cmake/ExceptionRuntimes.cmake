@@ -2,8 +2,8 @@
 set(runtime_dir "${CMAKE_CURRENT_BINARY_DIR}/exception-runtimes")
 set(runtime_source_file "${runtime_dir}/runtime.cpp")
 set(runtime_inputs
-    include/abi/exception_layout.h include/runtime/exceptions.h include/runtime/panic.h
-    include/runtime/exception_trace.h include/runtime/exception_sources.h
+    src/abi/exception_layout.h src/runtime/exceptions.h src/runtime/panic.h
+    src/runtime/exception_trace.h src/runtime/exception_sources.h
     ${SUN_EXCEPTION_RUNTIME_SOURCES})
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${runtime_inputs})
 set(runtime_source "")

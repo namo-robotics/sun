@@ -55,7 +55,7 @@ Suppose the header points to the final protobuf correctly, but a module claims
 its bitcode extends beyond the file. The reader must reject that range before
 trying to decode it. A correct outer header does not validate every inner record.
 
-`include/moon_bundling/moon.proto` defines the following structure:
+`src/moon_bundling/moon.proto` defines the following structure:
 
 | Message | Contents |
 | --- | --- |
@@ -93,7 +93,7 @@ rectangle declaration; bitcode holds the compiled body. A retained generic body
 may additionally name a private helper, so that helper’s identity must remain
 available even though application source cannot name it.
 
-`include/moon_bundling/moon.proto` defines the current protobuf metadata, reusing
+`src/moon_bundling/moon.proto` defines the current protobuf metadata, reusing
 AST schemas. It carries module names and visibility, declaration records and
 portable references, artifact identities, dependencies, target triple, static
 initialization order, declarations, retained generic bodies, globals, and C
@@ -182,7 +182,7 @@ Changing an embedded dependency’s required runtime behavior does.
 
 The metadata stores one [bundle contract hash](/abi/compatibility#computed-abi-hashes)
 and the information needed to derive its complete contract. Existing type,
-declaration, and target metadata can supply part of that description. The experimental schema is `include/abi/compatibility.proto`, referenced once
+declaration, and target metadata can supply part of that description. The experimental schema is `src/abi/compatibility.proto`, referenced once
 through `MoonLibrary.bundle_contract`. The container header references that
 bundle metadata directly. External native symbol references are part of this
 same protobuf (`native_link_symbols`) as diagnostic metadata, excluded from the

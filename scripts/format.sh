@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Format the C++ sources. Only src/, include/ and tests/ — clang-format
+# Format the C++ sources. Only src/ and tests/ — clang-format
 # mangles the root files, which are not C++.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -29,5 +29,5 @@ if [[ ! "$version" =~ clang-format\ version\ 20\. ]]; then
   exit 1
 fi
 
-find src include tests \( -name '*.cpp' -o -name '*.h' \) -print0 |
+find src tests \( -name '*.cpp' -o -name '*.h' \) -print0 |
   xargs -0 "$formatter" -i

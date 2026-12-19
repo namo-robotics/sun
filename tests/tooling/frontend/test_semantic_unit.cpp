@@ -21,6 +21,7 @@
 #include "semantic_analysis/program/declarations/binding_declaration_record.h"
 #include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
 #include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/declarations/field_declaration_record.h"
@@ -32,7 +33,6 @@
 #include "semantic_analysis/program/declarations/parameter_declaration_record.h"
 #include "semantic_analysis/program/declarations/specialization.h"
 #include "semantic_analysis/program/declarations/template_record.h"
-#include "semantic_analysis/program/declarations/typed_declaration_record.h"
 #include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
@@ -145,7 +145,7 @@ class Tooling_Frontend_SemanticStorage : public testing::Test {
   Record createRecord() {
     Record record;
     record.name = "x";
-    if constexpr (std::is_base_of_v<TypedDeclarationRecord, Record>) {
+    if constexpr (requires { record.type; }) {
       record.type = integer;
     }
     record.origins.push_back({source, {}, {}});
@@ -319,8 +319,7 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   auto program = builder.publish();
   EXPECT_THROW(program->declarations().get<FieldDeclarationRecord>(id),
                SunError);
-  EXPECT_EQ(program->declarations().get<TypedDeclarationRecord>(id).type,
-            integer);
+  EXPECT_EQ(program->declarations().get(id).getType(), integer);
 }
 
 /** Nominal declarations and reference types can be mutually recursive. */
@@ -1181,10 +1180,9 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   record.lifetimes.lifetime = {LifetimeKind::Parameter, lifetime};
   builder.defineDeclaration(callable, record);
   auto program = builder.publish();
-  EXPECT_EQ(program->declarations()
-                .get<TypedDeclarationRecord>(callable)
-                .lifetimes.lifetime.parameter,
-            lifetime);
+  EXPECT_EQ(
+      program->declarations().get(callable).getLifetimes().lifetime.parameter,
+      lifetime);
 }
 
 /** Ordinary variables cannot be used as lifetime parameters. */

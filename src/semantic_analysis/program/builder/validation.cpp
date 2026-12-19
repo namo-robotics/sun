@@ -18,6 +18,7 @@
 #include "semantic_analysis/program/declarations/callable_declaration_record.h"
 #include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
 #include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/program/declarations/function_declaration_record.h"
@@ -25,8 +26,6 @@
 #include "semantic_analysis/program/declarations/lifetime_contract.h"
 #include "semantic_analysis/program/declarations/lifetime_kind.h"
 #include "semantic_analysis/program/declarations/lifetime_use.h"
-#include "semantic_analysis/program/declarations/scoped_declaration_record.h"
-#include "semantic_analysis/program/declarations/typed_declaration_record.h"
 #include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
@@ -803,16 +802,12 @@ void SemanticUnitBuilder::validate() const {
     }
     require(d.generic.has_value() == (d.definition == DefinitionKind::Template),
             "Template definition and retained source disagree");
-    if (const auto* typed = dynamic_cast<const TypedDeclarationRecord*>(&d)) {
-      validateLifetime(p, typed->lifetimes, p.declarations_.ids_[i]);
-    }
-    if (const auto* scoped = dynamic_cast<const ScopedDeclarationRecord*>(&d)) {
-      for (auto lifetime : scoped->lifetimeParameters) {
-        const auto& parameter = p.declarations().get(lifetime);
-        require(parameter.getKind() == DeclarationKind::LifetimeParameter &&
-                    parameter.owner == p.declarations_.ids_[i],
-                "Declared lifetime has the wrong owner or kind");
-      }
+    validateLifetime(p, d.getLifetimes(), p.declarations_.ids_[i]);
+    for (auto lifetime : d.getLifetimeParameters()) {
+      const auto& parameter = p.declarations().get(lifetime);
+      require(parameter.getKind() == DeclarationKind::LifetimeParameter &&
+                  parameter.owner == p.declarations_.ids_[i],
+              "Declared lifetime has the wrong owner or kind");
     }
     if (callableRecord) {
       if (!callableRecord->parameters.empty()) {

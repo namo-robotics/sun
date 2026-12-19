@@ -2,12 +2,14 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "semantic_analysis/program/declarations/declaration_identity.h"
 #include "semantic_analysis/program/declarations/declaration_kind.h"
 #include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/program/declarations/lifetime_contract.h"
 #include "semantic_analysis/program/declarations/template_record.h"
 #include "semantic_analysis/program/source.h"
 
@@ -37,6 +39,18 @@ class DeclarationRecord : public DeclarationIdentity {
   /** Read the declared type, or an absent local ID for an untyped declaration.
    */
   virtual TypeId getType() const { return {}; }
+
+  /** Read the lifetime contract, or an empty contract for untyped declarations.
+   */
+  virtual const LifetimeContract& getLifetimes() const {
+    static const LifetimeContract empty;
+    return empty;
+  }
+
+  /** Read lifetime parameters introduced by this declaration, if any. */
+  virtual std::span<const DeclarationId> getLifetimeParameters() const {
+    return {};
+  }
 
   /** Declaration name used for lookup and display. */
   std::string name;

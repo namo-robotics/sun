@@ -5,7 +5,7 @@
 // - __send, __recv, __shutdown
 // - __setsockopt, __getsockopt
 //
-// All socket operations call libc (see include/codegen/intrinsics/libc.h),
+// All socket operations call libc (see src/codegen/intrinsics/libc.h),
 // which keeps the emitted IR target-neutral.
 
 #include <llvm/IR/BasicBlock.h>

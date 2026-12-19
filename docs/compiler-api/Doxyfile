@@ -1,6 +1,6 @@
 # Run from the repository root; the generator supplies output paths.
 PROJECT_NAME           = "Sun Compiler"
-INPUT                  = include src
+INPUT                  = src
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.hpp *.hh *.hxx *.c *.cc *.cpp *.cxx
 EXCLUDE_PATTERNS        = *.pb.h *.pb.cc */generated/*

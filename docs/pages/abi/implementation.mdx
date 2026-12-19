@@ -113,7 +113,7 @@ must also pass the build-time check against the implemented obligations; editing
 the manifest cannot invent a reader implementation.
 
 The `llvm.bitcode` requirement is the lowercase SHA-256 hash of a structured
-`BitcodeReaderContract` defined in `include/abi/compatibility.proto`. Its values
+`BitcodeReaderContract` defined in `src/abi/compatibility.proto`. Its values
 live in `src/abi/compiler_support.textproto` and are validated against the
 implemented reader obligations when the compiler is built.
 
@@ -194,5 +194,5 @@ library acceptable. Checking an existing output for build skipping does not warn
 - Test successful compatibility across historical compilers and libraries; current historical coverage only proves rejection.
 
 Run `sun --abi-info` to inspect supported rules and profiles. Implementation lives
-in `include/abi/`, `src/abi/`, and `cmake/abi/`; tests live in `tests/abi/`.
+in `src/abi/` and `cmake/abi/`; tests live in `tests/abi/`.
 See the [compatibility model](/abi/compatibility) for the full proposed design.

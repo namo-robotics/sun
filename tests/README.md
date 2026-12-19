@@ -40,7 +40,7 @@ between tests to save time.
 Before removing a test, identify the surviving case and compare its source,
 assertions, compiler stage, and setup. Preserve boundary values, historical
 regression triggers, and distinct import or compilation paths. Similar-looking
-programs are not necessarily redundant. Record removals in `cleanup.md`.
+programs are not necessarily redundant.
 
 ## Building and running
 

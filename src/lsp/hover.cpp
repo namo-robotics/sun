@@ -34,8 +34,8 @@
 #include "lsp/semantic_queries.h"
 #include "parsing/doc_comments.h"
 #include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/program/declarations/lifetime_kind.h"
-#include "semantic_analysis/program/declarations/typed_declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/visibility.h"
 #include "support/source_location.h"
@@ -351,14 +351,11 @@ std::string renderSourceType(const SemanticQueries& queries,
                              const SemanticBindings& bindings) {
   std::string result = queries.renderType(type, bindings);
   const auto* value = queries.valueAt(position);
-  const auto* selected =
-      value ? dynamic_cast<const semantic::TypedDeclarationRecord*>(
-                  queries.declaration(value->target))
-            : nullptr;
+  const auto* selected = value ? queries.declaration(value->target) : nullptr;
   if (!selected || !result.starts_with("<'_>")) {
     return result;
   }
-  const auto& lifetime = selected->lifetimes.lifetime;
+  const auto& lifetime = selected->getLifetimes().lifetime;
   if (lifetime.kind == semantic::LifetimeKind::Receiver) {
     result.replace(0, 4, "<'this>");
   } else if (lifetime.kind == semantic::LifetimeKind::Parameter) {

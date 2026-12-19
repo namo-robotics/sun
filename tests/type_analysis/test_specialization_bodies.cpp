@@ -9,6 +9,7 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/lambda_ast.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
@@ -22,6 +23,9 @@
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
+#include "support/timing/timing_record.h"
+#include "support/timing/timing_session.h"
+#include "support/timing/timing_stage.h"
 #include "types/type_factory.h"
 
 /** Keeps the preparation-only fixture local to these tests. */
@@ -39,8 +43,9 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   std::unique_ptr<sun::ast::BlockExprAST> tree;
   std::vector<std::unique_ptr<sun::ast::BlockExprAST>> earlierTrees;
 
-  /** Parse and register a complete test program without draining body jobs. */
-  void prepare(const std::string& source) {
+  /** Parse and lower source while preserving syntax referenced by prior checks.
+   */
+  void parse(const std::string& source) {
     std::istringstream input;
     sun::parsing::Parser parser(input);
     if (tree) {
@@ -48,6 +53,11 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     }
     tree = parser.parseString(source);
     sun::parsing::LoweringPass().run(*tree);
+  }
+
+  /** Register a complete test program without draining body jobs. */
+  void prepare(const std::string& source) {
+    parse(source);
     passes::FieldInitializerPreparationPass().run(*tree);
     passes::DeclarationIdentityPass(results->declarationRegistry,
                                     results->prototypes)
@@ -303,4 +313,175 @@ TEST_F(TypeAnalysis_SpecializationBodies, FreeCallableDoesNotInheritThis) {
   EXPECT_THROW(analyzer.generics().analyzePendingBodies(),
                sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+}
+
+/** Signature specializations do not enter bodies until source analysis starts.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, WholeProgramBodiesFollowPreparation) {
+  parse(R"(
+    /** Supplies a specialization requested by a top-level signature. */
+    class Box<T> {
+      var value: T;
+      /** Provides a concrete method body to defer. */
+      method size() i32 { return 1; }
+    }
+    /** Resolves Box before any source body is checked. */
+    function accept(value: ref Box<i32>) i32 { return value.size(); }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** A failed body restores phase state and closes its timing records. */
+TEST_F(TypeAnalysis_SpecializationBodies, FailedBodyRestoresPhaseAndTiming) {
+  parse(R"(
+    /** Fails after preparation has completed. */
+    function invalid() i32 { return missing; }
+  )");
+  sun::support::TimingSession session(true, false);
+  EXPECT_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+               sun::support::SunError);
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+  bool foundBodies = false;
+  for (const auto& record : session.records()) {
+    EXPECT_GE(record.end, record.start);
+    foundBodies |= record.stage == &sun::support::timing_stages::SemanticBodies;
+    EXPECT_NE(record.stage, &sun::support::timing_stages::SemanticPublication);
+  }
+  EXPECT_TRUE(foundBodies);
+}
+
+/** Semantic substages retain the aggregate parent and drain nesting. */
+TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
+  parse(R"(
+    /** Supplies a small successful body for timing. */
+    function value() i32 { return 7; }
+  )");
+  sun::support::TimingSession session(true, false);
+  {
+    sun::support::TimingStage aggregate(
+        sun::support::timing_stages::SemanticAnalysis);
+    ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+  }
+  namespace stages = sun::support::timing_stages;
+  const std::vector<const stages::StageDefinition*> expected{
+      &stages::SemanticImports,
+      &stages::SemanticDeclarations,
+      &stages::SemanticSignatures,
+      &stages::SemanticConstructionInputs,
+      &stages::SemanticDeclarationConstruction,
+      &stages::SemanticBodies,
+      &stages::SemanticInitializers,
+      &stages::SemanticPublication};
+  const auto records = session.records();
+  ASSERT_FALSE(records.empty());
+  const auto aggregate = records.front().stageId;
+  std::vector<const stages::StageDefinition*> actual;
+  int64_t bodies = 0;
+  unsigned drains = 0;
+  for (const auto& record : records) {
+    EXPECT_GE(record.end, record.start);
+    if (record.parentStageId == aggregate) {
+      actual.push_back(record.stage);
+    }
+    if (record.stage == &stages::SemanticBodies) {
+      bodies = record.stageId;
+    }
+    if (record.stage == &stages::SemanticSpecializationBodies) {
+      ASSERT_NE(bodies, 0);
+      EXPECT_EQ(record.parentStageId, bodies);
+      ++drains;
+    }
+  }
+  EXPECT_EQ(actual, expected);
+  EXPECT_GT(drains, 0u);
+}
+
+/** Declaration collection rejects body entry before visiting its statements. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
+  prepare(R"(
+    /** Must remain untouched while declarations are being collected. */
+    function invalid() i32 { return missing; }
+  )");
+  auto& function =
+      static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
+  auto* scope = context.scope();
+  {
+    SemanticContext::DeclarationCollectionGuard collection(context);
+    try {
+      analyzer.bodies().analyzeFunction(function);
+      FAIL() << "Expected body entry to fail during declaration collection";
+    } catch (const sun::support::SunError& error) {
+      EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
+                std::string::npos);
+    }
+    EXPECT_EQ(context.scope(), scope);
+    EXPECT_FALSE(
+        context.expressionFacts().get(*function.getBody().getBody().front()));
+  }
+  EXPECT_FALSE(context.isCollectingDeclarations());
+  EXPECT_THROW(analyzer.bodies().analyzeFunction(function),
+               sun::support::SunError);
+}
+
+/** A specialization drain also rejects bodies during declaration collection. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       RejectsSpecializedBodyDuringCollection) {
+  prepare(R"(
+    /** Provides a valid body whose premature entry must still be rejected. */
+    function value<T>() i32 { return 7; }
+  )");
+  auto callable = function("value");
+  SemanticContext::DeclarationCollectionGuard collection(context);
+  try {
+    analyzer.generics().analyzePendingBodies();
+    FAIL() << "Expected the specialization drain to reject body entry";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
+              std::string::npos);
+  }
+  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(context.expressionFacts().get(
+      *callable.specializedAST->getBody().getBody().front()));
+}
+
+/** A nested lambda is accepted during the body's normal analysis phase. */
+TEST_F(TypeAnalysis_SpecializationBodies, AllowsNestedLambdaInBodyPhase) {
+  parse(R"(
+    /** Enters both the named function and the local lambda. */
+    function value() i32 {
+      var read = []() => i32 { return 7; };
+      return read();
+    }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+}
+
+/** The specialization handler accepts bodies during the normal drain. */
+TEST_F(TypeAnalysis_SpecializationBodies, AllowsSpecializationInBodyPhase) {
+  parse(R"(
+    /** Supplies a template body and a concrete specialization body. */
+    function specialized<T>() i32 { return 7; }
+    /** Requests the concrete body while checking ordinary source. */
+    function value() i32 { return specialized<i32>(); }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+}
+
+/** Lambda entry rejects declaration collection before creating a body scope. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
+  sun::ast::LambdaAST lambda(
+      std::make_unique<sun::ast::PrototypeAST>(
+          "", std::vector<std::pair<std::string, sun::ast::TypeAnnotation>>{}),
+      std::make_unique<sun::ast::BlockExprAST>());
+  auto* scope = context.scope();
+  SemanticContext::DeclarationCollectionGuard collection(context);
+  try {
+    analyzer.bodies().analyzeLambda(lambda);
+    FAIL() << "Expected lambda entry to fail during declaration collection";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
+              std::string::npos);
+  }
+  EXPECT_EQ(context.scope(), scope);
 }

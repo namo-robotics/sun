@@ -17,6 +17,7 @@
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_registry.h"
+#include "support/timing/timing_stage.h"
 // generic_specializer.cpp — Monomorphization (see generic_specializer.h)
 
 #include <algorithm>
@@ -564,6 +565,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 }
 
 void GenericSpecializer::analyzePendingBodies() {
+  support::TimingStage timing(
+      support::timing_stages::SemanticSpecializationBodies);
   try {
     while (!pendingBodies_.empty()) {
       const auto next = std::find_if(
@@ -674,6 +677,7 @@ void GenericSpecializer::analyzeClassBody(
 
 void GenericSpecializer::analyzeCallableBody(
     FunctionAST& ast, std::shared_ptr<ClassType> classType, bool isMethod) {
+  sema_.requireBodyAnalysisAllowed(ast);
   const auto& proto = ast.getProto();
   const auto& paramTypes =
       ctx_.state().prototypes.get(proto).getResolvedParamTypes();

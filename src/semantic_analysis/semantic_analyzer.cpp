@@ -1,6 +1,7 @@
 /** @file Coordinate whole-program and on-demand semantic analysis. */
 #include "semantic_analysis/semantic_analyzer.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,21 +24,69 @@
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/semantic_unit.h"
+#include "support/error.h"
+#include "support/timing/timing_stage.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-void SemanticAnalyzer::analyzePreparedProgram(
-    ast::BlockExprAST& block, const std::string& artifactHash) try {
-  prepareDeclarations(block, artifactHash);
-  resolveTypesAndSignatures(block);
-  prepareConstructionInputs(block);
-  builder().beginDeclarationsConstruction(block);
-  analyzeBodies(block);
-  evaluateGlobalInitializers(block);
-} catch (...) {
-  generics_.discardPendingBodies();
-  throw;
+std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
+    SemanticAnalysisPhase phase, ast::BlockExprAST& block,
+    const std::string& artifactHash) {
+  const auto previous = phase_;
+  auto restore = llvm::make_scope_exit([&] { phase_ = previous; });
+  phase_ = phase;
+  switch (phase) {
+    case SemanticAnalysisPhase::PrepareImports: {
+      support::TimingStage timing(support::timing_stages::SemanticImports);
+      prepareImports(block);
+      break;
+    }
+    case SemanticAnalysisPhase::RegisterDeclarations: {
+      support::TimingStage timing(support::timing_stages::SemanticDeclarations);
+      prepareDeclarations(block, artifactHash);
+      break;
+    }
+    case SemanticAnalysisPhase::ResolveTypesAndSignatures: {
+      support::TimingStage timing(support::timing_stages::SemanticSignatures);
+      resolveTypesAndSignatures(block);
+      break;
+    }
+    case SemanticAnalysisPhase::PrepareConstructionInputs: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticConstructionInputs);
+      prepareConstructionInputs(block);
+      break;
+    }
+    case SemanticAnalysisPhase::ConstructDeclarations: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticDeclarationConstruction);
+      builder().beginDeclarationsConstruction(block);
+      break;
+    }
+    case SemanticAnalysisPhase::AnalyzeBodies: {
+      support::TimingStage timing(support::timing_stages::SemanticBodies);
+      analyzeBodies(block);
+      break;
+    }
+    case SemanticAnalysisPhase::EvaluateGlobalInitializers: {
+      support::TimingStage timing(support::timing_stages::SemanticInitializers);
+      evaluateGlobalInitializers(block);
+      break;
+    }
+    case SemanticAnalysisPhase::PublishProgram: {
+      support::TimingStage timing(support::timing_stages::SemanticPublication);
+      // Expanded interface defaults retain derived identities in exports.
+      PersistentDeclarationId::assignOriginals(
+          block, ctx_.state().declarationRegistry, artifactHash);
+      return builder().finishProgramConstruction();
+    }
+    case SemanticAnalysisPhase::OutsideProgramAnalysis:
+      support::logAndThrowError(
+          "Internal error: OutsideProgramAnalysis is not an executable phase");
+  }
+  return nullptr;
 }
 
 void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
@@ -121,7 +170,27 @@ void SemanticAnalyzer::prepareGenerated(ExprAST& expression,
       .run(expression, scope, false);
 }
 
+void SemanticAnalyzer::requireBodyAnalysisAllowed(
+    const ast::ExprAST& expression) const {
+  if (ctx_.isCollectingDeclarations()) {
+    support::logAndThrowError(
+        "Internal error: cannot analyze a body while collecting declarations",
+        expression.getLocation());
+  }
+  if (phase_ != SemanticAnalysisPhase::AnalyzeBodies &&
+      phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
+    support::logAndThrowError(
+        "Internal error: cannot analyze a body in this semantic phase",
+        expression.getLocation());
+  }
+}
+
 void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
+  // Import preparation needs signatures, not another check of retained bodies.
+  // Specialization clones and checks those bodies with concrete type arguments.
+  if (phase_ == SemanticAnalysisPhase::PrepareImports && ctx_.isInMoonScope()) {
+    return;
+  }
   const auto enabled = builder().setConstructionEnabled(false);
   /** Restore output even when template checking reports a diagnostic. */
   auto restore =

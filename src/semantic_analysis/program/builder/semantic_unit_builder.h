@@ -166,15 +166,13 @@ class SemanticUnitBuilder {
    * @param record Class metadata receiving the ordered binders.
    * @param owner Program identity of the declaring class.
    */
-  template <typename Syntax>
-  void classLifetimes(const Syntax &syntax,
-                      program::ScopedDeclarationRecord &record,
+  template <typename Syntax, typename Record>
+  void classLifetimes(const Syntax &syntax, Record &record,
                       DeclarationId owner);
 
   /** Resolve a lifetime name in a callable or class declaration scope. */
   program::LifetimeUse lifetimeUse(
-      const std::string &name,
-      const program::ScopedDeclarationRecord &owner) const;
+      const std::string &name, const program::DeclarationRecord &owner) const;
 
   /** Preserve lifetime uses independently of representation identity.
    * For example, ref 'a Holder<'this> retains both the reference and class
@@ -185,7 +183,7 @@ class SemanticUnitBuilder {
    */
   program::LifetimeContract lifetimeContract(
       const sun::types::TypePtr &resolved,
-      const program::ScopedDeclarationRecord &owner) const;
+      const program::DeclarationRecord &owner) const;
 
   /** Copy an evaluated constant into program-owned types and exact values.
    * For example, a matrix retains one nested value for each row.

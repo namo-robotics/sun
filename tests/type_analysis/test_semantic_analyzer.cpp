@@ -19,6 +19,7 @@
 #include "ast/prototype_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -120,6 +121,50 @@ class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
     nodes.push_back(std::move(moon));
     tree.prependExpressions(std::move(nodes));
     return result;
+  }
+
+  /** Adds an imported function with an intentionally unresolved body name.
+   * For example, an unspecialized template must retain that syntax unchecked.
+   * @param generic Whether to declare a template or a concrete function.
+   * @return Imported syntax owned by this fixture's tree.
+   */
+  const FunctionAST& addImportedFunctionBody(bool generic) {
+    auto moon = bundle('a');
+    auto proto = std::make_unique<PrototypeAST>(
+        "retained", std::vector<std::pair<std::string, TypeAnnotation>>{},
+        TypeAnnotation("void"),
+        generic ? std::vector<TypeParameter>{TypeParameter("T")}
+                : std::vector<TypeParameter>{});
+    std::vector<std::unique_ptr<ExprAST>> statements;
+    statements.push_back(std::make_unique<VariableReferenceAST>("missing"));
+    auto function = std::make_unique<FunctionAST>(
+        std::move(proto),
+        std::make_unique<BlockExprAST>(std::move(statements)));
+    const auto* retained = function.get();
+    function->setPrecompiled(true);
+    function->sourceDeclaration().imported =
+        LibraryDeclarationIdentity{key('a', 10).encoding()};
+    if (generic) {
+      function->sourceDeclaration().imported->typeParameters.push_back(
+          key('a', 11).encoding());
+    }
+    const auto root = key('a', 1).encoding();
+    moon->importedDeclarations.push_back(
+        {key('a', 10).encoding(),
+         static_cast<uint32_t>(DeclarationKind::Function), "retained", root,
+         root});
+    if (generic) {
+      moon->importedDeclarations.push_back(
+          {key('a', 11).encoding(),
+           static_cast<uint32_t>(DeclarationKind::TypeParameter), "T",
+           key('a', 10).encoding(), root});
+    }
+    std::vector<std::unique_ptr<ExprAST>> declarations;
+    declarations.push_back(std::move(function));
+    const_cast<BlockExprAST&>(moon->getBody())
+        .prependExpressions(std::move(declarations));
+    add(std::move(moon));
+    return *retained;
   }
 
   /** Checks that preparation rejects a requirement with its original context.
@@ -511,4 +556,51 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
   }
   EXPECT_TRUE(context.activeLifetimeNames().empty());
   EXPECT_FALSE(context.allowsThisLifetime());
+}
+
+/** Import preparation retains template syntax without inspecting its body. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, SkipsImportedTemplateBody) {
+  const auto& retained = addImportedFunctionBody(true);
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  EXPECT_FALSE(
+      context.expressionFacts().get(*retained.getBody().getBody().front()));
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** A real body reaching import preparation is an internal phase violation. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, RejectsBodyDuringImportPreparation) {
+  const auto& function = addImportedFunctionBody(false);
+  try {
+    analyzer.analyzeProgram(tree, std::string(64, 'f'));
+    FAIL() << "Expected body entry to fail during import preparation";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what())
+                  .find("cannot analyze a body in this semantic phase"),
+              std::string::npos);
+  }
+  EXPECT_FALSE(
+      context.expressionFacts().get(*function.getBody().getBody().front()));
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+}
+
+/** Skipping an imported template never skips checking its concrete instance. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
+  addImportedFunctionBody(true);
+  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  auto* scope = context.lookupModuleScope(
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
+  ASSERT_NE(scope, nullptr);
+  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  const auto* generic = context.lookupGenericFunction("retained");
+  ASSERT_NE(generic, nullptr);
+  ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(
+      *generic, {sun::types::Types::Int32()}));
+  try {
+    analyzer.generics().analyzePendingBodies();
+    FAIL() << "Expected the concrete body to reject its unresolved name";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("missing"), std::string::npos);
+  }
+  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }

@@ -55,9 +55,41 @@ using sun::ast::PrototypeAST;
  */
 using QualifiedName = sun::semantic_analysis::QualifiedName;
 
+/** Identifies the active frontend operation and restricts body analysis.
+ * For example, ResolveTypesAndSignatures must not enter callable bodies.
+ * These phases do not imply immutable contract publication.
+ */
+enum class SemanticAnalysisPhase {
+  OutsideProgramAnalysis,
+  PrepareImports,
+  RegisterDeclarations,
+  ResolveTypesAndSignatures,
+  PrepareConstructionInputs,
+  ConstructDeclarations,
+  AnalyzeBodies,
+  EvaluateGlobalInitializers,
+  PublishProgram
+};
+
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
   SemanticContext ctx_;
+  SemanticAnalysisPhase phase_ = SemanticAnalysisPhase::OutsideProgramAnalysis;
+
+  /** Dispatches and times one frontend phase, restoring the phase on exit.
+   * For example, ResolveTypesAndSignatures registers types and resolves
+   * signatures.
+   * @param phase Operation to execute; OutsideProgramAnalysis is not
+   * executable.
+   * @param block Prepared source and imported declaration syntax.
+   * @param artifactHash Identity assigned to this compilation's declarations.
+   * @return Published semantic output for PublishProgram; null for other
+   * phases.
+   */
+  std::unique_ptr<const program::SemanticUnit> runPhase(
+      SemanticAnalysisPhase phase, sun::ast::BlockExprAST &block,
+      const std::string &artifactHash);
+
   /** Own construction independently of the checking helpers. */
   std::unique_ptr<program::SemanticUnitBuilder> builder_ =
       std::make_unique<program::SemanticUnitBuilder>(ctx_);
@@ -95,9 +127,6 @@ class SemanticAnalyzer {
 
   /** Register and check loaded bundles before visiting source declarations. */
   void prepareImports(sun::ast::BlockExprAST &block);
-  /** Run source analysis after imported declarations have been completed. */
-  void analyzePreparedProgram(sun::ast::BlockExprAST &block,
-                              const std::string &artifactHash);
   /** Assign identities and names before registering source globals. */
   void prepareDeclarations(sun::ast::BlockExprAST &block,
                            const std::string &artifactHash);
@@ -114,6 +143,20 @@ class SemanticAnalyzer {
   explicit SemanticAnalyzer(
       std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
       : ctx_(std::move(state)) {}
+
+  /** Reports the active operation; OutsideProgramAnalysis also covers direct
+   * helper invocations.
+   */
+  SemanticAnalysisPhase phase() const { return phase_; }
+
+  /** Rejects callable body entry during preparation or publication.
+   * For example, a specialization cannot drain bodies while collecting
+   * signatures. Direct helper use outside program analysis remains supported,
+   * except during declaration collection. Throws a compiler error before
+   * entering body scopes.
+   * @param expression Function or lambda supplying the diagnostic location.
+   */
+  void requireBodyAnalysisAllowed(const sun::ast::ExprAST &expression) const;
 
   /** Keep pass and helper references tied to this session. */
   SemanticAnalyzer(const SemanticAnalyzer &) = delete;
@@ -146,8 +189,10 @@ class SemanticAnalyzer {
   LibraryAnalysisOutput analyzeLibrary(sun::ast::BlockExprAST &block,
                                        const std::string &artifactHash);
 
-  /** Analyze a template using existing checks without publishing abstract
-   * operations. */
+  /** Check a source template without publishing abstract operations.
+   * Imported templates are not rechecked during import preparation; concrete
+   * specializations still undergo body analysis when requested.
+   */
   void analyzeTemplateBody(ast::FunctionAST &function);
 
   /** Construct owned semantic output from facts selected by analysis. */

@@ -255,3 +255,30 @@ flowchart TD
 | `enclosing` | `DeclarationId` | Enclosing instance, when present. |
 | `arguments` | `std::vector<sun::types::TypePtr>` | Ordered type arguments, compared by semantic equality including nominal identities. |
 | `variadic` | `std::optional<std::vector<sun::types::TypePtr>>` | Optional variadic pack; absence differs from an empty pack. |
+
+## Preparation profiling and body-phase checks
+
+The serial analyzer records separate timing scopes for import preparation,
+source declaration registration, type and signature resolution, construction
+input preparation, semantic declaration construction, body analysis, global
+initializer evaluation, and program publication. Specialization body drains
+have nested timing scopes. The existing `semantic analysis` aggregate is
+unchanged; nested durations must not be added to it.
+
+Callable body entry checks `SemanticAnalysisPhase` and throws a compiler error
+unless the phase is `AnalyzeBodies` or `OutsideProgramAnalysis`. Direct helper
+calls outside whole-program analysis remain supported. Declaration collection
+forbids body entry even for these direct calls. The check runs before entering
+function, lambda, or specialized-method body scopes. Normal analysis cleanup
+restores the phase and discards queued specialization bodies after failure.
+
+Import preparation retains unspecialized template syntax without rechecking its
+body. Signatures and other declaration information are still prepared. Empty
+compiled stubs have no bodies to check. Concrete specializations clone retained
+syntax and analyze it afresh during the body phase.
+
+These phases do not publish immutable contracts or enable module workers.
+Aliases and source globals can still be resolved during traversal, and source
+bodies share one context and builder. Concurrent registries, private module
+contexts, and direct per-module native emission remain prerequisites for the
+parallel module pipeline.

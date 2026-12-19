@@ -22,5 +22,5 @@ exec run-clang-tidy-20 \
   -p build -j "$jobs" \
   -checks='-*,misc-include-cleaner,misc-unused-using-decls' \
   -source-filter="^$root_pattern/(src|tests|scripts)/" \
-  -header-filter="^$root_pattern/(include|src|tests)/" \
+  -header-filter="^$root_pattern/(src|tests)/" \
   "$@"

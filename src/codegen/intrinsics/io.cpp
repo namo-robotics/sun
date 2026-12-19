@@ -2,7 +2,7 @@
 //
 // __file_open/close/write/read plus the extended __lseek/__fstat/__fsync/
 // __ftruncate/__unlink/__rename/__mkdir/__rmdir/__write/__read intrinsics.
-// All operations call libc (see include/codegen/intrinsics/libc.h).
+// All operations call libc (see src/codegen/intrinsics/libc.h).
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -27,7 +27,7 @@ using namespace llvm;
 namespace sun::codegen::intrinsics {
 
 // ===================================================================
-// File I/O built-in helpers (libc calls; see include/codegen/intrinsics/libc.h)
+// File I/O built-in helpers (libc calls; see src/codegen/intrinsics/libc.h)
 // ===================================================================
 
 /**

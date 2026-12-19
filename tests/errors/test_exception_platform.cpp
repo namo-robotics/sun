@@ -59,7 +59,7 @@ class Errors_NativePlatform : public CompilerFixture,
     auto link = prefix;
     link.insert(link.end(),
                 {"-std=c++20", optimization, "-fno-builtin", "-funwind-tables",
-                 "-pthread", "-I" + (root / "include").string()});
+                 "-pthread", "-I" + (root / "src").string()});
     for (const auto* source :
          {"tests/errors/exception_allocation_probe.cpp",
           "tests/errors/exception_allocation_support.cpp",
