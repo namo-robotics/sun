@@ -368,6 +368,8 @@ class SemanticUnitBuilder {
   bool needsSemanticBody(DeclarationId id) const;
 
   /** Reserve a concrete signature before its queued body or recursive calls.
+   * Successful concrete signature construction marks the declaration Declared;
+   * beginning its body requires that state instead of establishing it.
    * @param function Prepared function syntax supplying declaration identities.
    * @param signature Types and call requirements selected by existing analysis.
    */

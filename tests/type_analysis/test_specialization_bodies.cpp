@@ -1315,6 +1315,38 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersGenericEnumPayloadDimensions) {
   }
 }
 
+/** A queued specialization is declared before its body begins construction. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       SpecializationSignatureMarksDeclarationReady) {
+  prepare(R"(
+    /** Its invalid body must remain unchecked during signature preparation. */
+    function value<T>() i32 { return missing; }
+  )", true);
+  const auto specialized = function("value");
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(
+                specialized.declarationId),
+            DeclarationState::Declared);
+}
+
+/** Checking template syntax does not start constructing its semantic body. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       TemplateValidationPreservesDeclarationState) {
+  prepare(R"(
+    /** Its body can be checked before any concrete instance is requested. */
+    function value<T>() i32 { return 7; }
+  )", true);
+  auto& function =
+      static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  const auto state = results->declarationRegistry.getDeclarationState(id);
+  ASSERT_NO_THROW(analyzer.analyzeTemplateBody(function));
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id), state);
+  EXPECT_TRUE(analyzer.builder().constructionEnabled());
+  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(id));
+  EXPECT_FALSE(record.body);
+}
+
 /** A failed body leaves its declaration failed rather than still defining. */
 TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
   prepare(R"(

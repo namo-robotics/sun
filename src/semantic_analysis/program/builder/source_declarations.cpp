@@ -329,6 +329,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     }
     mutableDeclaration<FunctionDeclarationRecord>(localId).type =
         this->internType(signature);
+    sourceContext().declarationRegistry().setDeclarationState(
+        localId, semantic_analysis::DeclarationState::Declared);
     return;
   }
   const auto id = this->reserveSemanticDeclaration(localId);
@@ -519,6 +521,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     }
     record.specialization = key;
   }
+  sourceContext().declarationRegistry().setDeclarationState(
+      localId, semantic_analysis::DeclarationState::Declared);
 }
 
 program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
