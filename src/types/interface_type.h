@@ -1,7 +1,7 @@
 /** Describes interface requirements, generic arguments, and vtable layout. */
 #pragma once
 
-#include "ast/type_constraint.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
@@ -9,42 +9,6 @@
 
 /** Defines shared type descriptions used throughout the compiler. */
 namespace sun::types {
-using sun::ast::TypeConstraint;
-
-/**
- * Interface field information
- */
-struct InterfaceField {
-  std::string name;
-  TypePtr type;
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
-  DeclarationId declarationId;
-};
-
-/**
- * Interface method information
- */
-struct InterfaceMethod {
-  std::string name;
-  std::vector<std::string> typeParameters;  // Generic type params: <T, U>
-  TypePtr returnType;
-  std::vector<TypePtr> paramTypes;  // Excludes implicit 'this' parameter
-  bool hasDefaultImpl;    // true if this method has a default implementation
-  bool canThrow = false;  // Calls may unwind and require error handling.
-  bool isUnsafe = false;  // Calls require an unsafe block.
-  bool isConst = false;   // `const function`: does not change `this`
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
-
-  DeclarationId declarationId;
-  std::vector<DeclarationId> inheritedDeclarations;
-  std::vector<TypePtr> genericArguments;
-  std::vector<TypePtr> genericConstraints;
-
-  /** Reports whether this declaration still has unbound type parameters. */
-  bool isGeneric() const { return !typeParameters.empty(); }
-};
 
 // Forward declaration for InterfaceType
 class InterfaceType;
@@ -57,77 +21,66 @@ using InterfaceTypePtr = std::shared_ptr<InterfaceType>;
  */
 class InterfaceType : public NominalType {
   friend class sun::semantic_analysis::TypeRegistry;
-  std::string name;       // Fully qualified name (includes library hash)
-  std::string baseName_;  // User-written base name for error messages
-  std::vector<std::string> typeParameters;  // Generic type params: T, U, etc.
-  std::vector<TypePtr>
-      typeArguments;  // Type args: [i32] for specialized interfaces
-  std::string
-      baseGenericName;  // For specialized: original generic interface name
-  std::vector<InterfaceField> fields;
-  std::vector<InterfaceMethod> methods;
-  InterfaceTypePtr parent_;
-  sun::semantic_analysis::QualifiedName qualifiedName_;
-  // Lifetime names the interface DECLARES ('interface ISink<'a>').
-  // Declarations only, never bindings - see ClassType::lifetimeParams_.
-  std::vector<std::string> lifetimeParams_;
 
-  sun::semantic_analysis::QualifiedName genericQualifiedName_;
+  /** Access the definition stored in the defining declaration record. */
+  sun::semantic_analysis::InterfaceDeclarationData& getDeclarationData() const {
+    return getDeclarationDefinition<
+        sun::semantic_analysis::program::InterfaceDeclarationRecord>();
+  }
 
  public:
   /** The original template name, independent of specialization and source
    * aliases. */
   const sun::semantic_analysis::QualifiedName& getGenericQualifiedName() const {
-    return genericQualifiedName_;
+    return getDeclarationData().genericQualifiedName;
   }
 
   /** Record the template that produced this type. */
-  void setGenericQualifiedName(sun::semantic_analysis::QualifiedName name) {
-    genericQualifiedName_ = std::move(name);
+  void setGenericQualifiedName(
+      sun::semantic_analysis::QualifiedName qualifiedName) {
+    getDeclarationData().genericQualifiedName = std::move(qualifiedName);
   }
 
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
+  /** Read the declaration's access level. */
+  sun::semantic_analysis::Visibility getVisibility() const {
+    return getDeclarationData().visibility;
+  }
+
+  /** Set the access level during declaration registration. */
+  void setVisibility(sun::semantic_analysis::Visibility visibility) {
+    getDeclarationData().visibility = visibility;
+  }
 
   /** Provides the lifetime parameters associated with this declaration. */
   const std::vector<std::string>& getLifetimeParams() const {
-    return lifetimeParams_;
+    return getDeclarationData().lifetimeParameters;
   }
 
   /** Stores the lifetime parameters associated with this declaration. */
   void setLifetimeParams(std::vector<std::string> names) {
-    lifetimeParams_ = std::move(names);
+    getDeclarationData().lifetimeParameters = std::move(names);
   }
-
-  /** Creates a semantic interface descriptor under its declared name. */
-  InterfaceType(std::string interfaceName) : name(std::move(interfaceName)) {}
 
   /**
    * Source spelling; declaration records carry module ownership.
    */
   const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return qualifiedName_;
+    return getDeclarationData().qualifiedName;
   }
 
   /** Records the declaration name together with its enclosing scopes. */
   void setQualifiedName(sun::semantic_analysis::QualifiedName qn) {
-    qualifiedName_ = std::move(qn);
+    getDeclarationData().qualifiedName = std::move(qn);
   }
 
-  /**
-   * Constructor for generic interface definition
+  /** Borrow the declaration that directly owns this interface definition.
+   * @param declaration Registered interface declaration record.
    */
-  InterfaceType(std::string interfaceName, std::vector<std::string> typeParams)
-      : name(std::move(interfaceName)), typeParameters(std::move(typeParams)) {}
-
-  /**
-   * Constructor for specialized generic interface
-   */
-  InterfaceType(std::string name_, std::string baseName,
-                std::vector<TypePtr> typeArgs)
-      : name(std::move(name_)),
-        typeArguments(std::move(typeArgs)),
-        baseGenericName(std::move(baseName)) {}
+  explicit InterfaceType(
+      const std::shared_ptr<
+          sun::semantic_analysis::program::InterfaceDeclarationRecord>&
+          declaration)
+      : NominalType(declaration) {}
 
   // The kind every value of this class carries; TypeCheck<T> keys off it
   static constexpr Kind StaticKind = Kind::Interface;
@@ -136,62 +89,84 @@ class InterfaceType : public NominalType {
   Kind getKind() const override { return StaticKind; }
 
   /** Returns the declared name used to identify this object. */
-  const std::string& getName() const { return name; }
+  const std::string& getName() const { return getDeclarationData().name; }
 
   /**
    * Base name accessors (user-written name for error messages)
    */
   const std::string& getBaseName() const {
-    return baseName_.empty() ? name : baseName_;
+    const auto& definition = getDeclarationData();
+    return definition.baseName.empty() ? definition.name : definition.baseName;
   }
 
   /** Sets the unqualified declaration name without changing its enclosing
    * scopes. */
-  void setBaseName(std::string bn) { baseName_ = std::move(bn); }
+  void setBaseName(std::string bn) {
+    getDeclarationData().baseName = std::move(bn);
+  }
 
   /** Reports whether the unqualified declaration name is available. */
-  bool hasBaseName() const { return !baseName_.empty(); }
+  bool hasBaseName() const { return !getDeclarationData().baseName.empty(); }
 
   /** Provides the generic parameters declared by this type or function. */
   const std::vector<std::string>& getTypeParameters() const {
-    return typeParameters;
+    return getDeclarationData().typeParameters;
   }
 
   /** Provides the concrete types supplied for generic specialization. */
-  const std::vector<TypePtr>& getTypeArguments() const { return typeArguments; }
+  const std::vector<TypePtr>& getTypeArguments() const {
+    return getDeclarationData().typeArguments;
+  }
 
   /** Returns the original generic name used to identify this specialization. */
-  const std::string& getBaseGenericName() const { return baseGenericName; }
+  const std::string& getBaseGenericName() const {
+    return getDeclarationData().baseGenericName;
+  }
 
   /** Reports whether this is a generic declaration rather than a concrete
    * instance. */
-  bool isGenericDefinition() const { return !typeParameters.empty(); }
+  bool isGenericDefinition() const {
+    return !getDeclarationData().typeParameters.empty();
+  }
 
   /** Reports whether this type was instantiated with concrete type arguments.
    */
-  bool isSpecialized() const { return !typeArguments.empty(); }
+  bool isSpecialized() const {
+    return !getDeclarationData().typeArguments.empty();
+  }
 
   /** Provides the field declarations belonging to this type. */
-  const std::vector<InterfaceField>& getFields() const { return fields; }
+  const std::vector<InterfaceField>& getFields() const {
+    return getDeclarationData().fields;
+  }
 
   /** Provides the method declarations belonging to this type. */
-  const std::vector<InterfaceMethod>& getMethods() const { return methods; }
+  const std::vector<InterfaceMethod>& getMethods() const {
+    return getDeclarationData().methods;
+  }
 
   /** Returns the resolved direct parent, or null for a root interface. */
-  const InterfaceTypePtr& getParent() const { return parent_; }
+  const InterfaceTypePtr& getParent() const {
+    return getDeclarationData().parent;
+  }
 
   /** Records the resolved parent and its effective members. */
   void setInheritedShape(InterfaceTypePtr parent,
                          std::vector<InterfaceField> effectiveFields,
                          std::vector<InterfaceMethod> effectiveMethods) {
-    parent_ = std::move(parent);
-    fields = std::move(effectiveFields);
-    methods = std::move(effectiveMethods);
+    auto& definition = getDeclarationData();
+    definition.parent = std::move(parent);
+    definition.fields = std::move(effectiveFields);
+    definition.methods = std::move(effectiveMethods);
   }
 
   /** Reports nominal conformance to this interface or one of its ancestors. */
   bool extendsInterface(const InterfaceType& target) const {
-    return equals(target) || (parent_ && parent_->extendsInterface(target));
+    if (equals(target)) {
+      return true;
+    }
+    const auto& parent = getDeclarationData().parent;
+    return parent && parent->extendsInterface(target);
   }
 
   /**
@@ -199,6 +174,7 @@ class InterfaceType : public NominalType {
    */
   InterfaceField& addField(const std::string& fieldName, TypePtr fieldType,
                            DeclarationId id = {}) {
+    auto& fields = getDeclarationData().fields;
     for (auto& existingField : fields) {
       if (existingField.name == fieldName) {
         return existingField;
@@ -214,6 +190,7 @@ class InterfaceType : public NominalType {
                              std::vector<TypePtr> paramTypes,
                              bool hasDefaultImpl = false,
                              std::vector<std::string> typeParams = {}) {
+    auto& methods = getDeclarationData().methods;
     methods.push_back({methodName, std::move(typeParams), std::move(returnType),
                        std::move(paramTypes), hasDefaultImpl});
     return methods.back();
@@ -221,7 +198,7 @@ class InterfaceType : public NominalType {
 
   /** Returns the field stored by this object. */
   const InterfaceField* getField(const std::string& fieldName) const {
-    for (const auto& field : fields) {
+    for (const auto& field : getDeclarationData().fields) {
       if (field.name == fieldName) {
         return &field;
       }
@@ -231,7 +208,7 @@ class InterfaceType : public NominalType {
 
   /** Returns the method stored by this object. */
   const InterfaceMethod* getMethod(const std::string& methodName) const {
-    for (const auto& method : methods) {
+    for (const auto& method : getDeclarationData().methods) {
       if (method.name == methodName) {
         return &method;
       }
@@ -245,7 +222,7 @@ class InterfaceType : public NominalType {
    */
   std::vector<const InterfaceMethod*> getRequiredMethods() const {
     std::vector<const InterfaceMethod*> required;
-    for (const auto& method : methods) {
+    for (const auto& method : getDeclarationData().methods) {
       if (!method.hasDefaultImpl) {
         required.push_back(&method);
       }
@@ -255,60 +232,62 @@ class InterfaceType : public NominalType {
 
   /** Returns a readable representation for diagnostics and debugging. */
   std::string toString() const override {
-    if (isSpecialized()) {
+    const auto& definition = getDeclarationData();
+    if (!definition.typeArguments.empty()) {
       // Show as BaseInterface<Arg1, Arg2>
-      std::string result = baseGenericName + "<";
-      for (size_t i = 0; i < typeArguments.size(); ++i) {
+      std::string result = definition.baseGenericName + "<";
+      for (size_t i = 0; i < definition.typeArguments.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += typeArguments[i]->toString();
+        result += definition.typeArguments[i]->toString();
       }
       result += ">";
       return result;
     }
-    if (isGenericDefinition()) {
+    if (!definition.typeParameters.empty()) {
       // Show as Interface<T, U>
-      std::string result = name + "<";
-      for (size_t i = 0; i < typeParameters.size(); ++i) {
+      std::string result = definition.name + "<";
+      for (size_t i = 0; i < definition.typeParameters.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += typeParameters[i];
+        result += definition.typeParameters[i];
       }
       result += ">";
       return result;
     }
-    return name;
+    return definition.name;
   }
 
   /** Returns a source-facing type name without internal compiler prefixes. */
   std::string toDisplayString() const override {
+    const auto& definition = getDeclarationData();
     std::string base;
-    if (!baseName_.empty()) {
-      base = baseName_;
-    } else if (!baseGenericName.empty()) {
-      base = baseGenericName;
+    if (!definition.baseName.empty()) {
+      base = definition.baseName;
+    } else if (!definition.baseGenericName.empty()) {
+      base = definition.baseGenericName;
       for (size_t i = 0; i < base.size(); ++i) {
         if (base[i] == '_') {
           base[i] = '.';
         }
       }
     } else {
-      base = name;
+      base = definition.name;
       for (size_t i = 0; i < base.size(); ++i) {
         if (base[i] == '_') {
           base[i] = '.';
         }
       }
     }
-    if (isSpecialized() && !typeArguments.empty()) {
+    if (!definition.typeArguments.empty()) {
       std::string result = base + "<";
-      for (size_t i = 0; i < typeArguments.size(); ++i) {
+      for (size_t i = 0; i < definition.typeArguments.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += typeArguments[i]->toDisplayString();
+        result += definition.typeArguments[i]->toDisplayString();
       }
       result += ">";
       return result;

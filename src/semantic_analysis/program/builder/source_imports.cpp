@@ -196,9 +196,10 @@ void SemanticUnitBuilder::completeClassContracts(DeclarationId id) {
   }
   const auto selected = sourceContext().types()->getClass(id);
   auto& record = mutableDeclaration<program::ClassDeclarationRecord>(id);
-  record.destructor = selected->deinitializer
-                          ? reserveSemanticDeclaration(selected->deinitializer)
-                          : DeclarationId{};
+  record.destructor =
+      selected->getDeinitializer()
+          ? reserveSemanticDeclaration(selected->getDeinitializer())
+          : DeclarationId{};
   ensureImportedDeclaration(record.destructor);
   record.interfaces.clear();
   record.interfaceMethods.clear();

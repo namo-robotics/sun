@@ -30,7 +30,7 @@ flowchart TD
 | --- | --- |
 | `SemanticAnalysisState` | Mutable working data shared by the analyzers for one compilation. |
 | `DeclarationRegistry` | Declaration records and their local IDs and persistent IDs. Records receive resolved types during collection and constant evaluation, then bodies or initializers during body analysis. |
-| `TypeRegistry` | Frontend type descriptions and generic specializations used during resolution. |
+| `TypeRegistry` | Frontend type views and generic specializations. Class, interface, and enum types borrow their defining declaration records. |
 | `ExpressionFacts` / `PrototypeFacts` | Temporary expression types, selected declarations, signatures, and captures. |
 | `SemanticUnit` | Published declarations, types, operations, source mappings, and initialization order. Independent of the source AST and analysis session. |
 | `SemanticSnapshot` | Completed semantic output retained for editor queries when analysis stops at a diagnostic. |

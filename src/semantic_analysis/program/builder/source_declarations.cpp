@@ -845,8 +845,8 @@ void SemanticUnitBuilder::constructClassDefinition(
     record.exceptionParent = this->type(selected.getExceptionParent());
   }
   record.destructor =
-      selected.deinitializer
-          ? this->reserveSemanticDeclaration(selected.deinitializer)
+      selected.getDeinitializer()
+          ? this->reserveSemanticDeclaration(selected.getDeinitializer())
           : DeclarationId{};
   record.name = identity.name;
   record.owner = identity.owner

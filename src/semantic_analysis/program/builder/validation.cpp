@@ -675,6 +675,10 @@ void SemanticUnitBuilder::validate() const {
               "Executable declaration has no callable record");
       block(callableRecord->body);
     }
+    if (const auto* klass = dynamic_cast<const ClassDeclarationRecord*>(&d)) {
+      require(!klass->frontend,
+              "Published class declaration retains mutable frontend data");
+    }
     if (const auto* klass = dynamic_cast<const ClassDeclarationRecord*>(&d);
         klass && klass->destructor) {
       const auto& destructor =
@@ -707,6 +711,8 @@ void SemanticUnitBuilder::validate() const {
     }
     if (const auto* interface =
             dynamic_cast<const InterfaceDeclarationRecord*>(&d)) {
+      require(!interface->frontend,
+              "Published interface declaration retains mutable frontend data");
       std::set<size_t> fields;
       for (auto id : interface->fields) {
         const auto& field = p.declarations().get(id);
@@ -838,6 +844,8 @@ void SemanticUnitBuilder::validate() const {
     }
     if (const auto* enumeration =
             dynamic_cast<const EnumDeclarationRecord*>(&d)) {
+      require(!enumeration->frontend,
+              "Published enum declaration retains mutable frontend data");
       require(
           p.types().get(enumeration->underlyingType).kind == TypeKind::Integer,
           "Enum requires a declared integer representation");

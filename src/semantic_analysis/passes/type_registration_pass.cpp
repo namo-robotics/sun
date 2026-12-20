@@ -83,7 +83,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         enumType->setBaseName(enumDef.getName());
         enumType->setUnderlyingType(
             Types::fromString(enumDef.getUnderlyingTypeName()));
-        enumType->visibility = enumDef.getVisibility();
+        enumType->setVisibility(enumDef.getVisibility());
         enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
         ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
         break;
@@ -118,7 +118,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           if (interfaceName != interfaceDef.getName()) {
             interfaceType->setBaseName(interfaceDef.getName());
           }
-          interfaceType->visibility = interfaceDef.getVisibility();
+          interfaceType->setVisibility(interfaceDef.getVisibility());
           interfaceType->setQualifiedName(qualifiedInterface);
           ctx_.currentScope().declareInterface(interfaceDef.getName(),
                                                interfaceType);
@@ -152,7 +152,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           classType->setException(classDef.isException());
           classType->setPacked(classDef.isPacked());
           classType->setAlignment(classDef.getAlignment());
-          classType->visibility = classDef.getVisibility();
+          classType->setVisibility(classDef.getVisibility());
           ctx_.currentScope().declareClass(classDef.getName(), classType);
         }
         break;

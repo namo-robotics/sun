@@ -253,7 +253,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   // inherits its packing and explicit alignment requirements.
   specializedClass->setPacked(genericClassInfo->AST->isPacked());
   specializedClass->setAlignment(genericClassInfo->AST->getAlignment());
-  specializedClass->visibility = genericClassInfo->AST->getVisibility();
+  specializedClass->setVisibility(genericClassInfo->AST->getVisibility());
 
   // Add fields with substituted types (skip if type already exists or already
   // has fields from a previous instantiation in another scope)
@@ -383,7 +383,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
         proto.getTypeParameterNames(), proto.canThrow());
     method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     if (proto.getName() == "deinit") {
-      specializedClass->deinitializer = method.declarationId;
+      specializedClass->setDeinitializer(method.declarationId);
     }
     method.visibility = methodVisibility(*methodClone.function);
     method.isConst = methodClone.isConst;
@@ -1341,7 +1341,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
   auto specializedInterface = ctx_.types()->getSpecializedInterface(
       instanceId, name, genericInfo->qualifiedName, typeArgs);
 
-  specializedInterface->visibility = genericInfo->AST->getVisibility();
+  specializedInterface->setVisibility(genericInfo->AST->getVisibility());
   specializedInterface->setLifetimeParams(sun::ast::lifetimeParameterNames(
       genericInfo->AST->getLifetimeParameters()));
 
@@ -1581,7 +1581,7 @@ GenericSpecializer::instantiateGenericEnum(
   specialized->setGenericQualifiedName(genericInfo->qualifiedName);
   specialized->setBaseName(templateName);
   specialized->setGenericOrigin(templateName, typeArgs);
-  specialized->visibility = genericInfo->AST->getVisibility();
+  specialized->setVisibility(genericInfo->AST->getVisibility());
   specialized->setQualifiedName(genericInfo->qualifiedName);
 
   {

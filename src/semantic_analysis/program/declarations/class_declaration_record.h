@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "semantic_analysis/class_declaration_data.h"
 #include "semantic_analysis/program/declarations/declaration_record.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -12,6 +13,10 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for a class declaration. */
 class ClassDeclarationRecord final : public DeclarationRecord {
  public:
+  /** Stores the mutable definition inline during analysis. ClassType borrows
+   * this record; publication keeps only the resolved ID-based metadata below.
+   */
+  std::optional<ClassDeclarationData> frontend;
   /** Resolved language type or callable signature. */
   TypeId type;
   /** Resolved lifetimes at this type use; excluded from persistent type
@@ -56,9 +61,11 @@ class ClassDeclarationRecord final : public DeclarationRecord {
   /** Identify the language role represented by this concrete record. */
   DeclarationKind getKind() const override { return DeclarationKind::Class; }
 
-  /** Copy this concrete record and all of its owned metadata. */
+  /** Copy resolved metadata without retaining mutable frontend definitions. */
   std::unique_ptr<DeclarationRecord> clone() const override {
-    return std::make_unique<ClassDeclarationRecord>(*this);
+    auto result = std::make_unique<ClassDeclarationRecord>(*this);
+    result->frontend.reset();
+    return result;
   }
 };
 

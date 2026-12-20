@@ -1,10 +1,10 @@
-/** Describes class fields, methods, layout, and interface relationships. */
+/** Provides a type view of a declaration-owned class definition. */
 #pragma once
 
 #include <algorithm>
 #include <unordered_map>
 
-#include "ast/type_constraint.h"
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/array_type.h"
@@ -15,129 +15,71 @@
 
 /** Defines shared type descriptions used throughout the compiler. */
 namespace sun::types {
-using sun::ast::TypeConstraint;
-
-/**
- * Class field information
- */
-struct ClassField {
-  std::string name;
-  TypePtr type;
-  size_t index;  // Index in the struct
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
-  DeclarationId declarationId;
-};
-
-/**
- * Class method information
- */
-struct ClassMethod {
-  std::string name;
-  std::vector<std::string> typeParameters;  // Generic type params: <T, U>
-  TypePtr returnType;
-  std::vector<TypePtr> paramTypes;  // Excludes implicit 'this' parameter
-  bool isConstructor;               // true if this is the 'init' method
-  bool canThrow = false;            // declared with 'throws' — may unwind
-  bool isUnsafe = false;            // Calls require an unsafe block.
-  bool isConst = false;             // `const function`: does not change `this`
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
-  bool isSynthesizedConstructor = false;
-  DeclarationId declarationId;
-  DeclarationId defaultImplementation;
-
-  /** Reports whether this declaration still has unbound type parameters. */
-  bool isGeneric() const { return !typeParameters.empty(); }
-};
 
 /** Describes an interface that a class may implement. */
 class InterfaceType;
 
 /**
- * Class type for user-defined classes
- * Generic classes have type parameters (e.g., class List&lt;T&gt;)
- * Specialized classes have type arguments (e.g., List<i32>)
+ * Non-owning type view of a user-defined class declaration.
+ * Represents concrete classes, including generic specializations such as
+ * List<i32>. Unspecialized class templates remain declaration registrations.
  */
 class ClassType : public NominalType {
   friend class sun::semantic_analysis::TypeRegistry;
-  std::string
-      name_;  // Source-qualified spelling for diagnostic type signatures.
-  std::string
-      baseName_;  // User-written base name (e.g., "Unique") for error messages
-  sun::semantic_analysis::QualifiedName
-      qualifiedName_;  // Structured qualified name for scoping
-  std::vector<std::string>
-      typeParameters;  // Type params: ["T", "U"] for generic definitions
-  std::vector<TypePtr>
-      typeArguments;            // Type args: [i32] for specialized classes
-  std::string baseGenericName;  // For specialized: original generic class name
-  sun::semantic_analysis::QualifiedName
-      genericQualifiedName_;  // For specialized: the generic's qualified name
-  std::vector<ClassField> fields;
-  std::vector<ClassMethod> methods;
-  std::unordered_map<DeclarationId, DeclarationId> interfaceImplementations_;
-  std::vector<DeclarationId>
-      implementedInterfaces;  // Interfaces this class implements
-  std::vector<DeclarationId>
-      staticOnlyInterfaces;  // Implemented, but not convertible to (see below)
-  uint64_t alignment_ = 0;   // Zero means natural alignment.
-  bool isException_ = false;
-  std::shared_ptr<ClassType> exceptionParent_;
-  bool isPacked_ = false;  // "packed class": lay fields out with no padding
-  // Lifetime names the class DECLARES ('class Bus<'a>'). Declarations only,
-  // never bindings, so sharing one ClassType per class stays sound; the
-  // borrow checker uses them to entangle a method's named parameters with
-  // the receiver at call sites.
-  std::vector<std::string> lifetimeParams_;
+
+  /** Access the owning declaration's mutable definition, rejecting stale views.
+   * For example, a type retained after its analysis session cannot read fields.
+   * @return Definition owned by this type's class declaration record.
+   */
+  sun::semantic_analysis::ClassDeclarationData& getDeclarationData() const {
+    return getDeclarationDefinition<
+        sun::semantic_analysis::program::ClassDeclarationRecord>();
+  }
 
  public:
   /** Marks a nominal type as eligible for bounded exception transport. */
-  void setException(bool value) { isException_ = value; }
+  void setException(bool value) { getDeclarationData().isException = value; }
 
   /** Reports whether this is a declared exception type. */
-  bool isException() const { return isException_; }
+  bool isException() const { return getDeclarationData().isException; }
 
   /** Records the parent used for family matching. */
   void setExceptionParent(std::shared_ptr<ClassType> parent) {
-    exceptionParent_ = std::move(parent);
+    getDeclarationData().exceptionParent = std::move(parent);
   }
 
   /** Returns the parent used for family matching. */
   const std::shared_ptr<ClassType>& getExceptionParent() const {
-    return exceptionParent_;
+    return getDeclarationData().exceptionParent;
   }
 
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
+  /** Read the access level of the defining class declaration. */
+  sun::semantic_analysis::Visibility getVisibility() const {
+    return getDeclarationData().visibility;
+  }
+
+  /** Set the access level while registering the class declaration. */
+  void setVisibility(sun::semantic_analysis::Visibility visibility) {
+    getDeclarationData().visibility = visibility;
+  }
 
   /** Provides the lifetime parameters associated with this declaration. */
   const std::vector<std::string>& getLifetimeParams() const {
-    return lifetimeParams_;
+    return getDeclarationData().lifetimeParameters;
   }
 
   /** Stores the lifetime parameters associated with this declaration. */
   void setLifetimeParams(std::vector<std::string> names) {
-    lifetimeParams_ = std::move(names);
+    getDeclarationData().lifetimeParameters = std::move(names);
   }
 
-  /** Creates a semantic class descriptor under its declared name. */
-  ClassType(std::string className) : name_(std::move(className)) {}
-
-  /**
-   * Constructor for generic class definition
+  /** Create a non-owning type view of a registered class declaration.
+   * @param declaration Record that directly owns this class definition.
    */
-  ClassType(std::string className, std::vector<std::string> typeParams)
-      : name_(std::move(className)), typeParameters(std::move(typeParams)) {}
-
-  /**
-   * Constructor for specialized generic class
-   */
-  ClassType(std::string name_, std::string baseName,
-            std::vector<TypePtr> typeArgs)
-      : name_(std::move(name_)),
-        typeArguments(std::move(typeArgs)),
-        baseGenericName(std::move(baseName)) {}
+  explicit ClassType(
+      const std::shared_ptr<
+          sun::semantic_analysis::program::ClassDeclarationRecord>& declaration)
+      : NominalType(declaration) {}
 
   // The kind every value of this class carries; TypeCheck<T> keys off it
   static constexpr Kind StaticKind = Kind::Class;
@@ -149,31 +91,36 @@ class ClassType : public NominalType {
    * Base name accessors (user-written name for error messages)
    */
   const std::string& getBaseName() const {
-    return baseName_.empty() ? name_ : baseName_;
+    const auto& definition = getDeclarationData();
+    return definition.baseName.empty() ? definition.name : definition.baseName;
   }
 
   /** Sets the unqualified declaration name without changing its enclosing
    * scopes. */
-  void setBaseName(std::string bn) { baseName_ = std::move(bn); }
+  void setBaseName(std::string bn) {
+    getDeclarationData().baseName = std::move(bn);
+  }
 
   /** Reports whether the unqualified declaration name is available. */
-  bool hasBaseName() const { return !baseName_.empty(); }
+  bool hasBaseName() const { return !getDeclarationData().baseName.empty(); }
 
   /**
    * Qualified name accessors
    */
   const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return qualifiedName_;
+    return getDeclarationData().qualifiedName;
   }
 
   /** Records the declaration name together with its enclosing scopes. */
   void setQualifiedName(sun::semantic_analysis::QualifiedName qn) {
-    qualifiedName_ = std::move(qn);
+    getDeclarationData().qualifiedName = std::move(qn);
   }
 
   /** Reports whether a name including the enclosing scopes has been assigned.
    */
-  bool hasQualifiedName() const { return !qualifiedName_.baseName.empty(); }
+  bool hasQualifiedName() const {
+    return !getDeclarationData().qualifiedName.baseName.empty();
+  }
 
   /**
    * Get user-friendly display name for error messages
@@ -181,26 +128,27 @@ class ClassType : public NominalType {
    * For non-specialized classes, preserve the source spelling.
    */
   std::string getDisplayName() const {
+    const auto& definition = getDeclarationData();
     // Prefer the structured name: QualifiedName::display() spells the scope
     // path with dots and drops bundle hash segments. A specialization shows
     // the generic it came from, with its arguments spelled out.
     std::string base;
-    if (!baseName_.empty()) {
-      base = baseName_;
-    } else if (!genericQualifiedName_.empty()) {
-      base = genericQualifiedName_.display();
-    } else if (hasQualifiedName()) {
-      base = qualifiedName_.display();
+    if (!definition.baseName.empty()) {
+      base = definition.baseName;
+    } else if (!definition.genericQualifiedName.empty()) {
+      base = definition.genericQualifiedName.display();
+    } else if (!definition.qualifiedName.baseName.empty()) {
+      base = definition.qualifiedName.display();
     } else {
-      base = name_;
+      base = definition.name;
     }
-    if (isSpecialized() && !typeArguments.empty()) {
+    if (!definition.typeArguments.empty()) {
       std::string result = base + "<";
-      for (size_t i = 0; i < typeArguments.size(); ++i) {
+      for (size_t i = 0; i < definition.typeArguments.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += typeArguments[i]->toDisplayString();
+        result += definition.typeArguments[i]->toDisplayString();
       }
       result += ">";
       return result;
@@ -208,57 +156,66 @@ class ClassType : public NominalType {
     return base;
   }
 
-  /** Provides the generic parameters declared by this type or function. */
-  const std::vector<std::string>& getTypeParameters() const {
-    return typeParameters;
+  /** Provides the concrete types supplied for generic specialization. */
+  const std::vector<TypePtr>& getTypeArguments() const {
+    return getDeclarationData().typeArguments;
   }
 
-  /** Provides the concrete types supplied for generic specialization. */
-  const std::vector<TypePtr>& getTypeArguments() const { return typeArguments; }
-
   /** Returns the original generic name used to identify this specialization. */
-  const std::string& getBaseGenericName() const { return baseGenericName; }
+  const std::string& getBaseGenericName() const {
+    return getDeclarationData().baseGenericName;
+  }
 
   /**
    * Qualified name of the generic this specialization was instantiated from
    * (scope path + plain base name), for scope-tree lookups
    */
   const sun::semantic_analysis::QualifiedName& getGenericQualifiedName() const {
-    return genericQualifiedName_;
+    return getDeclarationData().genericQualifiedName;
   }
 
   /** Updates the generic qualified name stored by this object. */
   void setGenericQualifiedName(sun::semantic_analysis::QualifiedName qn) {
-    genericQualifiedName_ = std::move(qn);
+    getDeclarationData().genericQualifiedName = std::move(qn);
   }
-
-  /** Reports whether this is a generic declaration rather than a concrete
-   * instance. */
-  bool isGenericDefinition() const { return !typeParameters.empty(); }
 
   /** Reports whether this type was instantiated with concrete type arguments.
    */
-  bool isSpecialized() const { return !typeArguments.empty(); }
+  bool isSpecialized() const {
+    return !getDeclarationData().typeArguments.empty();
+  }
 
   /** Provides the field declarations belonging to this type. */
-  const std::vector<ClassField>& getFields() const { return fields; }
+  const std::vector<ClassField>& getFields() const {
+    return getDeclarationData().fields;
+  }
 
   /** The selected cleanup method, if this class defines one. */
-  DeclarationId deinitializer;
+  DeclarationId getDeinitializer() const {
+    return getDeclarationData().deinitializer;
+  }
+
+  /** Select the cleanup method on the defining class declaration. */
+  void setDeinitializer(DeclarationId declaration) {
+    getDeclarationData().deinitializer = declaration;
+  }
 
   /** Provides the method declarations belonging to this type. */
-  const std::vector<ClassMethod>& getMethods() const { return methods; }
+  const std::vector<ClassMethod>& getMethods() const {
+    return getDeclarationData().methods;
+  }
 
   /** Record the concrete method selected for an interface declaration. */
   void bindInterfaceMethod(DeclarationId requirement,
                            DeclarationId implementation) {
-    interfaceImplementations_[requirement] = implementation;
+    getDeclarationData().interfaceImplementations[requirement] = implementation;
   }
 
   /** Retrieve the concrete method selected during conformance checking. */
   DeclarationId getInterfaceMethod(DeclarationId requirement) const {
-    auto found = interfaceImplementations_.find(requirement);
-    if (found == interfaceImplementations_.end()) {
+    const auto& implementations = getDeclarationData().interfaceImplementations;
+    auto found = implementations.find(requirement);
+    if (found == implementations.end()) {
       logAndThrowError("Interface method implementation has not been resolved");
     }
     return found->second;
@@ -266,7 +223,7 @@ class ClassType : public NominalType {
 
   /** Provides the interfaces implemented by this class. */
   const std::vector<DeclarationId>& getImplementedInterfaces() const {
-    return implementedInterfaces;
+    return getDeclarationData().implementedInterfaces;
   }
 
   /** Reports whether this object has field. */
@@ -280,6 +237,7 @@ class ClassType : public NominalType {
   ClassField& addField(const std::string& fieldName, TypePtr fieldType,
                        DeclarationId id = {}) {
     // Caller should check hasField() first and report error with position
+    auto& fields = getDeclarationData().fields;
     fields.push_back({fieldName, std::move(fieldType), fields.size(),
                       sun::semantic_analysis::Visibility::Private, id});
     return fields.back();
@@ -291,6 +249,7 @@ class ClassType : public NominalType {
                          bool isConstructor = false,
                          std::vector<std::string> typeParams = {},
                          bool canThrow = false) {
+    auto& methods = getDeclarationData().methods;
     methods.push_back({methodName, std::move(typeParams), std::move(returnType),
                        std::move(paramTypes), isConstructor, canThrow});
     return methods.back();
@@ -313,7 +272,7 @@ class ClassType : public NominalType {
     if (!id) {
       return nullptr;
     }
-    for (const auto& field : fields) {
+    for (const auto& field : getDeclarationData().fields) {
       if (field.declarationId == id) {
         return &field;
       }
@@ -323,7 +282,7 @@ class ClassType : public NominalType {
 
   /** Returns the field stored by this object. */
   const ClassField* getField(const std::string& fieldName) const {
-    for (const auto& field : fields) {
+    for (const auto& field : getDeclarationData().fields) {
       if (field.name == fieldName) {
         return &field;
       }
@@ -336,7 +295,7 @@ class ClassType : public NominalType {
     if (!declaration) {
       return nullptr;
     }
-    for (const auto& method : methods) {
+    for (const auto& method : getDeclarationData().methods) {
       if (method.declarationId == declaration) {
         return &method;
       }
@@ -346,7 +305,7 @@ class ClassType : public NominalType {
 
   /** Returns the method stored by this object. */
   const ClassMethod* getMethod(const std::string& methodName) const {
-    for (const auto& method : methods) {
+    for (const auto& method : getDeclarationData().methods) {
       if (method.name == methodName) {
         return &method;
       }
@@ -394,7 +353,7 @@ class ClassType : public NominalType {
    * Get the constructor method (named "init")
    */
   const ClassMethod* getConstructor() const {
-    for (const auto& method : methods) {
+    for (const auto& method : getDeclarationData().methods) {
       if (method.isConstructor) {
         return &method;
       }
@@ -404,31 +363,21 @@ class ClassType : public NominalType {
 
   /** Returns a readable representation for diagnostics and debugging. */
   std::string toString() const override {
-    if (isSpecialized() && !baseGenericName.empty()) {
+    const auto& definition = getDeclarationData();
+    if (!definition.typeArguments.empty() &&
+        !definition.baseGenericName.empty()) {
       // Show specialized type like "List<i32>"
-      std::string result = baseGenericName + "<";
-      for (size_t i = 0; i < typeArguments.size(); ++i) {
+      std::string result = definition.baseGenericName + "<";
+      for (size_t i = 0; i < definition.typeArguments.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += typeArguments[i]->toString();
+        result += definition.typeArguments[i]->toString();
       }
       result += ">";
       return result;
     }
-    if (isGenericDefinition()) {
-      // Show generic definition like "List<T>"
-      std::string result = name_ + "<";
-      for (size_t i = 0; i < typeParameters.size(); ++i) {
-        if (i > 0) {
-          result += ", ";
-        }
-        result += typeParameters[i];
-      }
-      result += ">";
-      return result;
-    }
-    return name_;
+    return definition.name;
   }
 
   /** Returns a source-facing type name without internal compiler prefixes. */
@@ -444,23 +393,24 @@ class ClassType : public NominalType {
 
   /** Returns the explicit minimum byte alignment, or zero for natural layout.
    */
-  uint64_t getAlignment() const { return alignment_; }
+  uint64_t getAlignment() const { return getDeclarationData().alignment; }
 
   /** Sets the minimum alignment before the class layout is materialized. */
   void setAlignment(uint64_t alignment) {
-    if (alignment &&
-        (isPacked_ || (alignment & (alignment - 1)) || alignment > 65536)) {
+    auto& definition = getDeclarationData();
+    if (alignment && (definition.isPacked || (alignment & (alignment - 1)) ||
+                      alignment > 65536)) {
       logAndThrowError(
           "Invalid explicit class alignment in declaration metadata");
     }
-    alignment_ = alignment;
+    definition.alignment = alignment;
   }
 
   /** Returns whether the class has no inter-field padding and alignment 1. */
-  bool isPacked() const { return isPacked_; }
+  bool isPacked() const { return getDeclarationData().isPacked; }
 
   /** Sets packing before the class layout is materialized. */
-  void setPacked(bool v) { isPacked_ = v; }
+  void setPacked(bool v) { getDeclarationData().isPacked = v; }
 };
 
 }  // namespace sun::types

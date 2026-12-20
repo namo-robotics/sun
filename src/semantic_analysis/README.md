@@ -147,7 +147,7 @@ flowchart TD
 
 | Field | Type | Data held |
 | --- | --- | --- |
-| `declaration` | `std::unique_ptr<program::DeclarationRecord>` | Concrete class instance, which may still be unfinished. |
+| `declaration` | `std::shared_ptr<program::DeclarationRecord>` | Concrete class instance, which may still be unfinished. |
 | `state` | `DeclarationDefinitionState` | Reserved, Defined, or Failed; independent of record existence. |
 | `reservedPersistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity retained before a record exists; then transferred into that record. |
 
@@ -173,6 +173,13 @@ These inputs can refer to source declarations outside the published selection;
 they remain in the analysis session rather than becoming semantic references in
 the unit. Published units own isolated records in another instance of
 `DeclarationRegistry`, with no frontend associations or mutable aliases.
+
+During analysis, class, interface, and enum declaration records store their
+mutable definitions inline. Their `NominalType` views borrow the defining records;
+identity comes from a declaration rather than from matching member shapes.
+Clearing the type cache does not discard definitions, and retained type views
+cannot keep declarations alive. Record cloning drops frontend definitions and
+retains resolved ID-based metadata, so published records share no mutable data.
 
 ### DeclarationIdentity
 
@@ -233,6 +240,7 @@ flowchart TD
     Nominal --> Class["ClassType"]
     Nominal --> Interface["InterfaceType"]
     Nominal --> Enum["EnumType"]
+    Class & Interface & Enum -.->|borrow defining records| Declarations
     Registry --> Instances["specializations_<br/>SpecializationKey → DeclarationId"]
     Key["SpecializationKey<br/>source · enclosing · arguments · variadic"] -->|lookup key| Instances
     Instances -->|instance identity| Declarations
@@ -250,7 +258,7 @@ flowchart TD
 | Field | Type | Data held |
 | --- | --- | --- |
 | `declarations_` | `DeclarationRegistry&` | Borrowed declarations used to validate nominal kinds and allocate specialization identities. |
-| `nominalTypes_` | `std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>` | Class, interface, and enum objects; repeated lookup returns the same object. |
+| `nominalTypes_` | `std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>` | Cached class, interface, and enum views; repeated lookup returns the same object. Definitions belong to declaration records. |
 | `specializations_` | `std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>` | Instance handles reserved before their members or bodies are resolved. |
 
 ### SpecializationKey

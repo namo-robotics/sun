@@ -647,7 +647,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
                       .module,
                   {}, interfaceMethod.declarationId);
           if (method.name == "deinit") {
-            classType->deinitializer = method.declarationId;
+            classType->setDeinitializer(method.declarationId);
           }
           method.defaultImplementation = interfaceMethod.declarationId;
           // Defaults are checked against the concrete receiver. This keeps
@@ -799,7 +799,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     auto interfaceType = ctx_.types()->getGenericInterface(
         ctx_.declarationRegistry().getDeclarationId(interfaceDef),
         qualifiedInterface, interfaceDef.getTypeParameterNames());
-    interfaceType->visibility = interfaceDef.getVisibility();
+    interfaceType->setVisibility(interfaceDef.getVisibility());
     interfaceType->setQualifiedName(qualifiedInterface);
     ctx_.currentScope().declareInterface(interfaceDef.getName(), interfaceType);
 
@@ -830,7 +830,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
   if (interfaceName != interfaceDef.getName()) {
     interfaceType->setBaseName(interfaceDef.getName());
   }
-  interfaceType->visibility = interfaceDef.getVisibility();
+  interfaceType->setVisibility(interfaceDef.getVisibility());
   interfaceType->setQualifiedName(qualifiedInterface);
 
   // Add fields to the interface type and pseudo-class

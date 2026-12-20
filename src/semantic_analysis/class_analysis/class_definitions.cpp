@@ -193,7 +193,7 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   classType->setException(classDef.isException());
   classType->setPacked(classDef.isPacked());
   classType->setAlignment(classDef.getAlignment());
-  classType->visibility = classDef.getVisibility();
+  classType->setVisibility(classDef.getVisibility());
   classType->setLifetimeParams(
       sun::ast::lifetimeParameterNames(classDef.getLifetimeParameters()));
 
@@ -438,7 +438,7 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
           proto.canThrow());
       method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
       if (proto.getName() == "deinit") {
-        existingClass->deinitializer = method.declarationId;
+        existingClass->setDeinitializer(method.declarationId);
       }
       method.visibility = methodVisibility(*methodDecl.function);
       method.isConst = methodDecl.isConst;

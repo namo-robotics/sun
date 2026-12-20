@@ -646,7 +646,7 @@ void DeclarationAnalyzer::registerClassShape(
                              proto.getTypeParameterNames(), proto.canThrow());
     method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
     if (proto.getName() == "deinit") {
-      classType->deinitializer = method.declarationId;
+      classType->setDeinitializer(method.declarationId);
     }
     method.visibility = methodVisibility(*methodDecl.function);
     method.isConst = methodDecl.isConst;

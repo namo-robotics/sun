@@ -22,7 +22,8 @@ void ClassType::addImplementedInterface(const InterfaceType& interface) {
         "Interface implementation belongs to another analysis session");
   }
   if (!implementsInterface(interface)) {
-    implementedInterfaces.push_back(interface.getDeclarationId());
+    getDeclarationData().implementedInterfaces.push_back(
+        interface.getDeclarationId());
   }
   if (interface.getParent()) {
     addImplementedInterface(*interface.getParent());
@@ -30,9 +31,12 @@ void ClassType::addImplementedInterface(const InterfaceType& interface) {
 }
 
 bool ClassType::implementsInterface(const InterfaceType& interface) const {
-  return sameSession(interface) &&
-         std::find(implementedInterfaces.begin(), implementedInterfaces.end(),
-                   interface.getDeclarationId()) != implementedInterfaces.end();
+  if (!sameSession(interface)) {
+    return false;
+  }
+  const auto& interfaces = getDeclarationData().implementedInterfaces;
+  return std::find(interfaces.begin(), interfaces.end(),
+                   interface.getDeclarationId()) != interfaces.end();
 }
 
 void ClassType::markStaticOnlyInterface(const InterfaceType& interface) {
@@ -40,16 +44,20 @@ void ClassType::markStaticOnlyInterface(const InterfaceType& interface) {
     logAndThrowError(
         "Interface implementation belongs to another analysis session");
   }
-  if (std::find(staticOnlyInterfaces.begin(), staticOnlyInterfaces.end(),
-                interface.getDeclarationId()) == staticOnlyInterfaces.end()) {
-    staticOnlyInterfaces.push_back(interface.getDeclarationId());
+  auto& interfaces = getDeclarationData().staticOnlyInterfaces;
+  if (std::find(interfaces.begin(), interfaces.end(),
+                interface.getDeclarationId()) == interfaces.end()) {
+    interfaces.push_back(interface.getDeclarationId());
   }
 }
 
 bool ClassType::convertibleToInterface(const InterfaceType& interface) const {
-  return implementsInterface(interface) &&
-         std::find(staticOnlyInterfaces.begin(), staticOnlyInterfaces.end(),
-                   interface.getDeclarationId()) == staticOnlyInterfaces.end();
+  if (!implementsInterface(interface)) {
+    return false;
+  }
+  const auto& interfaces = getDeclarationData().staticOnlyInterfaces;
+  return std::find(interfaces.begin(), interfaces.end(),
+                   interface.getDeclarationId()) == interfaces.end();
 }
 
 bool ClassType::isInterfaceConvertible(const TypePtr& from, const TypePtr& to) {
@@ -82,7 +90,7 @@ bool ClassType::isInterfaceConvertible(const TypePtr& from, const TypePtr& to) {
 const ClassMethod* ClassType::getMethodForArgs(
     const std::string& methodName, const std::vector<TypePtr>& argTypes) const {
   const ClassMethod* bestMatch = nullptr;
-  for (const auto& method : methods) {
+  for (const auto& method : getDeclarationData().methods) {
     if (method.name != methodName) {
       continue;
     }
