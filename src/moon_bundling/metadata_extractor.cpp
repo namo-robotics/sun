@@ -4,7 +4,6 @@
 #include "moon_bundling/metadata_extractor.h"
 
 #include <cstddef>
-#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -360,149 +359,276 @@ void extractEnum(const EnumDefinitionAST& enumDef,
   }
 }
 
-}  // namespace
+/** Collects one bundle's metadata while preserving source order and scopes.
+ * For example, reopened module fragments share a path but retain separate
+ * entries when they come from different source files. */
+class LibraryMetadataBuilder {
+ public:
+  /** Borrow the analysis data used throughout one export.
+   * @param context Definition scopes used to bind serialized names.
+   * @param program Published declarations and types.
+   * @param bundleHash Identity of the bundle being exported.
+   */
+  LibraryMetadataBuilder(sun::semantic_analysis::SemanticContext& context,
+                         const semantic::SemanticUnit& program,
+                         const std::string& bundleHash)
+      : context_(context),
+        declarations_(context.state().declarationRegistry),
+        records_(program, declarations_),
+        serializer_({.declarations = &declarations_, .include_location = true}),
+        bundleHash_(bundleHash) {}
 
-/** Exports library declaration metadata from an analyzed program. */
-std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
-    const BlockExprAST& program, sun::semantic_analysis::SemanticContext& ctx,
-    const semantic::SemanticUnit& semanticUnit, const std::string& bundleHash) {
-  auto& declarations = ctx.state().declarationRegistry;
-  const ExportRecords records(semanticUnit, declarations);
-  ASTSerializer serializer(
-      {.declarations = &declarations, .include_location = true});
-  std::vector<moon::ModuleMetadata> result;
-  std::map<std::pair<std::string, sun::support::SourceFileId>, size_t> entries;
-  std::map<std::string, DeclarationId> moduleIdentities;
-  auto entry = [&](const std::string& path,
-                   const sun::ast::ExprAST& stmt) -> moon::ModuleMetadata& {
-    auto [it, added] =
-        entries.try_emplace({path, stmt.getSourceFileId()}, result.size());
-    if (added) {
-      auto& md = result.emplace_back();
-      md.set_module_name(path);
-      md.set_content_hash(bundleHash);
-      md.set_source_hash(bundleHash + "-" + std::to_string(it->second));
-      md.set_source_path(stmt.getLocation().filePath.value_or(""));
-      auto module = moduleIdentities[path];
-      std::vector<std::string> modules;
-      while (module) {
-        const auto& record = declarations.getDeclarationRecord(module);
-        if (record.name.starts_with("$")) {
-          break;
-        }
-        modules.push_back(
-            PersistentDeclarationId::fromDeclaration(module, declarations)
-                .encoding());
-        module = record.owner;
+  /** Collect source metadata, then append declarations in persistent-ID order.
+   * @param program Retained source syntax for the analyzed bundle.
+   * @return Owned module metadata, including the bundle's declaration table.
+   */
+  std::vector<moon::ModuleMetadata> build(const BlockExprAST& program) {
+    collectBlock(program, "", {}, Visibility::Private);
+    appendDeclarationRecords();
+    return std::move(modules_);
+  }
+
+ private:
+  /** Visit declarations in source order using their file and location context.
+   * @param block Syntax in the current definition scope.
+   * @param path Dotted logical module path, empty for root declarations.
+   * @param module Local ID of the module, empty for root declarations.
+   * @param visibility Visibility of the containing module.
+   */
+  void collectBlock(const BlockExprAST& block, const std::string& path,
+                    DeclarationId module, Visibility visibility) {
+    for (const auto& statement : block.getBody()) {
+      sun::semantic_analysis::SemanticContext::SourceFileGuard file(
+          context_, statement->getSourceFileId());
+      sun::semantic_analysis::SemanticContext::LocationGuard location(
+          context_, statement->getLocation());
+      if (const auto* bundle =
+              dynamic_cast<const sun::ast::MoonScopeAST*>(statement.get())) {
+        collectOwnBundle(*bundle);
+      } else if (const auto* nested = dynamic_cast<const sun::ast::ModuleAST*>(
+                     statement.get())) {
+        collectModule(*nested, path);
+      } else {
+        collectDeclaration(*statement, path, module, visibility);
       }
-      for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
-        md.add_module_declarations(*it);
-      }
-    }
-    return result[it->second];
-  };
-  std::function<void(const BlockExprAST&, std::string, Visibility)> walk =
-      [&](const BlockExprAST& block, std::string path, Visibility visibility) {
-        for (const auto& stmt : block.getBody()) {
-          sun::semantic_analysis::SemanticContext::SourceFileGuard file(
-              ctx, stmt->getSourceFileId());
-          sun::semantic_analysis::SemanticContext::LocationGuard location(
-              ctx, stmt->getLocation());
-          if (auto* moon =
-                  dynamic_cast<const sun::ast::MoonScopeAST*>(stmt.get())) {
-            if (!moon->isOwnBundle()) {
-              continue;
-            }
-            sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
-                ctx, ctx.lookupModuleScope(moon->getContentHash()));
-            walk(moon->getBody(), "", Visibility::Private);
-            continue;
-          }
-          if (auto* module =
-                  dynamic_cast<const sun::ast::ModuleAST*>(stmt.get())) {
-            auto nested = path.empty() ? module->getName()
-                                       : path + "." + module->getName();
-            moduleIdentities[nested] =
-                records.syntaxDeclarations.getDeclarationId(*(module));
-            entry(nested, *module)
-                .set_visibility(module->isPublic() ? pbc::PUBLIC
-                                                   : pbc::PRIVATE);
-            sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
-                ctx, ctx.scope()->childModules.at(module->getName()).get());
-            walk(module->getBody(), nested, module->getVisibility());
-            continue;
-          }
-          moon::ModuleMetadata temporary;
-          if (auto* function = dynamic_cast<const FunctionAST*>(stmt.get())) {
-            if (function->isTest()) {
-              continue;
-            }
-            extractFunction(*function, temporary, serializer, records);
-          } else if (auto* cls =
-                         dynamic_cast<const ClassDefinitionAST*>(stmt.get())) {
-            extractClass(*cls, temporary, serializer, records);
-          } else if (auto* iface = dynamic_cast<const InterfaceDefinitionAST*>(
-                         stmt.get())) {
-            extractInterface(*iface, temporary, serializer, records);
-          } else if (auto* enumeration =
-                         dynamic_cast<const EnumDefinitionAST*>(stmt.get())) {
-            extractEnum(*enumeration, temporary, serializer, records);
-          } else if (auto* variable =
-                         dynamic_cast<const VariableCreationAST*>(stmt.get())) {
-            extractGlobal(*variable, temporary, serializer, records);
-          } else if (auto* check =
-                         dynamic_cast<const sun::ast::GenericCallAST*>(
-                             stmt.get());
-                     check && check->getFunctionName() == "_assert_c_layout") {
-            *temporary.add_c_binding_assertions() = serializer.serialize(*stmt);
-          } else if (auto* call =
-                         dynamic_cast<const sun::ast::CallExprAST*>(stmt.get());
-                     call &&
-                     dynamic_cast<const sun::ast::VariableReferenceAST*>(
-                         call->getCallee()) &&
-                     static_cast<const sun::ast::VariableReferenceAST*>(
-                         call->getCallee())
-                             ->getName() == "_assert_c_target") {
-            *temporary.add_c_binding_assertions() = serializer.serialize(*stmt);
-          } else if (stmt->getType() == ASTNodeType::USING) {
-            *temporary.add_using_declarations() = serializer.serialize(*stmt);
-          } else {
-            continue;
-          }
-          bindMetadataTypes(temporary, ctx);
-          bindMetadataModules(temporary, ctx);
-          auto& md = entry(path, *stmt);
-          md.set_visibility(visibility == Visibility::Public ? pbc::PUBLIC
-                                                             : pbc::PRIVATE);
-          md.MergeFrom(temporary);
-        }
-      };
-  walk(program, "", Visibility::Private);
-  if (!result.empty()) {
-    std::map<PersistentDeclarationId, DeclarationId> originals;
-    for (auto id : declarations.getDeclarationIds()) {
-      const auto& record = declarations.getDeclarationRecord(id);
-      if (declarations.getPersistentId(id) && record.bundleHash == bundleHash) {
-        originals.emplace(*declarations.getPersistentId(id), id);
-      }
-    }
-    auto key = [&](DeclarationId id) {
-      return id ? PersistentDeclarationId::fromDeclaration(id, declarations)
-                      .encoding()
-                : std::string{};
-    };
-    for (const auto& [persistent, id] : originals) {
-      const auto& record = declarations.getDeclarationRecord(id);
-      auto* out = result.front().add_declarations();
-      out->set_persistent_id(persistent.encoding());
-      out->set_kind(static_cast<sun::moon::DeclarationKind>(
-          declarations.getSourceKind(id)));
-      out->set_name(record.name);
-      out->set_owner(key(record.owner));
-      out->set_module(key(record.module));
     }
   }
-  return result;
+
+  /** Enter this bundle's source scope; dependency bundles are not re-exported.
+   */
+  void collectOwnBundle(const sun::ast::MoonScopeAST& bundle) {
+    if (!bundle.isOwnBundle()) {
+      return;
+    }
+    sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
+        context_, context_.lookupModuleScope(bundle.getContentHash()));
+    collectBlock(bundle.getBody(), "", {}, Visibility::Private);
+  }
+
+  /** Create a module entry even when it is empty, then visit its declarations.
+   * @param module Module syntax in its parent's definition scope.
+   * @param parentPath Dotted path of the containing module.
+   */
+  void collectModule(const sun::ast::ModuleAST& module,
+                     const std::string& parentPath) {
+    const auto path = parentPath.empty() ? module.getName()
+                                         : parentPath + "." + module.getName();
+    const auto id = declarations_.getDeclarationId(module);
+    getModuleMetadata(path, id, module)
+        .set_visibility(module.isPublic() ? pbc::PUBLIC : pbc::PRIVATE);
+    sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
+        context_, context_.scope()->childModules.at(module.getName()).get());
+    collectBlock(module.getBody(), path, id, module.getVisibility());
+  }
+
+  /** Serialize one declaration and resolve its names before merging metadata.
+   * @param statement Source declaration in its definition scope.
+   * @param path Dotted logical module path.
+   * @param module Local ID of the containing module, or empty at root.
+   * @param visibility Visibility of the containing module.
+   */
+  void collectDeclaration(const sun::ast::ExprAST& statement,
+                          const std::string& path, DeclarationId module,
+                          Visibility visibility) {
+    moon::ModuleMetadata declaration;
+    if (!serializeDeclaration(statement, declaration)) {
+      return;
+    }
+    bindMetadataTypes(declaration, context_);
+    bindMetadataModules(declaration, context_);
+    auto& metadata = getModuleMetadata(path, module, statement);
+    metadata.set_visibility(visibility == Visibility::Public ? pbc::PUBLIC
+                                                             : pbc::PRIVATE);
+    metadata.MergeFrom(declaration);
+  }
+
+  /** Serialize exportable syntax, excluding tests and merged partial classes.
+   * @param statement Declaration or binding assertion to inspect.
+   * @param metadata Destination for the declaration's serialized metadata.
+   * @return Whether anything was exported.
+   */
+  bool serializeDeclaration(const sun::ast::ExprAST& statement,
+                            moon::ModuleMetadata& metadata) {
+    if (const auto* function = dynamic_cast<const FunctionAST*>(&statement)) {
+      if (function->isTest()) {
+        return false;
+      }
+      extractFunction(*function, metadata, serializer_, records_);
+    } else if (const auto* definition =
+                   dynamic_cast<const ClassDefinitionAST*>(&statement)) {
+      /** Partial methods are exported with their primary declaration. */
+      if (definition->isPartial()) {
+        partialClassTargets_.emplace(
+            declarations_.getDeclarationId(*definition),
+            context_.expressionFacts().target(*definition));
+        return false;
+      }
+      extractClass(*definition, metadata, serializer_, records_);
+    } else if (const auto* interface =
+                   dynamic_cast<const InterfaceDefinitionAST*>(&statement)) {
+      extractInterface(*interface, metadata, serializer_, records_);
+    } else if (const auto* enumeration =
+                   dynamic_cast<const EnumDefinitionAST*>(&statement)) {
+      extractEnum(*enumeration, metadata, serializer_, records_);
+    } else if (const auto* variable =
+                   dynamic_cast<const VariableCreationAST*>(&statement)) {
+      extractGlobal(*variable, metadata, serializer_, records_);
+    } else if (isBindingAssertion(statement)) {
+      *metadata.add_c_binding_assertions() = serializer_.serialize(statement);
+    } else if (statement.getType() == ASTNodeType::USING) {
+      *metadata.add_using_declarations() = serializer_.serialize(statement);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /** Recognize the layout and target assertions retained for library consumers.
+   */
+  static bool isBindingAssertion(const sun::ast::ExprAST& statement) {
+    if (const auto* call =
+            dynamic_cast<const sun::ast::GenericCallAST*>(&statement)) {
+      return call->getFunctionName() == "_assert_c_layout";
+    }
+    const auto* call = dynamic_cast<const sun::ast::CallExprAST*>(&statement);
+    if (!call) {
+      return false;
+    }
+    const auto* callee =
+        dynamic_cast<const sun::ast::VariableReferenceAST*>(call->getCallee());
+    return callee && callee->getName() == "_assert_c_target";
+  }
+
+  /** Reuse metadata for a module/file pair, initializing new entries in order.
+   * @param path Dotted logical module path.
+   * @param module Local ID used to record the enclosing module chain.
+   * @param source Declaration supplying the file identity and source path.
+   * @return Metadata for this module fragment.
+   */
+  moon::ModuleMetadata& getModuleMetadata(const std::string& path,
+                                          DeclarationId module,
+                                          const sun::ast::ExprAST& source) {
+    const auto [entry, added] = entries_.try_emplace(
+        std::make_pair(path, source.getSourceFileId()), modules_.size());
+    if (added) {
+      auto& metadata = modules_.emplace_back();
+      metadata.set_module_name(path);
+      metadata.set_content_hash(bundleHash_);
+      metadata.set_source_hash(bundleHash_ + "-" +
+                               std::to_string(entry->second));
+      metadata.set_source_path(source.getLocation().filePath.value_or(""));
+      appendModuleChain(metadata, module);
+    }
+    return modules_[entry->second];
+  }
+
+  /** Append enclosing module persistent IDs from outermost to innermost.
+   * @param metadata Destination for the module chain.
+   * @param module Innermost module local ID; synthetic bundle scopes are
+   * omitted.
+   */
+  void appendModuleChain(moon::ModuleMetadata& metadata, DeclarationId module) {
+    std::vector<std::string> chain;
+    while (module) {
+      const auto& record = declarations_.getDeclarationRecord(module);
+      if (record.name.starts_with("$")) {
+        break;
+      }
+      chain.push_back(encodeDeclarationId(module));
+      module = record.owner;
+    }
+    for (auto entry = chain.rbegin(); entry != chain.rend(); ++entry) {
+      metadata.add_module_declarations(*entry);
+    }
+  }
+
+  /** Append this bundle's declarations once, in deterministic persistent order.
+   * Partial syntax has no independent published class and is excluded. */
+  void appendDeclarationRecords() {
+    if (modules_.empty()) {
+      return;
+    }
+    std::map<PersistentDeclarationId, DeclarationId> originals;
+    for (auto id : declarations_.getDeclarationIds()) {
+      if (partialClassTargets_.contains(id)) {
+        continue;
+      }
+      const auto& record = declarations_.getDeclarationRecord(id);
+      const auto persistent = declarations_.getPersistentId(id);
+      if (persistent && record.bundleHash == bundleHash_) {
+        originals.emplace(*persistent, id);
+      }
+    }
+    for (const auto& [persistent, id] : originals) {
+      const auto& record = declarations_.getDeclarationRecord(id);
+      auto* output = modules_.front().add_declarations();
+      output->set_persistent_id(persistent.encoding());
+      output->set_kind(static_cast<sun::moon::DeclarationKind>(
+          declarations_.getSourceKind(id)));
+      output->set_name(record.name);
+      output->set_owner(encodeDeclarationId(getPrimaryOwner(record.owner)));
+      output->set_module(encodeDeclarationId(record.module));
+    }
+  }
+
+  /** Export template members under the primary class that received them.
+   * Uninstantiated methods can still carry their original partial owner.
+   * @param owner Source owner local ID, possibly an emptied partial
+   * declaration.
+   * @return Primary class local ID, or the unchanged owner for other members.
+   */
+  DeclarationId getPrimaryOwner(DeclarationId owner) const {
+    const auto partial = partialClassTargets_.find(owner);
+    return partial == partialClassTargets_.end() ? owner : partial->second;
+  }
+
+  /** Encode a declaration's persistent ID, preserving absent owner/module
+   * links. */
+  std::string encodeDeclarationId(DeclarationId id) const {
+    return id ? PersistentDeclarationId::fromDeclaration(id, declarations_)
+                    .encoding()
+              : std::string{};
+  }
+
+  sun::semantic_analysis::SemanticContext& context_;
+  const sun::semantic_analysis::DeclarationRegistry& declarations_;
+  ExportRecords records_;
+  ASTSerializer serializer_;
+  const std::string& bundleHash_;
+  std::vector<moon::ModuleMetadata> modules_;
+  std::map<std::pair<std::string, sun::support::SourceFileId>, size_t> entries_;
+  /** Merged partial local IDs mapped to their primary class local IDs. */
+  std::map<DeclarationId, DeclarationId> partialClassTargets_;
+};
+
+}  // namespace
+
+std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
+    const BlockExprAST& program,
+    sun::semantic_analysis::SemanticContext& context,
+    const semantic::SemanticUnit& semanticUnit, const std::string& bundleHash) {
+  return LibraryMetadataBuilder(context, semanticUnit, bundleHash)
+      .build(program);
 }
 
 }  // namespace sun::moon_bundling

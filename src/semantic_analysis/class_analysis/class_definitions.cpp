@@ -1,5 +1,4 @@
 /** Checks class definitions within the semantic session. */
-#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -30,6 +29,48 @@ using sun::types::Types;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
+sun::ast::ClassDefinitionAST& ClassAnalyzer::resolvePartialClassTarget(
+    const sun::ast::ClassDefinitionAST& partialClassAST) {
+  DeclarationId classId;
+  if (const auto type = ctx_.lookupClass(partialClassAST.getName())) {
+    classId = type->getDeclarationId();
+  } else if (const auto* generic =
+                 ctx_.lookupGenericClass(partialClassAST.getName())) {
+    classId = generic->declarationId;
+  } else {
+    logAndThrowError("Cannot extend unknown class '" +
+                         partialClassAST.getName() + "'",
+                     partialClassAST.getLocation());
+  }
+  const auto& registry = ctx_.declarationRegistry();
+  const auto& primary = registry.getDeclarationRecord(classId);
+  const auto* syntax = registry.getSourceDeclaration(classId).astNode;
+  if (primary.definition == program::DefinitionKind::Imported ||
+      (syntax && syntax->isPrecompiled())) {
+    logAndThrowError("Partial classes cannot extend imported class '" +
+                         partialClassAST.getName() + "'",
+                     partialClassAST.getLocation());
+  }
+  const auto& partial =
+      registry.getDeclarationRecord(registry.getDeclarationId(partialClassAST));
+  if (partial.module != primary.module) {
+    logAndThrowError(
+        "Partial class '" + partialClassAST.getName() +
+            "' must be declared in the same module as its primary class",
+        partialClassAST.getLocation());
+  }
+  auto* definition = dynamic_cast<const sun::ast::ClassDefinitionAST*>(syntax);
+  if (!definition) {
+    logAndThrowError("Partial class target has no source definition",
+                     partialClassAST.getLocation());
+  }
+  if (definition->isException()) {
+    logAndThrowError("Partial classes cannot extend exception declarations",
+                     partialClassAST.getLocation());
+  }
+  return const_cast<sun::ast::ClassDefinitionAST&>(*definition);
+}
+
 void ClassAnalyzer::mergeSourcePartialClass(
     sun::ast::ClassDefinitionAST& extension) {
   if (!extension.isPartial() || extension.isPrecompiled()) {
@@ -39,32 +80,9 @@ void ClassAnalyzer::mergeSourcePartialClass(
     return;
   }
 
-  // Find the primary class definition through its registered type.
-  const auto classType = ctx_.lookupClass(extension.getName());
-  if (!classType) {
-    return;
-  }
-  const auto classDeclarationId = classType->getDeclarationId();
-  const auto definitionEntry = ctx_.classDefinitions.find(classDeclarationId);
-  if (definitionEntry == ctx_.classDefinitions.end()) {
-    return;
-  }
-
-  const auto& primaryDefinition = definitionEntry->second;
-  auto& primaryClass = *primaryDefinition.node;
-
-  // Imported and cross-module extensions use their existing merge path.
-  if (primaryClass.isPrecompiled()) {
-    return;
-  }
-  if (primaryDefinition.scope != ctx_.scope()) {
-    return;
-  }
-
-  if (classType->isException()) {
-    logAndThrowError("Partial classes cannot extend exception declarations",
-                     extension.getLocation());
-  }
+  auto& primaryClass = resolvePartialClassTarget(extension);
+  const auto classDeclarationId =
+      ctx_.declarationRegistry().getDeclarationId(primaryClass);
 
   appendExtensionMethods(primaryClass, extension);
   ctx_.expressionFacts().setTarget(extension, classDeclarationId);
@@ -98,11 +116,9 @@ void ClassAnalyzer::prepareClassContract(
 
 void ClassAnalyzer::analyzeClassDefinition(
     sun::ast::ClassDefinitionAST& classDef) {
-  const std::string& baseName = classDef.getName();
-
   // Partial classes: add methods to the primary class.
   if (classDef.isPartial()) {
-    analyzePartialClass(classDef, classDef);
+    analyzePartialClass(classDef);
     return;
   }
 
@@ -115,7 +131,6 @@ void ClassAnalyzer::analyzeClassDefinition(
   }
 
   const auto classType = registerClassShape(classDef);
-  mergePendingExtensions(classDef);
   prepareClassContract(classDef, classType);
 
   // Save old class context and set new one
@@ -140,13 +155,6 @@ void ClassAnalyzer::analyzeClassDefinition(
 
   // Restore old class context
   ctx_.setCurrentClass(savedClass);
-
-  // Track symbol for redefinition detection
-  ctx_.declarations().noteDeclared(baseName, ctx_.scope());
-
-  // Store primary AST for partial class merging (if a partial appears
-  // later)
-  ctx_.currentScope().declareClassDefinition(baseName, classDef);
 
   // Set resolved type to the class type so codegen can get the qualified
   // name
@@ -201,19 +209,9 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   // types (e.g., var next: raw_ptr<Node> inside class Node)
   ctx_.currentScope().declareClass(baseName, classType);
 
-  // Fields and method signatures are normally registered by the
-  // declaration pre-pass (registerClassShape); classes analyzed outside a
-  // pre-passed block register them here.
-  bool shapeRegistered = ctx_.declarations().hasClassShape(
-      ctx_.declarationRegistry().getDeclarationId(classDef));
-  if (!shapeRegistered) {
-    sema_.declarations().registerClassShape(classDef, qualifiedClass,
-                                            classType);
-  }
-
-  // Inherit interface fields BEFORE analyzing methods
-  // This adds interface fields to the class, which methods may access
-  sema_.interfaces().inheritInterfaceFields(classDef, classType);
+  /** Module classes reuse their prepared shape; local classes prepare it here.
+   */
+  sema_.declarations().registerClassShape(classDef, qualifiedClass, classType);
 
   return classType;
 }
@@ -221,11 +219,9 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
 void ClassAnalyzer::validateClassDeclaration(
     const sun::ast::ClassDefinitionAST& classDef) {
   const auto& baseName = classDef.getName();
-  // Forbid redefinition of a class in the same scope
-  if (ctx_.declarations().isDeclared(baseName, ctx_.scope())) {
-    logAndThrowError("Redefinition of class '" + baseName + "'",
-                     classDef.getLocation());
-  }
+  ctx_.currentScope().registerTypeDeclaration(
+      baseName, ctx_.declarationRegistry().getDeclarationId(classDef), "class",
+      classDef.getLocation());
 
   // Validate class name
   validateNotReserved(classDef.getName(), "Class name", classDef.getLocation());
@@ -257,19 +253,6 @@ void ClassAnalyzer::validateClassDeclaration(
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
     }
   }
-}
-
-void ClassAnalyzer::mergePendingExtensions(
-    sun::ast::ClassDefinitionAST& classDef) {
-  const auto& className = classDef.getName();
-  const auto* extensions = ctx_.declarations().pendingExtensions(className);
-  if (!extensions) {
-    return;
-  }
-  for (auto* extension : *extensions) {
-    appendExtensionMethods(classDef, *extension);
-  }
-  ctx_.declarations().clearPendingExtensions(className);
 }
 
 void ClassAnalyzer::appendExtensionMethods(
@@ -389,20 +372,17 @@ void ClassAnalyzer::checkClassConstructors(
   }
 }
 
-void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
-                                        ExprAST& expr) {
+void ClassAnalyzer::analyzePartialClass(
+    sun::ast::ClassDefinitionAST& classDef) {
   const std::string& baseName = classDef.getName();
   if (mergedSourceExtensions_.contains(&classDef)) {
-    ctx_.expressionFacts().set(expr, Types::Void());
+    ctx_.expressionFacts().set(classDef, Types::Void());
     return;
   }
 
+  auto& primaryClass = resolvePartialClassTarget(classDef);
   auto existingClass = ctx_.lookupClass(baseName);
   if (existingClass) {
-    if (existingClass->isException()) {
-      logAndThrowError("Partial classes cannot extend exception declarations",
-                       classDef.getLocation());
-    }
     ctx_.expressionFacts().setTarget(classDef,
                                      existingClass->getDeclarationId());
     // Primary already analyzed — validate and merge methods now
@@ -456,56 +436,20 @@ void ClassAnalyzer::analyzePartialClass(sun::ast::ClassDefinitionAST& classDef,
                                           ctx_.currentLocation());
     }
 
-    // Analyze extension method bodies
-    for (const auto& methodDecl : classDef.getMethods()) {
-      if (ctx_.state().prototypes.isTemplate(methodDecl.function->getProto())) {
-        sema_.analyzeTemplateBody(*methodDecl.function);
-      } else {
-        sema_.builder().beginFunctionConstruction(*methodDecl.function);
-        sema_.bodies().analyzeFunction(*methodDecl.function);
-        sema_.builder().finishFunctionConstruction(*methodDecl.function);
-      }
-    }
-    // The parser rejects constructors in a partial class, so this is only a
-    // backstop — and like the primary path it runs after every body is
-    // analyzed, since the walk follows calls into them
-    if (!classDef.isPrecompiled()) {
-      for (const auto& methodDecl : classDef.getMethods()) {
-        if (!methodDecl.isConstructor) {
-          continue;
-        }
-        sun::semantic_analysis::checkFieldInitialization(
-            ctx_.expressionFacts(), ctx_.state().prototypes,
-            *methodDecl.function, *existingClass, classDef.getMethods());
-      }
-    }
+    analyzeClassMethods(classDef, existingClass);
 
     ctx_.exitScope();  // Class scope
 
-    // Merge methods into primary AST so codegen generates them
-    for (auto* s = ctx_.scope(); s != nullptr; s = s->parent) {
-      auto it = std::find_if(
-          s->classDefinitions.begin(), s->classDefinitions.end(),
-          [&](const auto& entry) {
-            return ctx_.declarationRegistry().getDeclarationId(*entry.second) ==
-                   ctx_.expressionFacts().target(classDef);
-          });
-      if (it != s->classDefinitions.end()) {
-        for (auto& extMethod : classDef.getMutableMethods()) {
-          it->second->getMutableMethods().push_back(std::move(extMethod));
-        }
-        break;
-      }
-    }
+    appendExtensionMethods(primaryClass, classDef);
 
     sema_.builder().constructClassDefinition(existingClass);
     sema_.builder().completeClassContracts(existingClass->getDeclarationId());
     ctx_.setCurrentClass(savedClass);
   } else {
-    // Primary not yet seen — stash for merging when primary is analyzed
-    ctx_.declarations().deferExtension(baseName, &classDef);
+    // Generic definitions receive their methods before specialization.
+    mergeSourcePartialClass(classDef);
   }
-  ctx_.expressionFacts().set(expr, Types::Void());
+  ctx_.expressionFacts().set(classDef, Types::Void());
 }
 
 }  // namespace sun::semantic_analysis

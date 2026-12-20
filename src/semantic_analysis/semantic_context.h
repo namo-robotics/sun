@@ -25,7 +25,6 @@ struct SourceLocation;
 #include <vector>
 
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/declaration_state.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_registry.h"
@@ -41,7 +40,6 @@ using sun::support::SourceFileId;
  */
 class SemanticContext : public AccessContext {
   SourceFileId sourceFileId_ = 0;
-  DeclarationState declarations_;
   size_t collectDeclarationsDepth_ = 0;
   std::vector<std::string> activeLifetimeNames_;
   bool allowThisLifetime_ = false;
@@ -151,9 +149,6 @@ class SemanticContext : public AccessContext {
   /** Start with an empty global scope holding the builtin functions. */
   explicit SemanticContext(
       std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state);
-
-  /** Declaration identities, registered shapes, and pending extensions. */
-  DeclarationState &declarations() { return declarations_; }
 
   // ---- Shared state ------------------------------------------------------
 

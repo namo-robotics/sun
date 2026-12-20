@@ -41,6 +41,22 @@ struct SpecializationKey;
 /** Construction state is independent of whether source metadata exists. */
 enum class DeclarationDefinitionState { Reserved, Defined, Failed };
 
+/** Frontend progress for a class's fields and explicit method signatures.
+ * Ready describes the shape only; conformance and bodies may still be pending.
+ * This state belongs to frontend construction data, not a published record. */
+enum class ClassShapePreparationState { Unprepared, Preparing, Ready, Failed };
+
+/** Frontend work retained while constructing a class declaration.
+ * For example, Preparing detects an unexpected second preparation request
+ * before the first finishes. This data is allocated only when class preparation
+ * starts.
+ */
+struct ClassConstructionData {
+  /** Progress resolving fields and explicit method signatures. */
+  ClassShapePreparationState shapeState =
+      ClassShapePreparationState::Unprepared;
+};
+
 /** Frontend inputs whose lifetime ends with the analysis session.
  * For example, an instance retains frontend arguments until semantic types
  * have been constructed. These inputs never enter a published record.
@@ -60,6 +76,8 @@ struct SourceDeclarationData {
   const ast::ExprAST* astNode = nullptr;
   /** Frontend generic arguments used while resolving a specialization. */
   std::shared_ptr<const SpecializationKey> specialization;
+  /** Class-only preparation data, absent until a class shape is requested. */
+  std::unique_ptr<ClassConstructionData> classConstruction;
 };
 
 /** A type identity recipe whose nominal declarations may resolve later.
@@ -463,6 +481,27 @@ class DeclarationRegistry {
     }
     return *record;
   }
+
+  /** Read class shape preparation progress without exposing mutable state. */
+  ClassShapePreparationState getClassShapePreparationState(
+      DeclarationId id) const;
+
+  /** Whether the class shape is ready for reuse.
+   * Active or failed preparation is diagnosed instead of treated as complete.
+   */
+  bool isClassShapePrepared(DeclarationId id) const;
+
+  /** Begin shape preparation unless it is already complete.
+   * For example, a later body pass reuses a ready shape without preparing it
+   * again. Re-entry during preparation and retries after failure are diagnosed.
+   * @param id Class declaration local ID.
+   * @return Whether this caller must prepare the shape; failures are diagnosed.
+   */
+  bool beginClassShapePreparation(DeclarationId id);
+  /** Mark a preparing class's fields and explicit signatures ready. */
+  void completeClassShapePreparation(DeclarationId id);
+  /** Retain failure when shape preparation exits without completing. */
+  void failClassShapePreparation(DeclarationId id);
 
   /** Read the construction state of a reserved local ID. */
   DeclarationDefinitionState getDeclarationDefinitionState(

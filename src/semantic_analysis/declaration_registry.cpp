@@ -715,6 +715,55 @@ void DeclarationRegistry::defineDeclaration(
   entry.state = DeclarationDefinitionState::Defined;
 }
 
+ClassShapePreparationState DeclarationRegistry::getClassShapePreparationState(
+    DeclarationId id) const {
+  const auto& construction = getSourceDeclaration(id).classConstruction;
+  return construction ? construction->shapeState
+                      : ClassShapePreparationState::Unprepared;
+}
+
+bool DeclarationRegistry::isClassShapePrepared(DeclarationId id) const {
+  const auto state = getClassShapePreparationState(id);
+  if (state == ClassShapePreparationState::Preparing) {
+    logAndThrowError("Class shape preparation re-entered before completion");
+  }
+  if (state == ClassShapePreparationState::Failed) {
+    logAndThrowError("Class shape preparation previously failed");
+  }
+  return state == ClassShapePreparationState::Ready;
+}
+
+bool DeclarationRegistry::beginClassShapePreparation(DeclarationId id) {
+  if (getDeclarationRecord(id).getKind() != program::DeclarationKind::Class) {
+    logAndThrowError("Class shape preparation requires a class declaration");
+  }
+  if (isClassShapePrepared(id)) {
+    return false;
+  }
+  auto construction = std::make_unique<ClassConstructionData>();
+  construction->shapeState = ClassShapePreparationState::Preparing;
+  sourceDeclarations_[id].classConstruction = std::move(construction);
+  return true;
+}
+
+void DeclarationRegistry::completeClassShapePreparation(DeclarationId id) {
+  if (getClassShapePreparationState(id) !=
+      ClassShapePreparationState::Preparing) {
+    logAndThrowError("Class shape completed without active preparation");
+  }
+  sourceDeclarations_.at(id).classConstruction->shapeState =
+      ClassShapePreparationState::Ready;
+}
+
+void DeclarationRegistry::failClassShapePreparation(DeclarationId id) {
+  if (getClassShapePreparationState(id) !=
+      ClassShapePreparationState::Preparing) {
+    logAndThrowError("Class shape failed without active preparation");
+  }
+  sourceDeclarations_.at(id).classConstruction->shapeState =
+      ClassShapePreparationState::Failed;
+}
+
 void DeclarationRegistry::buildIndexes() {
   ownedDeclarations_.clear();
   maximumLocalId_ = 0;

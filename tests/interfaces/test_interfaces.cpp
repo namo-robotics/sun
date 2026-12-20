@@ -18,27 +18,6 @@ using sun::driver::analyzeString;
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;
 
-/** Cross-module extensions coexist with already collected source contracts. */
-TEST(Interfaces, cross_module_partial_preserves_collected_contract) {
-  EXPECT_EQ(executeString(R"(
-    /** Supplies a default before the extension is analyzed. */
-    interface Answer { method value() i32 { return 42; } }
-    /** Adds an independent method in its original definition scope. */
-    module extensions {
-      /** Extends the registered receiver before its primary body traversal. */
-      partial class Item {
-        /** Uses the already collected default signature. */
-        public method doubled() i32 { return this.value() * 2; }
-      }
-    }
-    /** Inherits its default during declaration collection. */
-    public class Item implements Answer {}
-    /** Exercises both the collected default and the extension method. */
-    function main() i32 { var item = Item(); return item.doubled(); }
-  )"),
-            84);
-}
-
 /** Collected extension signatures and bodies retain their file imports. */
 TEST(Interfaces, partial_contract_preserves_file_imports) {
   sun::driver::compileFiles({"tests/programs/partial_contract_primary.sun",

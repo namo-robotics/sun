@@ -7,7 +7,6 @@
 #include "ast/interface_definition_ast.h"
 #include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
-#include "semantic_analysis/declaration_state.h"
 #include "semantic_analysis/passes/import_traversal.h"
 
 /** Registers module scopes, type names, and generic templates before
@@ -56,6 +55,10 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       }
       case ASTNodeType::ENUM_DEFINITION: {
         auto& enumDef = static_cast<EnumDefinitionAST&>(*expr);
+        ctx_.currentScope().registerTypeDeclaration(
+            enumDef.getName(),
+            ctx_.declarationRegistry().getDeclarationId(enumDef), "enum",
+            enumDef.getLocation());
         if (enumDef.isGeneric()) {
           if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
             ctx_.currentScope().declareGenericEnum(
@@ -91,6 +94,10 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       case ASTNodeType::INTERFACE_DEFINITION: {
         auto& interfaceDef =
             static_cast<sun::ast::InterfaceDefinitionAST&>(*expr);
+        ctx_.currentScope().registerTypeDeclaration(
+            interfaceDef.getName(),
+            ctx_.declarationRegistry().getDeclarationId(interfaceDef),
+            "interface", interfaceDef.getLocation());
         ctx_.interfaceDefinitions.emplace(
             ctx_.declarationRegistry().getDeclarationId(interfaceDef),
             SemanticContext::InterfaceDefinition{&interfaceDef, ctx_.scope()});
@@ -127,7 +134,14 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       }
       case ASTNodeType::CLASS_DEFINITION: {
         auto& classDef = static_cast<ClassDefinitionAST&>(*expr);
-        if (classDef.isPartial() || ctx_.lookupClass(classDef.getName())) {
+        if (classDef.isPartial()) {
+          break;
+        }
+        ctx_.currentScope().registerTypeDeclaration(
+            classDef.getName(),
+            ctx_.declarationRegistry().getDeclarationId(classDef), "class",
+            classDef.getLocation());
+        if (ctx_.lookupClass(classDef.getName())) {
           break;
         }
         QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);

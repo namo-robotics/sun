@@ -161,7 +161,10 @@ Field types are restricted to what can actually be packed:
 
 ## Partial Classes
 
-A `partial class` adds methods to a class declared elsewhere in the program.
+A `partial class` adds methods to a primary class in the same logical module.
+The declarations may be in different files or reopened fragments of that module.
+A nested module is a different module. Classes from another module or an imported
+library cannot be extended.
 It cannot declare fields or `init`, and cannot redefine a method the class
 already has. Methods on either side can call each other through `this`.
 

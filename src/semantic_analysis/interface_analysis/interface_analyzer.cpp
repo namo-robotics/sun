@@ -737,12 +737,10 @@ void InterfaceAnalyzer::prepareInterfaceShape(
       ctx_.expressionFacts().name(interfaceDef);
   std::string interfaceName = qualifiedInterface.lookupName();
 
-  // Forbid redefinition of an interface in the same scope
-  if (ctx_.declarations().isDeclared(interfaceDef.getName(), ctx_.scope())) {
-    logAndThrowError(
-        "Redefinition of interface '" + interfaceDef.getName() + "'",
-        interfaceDef.getLocation());
-  }
+  ctx_.currentScope().registerTypeDeclaration(
+      interfaceDef.getName(),
+      ctx_.declarationRegistry().getDeclarationId(interfaceDef), "interface",
+      interfaceDef.getLocation());
 
   // Validate interface name
   validateNotReserved(interfaceDef.getName(), "Interface name",
@@ -893,7 +891,6 @@ void InterfaceAnalyzer::prepareInterfaceShape(
 
   mergeInterfaceParent(*interfaceType, interfaceDef);
   ctx_.currentScope().declareInterface(interfaceDef.getName(), interfaceType);
-  ctx_.declarations().noteDeclared(interfaceDef.getName(), ctx_.scope());
 }
 
 void InterfaceAnalyzer::analyzeInterfaceDefinition(
