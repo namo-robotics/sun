@@ -47,6 +47,32 @@ using sun::driver::executeString;
 using sun::driver::initTestEnvironment;
 using sun::parsing::Parser;
 
+/** Reopened fragments retain one class owner and prepare partial signatures. */
+TEST(Modules, reopened_module_partial_contract) {
+  EXPECT_EQ(executeString(R"(
+    /** Supplies the first fragment and an earlier caller. */
+    module model {
+      /** Uses the partial signature before checking its body. */
+      function read(item: ref Item) i32 { return item.value(); }
+      /** Owns the primary declaration. */
+      class Item {}
+    }
+    /** Reopens the same logical module. */
+    module model {
+      /** Adds a method to the same module's primary declaration. */
+      partial class Item {
+        /** Supplies the value for the earlier caller. */
+        method value() i32 { return 42; }
+      }
+      /** Makes the result available to the entry point. */
+      public function run() i32 { var item = Item(); return read(item); }
+    }
+    /** Exercises both fragments. */
+    function main() i32 { return model.run(); }
+  )"),
+            42);
+}
+
 // === Module declaration tests ===
 
 TEST(Modules, parse_module_declaration) {
@@ -1064,6 +1090,80 @@ TEST(Modules, moon_nested_module_can_be_imported_on_its_own) {
     }
   )");
   EXPECT_EQ(value, 2);
+}
+
+/** Methods added inside a library remain callable after importing it. */
+TEST(Modules, moon_preserves_own_module_partial_methods) {
+  auto moonPath = writeMoonLib("partialmethods", R"(
+    /** Owns both parts of the class. */
+    public module partialmethods {
+      /** Receives a method from its own module. */
+      public class Item {}
+      /** Completes the class before exporting its contract. */
+      partial class Item {
+        /** Returns the library's value. */
+        public method value() i32 { return 42; }
+      }
+    }
+  )");
+  auto driver = Driver::createForJIT("partial_import_call");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    using partialmethods;
+    /** Uses the method already present in the imported contract. */
+    function main() i32 { var item = Item(); return item.value(); }
+  )"),
+            42);
+}
+
+/** Generic partial methods retain their primary owner in library metadata. */
+TEST(Modules, moon_preserves_generic_partial_methods) {
+  auto moonPath = writeMoonLib("genericpartial", R"(
+    /** Owns the primary template and its partial methods. */
+    public module genericpartial {
+      /** Receives the method before any specialization. */
+      public class Box<T> {}
+      /** Adds a method whose result uses the primary's type parameter. */
+      partial class Box {
+        /** Returns a value in the specialized result type. */
+        public method value() T { return 42; }
+      }
+    }
+  )");
+  auto driver = Driver::createForJIT("generic_partial_import");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    using genericpartial;
+    /** Specializes the partial method in the importing program. */
+    function main() i32 { var item = Box<i32>(); return item.value(); }
+  )"),
+            42);
+}
+
+/** A consumer cannot add methods to a class supplied by a Moon library. */
+TEST(Modules, moon_rejects_partial_class_extension) {
+  auto moonPath = writeMoonLib("partialowner", R"(
+    /** Owns the exported class. */
+    public module partialowner {
+      /** Remains owned by this library. */
+      public class Item {}
+    }
+  )");
+  auto driver = Driver::createForJIT("partial_import_rejection");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  try {
+    driver->executeString(R"(
+      using partialowner;
+      /** Attempts to mutate an imported class's contract. */
+      partial class Item {}
+      /** The invalid extension must fail before this runs. */
+      function main() i32 { return 0; }
+    )");
+    FAIL() << "Expected an imported class diagnostic";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("cannot extend imported class"),
+              std::string::npos);
+  }
 }
 
 // A .moon carrying a module-level class variable and a program with one of

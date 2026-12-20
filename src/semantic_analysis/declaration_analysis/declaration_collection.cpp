@@ -19,6 +19,7 @@
 #include "ast/prototype_ast.h"
 #include "ast/using_ast.h"
 #include "ast/variable_creation_ast.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
@@ -217,7 +218,7 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       continue;
     }
     QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
-    if (ctx_.declarations().hasClassShape(
+    if (ctx_.declarationRegistry().isClassShapePrepared(
             ctx_.declarationRegistry().getDeclarationId(classDef))) {
       continue;
     }
@@ -531,10 +532,13 @@ void DeclarationAnalyzer::registerNativeFunction(
 void DeclarationAnalyzer::registerClassShape(
     ClassDefinitionAST& classDef, const QualifiedName& qualifiedClass,
     std::shared_ptr<sun::types::ClassType> classType) {
-  if (!ctx_.declarations().noteClassShape(
-          ctx_.declarationRegistry().getDeclarationId(classDef))) {
+  auto& registry = ctx_.declarationRegistry();
+  const auto declaration = registry.getDeclarationId(classDef);
+  if (!registry.beginClassShapePreparation(declaration)) {
     return;
   }
+  auto retainFailure = llvm::make_scope_exit(
+      [&] { registry.failClassShapePreparation(declaration); });
 
   // The class's declared lifetimes must be visible before any signature
   // that applies them ('ref Bus<'this>') resolves
@@ -629,6 +633,8 @@ void DeclarationAnalyzer::registerClassShape(
   // Method signatures ('this' resolves against the class being shaped)
   auto savedClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);
+  auto restoreClass =
+      llvm::make_scope_exit([&] { ctx_.setCurrentClass(savedClass); });
   MethodSignatureSet methodSignatures(ctx_, sema_.typeResolver());
   for (const auto& methodDecl : classDef.getMethods()) {
     FunctionInfo methodInfo = getFunctionInfo(*methodDecl.function);
@@ -654,7 +660,8 @@ void DeclarationAnalyzer::registerClassShape(
     method.isSynthesizedConstructor =
         methodDecl.function->isSynthesizedConstructor();
   }
-  ctx_.setCurrentClass(savedClass);
+  registry.completeClassShapePreparation(declaration);
+  retainFailure.release();
 }
 
 void DeclarationAnalyzer::collectDeclarations(

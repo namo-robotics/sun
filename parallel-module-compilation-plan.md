@@ -351,12 +351,28 @@ Same-module source partial methods join the primary definition before collection
 their signatures and bodies retain their original file imports. Earlier bodies
 can call later classes' default and partial methods using the prepared records.
 Covariant returns resolve the returned class's declared interface claims without
-checking its bodies. Imported and cross-module extensions retain their existing
-completion path.
+checking its bodies. Partial declarations must belong to the primary class's
+logical module. Reopened fragments and separate files can contribute methods;
+nested or unrelated modules and consumers of imported classes cannot. Collection
+rejects these invalid targets before merging their methods. Regression coverage
+includes module ownership, imported targets, reopened fragments, per-file imports,
+and pending same-module signatures. Source merging also handles generic primary
+definitions before specialization. Local classes retain synchronous body-time
+extension checking; there is no pending-extension queue. Moon export retains the completed primary
+class and omits the merged partial syntax and its separate declaration record.
+Validation: the compiler build, focused regressions, and the full CTest
+suite passed; six tests were skipped and two disabled.
 
-Phase 1 remains in progress: collect cross-module extension contracts, complete
-the usable immutable contract boundary, and extend dependency coverage before
-concurrent registries and module workers.
+Class shape preparation lives in lazily allocated frontend construction data
+owned by the declaration registry, with explicit unprepared, preparing, ready,
+and failed states. General publication state remains on registry entries;
+class-specific preparation data is excluded from published programs. Scope registration owns nominal
+name collisions and permits repeated registration only for the same declaration
+local ID. The separate `DeclarationState` bookkeeping object is removed. Shape
+readiness remains distinct from complete contracts and checked bodies.
+
+Phase 1 remains in progress: complete the usable immutable contract boundary
+and extend dependency coverage before concurrent registries and module workers.
 Prerequisite scheduling does not itself enable parallel compilation.
 
 ### 1. Collect contracts, then resolve their prerequisites

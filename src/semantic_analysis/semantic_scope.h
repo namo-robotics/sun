@@ -506,6 +506,24 @@ struct AccessContext {
  */
 struct SemanticScopeBase
     : public std::enable_shared_from_this<SemanticScopeBase> {
+ private:
+  /** Canonical local IDs for nominal names reserved in this scope. */
+  std::map<std::string, DeclarationId> nominalDeclarations_;
+
+ public:
+  /** Reserve a nominal name, allowing later passes to reuse the same local ID.
+   * For example, class shape preparation reuses the class registered earlier;
+   * a different class or enum with that name is a redefinition.
+   * @param name Source name within this scope.
+   * @param declaration Canonical declaration local ID.
+   * @param kind Name used in diagnostics, such as class or interface.
+   * @param location Location of the declaration being registered.
+   */
+  void registerTypeDeclaration(
+      const std::string& name, DeclarationId declaration,
+      const std::string& kind,
+      std::optional<sun::support::SourceLocation> location = std::nullopt);
+
   /** Destroys this object and releases its owned members. */
   virtual ~SemanticScopeBase() = default;
 
@@ -528,7 +546,6 @@ struct SemanticScopeBase
   // =====
   FunctionTable functions;
   std::map<std::string, std::shared_ptr<sun::types::ClassType>> classes;
-  std::map<std::string, ClassDefinitionAST*> classDefinitions;
   std::map<std::string, GenericClassInfo> genericClasses;
   std::map<std::string, std::shared_ptr<sun::types::InterfaceType>> interfaces;
   std::map<std::string, GenericInterfaceInfo> genericInterfaces;
@@ -546,10 +563,6 @@ struct SemanticScopeBase
   ModuleScope& declareModule(const sun::ast::ModuleAST& module,
                              const QualifiedName& name,
                              DeclarationId declarationId);
-
-  /** Record the source class body associated with a name. */
-  void declareClassDefinition(const std::string& name,
-                              ClassDefinitionAST& definition);
 
   /** Record a type alias, rejecting a duplicate in this scope. */
   void declareTypeAlias(

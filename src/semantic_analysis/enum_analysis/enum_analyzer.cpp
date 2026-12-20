@@ -133,7 +133,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
            {},
            ctx_.declarationRegistry().getDeclarationId(enumDef)});
     }
-    ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
+
     ctx_.expressionFacts().set(enumDef, Types::Void());
     return;
   }
@@ -162,20 +162,15 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   // Register the enum in the namespace
   ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
 
-  // Track symbol for redefinition detection
-  ctx_.declarations().noteDeclared(enumDef.getName(), ctx_.scope());
-
   ctx_.expressionFacts().set(enumDef, Types::Void());
   sema_.builder().constructEnumDefinition(enumType);
 }
 
 void EnumAnalyzer::validateEnumDeclaration(
     const sun::ast::EnumDefinitionAST& enumDef) {
-  // Forbid redefinition of an enum in the same scope
-  if (ctx_.declarations().isDeclared(enumDef.getName(), ctx_.scope())) {
-    logAndThrowError("Redefinition of enum '" + enumDef.getName() + "'",
-                     enumDef.getLocation());
-  }
+  ctx_.currentScope().registerTypeDeclaration(
+      enumDef.getName(), ctx_.declarationRegistry().getDeclarationId(enumDef),
+      "enum", enumDef.getLocation());
 
   // Validate enum name
   validateNotReserved(enumDef.getName(), "Enum name", enumDef.getLocation());

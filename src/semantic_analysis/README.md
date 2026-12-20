@@ -151,6 +151,21 @@ flowchart TD
 | `state` | `DeclarationDefinitionState` | Reserved, Defined, or Failed; independent of record existence. |
 | `reservedPersistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity retained before a record exists; then transferred into that record. |
 
+Class shape progress lives in `ClassConstructionData`, owned by the declaration's
+frontend `SourceDeclarationData`. It is allocated only when class preparation
+starts; absence means `Unprepared`. Other declaration kinds do not allocate it.
+A second shape preparation request while the state is `Preparing` reports an
+error; only `Ready` allows preparation to be skipped. Looking up an existing
+class identity does not require preparing its shape again. A failed preparation
+stays `Failed` and cannot be mistaken for a ready shape. `Ready` does not mean interface
+conformance or method bodies are complete. Published records do not carry this
+frontend preparation state.
+
+Scopes own nominal name registration. Each scope maps a class, interface, or enum
+name to its declaration local ID. Re-registering the same local ID during later
+passes or repeated imports is allowed; a different local ID under that name is
+a redefinition. `SemanticContext` no longer owns separate declaration bookkeeping.
+
 ### DeclarationRecord
 
 | Field | Type | Data held |
@@ -168,7 +183,8 @@ metadata without defining the declaration. `SemanticUnitBuilder::defineDeclarati
 marks its semantic definition ready; publication additionally validates the graph.
 
 `sourceDeclarations_` stores `SourceDeclarationData` separately: borrowed AST
-pointers, frontend specialization arguments, and generated identity inputs.
+pointers, frontend specialization arguments, generated identity inputs, and
+class construction data.
 These inputs can refer to source declarations outside the published selection;
 they remain in the analysis session rather than becoming semantic references in
 the unit. Published units own isolated records in another instance of
@@ -337,8 +353,10 @@ contracts remain pending; classes implementing them retain those dependencies.
 Concrete source classes also validate conformance and publish inherited default
 method signatures during collection or pending completion. Same-module source
 partial methods are attached before collection, preserving their file imports.
-Method bodies remain deferred. Imported and cross-module extensions retain their
-existing completion path.
+Partial declarations must belong to the primary class's logical module, including
+reopened fragments and declarations in different files. Collection rejects
+cross-module and imported targets before adding methods to their contracts.
+Method bodies remain deferred.
 There is no construction-input preparation phase. Imported ABI assertions run
 after body analysis and global initializer evaluation, just before publication.
 

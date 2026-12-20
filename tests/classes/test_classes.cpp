@@ -623,26 +623,39 @@ TEST(Classes, class_redefinition_error) {
 // Partial Class Tests
 // ============================================================================
 
-TEST(Classes, partial_class_adds_methods) {
-  // Partial class methods should work alongside primary methods
-  auto value = executeString(R"(
-    class X {
-      var a: i32;
-      var b: i32;
-      init(a_: i32, b_: i32) { this.a = a_; this.b = b_; }
-      method get_a() i32 { return this.a; }
-    }
-
-    partial class X {
-      method get_b() i32 { return this.b; }
-    }
-
+/** Local partial methods use the body-time path when collection is skipped. */
+TEST(Classes, local_partial_class_adds_method) {
+  EXPECT_EQ(executeString(R"(
+    /** Declares and extends a class inside a function. */
     function main() i32 {
-      var x = X(10, 20);
-      return x.get_a() + x.get_b();
+      /** Owns the local class's methods. */
+      class Item {}
+      /** Adds a method after the local primary has been checked. */
+      partial class Item {
+        /** Returns the result through the local receiver. */
+        method value() i32 { return 42; }
+      }
+      var item = Item();
+      return item.value();
     }
-  )");
-  EXPECT_EQ(value, 30);
+  )"),
+            42);
+}
+
+/** A generic primary receives partial methods before specialization. */
+TEST(Classes, generic_partial_class_adds_method) {
+  EXPECT_EQ(executeString(R"(
+    /** Supplies a method before the primary template declaration. */
+    partial class Box {
+      /** Uses the primary's type parameter after specialization. */
+      method value() T { return 42; }
+    }
+    /** Owns the template extended above. */
+    class Box<T> {}
+    /** Checks that the specialized class retained the partial method. */
+    function main() i32 { var item = Box<i32>(); return item.value(); }
+  )"),
+            42);
 }
 
 TEST(Classes, partial_class_mutual_calls) {

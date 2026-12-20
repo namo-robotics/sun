@@ -90,6 +90,21 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     analyzer.declarations().collectDeclarations(*tree);
   }
 
+  /** Check that declaration collection reports the requested diagnostic.
+   * @param source Source whose declarations must fail preparation.
+   * @param diagnostic Required text in the compiler error.
+   */
+  void expectPreparationError(const std::string& source,
+                              const std::string& diagnostic) {
+    try {
+      prepare(source);
+      FAIL() << "Expected diagnostic: " << diagnostic;
+    } catch (const sun::support::SunError& error) {
+      EXPECT_NE(std::string(error.what()).find(diagnostic), std::string::npos)
+          << error.what();
+    }
+  }
+
   /** Prepare one concrete function specialization without checking its body. */
   SpecializedFunctionInfo function(const std::string& name) {
     const auto* generic = context.lookupGenericFunction(name);
@@ -100,6 +115,173 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   }
 };
 }  // namespace
+
+/** Active preparation cannot satisfy another request for the same shape. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsClassShapePreparationReentry) {
+  auto& registry = results->declarationRegistry;
+  const auto id = registry.registerDeclaration(
+      sun::semantic_analysis::DeclarationKind::Class, "Item");
+  ASSERT_TRUE(registry.beginClassShapePreparation(id));
+  EXPECT_THROW(registry.beginClassShapePreparation(id), sun::support::SunError);
+  EXPECT_EQ(registry.getClassShapePreparationState(id),
+            ClassShapePreparationState::Preparing);
+}
+
+/** Class shape readiness does not imply its method bodies were checked. */
+TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeReadiness) {
+  prepare(R"(
+    /** Has a valid shape and a deliberately invalid body. */
+    class Item { /** Must remain unchecked. */ method value() i32 { return missing; } }
+  )",
+          true);
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front());
+  EXPECT_EQ(results->declarationRegistry.getClassShapePreparationState(id),
+            ClassShapePreparationState::Ready);
+  const auto methodCount = context.lookupClass("Item")->getMethods().size();
+  EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*tree));
+  EXPECT_EQ(context.lookupClass("Item")->getMethods().size(), methodCount);
+}
+
+/** Class construction data stays with the frontend when records are published.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PublicationExcludesClassConstructionData) {
+  parse(R"(
+    /** Requires class shape preparation. */
+    class Item {}
+    /** Needs no class-specific construction data. */
+    function value() i32 { return 42; }
+  )");
+  const auto unit = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto classId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[0]);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
+  const auto& frontend = results->declarationRegistry;
+  ASSERT_TRUE(frontend.getSourceDeclaration(classId).classConstruction);
+  EXPECT_EQ(frontend.getClassShapePreparationState(classId),
+            ClassShapePreparationState::Ready);
+  EXPECT_FALSE(frontend.getSourceDeclaration(functionId).classConstruction);
+  EXPECT_FALSE(
+      unit->declarations().getSourceDeclaration(classId).classConstruction);
+  EXPECT_TRUE(unit->declarations().get(classId).getType());
+}
+
+/** A failed shape cannot masquerade as prepared or be retried partially. */
+TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeFailure) {
+  EXPECT_THROW(prepare(R"(
+    /** Its field type prevents shape completion. */
+    class Item { var value: Missing; }
+  )"),
+               sun::support::SunError);
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front());
+  EXPECT_EQ(results->declarationRegistry.getClassShapePreparationState(id),
+            ClassShapePreparationState::Failed);
+  EXPECT_THROW(analyzer.declarations().collectDeclarations(*tree),
+               sun::support::SunError);
+}
+
+/** A generic declaration cannot hide a second definition with the same name. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       RejectsDuplicateGenericClassAtRegistration) {
+  expectPreparationError(R"(
+    /** Reserves the nominal name. */
+    class Item<T> {}
+    /** Attempts to reuse it for another declaration. */
+    class Item<U> {}
+  )",
+                         "Redefinition of class 'Item'");
+}
+
+/** Classes and enums share nominal name ownership in their declaring scope. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       RejectsConflictingNominalKindsAtRegistration) {
+  expectPreparationError(R"(
+    /** Reserves the name before shape preparation. */
+    class Item {}
+    /** Conflicts even though it has a different nominal kind. */
+    enum Item { Value }
+  )",
+                         "Redefinition of enum 'Item'");
+}
+
+/** A partial declaration must resolve a primary class during collection. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsPartialOfUnknownClass) {
+  expectPreparationError(R"(
+      /** Has no primary class anywhere in the program. */
+      partial class Missing {}
+    )",
+                         "Cannot extend unknown class 'Missing'");
+}
+
+/** A nested module cannot add methods to a class owned by its parent. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsPartialInNestedModule) {
+  expectPreparationError(R"(
+      /** Owns the primary definition. */
+      public class Item {}
+      /** Has a distinct module identity from the root. */
+      module extensions {
+        /** Must not mutate Item's contract. */
+        partial class Item {}
+      }
+    )",
+                         "same module as its primary class");
+}
+
+/** Importing a sibling's class name does not grant permission to extend it. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsPartialThroughModuleImport) {
+  expectPreparationError(R"(
+      /** Owns the primary class. */
+      public module model { /** An exported class. */ public class Item {} }
+      /** Can use Item but cannot extend it. */
+      module extensions {
+        using model;
+        /** Must be rejected before collecting methods. */
+        partial class Item {}
+      }
+    )",
+                         "same module as its primary class");
+}
+
+/** Generic declarations obey the same ownership rule before specialization. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsPartialOfOuterGenericClass) {
+  expectPreparationError(R"(
+      /** Owns the generic primary definition. */
+      public class Item<T> {}
+      /** Cannot extend the outer template. */
+      module extensions { /** An invalid extension. */ partial class Item {} }
+    )",
+                         "same module as its primary class");
+}
+
+/** Partial signatures in the owning module still wait for required constants.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, CompletesPendingPartialContract) {
+  prepare(R"(
+    const count: i64 = 2;
+    /** Supplies a method before the primary declaration. */
+    partial class Item {
+      /** The body must remain unchecked during contract preparation. */
+      method values() array<i32, count> { return missing; }
+    }
+    /** Receives the partial signature in the same module. */
+    class Item {}
+  )",
+          true);
+  const auto item = context.lookupClass("Item");
+  ASSERT_NE(item, nullptr);
+  EXPECT_EQ(item->getMethod("values"), nullptr);
+  analyzer.declarations().resolvePendingDeclarations();
+  const auto* method = item->getMethod("values");
+  ASSERT_NE(method, nullptr);
+  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
+      results->declarationRegistry.getDeclarationRecord(method->declarationId));
+  EXPECT_TRUE(record.type);
+  EXPECT_FALSE(record.body);
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
 
 /** Collection fills the canonical callable record without checking its body. */
 TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesFunctionRecord) {
@@ -570,6 +752,29 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReportsPrerequisiteLayoutCycle) {
               std::string::npos);
   }
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** Constant evaluation detects a class dependency cycle before shaping it. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ReportsClassConstantCycleBeforeShapePreparation) {
+  parse(R"(
+    const count: i64 = size();
+    /** Its shape requires evaluating size. */
+    class Box { var data: array<i32, count>; }
+    /** Checking this body requires Box's unfinished shape. */
+    function size() i64 { var box: Box = Box(); return 2; }
+  )");
+  try {
+    analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+    FAIL() << "Expected a class constant dependency cycle";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("dependency cycle"),
+              std::string::npos);
+  }
+  const auto& registry = results->declarationRegistry;
+  const auto id = registry.getDeclarationId(*tree->getBody()[1]);
+  EXPECT_EQ(registry.getClassShapePreparationState(id),
+            ClassShapePreparationState::Unprepared);
 }
 
 /** A generic shape retains the template's definition-site constant dependency.

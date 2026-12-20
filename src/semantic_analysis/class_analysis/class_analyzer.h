@@ -1,9 +1,7 @@
 /** Provides focused checking services for one semantic analysis session. */
 #pragma once
-#include <optional>
+#include <memory>
 #include <set>
-#include <string>
-#include <vector>
 
 #include "semantic_analysis/semantic_context.h"
 
@@ -31,15 +29,17 @@ class ClassAnalyzer {
 
   /** Merge a same-module source partial class into its primary definition.
    * For example:
-   * @code
+   *
+   * ```sun
    * interface Answer { method value() i32; }
    * class Item implements Answer {}
    * partial class Item { method value() i32 { return 42; } }
-   * @endcode
+   * ```
+   *
    * Moves value() into Item before collecting its signatures, so conformance
    * checking sees the required method. Its body is checked later. The two class
    * declarations may be in different files, but must be in the same module.
-   * Imported targets and cross-module partial classes use a separate path.
+   * Imported targets and partial classes in other modules are rejected.
    * @param extension Partial definition in its declaration scope.
    */
   void mergeSourcePartialClass(sun::ast::ClassDefinitionAST &extension);
@@ -47,15 +47,21 @@ class ClassAnalyzer {
   /** Checks a class definition, its members, and its method bodies. */
   void analyzeClassDefinition(sun::ast::ClassDefinitionAST &classDef);
 
-  /**
-   * Analyze a partial class definition. Partial classes add methods to an
-   * existing primary class. If the primary has been analyzed, merges now;
-   * otherwise stashes for later merging.
-   */
-  void analyzePartialClass(sun::ast::ClassDefinitionAST &classDef,
-                           sun::ast::ExprAST &expr);
-
  private:
+  /** Check unmerged local partial methods, or reuse the module-level merge.
+   * @param classDef Partial declaration in its definition scope.
+   */
+  void analyzePartialClass(sun::ast::ClassDefinitionAST &classDef);
+
+  /** Resolve a partial's primary source definition and check its ownership.
+   * For example, a nested module cannot extend its parent's class. Unknown,
+   * imported and exception targets are rejected.
+   * @param extension Partial declaration in its definition scope.
+   * @return Primary source class or generic template in the same module.
+   */
+  sun::ast::ClassDefinitionAST &resolvePartialClassTarget(
+      const sun::ast::ClassDefinitionAST &extension);
+
   /** Retain class templates needed by later class or method specialization.
    * For example, a concrete class with generic methods still registers its
    * source.
@@ -78,11 +84,6 @@ class ClassAnalyzer {
    * template.
    * @param classDef Source definition to validate in the current scope. */
   void validateClassDeclaration(const sun::ast::ClassDefinitionAST &classDef);
-  /** Merge pending extensions in order, rejecting duplicate method names.
-   * For example, a second extension cannot redeclare a previously merged
-   * method.
-   * @param classDef Primary definition receiving the extension methods. */
-  void mergePendingExtensions(sun::ast::ClassDefinitionAST &classDef);
   /** Move extension methods into the primary definition, rejecting name
    * clashes. For example, an extension cannot replace a method already in the
    * primary. The extension is empty after a successful merge.

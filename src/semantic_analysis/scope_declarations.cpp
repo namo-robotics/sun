@@ -196,11 +196,6 @@ ModuleScope& SemanticScopeBase::declareModule(
   return module;
 }
 
-void SemanticScopeBase::declareClassDefinition(
-    const std::string& name, sun::ast::ClassDefinitionAST& definition) {
-  classDefinitions[name] = &definition;
-}
-
 void SemanticScopeBase::declareTypeAlias(const std::string& name, TypePtr type,
                                          std::optional<SourceLocation> loc) {
   if (typeAliases.contains(name)) {
@@ -301,9 +296,20 @@ void SemanticScopeBase::declareModuleVariable(
   }
 }
 
+void SemanticScopeBase::registerTypeDeclaration(
+    const std::string& name, DeclarationId declaration, const std::string& kind,
+    std::optional<SourceLocation> location) {
+  const auto [existing, inserted] =
+      nominalDeclarations_.try_emplace(name, declaration);
+  if (!inserted && existing->second != declaration) {
+    logAndThrowError("Redefinition of " + kind + " '" + name + "'", location);
+  }
+}
+
 void SemanticScopeBase::declareClass(
     const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
     std::optional<SourceLocation> loc) {
+  registerTypeDeclaration(name, classType->getDeclarationId(), "class", loc);
   // Skip if already registered (diamond import re-registration)
   if (classes.contains(name)) {
     return;
@@ -315,6 +321,7 @@ void SemanticScopeBase::declareClass(
 void SemanticScopeBase::declareGenericClass(const std::string& name,
                                             const GenericClassInfo& info,
                                             std::optional<SourceLocation> loc) {
+  registerTypeDeclaration(name, info.declarationId, "class", loc);
   // Skip if already registered (diamond import re-registration)
   if (genericClasses.contains(name)) {
     return;
@@ -329,6 +336,8 @@ void SemanticScopeBase::declareInterface(
     const std::string& name,
     std::shared_ptr<sun::types::InterfaceType> interfaceType,
     std::optional<SourceLocation> loc) {
+  registerTypeDeclaration(name, interfaceType->getDeclarationId(), "interface",
+                          loc);
   // Skip if already registered (diamond import re-registration)
   if (interfaces.contains(name)) {
     return;
@@ -340,6 +349,7 @@ void SemanticScopeBase::declareInterface(
 void SemanticScopeBase::declareGenericInterface(
     const std::string& name, const GenericInterfaceInfo& info,
     std::optional<SourceLocation> loc) {
+  registerTypeDeclaration(name, info.declarationId, "interface", loc);
   // Skip if already registered (diamond import re-registration)
   if (genericInterfaces.contains(name)) {
     return;
@@ -352,12 +362,15 @@ void SemanticScopeBase::declareGenericInterface(
 
 void SemanticScopeBase::declareEnum(
     const std::string& name, std::shared_ptr<sun::types::EnumType> enumType) {
+  registerTypeDeclaration(name, enumType->getDeclarationId(), "enum",
+                          std::nullopt);
   // Register in current scope
   enums[name] = enumType;
 }
 
 void SemanticScopeBase::declareGenericEnum(const std::string& name,
                                            GenericEnumInfo info) {
+  registerTypeDeclaration(name, info.declarationId, "enum", std::nullopt);
   info.definitionScope = shared_from_this();
   genericEnums[name] = std::move(info);
 }
