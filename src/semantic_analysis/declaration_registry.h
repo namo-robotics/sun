@@ -38,8 +38,21 @@ using sun::support::logAndThrowError;
 
 struct SpecializationKey;
 
-/** Construction state is independent of whether source metadata exists. */
-enum class DeclarationDefinitionState { Reserved, Defined, Failed };
+/** Tracks a declaration from registration through complete semantic definition.
+ * For example, a function becomes Declared when its signature is usable and
+ * Defining while its body is checked, and Defined when that body is attached.
+ * Pending means declaration resolution is queued; Resolving means it is
+ * running. These transitions are serial.
+ */
+enum class DeclarationState {
+  Registered,
+  Pending,
+  Resolving,
+  Declared,
+  Defining,
+  Defined,
+  Failed
+};
 
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
@@ -134,7 +147,7 @@ class DeclarationRegistry {
      * Absent while only the identity is reserved. */
     std::shared_ptr<program::DeclarationRecord> declaration;
     /** Reserved metadata is not a completed semantic definition. */
-    DeclarationDefinitionState state = DeclarationDefinitionState::Reserved;
+    DeclarationState state = DeclarationState::Registered;
     /** Artifact identity retained only until a concrete record exists. */
     std::optional<PersistentDeclarationId> reservedPersistentId;
   };
@@ -465,7 +478,7 @@ class DeclarationRegistry {
   /** Read a defined record, rejecting reserved or failed declarations. */
   const program::DeclarationRecord& get(DeclarationId id) const {
     const auto& entry = entries_[getDeclarationPosition(id)];
-    if (entry.state != DeclarationDefinitionState::Defined ||
+    if (entry.state != DeclarationState::Defined ||
         !entry.declaration) {
       logAndThrowError("Semantic declaration is incomplete");
     }
@@ -503,11 +516,25 @@ class DeclarationRegistry {
   /** Retain failure when shape preparation exits without completing. */
   void failClassShapePreparation(DeclarationId id);
 
+  /** Advance declaration preparation without downgrading a complete definition.
+   * For example, resolving an array return type makes a function Declared.
+   * @param id Registered declaration local ID.
+   * @param state Next preparation state; invalid transitions are diagnosed.
+   */
+  void setDeclarationState(DeclarationId id, DeclarationState state);
+
   /** Read the construction state of a reserved local ID. */
-  DeclarationDefinitionState getDeclarationDefinitionState(
-      DeclarationId id) const {
+  DeclarationState getDeclarationState(DeclarationId id) const {
     return entries_[getDeclarationPosition(id)].state;
   }
+
+  /** Whether resolved declaration information is available for use.
+   * For example, a function's signature remains available while its body is
+   * being defined. Failed declarations are never considered declared.
+   * @param id Registered declaration local ID.
+   * @return True for Declared, Defining, or Defined; false otherwise.
+   */
+  bool isDeclarationDeclared(DeclarationId id) const;
 
   /** Enumerate selected declarations in allocation order. */
   const std::vector<DeclarationId>& ids() const { return ids_; }

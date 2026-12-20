@@ -167,6 +167,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       };
       if (!deferDeclaration(*declaration, prepare)) {
         prepare();
+        ctx_.declarationRegistry().setDeclarationState(
+            ctx_.declarationRegistry().getDeclarationId(*declaration),
+            DeclarationState::Declared);
       }
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
@@ -240,6 +243,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
     };
     if (!deferDeclaration(classDef, prepare)) {
       prepare();
+      ctx_.declarationRegistry().setDeclarationState(
+          ctx_.declarationRegistry().getDeclarationId(classDef),
+          DeclarationState::Declared);
     }
   }
 
@@ -257,6 +263,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       };
       if (!deferDeclaration(definition, prepare)) {
         prepare();
+        ctx_.declarationRegistry().setDeclarationState(
+            ctx_.declarationRegistry().getDeclarationId(definition),
+            DeclarationState::Declared);
       }
       continue;
     }
@@ -276,6 +285,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
         };
         if (!deferDeclaration(variable, prepare)) {
           prepare();
+          ctx_.declarationRegistry().setDeclarationState(
+              ctx_.declarationRegistry().getDeclarationId(variable),
+              DeclarationState::Declared);
         }
       }
       continue;
@@ -286,6 +298,9 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       auto prepare = [this, &function] { collectFunctionSignature(function); };
       if (!deferDeclaration(function, prepare)) {
         prepare();
+        ctx_.declarationRegistry().setDeclarationState(
+            ctx_.declarationRegistry().getDeclarationId(function),
+            DeclarationState::Declared);
       }
     }
   }

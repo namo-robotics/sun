@@ -35,8 +35,8 @@ const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {
   if (!id) {
     return nullptr;
   }
-  return program_->declarations_.getDeclarationDefinitionState(id) ==
-                 DeclarationDefinitionState::Defined
+  return program_->declarations_.getDeclarationState(id) ==
+                 DeclarationState::Defined
              ? &program_->declarations().get(id)
              : nullptr;
 }
@@ -55,7 +55,7 @@ std::vector<DeclarationId> SemanticSnapshot::declarations() const {
   std::vector<DeclarationId> result;
   for (size_t i = 0; i < program_->declarations_.size(); ++i) {
     if (program_->declarations_.entries_[i].state ==
-        DeclarationDefinitionState::Defined) {
+        DeclarationState::Defined) {
       result.push_back(program_->declarations_.ids()[i]);
     }
   }

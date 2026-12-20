@@ -141,7 +141,7 @@ void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
   auto& p = active();
   auto index = p.declarations_.getDeclarationPosition(id);
   require(p.declarations_.entries_[index].state ==
-              DeclarationDefinitionState::Reserved,
+              DeclarationState::Registered,
           ("Semantic record is not reserved: " + record.name).c_str());
   const auto& reserved = getDeclarationIdentity(id).specialization;
   require(!reserved || record.specialization == reserved,
@@ -151,7 +151,7 @@ void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
   description->persistentId.reset();
   const bool tracked = reserved.has_value();
   p.declarations_.entries_[index].declaration = std::move(description);
-  p.declarations_.entries_[index].state = DeclarationDefinitionState::Defined;
+  p.declarations_.entries_[index].state = DeclarationState::Defined;
   reservedDeclarationIdentities_[index] = {};
   if (!tracked) {
     trackPersistentIdDependencies(id);
@@ -164,20 +164,24 @@ void SemanticUnitBuilder::fail(DeclarationId id) {
       active()
           .declarations_
           .entries_[active().declarations_.getDeclarationPosition(id)];
-  require(entry.state == DeclarationDefinitionState::Reserved,
+  require(entry.state == DeclarationState::Registered,
           "Semantic record is not reserved");
-  entry.state = DeclarationDefinitionState::Failed;
+  entry.state = DeclarationState::Failed;
   registry_->entries_[registry_->getDeclarationPosition(id)].state =
-      DeclarationDefinitionState::Failed;
+      DeclarationState::Failed;
 }
 
 RecordState SemanticUnitBuilder::state(DeclarationId id) const {
-  switch (active().declarations_.getDeclarationDefinitionState(id)) {
-    case DeclarationDefinitionState::Reserved:
+  switch (active().declarations_.getDeclarationState(id)) {
+    case DeclarationState::Pending:
+    case DeclarationState::Resolving:
+    case DeclarationState::Defining:
+    case DeclarationState::Declared:
+    case DeclarationState::Registered:
       return RecordState::Reserved;
-    case DeclarationDefinitionState::Defined:
+    case DeclarationState::Defined:
       return RecordState::Complete;
-    case DeclarationDefinitionState::Failed:
+    case DeclarationState::Failed:
       return RecordState::Failed;
   }
   support::logAndThrowError("Unknown declaration state");
@@ -197,7 +201,7 @@ DeclarationId SemanticUnitBuilder::module(const std::string& name,
   for (size_t i = 0; i < p.declarations_.entries_.size(); ++i) {
     auto* d = p.declarations_.entries_[i].declaration.get();
     if (p.declarations_.entries_[i].state ==
-            DeclarationDefinitionState::Defined &&
+            DeclarationState::Defined &&
         d->getKind() == DeclarationKind::Module && d->name == name &&
         d->owner == owner) {
       d->origins.push_back(fragment);

@@ -10,6 +10,7 @@
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
 #include "ast/declare_type_ast.h"
+#include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "parsing/lowering_pass.h"
@@ -441,11 +442,15 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   const auto id = results->declarationRegistry.getDeclarationId(syntax);
   EXPECT_FALSE(results->declarationRegistry.getDeclarationRecord(id).getType());
   ASSERT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Pending);
   analyzer.declarations().resolvePendingDeclarations();
   const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
       results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
   EXPECT_FALSE(record.body);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Declared);
   EXPECT_FALSE(context.expressionFacts().get(syntax));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
@@ -1263,4 +1268,64 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
               std::string::npos);
   }
   EXPECT_EQ(context.scope(), scope);
+}
+
+/** Invalid generic payloads are diagnosed after their constant dimensions
+ * resolve. */
+TEST_F(TypeAnalysis_SpecializationBodies, DefersGenericEnumPayloadDimensions) {
+  prepare(R"(
+    enum Packet<T> { Data(array<T, count>) }
+    /** The body must remain unchecked while preparing its signature. */
+    function packet() Packet<i32> { return missing; }
+    const count: i64 = 2;
+  )",
+          true);
+  const auto packetId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
+  EXPECT_GT(analyzer.declarations().pendingDeclarationCount(), 0u);
+  try {
+    analyzer.declarations().resolvePendingDeclarations();
+    FAIL() << "Array payloads must be rejected";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_EQ(results->declarationRegistry.getDeclarationState(packetId),
+              DeclarationState::Failed);
+    EXPECT_NE(
+        std::string(error.what()).find("unsupported type 'array<i32, 2>'"),
+        std::string::npos);
+  }
+}
+
+/** A failed body leaves its declaration failed rather than still defining. */
+TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
+  prepare(R"(
+    /** Its signature is valid but its body references an unknown name. */
+    function value() i32 { return missing; }
+  )",
+          true);
+  auto& function = *tree->getBody().front();
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  ASSERT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Declared);
+  EXPECT_THROW(analyzer.analyzeExpr(function), sun::support::SunError);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Failed);
+  EXPECT_FALSE(results->declarationRegistry.isDeclarationDeclared(id));
+}
+
+/** An unnamed instantiation request can wait for a compile-time array size. */
+TEST_F(TypeAnalysis_SpecializationBodies, DefersUnnamedTypeRequest) {
+  prepare(R"(
+    /** Its field type depends on a constant. */
+    class Box<T> { public var values: array<T, count>; }
+    declare Box<i32>;
+    const count: i64 = 2;
+  )",
+          true);
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
+  ASSERT_GT(analyzer.declarations().pendingDeclarationCount(), 0u);
+  EXPECT_FALSE(results->declarationRegistry.isDeclarationDeclared(id));
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+  EXPECT_TRUE(results->declarationRegistry.isDeclarationDeclared(id));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }

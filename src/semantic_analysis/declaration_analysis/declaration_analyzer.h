@@ -179,9 +179,6 @@ class DeclarationAnalyzer {
                         std::function<void()> prepare);
 
  private:
-  /** Readiness of a declaration waiting for compile-time dependencies. */
-  enum class PreparationState { Pending, Resolving, Ready, Failed };
-
   /** A named array dimension evaluated in the annotation's definition context.
    */
   struct ConstantDependency {
@@ -193,39 +190,87 @@ class DeclarationAnalyzer {
   /** Deferred work and its definition scope, retained until preparation ends.
    */
   struct PendingDeclaration {
+    const sun::ast::ExprAST *syntax;
     SemanticScope *scope;
     std::function<void()> prepare;
     std::vector<ConstantDependency> constants;
-    PreparationState state = PreparationState::Pending;
   };
 
   /** Stable source-order work list, independent of recursively completed work.
    */
-  std::vector<const sun::ast::ExprAST *> pendingDeclarationOrder_;
-  /** Deferred declarations keyed by their source syntax within this session. */
-  std::map<const sun::ast::ExprAST *, PendingDeclaration> pendingDeclarations_;
+  std::vector<DeclarationId> pendingDeclarationOrder_;
+  /** Preparation tasks keyed by their registered declaration identity. */
+  std::map<DeclarationId, PendingDeclaration> pendingDeclarations_;
   /** Dependency chain used to report actual contract cycles. */
   std::vector<const sun::ast::ExprAST *> preparingDeclarations_;
 
   /** Collect value dependencies from annotations, aliases, and generic shapes.
+   * For example, `array<i32, count>` needs the value of `count` before its type
+   * can be prepared. If that dimension is unresolved, record it with its scope
+   * and source file for later evaluation; do not evaluate it here. Follow nested
+   * annotations and referenced definitions to find such dimensions there too,
+   * using each definition's own lookup context.
+   *
    * @param annotation Type whose compile-time dependencies are inspected.
-   * @param visited Alias or template syntax already inspected on this
+   * @param visitedDeclarations Alias or template syntax already inspected on this
    * traversal.
    * @param dependencies Destination for dimensions and their definition scopes.
    */
   void collectConstantDependencies(
       const sun::ast::TypeAnnotation &annotation,
-      std::set<const sun::ast::ExprAST *> &visited,
+      std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
 
-  /** Gather constants used by a declaration's annotations and inherited shapes.
+  /** Find unresolved array dimensions needed to prepare a declaration.
+   * For example, `function values() array<i32, count> { return missing; }`
+   * needs `count` to prepare its return type. Inspect the return annotation and
+   * record the unresolved dimension without checking the body. For classes and
+   * interfaces, also inspect fields, method signatures, and inherited contracts.
+   *
    * @param declaration Source syntax in its definition scope.
-   * @param visited Definitions already inspected in this dependency traversal.
+   * @param visitedDeclarations Definitions already inspected in this dependency traversal.
    * @param dependencies Destination for borrowed dimensions and their scopes.
    */
-  void collectDeclarationConstantDependencies(
+  void collectConstantDependencies(
       const sun::ast::ExprAST &declaration,
-      std::set<const sun::ast::ExprAST *> &visited,
+      std::set<const sun::ast::ExprAST *> &visitedDeclarations,
+      std::vector<ConstantDependency> &dependencies);
+
+  /** Inspect a function signature without checking its body.
+   * For example, a return type `array<i32, count>` records its unresolved count.
+   * The caller handles template filtering and declaration visitation.
+   * @param function Function whose parameter and return annotations are inspected.
+   * @param visitedDeclarations Definitions already inspected in this traversal.
+   * @param dependencies Destination for unresolved dimensions and their scopes.
+   */
+  void collectConstantDependencies(
+      const sun::ast::FunctionAST &function,
+      std::set<const sun::ast::ExprAST *> &visitedDeclarations,
+      std::vector<ConstantDependency> &dependencies);
+
+  /** Inspect enum payload annotations, including those of a requested template.
+   * For example, `Data(array<T, count>)` records its unresolved count before
+   * payload validation. The caller handles template filtering and visitation.
+   * @param enumeration Enum whose payload annotations are inspected.
+   * @param visitedDeclarations Definitions already inspected in this traversal.
+   * @param dependencies Destination for unresolved dimensions and their scopes.
+   */
+  void collectConstantDependencies(
+      const sun::ast::EnumDefinitionAST &enumeration,
+      std::set<const sun::ast::ExprAST *> &visitedDeclarations,
+      std::vector<ConstantDependency> &dependencies);
+
+  /** Inspect a declaration using its original lookup context, then restore it.
+   * For example, an alias containing `array<i32, count>` looks up count where
+   * the alias was defined, even when referenced from another module.
+   * @param declaration Declaration whose annotations are inspected.
+   * @param definitionScope Borrowed scope in which the declaration was defined.
+   * @param visitedDeclarations Definitions already inspected in this traversal.
+   * @param dependencies Destination for unresolved dimensions and their scopes.
+   */
+  void collectConstantDependenciesInDefinitionScope(
+      const sun::ast::ExprAST &declaration, SemanticScope *definitionScope,
+      std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
 
   /** Bind imports and source extensions throughout the module tree.
