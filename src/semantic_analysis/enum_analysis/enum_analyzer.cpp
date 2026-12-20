@@ -145,7 +145,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   enumType->setBaseName(enumDef.getName());
   enumType->setUnderlyingType(
       Types::fromString(enumDef.getUnderlyingTypeName()));
-  enumType->visibility = enumDef.getVisibility();
+  enumType->setVisibility(enumDef.getVisibility());
   enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
 
   // Add variants to the enum type (idempotent: declaration collection

@@ -1,6 +1,7 @@
 /** @file Semantic declaration metadata and records. */
 #pragma once
 
+#include "semantic_analysis/interface_declaration_data.h"
 #include "semantic_analysis/program/declarations/declaration_record.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
@@ -9,6 +10,9 @@ namespace sun::semantic_analysis::program {
 /** Resolved metadata for an interface declaration. */
 class InterfaceDeclarationRecord final : public DeclarationRecord {
  public:
+  /** Mutable definition stored inline during analysis; omitted from
+   * publication. */
+  std::optional<InterfaceDeclarationData> frontend;
   /** Resolved language type or callable signature. */
   TypeId type;
   /** Resolved lifetimes at this type use; excluded from persistent type
@@ -39,9 +43,11 @@ class InterfaceDeclarationRecord final : public DeclarationRecord {
     return DeclarationKind::Interface;
   }
 
-  /** Copy this concrete record and all of its owned metadata. */
+  /** Copy resolved metadata without retaining mutable frontend definitions. */
   std::unique_ptr<DeclarationRecord> clone() const override {
-    return std::make_unique<InterfaceDeclarationRecord>(*this);
+    auto result = std::make_unique<InterfaceDeclarationRecord>(*this);
+    result->frontend.reset();
+    return result;
   }
 };
 

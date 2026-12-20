@@ -2,6 +2,9 @@
  */
 #pragma once
 
+#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/program/declarations/interface_declaration_record.h"
 #include "types/types.h"
 
 /** Registers declarations and their nominal types during semantic analysis. */
@@ -54,7 +57,7 @@ class TypeRegistry {
       nominalTypes_;
 
   /** Looks up the class, interface, or enum type for a declaration identity. */
-  template <typename T>
+  template <typename T, typename Record>
   std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
     const auto& record = declarations_.getDeclarationRecord(id);
     if (declarations_.getSourceKind(id) != kind) {
@@ -65,7 +68,14 @@ class TypeRegistry {
     if (found != nominalTypes_.end()) {
       return std::static_pointer_cast<T>(found->second);
     }
-    auto type = std::make_shared<T>(record.name);
+    auto& entry =
+        declarations_.entries_[declarations_.getDeclarationPosition(id)];
+    auto declaration = std::static_pointer_cast<Record>(entry.declaration);
+    if (!declaration->frontend) {
+      declaration->frontend.emplace();
+      declaration->frontend->name = record.name;
+    }
+    auto type = std::make_shared<T>(declaration);
     type->declarationId_ = id;
     type->declarationSession_ = declarations_.getSessionIdentity();
     nominalTypes_.emplace(id, type);
@@ -99,7 +109,8 @@ class TypeRegistry {
 
   /** Get a source class before its source name has been assigned. */
   std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id) {
-    return nominalType<sun::types::ClassType>(id, DeclarationKind::Class);
+    return nominalType<sun::types::ClassType, program::ClassDeclarationRecord>(
+        id, DeclarationKind::Class);
   }
 
   /** Bind the current source name to a source class's existing identity. */
@@ -111,7 +122,7 @@ class TypeRegistry {
       sun::support::logAndThrowError(
           "Cannot change a nominal type's assigned source name");
     }
-    type->name_ = name.lookupName();
+    type->getDeclarationData().name = name.lookupName();
     type->setQualifiedName(name);
     type->setBaseName(name.baseName);
     return type;
@@ -119,8 +130,9 @@ class TypeRegistry {
 
   /** Get a source interface before its source name has been assigned. */
   std::shared_ptr<sun::types::InterfaceType> getInterface(DeclarationId id) {
-    return nominalType<sun::types::InterfaceType>(id,
-                                                  DeclarationKind::Interface);
+    return nominalType<sun::types::InterfaceType,
+                       program::InterfaceDeclarationRecord>(
+        id, DeclarationKind::Interface);
   }
 
   /** Bind the current source name to a source interface's identity. */
@@ -132,7 +144,7 @@ class TypeRegistry {
       sun::support::logAndThrowError(
           "Cannot change a nominal type's assigned source name");
     }
-    type->name = name.lookupName();
+    type->getDeclarationData().name = name.lookupName();
     type->setQualifiedName(name);
     type->setBaseName(name.baseName);
     return type;
@@ -140,7 +152,8 @@ class TypeRegistry {
 
   /** Get a source enum before its source name has been assigned. */
   std::shared_ptr<sun::types::EnumType> getEnum(DeclarationId id) {
-    return nominalType<sun::types::EnumType>(id, DeclarationKind::Enum);
+    return nominalType<sun::types::EnumType, program::EnumDeclarationRecord>(
+        id, DeclarationKind::Enum);
   }
 
   /** Bind the current source name to a source enum's existing identity. */
@@ -152,7 +165,7 @@ class TypeRegistry {
       sun::support::logAndThrowError(
           "Cannot change a nominal type's assigned source name");
     }
-    type->name_ = name.lookupName();
+    type->getDeclarationData().name = name.lookupName();
     type->setQualifiedName(name);
     type->setBaseName(name.baseName);
     return type;
@@ -184,9 +197,9 @@ class TypeRegistry {
       DeclarationId id, const QualifiedName& name, const QualifiedName& source,
       const std::vector<sun::types::TypePtr>& arguments) {
     auto type = getClass(id, name);
-    type->baseGenericName = source.lookupName();
+    type->getDeclarationData().baseGenericName = source.lookupName();
     type->setBaseName(source.display());
-    type->typeArguments = arguments;
+    type->getDeclarationData().typeArguments = arguments;
     type->setGenericQualifiedName(source);
     return type;
   }
@@ -196,7 +209,7 @@ class TypeRegistry {
       DeclarationId declaration, const QualifiedName& name,
       std::vector<std::string> typeParams) {
     auto type = getInterface(declaration, name);
-    type->typeParameters = std::move(typeParams);
+    type->getDeclarationData().typeParameters = std::move(typeParams);
     return type;
   }
 
@@ -205,9 +218,9 @@ class TypeRegistry {
       DeclarationId id, const QualifiedName& name, const QualifiedName& source,
       const std::vector<sun::types::TypePtr>& arguments) {
     auto type = getInterface(id, name);
-    type->baseGenericName = source.lookupName();
+    type->getDeclarationData().baseGenericName = source.lookupName();
     type->setBaseName(source.baseName);
-    type->typeArguments = arguments;
+    type->getDeclarationData().typeArguments = arguments;
     type->setGenericQualifiedName(source);
     return type;
   }

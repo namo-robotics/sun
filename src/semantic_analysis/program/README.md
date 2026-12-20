@@ -483,6 +483,11 @@ fields therefore live on `ClassDeclarationRecord`, alongside completed interface
 conformance. Semantic consumers use `nominalMembers` to read class fields, enum
 variants, or interface method slots from their published owner.
 
+During frontend analysis, class, interface, and enum records store their mutable
+definitions inline. Their nominal type views only borrow those records. Record
+cloning removes frontend data, and publication rejects retained mutable
+definitions. Published metadata remains independent of the analysis session.
+
 Typed match arms retain their selected variants and reference type. Concrete
 class patterns and enum payload patterns share checked binding identities;
 interface borrows preserve their existing view representation. Index getter calls

@@ -101,6 +101,7 @@ struct IdentityType {
  * Frontend-only associations remain in the analysis session's registry.
  */
 class DeclarationRegistry {
+  friend class TypeRegistry;
   friend class program::SemanticUnit;
   friend class program::SemanticUnitBuilder;
   friend class program::SemanticSnapshot;
@@ -111,8 +112,9 @@ class DeclarationRegistry {
    * and concrete record are known.
    */
   struct DeclarationEntry {
-    /** Concrete record, absent while only the identity is reserved. */
-    std::unique_ptr<program::DeclarationRecord> declaration;
+    /** Owns the concrete record; nominal type views hold only weak references.
+     * Absent while only the identity is reserved. */
+    std::shared_ptr<program::DeclarationRecord> declaration;
     /** Reserved metadata is not a completed semantic definition. */
     DeclarationDefinitionState state = DeclarationDefinitionState::Reserved;
     /** Artifact identity retained only until a concrete record exists. */

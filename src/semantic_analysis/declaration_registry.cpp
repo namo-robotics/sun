@@ -641,18 +641,31 @@ void DeclarationRegistry::defineDeclaration(
         static_cast<program::LambdaDeclarationRecord&>(*entry.declaration) =
             static_cast<const program::LambdaDeclarationRecord&>(record);
         break;
-      case DeclarationKind::Class:
-        static_cast<program::ClassDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::ClassDeclarationRecord&>(record);
+      case DeclarationKind::Class: {
+        auto& target =
+            static_cast<program::ClassDeclarationRecord&>(*entry.declaration);
+        auto frontend = std::move(target.frontend);
+        target = static_cast<const program::ClassDeclarationRecord&>(record);
+        target.frontend = std::move(frontend);
         break;
-      case DeclarationKind::Interface:
-        static_cast<program::InterfaceDeclarationRecord&>(*entry.declaration) =
+      }
+      case DeclarationKind::Interface: {
+        auto& target = static_cast<program::InterfaceDeclarationRecord&>(
+            *entry.declaration);
+        auto frontend = std::move(target.frontend);
+        target =
             static_cast<const program::InterfaceDeclarationRecord&>(record);
+        target.frontend = std::move(frontend);
         break;
-      case DeclarationKind::Enum:
-        static_cast<program::EnumDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::EnumDeclarationRecord&>(record);
+      }
+      case DeclarationKind::Enum: {
+        auto& target =
+            static_cast<program::EnumDeclarationRecord&>(*entry.declaration);
+        auto frontend = std::move(target.frontend);
+        target = static_cast<const program::EnumDeclarationRecord&>(record);
+        target.frontend = std::move(frontend);
         break;
+      }
       case DeclarationKind::Variable:
         static_cast<program::VariableDeclarationRecord&>(*entry.declaration) =
             static_cast<const program::VariableDeclarationRecord&>(record);

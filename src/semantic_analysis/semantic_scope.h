@@ -1080,7 +1080,7 @@ inline bool isLibraryScope(const std::string& name) {
  */
 inline sun::semantic_analysis::ItemRef accessItem(
     const std::shared_ptr<sun::types::ClassType>& c) {
-  return {"class", c->getDisplayName(), "", c->visibility,
+  return {"class", c->getDisplayName(), "", c->getVisibility(),
           c->getDeclarationId()};
 }
 
@@ -1097,7 +1097,7 @@ inline sun::semantic_analysis::ItemRef accessItem(const GenericClassInfo* g) {
  */
 inline sun::semantic_analysis::ItemRef accessItem(
     const std::shared_ptr<sun::types::InterfaceType>& i) {
-  return {"interface", i->getBaseName(), "", i->visibility,
+  return {"interface", i->getBaseName(), "", i->getVisibility(),
           i->getDeclarationId()};
 }
 
@@ -1115,7 +1115,8 @@ inline sun::semantic_analysis::ItemRef accessItem(
  */
 inline sun::semantic_analysis::ItemRef accessItem(
     const std::shared_ptr<sun::types::EnumType>& e) {
-  return {"enum", e->getBaseName(), "", e->visibility, e->getDeclarationId()};
+  return {"enum", e->getBaseName(), "", e->getVisibility(),
+          e->getDeclarationId()};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.

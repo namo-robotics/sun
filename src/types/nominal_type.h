@@ -21,8 +21,36 @@ class NominalType : public Type {
   friend class sun::semantic_analysis::TypeRegistry;
   DeclarationId declarationId_;
   std::shared_ptr<const int> declarationSession_;
+  /** Type views never keep their defining declarations alive. */
+  std::weak_ptr<sun::semantic_analysis::program::DeclarationRecord>
+      declaration_;
 
  protected:
+  /** Borrow a declaration whose definition is owned by its registry.
+   * @param declaration Registered class, interface, or enum record.
+   */
+  explicit NominalType(
+      const std::shared_ptr<sun::semantic_analysis::program::DeclarationRecord>&
+          declaration)
+      : declaration_(declaration) {}
+
+  /** Read the definition stored inline in the expected declaration record.
+   * For example, ClassType reads the fields of its ClassDeclarationRecord.
+   * @return Mutable definition during analysis; stale or mismatched views fail.
+   */
+  template <typename Record>
+  auto& getDeclarationDefinition() const {
+    const auto declaration = declaration_.lock();
+    if (!declaration) {
+      logAndThrowError("Nominal type refers to an expired declaration");
+    }
+    auto* record = dynamic_cast<Record*>(declaration.get());
+    if (!record || !record->frontend) {
+      logAndThrowError("Nominal type has no matching frontend declaration");
+    }
+    return *record->frontend;
+  }
+
   /** Reports whether both nominal types belong to the same analysis session. */
   bool sameSession(const NominalType& other) const {
     return declarationSession_ == other.declarationSession_;

@@ -340,6 +340,11 @@ contract also writes its resolved signature, fields, or storage type to the
 registry. Regression tests inspect typed records before body analysis and after
 pending declaration completion.
 
+Frontend class, interface, and enum definitions are stored inline in their
+declaration records. Their `NominalType` views borrow those records rather than
+owning separate definitions. Publication retains detached ID-based records and
+rejects mutable frontend data. Structural types remain independent type descriptions.
+
 Concrete source classes now complete interface conformance and inherited default
 method signatures during collection, or when their pending constants resolve.
 Same-module source partial methods join the primary definition before collection;

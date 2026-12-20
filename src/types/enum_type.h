@@ -3,6 +3,7 @@
 
 #include <cassert>
 
+#include "semantic_analysis/program/declarations/enum_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
@@ -11,19 +12,6 @@
 
 /** Defines shared type descriptions used throughout the compiler. */
 namespace sun::types {
-/**
- * Enum variant information
- */
-struct EnumVariant {
-  std::string name;
-  int64_t value;  // Tag bits; the enum representation determines signedness
-  std::vector<TypePtr> payloadTypes;  // empty = unit variant
-  DeclarationId declarationId;
-
-  /** Reports whether this object has payload. */
-  bool hasPayload() const { return !payloadTypes.empty(); }
-};
-
 // Forward declaration for EnumType
 class EnumType;
 /** Shared ownership of a semantic enum description. */
@@ -36,62 +24,65 @@ using EnumTypePtr = std::shared_ptr<EnumType>;
  */
 class EnumType : public NominalType {
   friend class sun::semantic_analysis::TypeRegistry;
-  std::string
-      name_;  // Source-qualified spelling for diagnostic type signatures.
-  std::string baseName_;  // User-written base name (e.g., "Color")
-  std::vector<EnumVariant> variants;
-  TypePtr underlyingType_ = std::make_shared<PrimitiveType>(Kind::Int32);
-  std::string genericBase_;           // e.g. "Option" for Option_i32
-  std::vector<TypePtr> genericArgs_;  // e.g. [i32] for Option_i32
-  sun::semantic_analysis::QualifiedName qualifiedName_;
 
-  sun::semantic_analysis::QualifiedName genericQualifiedName_;
+  /** Access the definition stored in the defining declaration record. */
+  sun::semantic_analysis::EnumDeclarationData& getDeclarationData() const {
+    return getDeclarationDefinition<
+        sun::semantic_analysis::program::EnumDeclarationRecord>();
+  }
 
  public:
   /** The original template name, independent of specialization and source
    * aliases. */
   const sun::semantic_analysis::QualifiedName& getGenericQualifiedName() const {
-    return genericQualifiedName_;
+    return getDeclarationData().genericQualifiedName;
   }
 
   /** Record the template that produced this type. */
-  void setGenericQualifiedName(sun::semantic_analysis::QualifiedName name) {
-    genericQualifiedName_ = std::move(name);
+  void setGenericQualifiedName(
+      sun::semantic_analysis::QualifiedName qualifiedName) {
+    getDeclarationData().genericQualifiedName = std::move(qualifiedName);
   }
 
-  sun::semantic_analysis::Visibility visibility =
-      sun::semantic_analysis::Visibility::Private;
+  /** Read the declaration's access level. */
+  sun::semantic_analysis::Visibility getVisibility() const {
+    return getDeclarationData().visibility;
+  }
+
+  /** Set the access level during declaration registration. */
+  void setVisibility(sun::semantic_analysis::Visibility visibility) {
+    getDeclarationData().visibility = visibility;
+  }
 
   /**
    * Source spelling; declaration records carry module ownership.
    */
   const sun::semantic_analysis::QualifiedName& getQualifiedName() const {
-    return qualifiedName_;
+    return getDeclarationData().qualifiedName;
   }
 
   /** Records the declaration name together with its enclosing scopes. */
   void setQualifiedName(sun::semantic_analysis::QualifiedName qn) {
-    qualifiedName_ = std::move(qn);
+    getDeclarationData().qualifiedName = std::move(qn);
   }
 
-  /** Creates a semantic enum descriptor with its name and optional variants. */
-  EnumType(std::string name_, std::string baseName = "")
-      : name_(std::move(name_)), baseName_(std::move(baseName)) {}
-
-  /** Creates a semantic enum descriptor with its name and optional variants. */
-  EnumType(std::string name_, std::vector<EnumVariant> vars,
-           std::string baseName = "")
-      : name_(std::move(name_)),
-        variants(std::move(vars)),
-        baseName_(std::move(baseName)) {}
+  /** Borrow the declaration that directly owns this enum definition.
+   * @param declaration Registered enum declaration record.
+   */
+  explicit EnumType(
+      const std::shared_ptr<
+          sun::semantic_analysis::program::EnumDeclarationRecord>& declaration)
+      : NominalType(declaration) {}
 
   /** Return the integer type used to store the enum tag. */
-  const TypePtr& getUnderlyingType() const { return underlyingType_; }
+  const TypePtr& getUnderlyingType() const {
+    return getDeclarationData().underlyingType;
+  }
 
   /** Set the integer representation before generating enum storage. */
   void setUnderlyingType(TypePtr type) {
     assert(type && type->isIntegral());
-    underlyingType_ = std::move(type);
+    getDeclarationData().underlyingType = std::move(type);
   }
 
   // The kind every value of this class carries; TypeCheck<T> keys off it
@@ -101,64 +92,77 @@ class EnumType : public NominalType {
   Kind getKind() const override { return StaticKind; }
 
   /** Returns the declared name used to identify this object. */
-  const std::string& getName() const { return name_; }
+  const std::string& getName() const { return getDeclarationData().name; }
 
   /** Provides the alternatives declared by this enum. */
-  const std::vector<EnumVariant>& getVariants() const { return variants; }
+  const std::vector<EnumVariant>& getVariants() const {
+    return getDeclarationData().variants;
+  }
 
   /**
    * Base name accessor
    */
   const std::string& getBaseName() const {
-    return baseName_.empty() ? name_ : baseName_;
+    const auto& definition = getDeclarationData();
+    return definition.baseName.empty() ? definition.name : definition.baseName;
   }
 
   /** Reports whether the unqualified declaration name is available. */
-  bool hasBaseName() const { return !baseName_.empty(); }
+  bool hasBaseName() const { return !getDeclarationData().baseName.empty(); }
 
   /** Sets the unqualified declaration name without changing its enclosing
    * scopes. */
-  void setBaseName(std::string baseName) { baseName_ = std::move(baseName); }
+  void setBaseName(std::string baseName) {
+    getDeclarationData().baseName = std::move(baseName);
+  }
 
   /**
    * Generic specialization origin (e.g. Option_i32 records base "Option" and
    * args [i32]); empty for non-generic enums.
    */
   void setGenericOrigin(std::string base, std::vector<TypePtr> args) {
-    genericBase_ = std::move(base);
-    genericArgs_ = std::move(args);
+    auto& definition = getDeclarationData();
+    definition.genericBase = std::move(base);
+    definition.genericArguments = std::move(args);
   }
 
   /** Returns the original generic declaration. */
-  const std::string& getGenericBase() const { return genericBase_; }
+  const std::string& getGenericBase() const {
+    return getDeclarationData().genericBase;
+  }
 
   /** Returns the generic type arguments. */
-  const std::vector<TypePtr>& getGenericArgs() const { return genericArgs_; }
+  const std::vector<TypePtr>& getGenericArgs() const {
+    return getDeclarationData().genericArguments;
+  }
 
   /** Reports whether this type represents generic specialization values. */
-  bool isGenericSpecialization() const { return !genericBase_.empty(); }
+  bool isGenericSpecialization() const {
+    return !getDeclarationData().genericBase.empty();
+  }
 
   /**
    * Get user-friendly display name for error messages
    */
   std::string getDisplayName() const {
-    if (isGenericSpecialization()) {
-      std::string result = genericBase_ + "<";
-      for (size_t i = 0; i < genericArgs_.size(); ++i) {
+    const auto& definition = getDeclarationData();
+    if (!definition.genericBase.empty()) {
+      std::string result = definition.genericBase + "<";
+      for (size_t i = 0; i < definition.genericArguments.size(); ++i) {
         if (i > 0) {
           result += ", ";
         }
-        result += genericArgs_[i]->toDisplayString();
+        result += definition.genericArguments[i]->toDisplayString();
       }
       return result + ">";
     }
-    if (!baseName_.empty()) {
-      return baseName_;
+    if (!definition.baseName.empty()) {
+      return definition.baseName;
     }
-    if (!qualifiedName_.empty()) {
-      return qualifiedName_.display();
+    if (!definition.qualifiedName.empty()) {
+      return definition.qualifiedName.display();
     }
-    return name_;
+    return definition.name;
   }
 
   /** Returns a source-facing type name without internal compiler prefixes. */
@@ -167,6 +171,7 @@ class EnumType : public NominalType {
   /** Register a variant once, retaining its declaration identity. */
   void addVariant(const std::string& variantName, int64_t value,
                   DeclarationId declarationId = {}) {
+    auto& variants = getDeclarationData().variants;
     for (const auto& v : variants) {
       if (v.name == variantName) {
         return;
@@ -182,7 +187,7 @@ class EnumType : public NominalType {
    */
   void setVariantPayloadTypes(const std::string& variantName,
                               std::vector<TypePtr> payloadTypes) {
-    for (auto& v : variants) {
+    for (auto& v : getDeclarationData().variants) {
       if (v.name == variantName) {
         v.payloadTypes = std::move(payloadTypes);
         return;
@@ -195,7 +200,7 @@ class EnumType : public NominalType {
    * True if any variant carries a payload (tagged-union representation)
    */
   bool hasPayload() const {
-    for (const auto& v : variants) {
+    for (const auto& v : getDeclarationData().variants) {
       if (v.hasPayload()) {
         return true;
       }
@@ -205,7 +210,7 @@ class EnumType : public NominalType {
 
   /** Returns the variant stored by this object. */
   const EnumVariant* getVariant(const std::string& variantName) const {
-    for (const auto& variant : variants) {
+    for (const auto& variant : getDeclarationData().variants) {
       if (variant.name == variantName) {
         return &variant;
       }
@@ -223,10 +228,10 @@ class EnumType : public NominalType {
   /**
    * Get the number of variants
    */
-  size_t getNumVariants() const { return variants.size(); }
+  size_t getNumVariants() const { return getDeclarationData().variants.size(); }
 
   /** Returns a readable representation for diagnostics and debugging. */
-  std::string toString() const override { return name_; }
+  std::string toString() const override { return getDeclarationData().name; }
 
   /** Reports whether the other type has the same semantic identity. */
   bool equals(const Type& other) const override {
