@@ -322,9 +322,9 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
       break;
     case ASTNodeType::DECLARE_TYPE: {
       const auto& node = static_cast<const sun::ast::DeclareTypeAST&>(root);
-      if (node.hasAlias()) {
-        declare(DeclarationKind::Alias, node.getAliasName());
-      }
+      // Unnamed instantiation requests also need an identity for deferred work.
+      // They do not publish an alias or introduce a source-visible name.
+      declare(DeclarationKind::Alias, node.hasAlias() ? node.getAliasName() : "");
       break;
     }
     case ASTNodeType::MATCH: {

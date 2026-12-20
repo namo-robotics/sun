@@ -17,7 +17,7 @@ namespace sun::semantic_analysis {
 
 void DeclarationAnalyzer::collectConstantDependencies(
     const ast::TypeAnnotation& annotation,
-    std::set<const ast::ExprAST*>& visited,
+    std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
   for (const auto& dimension : annotation.arrayDimensions) {
     if (!dimension.size) {
@@ -26,16 +26,18 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
   }
   if (annotation.elementType) {
-    collectConstantDependencies(*annotation.elementType, visited, dependencies);
+    collectConstantDependencies(*annotation.elementType, visitedDeclarations,
+                                dependencies);
   }
   if (annotation.returnType) {
-    collectConstantDependencies(*annotation.returnType, visited, dependencies);
+    collectConstantDependencies(*annotation.returnType, visitedDeclarations,
+                                dependencies);
   }
   for (const auto& parameter : annotation.paramTypes) {
-    collectConstantDependencies(*parameter, visited, dependencies);
+    collectConstantDependencies(*parameter, visitedDeclarations, dependencies);
   }
   for (const auto& argument : annotation.typeArguments) {
-    collectConstantDependencies(*argument, visited, dependencies);
+    collectConstantDependencies(*argument, visitedDeclarations, dependencies);
   }
   for (auto* scope = ctx_.scope(); scope; scope = scope->parent) {
     if (scope->typeAliases.contains(annotation.baseName)) {
@@ -43,11 +45,8 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
     if (auto found = scope->typeAliasDeclarations.find(annotation.baseName);
         found != scope->typeAliasDeclarations.end()) {
-      SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
-      SemanticContext::SourceFileGuard file(ctx_,
-                                            found->second->getSourceFileId());
-      collectDeclarationConstantDependencies(*found->second, visited,
-                                             dependencies);
+      collectConstantDependenciesInDefinitionScope(
+          *found->second, scope, visitedDeclarations, dependencies);
       return;
     }
   }
@@ -55,104 +54,134 @@ void DeclarationAnalyzer::collectConstantDependencies(
     const auto found =
         ctx_.interfaceDefinitions.find(interfaceType->getDeclarationId());
     if (found != ctx_.interfaceDefinitions.end()) {
-      SemanticContext::ScopeSwitchGuard scope(ctx_, found->second.scope);
-      SemanticContext::SourceFileGuard file(
-          ctx_, found->second.node->getSourceFileId());
-      collectDeclarationConstantDependencies(*found->second.node, visited,
-                                             dependencies);
+      collectConstantDependenciesInDefinitionScope(
+          *found->second.node, found->second.scope, visitedDeclarations,
+          dependencies);
     }
   } else if (const auto* generic =
                  ctx_.lookupGenericInterface(annotation.baseName)) {
     const auto definitionScope = generic->definitionScope.lock();
-    SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope.get());
-    SemanticContext::SourceFileGuard file(ctx_,
-                                          generic->AST->getSourceFileId());
-    collectDeclarationConstantDependencies(*generic->AST, visited,
-                                           dependencies);
+    collectConstantDependenciesInDefinitionScope(
+        *generic->AST, definitionScope.get(), visitedDeclarations,
+        dependencies);
   }
   if (!annotation.typeArguments.empty()) {
-    if (const auto* generic = ctx_.lookupGenericClass(annotation.baseName)) {
+    if (const auto* generic = ctx_.lookupGenericEnum(annotation.baseName)) {
       const auto definitionScope = generic->definitionScope.lock();
       SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope.get());
       SemanticContext::SourceFileGuard file(ctx_,
                                             generic->AST->getSourceFileId());
-      collectDeclarationConstantDependencies(*generic->AST, visited,
-                                             dependencies);
+      if (visitedDeclarations.insert(generic->AST).second) {
+        collectConstantDependencies(*generic->AST, visitedDeclarations,
+                                    dependencies);
+      }
+    }
+    if (const auto* generic = ctx_.lookupGenericClass(annotation.baseName)) {
+      const auto definitionScope = generic->definitionScope.lock();
+      collectConstantDependenciesInDefinitionScope(
+          *generic->AST, definitionScope.get(), visitedDeclarations,
+          dependencies);
     }
   }
 }
 
-void DeclarationAnalyzer::collectDeclarationConstantDependencies(
-    const ast::ExprAST& declaration, std::set<const ast::ExprAST*>& visited,
+void DeclarationAnalyzer::collectConstantDependencies(
+    const ast::ExprAST& declaration,
+    std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
-  if (!visited.insert(&declaration).second) {
+  if (!visitedDeclarations.insert(&declaration).second) {
     return;
   }
-  /** Inspect a callable's signature without looking at any body statements. */
-  auto collectSignature = [&](const ast::FunctionAST& function) {
-    SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
-    const auto& prototype = function.getProto();
-    for (const auto& [name, type] : prototype.getArgs()) {
-      collectConstantDependencies(type, visited, dependencies);
-    }
-    if (prototype.hasReturnType()) {
-      collectConstantDependencies(*prototype.getReturnType(), visited,
-                                  dependencies);
-    }
-  };
   if (const auto* alias =
           dynamic_cast<const ast::DeclareTypeAST*>(&declaration)) {
-    collectConstantDependencies(alias->getTypeAnnotation(), visited,
+    collectConstantDependencies(alias->getTypeAnnotation(), visitedDeclarations,
                                 dependencies);
   } else if (const auto* variable =
                  dynamic_cast<const ast::VariableCreationAST*>(&declaration)) {
     if (variable->hasTypeAnnotation()) {
-      collectConstantDependencies(*variable->getTypeAnnotation(), visited,
-                                  dependencies);
+      collectConstantDependencies(*variable->getTypeAnnotation(),
+                                  visitedDeclarations, dependencies);
     }
   } else if (const auto* enumeration =
                  dynamic_cast<const ast::EnumDefinitionAST*>(&declaration)) {
     if (!enumeration->isGeneric()) {
-      for (const auto& variant : enumeration->getVariants()) {
-        for (const auto& payload : variant.payloadTypes) {
-          collectConstantDependencies(payload, visited, dependencies);
-        }
-      }
+      collectConstantDependencies(*enumeration, visitedDeclarations,
+                                  dependencies);
     }
   } else if (const auto* function =
                  dynamic_cast<const ast::FunctionAST*>(&declaration)) {
     if (!ctx_.state().prototypes.isTemplate(function->getProto())) {
-      collectSignature(*function);
+      collectConstantDependencies(*function, visitedDeclarations, dependencies);
     }
   } else if (const auto* interface =
                  dynamic_cast<const ast::InterfaceDefinitionAST*>(
                      &declaration)) {
     if (interface->getParent()) {
-      collectConstantDependencies(*interface->getParent(), visited,
+      collectConstantDependencies(*interface->getParent(), visitedDeclarations,
                                   dependencies);
     }
     for (const auto& field : interface->getFields()) {
-      collectConstantDependencies(field.type, visited, dependencies);
+      collectConstantDependencies(field.type, visitedDeclarations,
+                                  dependencies);
     }
     for (const auto& method : interface->getMethods()) {
-      collectSignature(*method.function);
+      collectConstantDependencies(*method.function, visitedDeclarations,
+                                  dependencies);
     }
   } else if (const auto* definition =
                  dynamic_cast<const ast::ClassDefinitionAST*>(&declaration)) {
     for (const auto& interface : definition->getImplementedInterfaces()) {
-      collectConstantDependencies(ast::TypeAnnotation(interface.name), visited,
-                                  dependencies);
+      collectConstantDependencies(ast::TypeAnnotation(interface.name),
+                                  visitedDeclarations, dependencies);
       for (const auto& argument : interface.typeArguments) {
-        collectConstantDependencies(argument, visited, dependencies);
+        collectConstantDependencies(argument, visitedDeclarations,
+                                    dependencies);
       }
     }
     for (const auto& field : definition->getFields()) {
-      collectConstantDependencies(field.type, visited, dependencies);
+      collectConstantDependencies(field.type, visitedDeclarations,
+                                  dependencies);
     }
     for (const auto& method : definition->getMethods()) {
-      collectSignature(*method.function);
+      collectConstantDependencies(*method.function, visitedDeclarations,
+                                  dependencies);
     }
   }
+}
+
+void DeclarationAnalyzer::collectConstantDependencies(
+    const ast::FunctionAST& function,
+    std::set<const ast::ExprAST*>& visitedDeclarations,
+    std::vector<ConstantDependency>& dependencies) {
+  SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
+  const auto& prototype = function.getProto();
+  for (const auto& [name, type] : prototype.getArgs()) {
+    collectConstantDependencies(type, visitedDeclarations, dependencies);
+  }
+  if (prototype.hasReturnType()) {
+    collectConstantDependencies(*prototype.getReturnType(), visitedDeclarations,
+                                dependencies);
+  }
+}
+
+void DeclarationAnalyzer::collectConstantDependencies(
+    const ast::EnumDefinitionAST& enumeration,
+    std::set<const ast::ExprAST*>& visitedDeclarations,
+    std::vector<ConstantDependency>& dependencies) {
+  for (const auto& variant : enumeration.getVariants()) {
+    for (const auto& payload : variant.payloadTypes) {
+      collectConstantDependencies(payload, visitedDeclarations, dependencies);
+    }
+  }
+}
+
+void DeclarationAnalyzer::collectConstantDependenciesInDefinitionScope(
+    const ast::ExprAST& declaration, SemanticScope* definitionScope,
+    std::set<const ast::ExprAST*>& visitedDeclarations,
+    std::vector<ConstantDependency>& dependencies) {
+  SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope);
+  SemanticContext::SourceFileGuard file(ctx_, declaration.getSourceFileId());
+  collectConstantDependencies(declaration, visitedDeclarations, dependencies);
 }
 
 bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
@@ -163,9 +192,9 @@ bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
       declaration.isPrecompiled()) {
     return false;
   }
-  std::set<const ast::ExprAST*> visited;
+  std::set<const ast::ExprAST*> visitedDeclarations;
   std::vector<ConstantDependency> dependencies;
-  collectDeclarationConstantDependencies(declaration, visited, dependencies);
+  collectConstantDependencies(declaration, visitedDeclarations, dependencies);
   const auto* variable =
       dynamic_cast<const ast::VariableCreationAST*>(&declaration);
   const bool inferred = variable && !variable->hasTypeAnnotation();
@@ -173,25 +202,30 @@ bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
   if (!pending) {
     return false;
   }
+  const auto id = ctx_.declarationRegistry().getDeclarationId(declaration);
   if (pendingDeclarations_
-          .emplace(&declaration,
-                   PendingDeclaration{ctx_.scope(), std::move(prepare),
-                                      std::move(dependencies)})
+          .emplace(id, PendingDeclaration{&declaration, ctx_.scope(),
+                                          std::move(prepare),
+                                          std::move(dependencies)})
           .second) {
-    pendingDeclarationOrder_.push_back(&declaration);
+    pendingDeclarationOrder_.push_back(id);
+    ctx_.declarationRegistry().setDeclarationState(id,
+                                                   DeclarationState::Pending);
   }
   return true;
 }
 
 void DeclarationAnalyzer::requirePreparedDeclaration(
     const ast::ExprAST& declaration) {
-  const auto found = pendingDeclarations_.find(&declaration);
+  auto& registry = ctx_.declarationRegistry();
+  const auto id = registry.getDeclarationId(declaration);
+  const auto found = pendingDeclarations_.find(id);
   if (found == pendingDeclarations_.end() ||
-      found->second.state == PreparationState::Ready) {
+      registry.isDeclarationDeclared(id)) {
     return;
   }
   auto& pending = found->second;
-  if (pending.state == PreparationState::Failed) {
+  if (registry.getDeclarationState(id) == DeclarationState::Failed) {
     support::logAndThrowError("Declaration preparation previously failed",
                               declaration.getLocation());
   }
@@ -200,7 +234,7 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
         "Unresolved compile-time declaration dependency during collection",
         declaration.getLocation());
   }
-  if (pending.state == PreparationState::Resolving) {
+  if (registry.getDeclarationState(id) == DeclarationState::Resolving) {
     std::string chain;
     for (const auto* dependency : preparingDeclarations_) {
       chain += dependency->toString() + " -> ";
@@ -209,7 +243,7 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
                                   chain + declaration.toString(),
                               declaration.getLocation());
   }
-  pending.state = PreparationState::Resolving;
+  registry.setDeclarationState(id, DeclarationState::Resolving);
   preparingDeclarations_.push_back(&declaration);
   auto restore =
       llvm::make_scope_exit([&] { preparingDeclarations_.pop_back(); });
@@ -224,16 +258,17 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
       sema_.typeResolver().resolveArrayDimension(*dependency.dimension);
     }
     pending.prepare();
-    pending.state = PreparationState::Ready;
+    registry.setDeclarationState(id, DeclarationState::Declared);
   } catch (...) {
-    pending.state = PreparationState::Failed;
+    registry.setDeclarationState(id, DeclarationState::Failed);
     throw;
   }
 }
 
 void DeclarationAnalyzer::resolvePendingDeclarations() {
   for (size_t index = 0; index < pendingDeclarationOrder_.size(); ++index) {
-    requirePreparedDeclaration(*pendingDeclarationOrder_[index]);
+    requirePreparedDeclaration(
+        *pendingDeclarations_.at(pendingDeclarationOrder_[index]).syntax);
   }
 }
 
@@ -246,10 +281,12 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
                              const std::string& baseName) {
     bool found = false;
     for (size_t index = 0; index < pendingDeclarationOrder_.size(); ++index) {
-      const auto* syntax = pendingDeclarationOrder_[index];
-      const auto* function = dynamic_cast<const ast::FunctionAST*>(syntax);
+      const auto id = pendingDeclarationOrder_[index];
+      const auto& pending = pendingDeclarations_.at(id);
+      const auto* function =
+          dynamic_cast<const ast::FunctionAST*>(pending.syntax);
       if (function && function->getProto().getName() == baseName &&
-          pendingDeclarations_.at(syntax).scope == scope) {
+          pending.scope == scope) {
         requirePreparedDeclaration(*function);
         found = true;
       }
@@ -286,8 +323,8 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
 
 size_t DeclarationAnalyzer::pendingDeclarationCount() const {
   size_t count = 0;
-  for (const auto& [syntax, declaration] : pendingDeclarations_) {
-    count += declaration.state != PreparationState::Ready;
+  for (const auto& [id, declaration] : pendingDeclarations_) {
+    count += !ctx_.declarationRegistry().isDeclarationDeclared(id);
   }
   return count;
 }

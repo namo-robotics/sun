@@ -2295,8 +2295,12 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   const auto* registered = &registry.getDeclarationRecord(id);
   ASSERT_NE(dynamic_cast<const VariableDeclarationRecord*>(registered),
             nullptr);
-  EXPECT_EQ(registry.getDeclarationDefinitionState(id),
-            DeclarationDefinitionState::Reserved);
+  EXPECT_EQ(registry.getDeclarationState(id),
+            DeclarationState::Registered);
+  EXPECT_THROW(registry.get(id), sun::support::SunError);
+  EXPECT_FALSE(registry.isDeclarationDeclared(id));
+  registry.setDeclarationState(id, DeclarationState::Declared);
+  EXPECT_TRUE(registry.isDeclarationDeclared(id));
   EXPECT_THROW(registry.get(id), sun::support::SunError);
   SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
@@ -2313,11 +2317,15 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   record.origins.push_back({syntax, {}, {}});
   const std::string artifact(64, 'a');
   registry.bindSourceIdentity(id, artifact, 1);
+  registry.setDeclarationState(id, DeclarationState::Defining);
+  EXPECT_TRUE(registry.isDeclarationDeclared(id));
+  EXPECT_THROW(registry.get(id), sun::support::SunError);
   builder.defineDeclaration(id, record);
+  EXPECT_TRUE(registry.isDeclarationDeclared(id));
   EXPECT_EQ(registry.getDeclarationRecord(id).bundleHash, artifact);
   EXPECT_EQ(&registry.getDeclarationRecord(id), registered);
-  EXPECT_EQ(registry.getDeclarationDefinitionState(id),
-            DeclarationDefinitionState::Defined);
+  EXPECT_EQ(registry.getDeclarationState(id),
+            DeclarationState::Defined);
   EXPECT_EQ(registry.get<VariableDeclarationRecord>(id).type, record.type);
   const auto unused =
       registry.registerDeclaration(DeclarationKind::Function, "unused");

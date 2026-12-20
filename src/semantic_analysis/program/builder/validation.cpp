@@ -383,8 +383,8 @@ void SemanticUnitBuilder::validate() const {
     }
   }
   for (auto id : p.declarations_.ids()) {
-    require(p.declarations_.getDeclarationDefinitionState(id) ==
-                DeclarationDefinitionState::Defined,
+    require(p.declarations_.getDeclarationState(id) ==
+                DeclarationState::Defined,
             "Cannot publish incomplete or failed semantic declarations");
   }
   // Identity dependencies must terminate even when no artifact ID was supplied.

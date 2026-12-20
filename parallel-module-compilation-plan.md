@@ -371,6 +371,25 @@ name collisions and permits repeated registration only for the same declaration
 local ID. The separate `DeclarationState` bookkeeping object is removed. Shape
 readiness remains distinct from complete contracts and checked bodies.
 
+Generic enum uses now include payload annotations in constant dependency
+collection, using the template's definition scope and source file. A focused
+regression verifies that an unsupported array payload is diagnosed after its
+named dimension resolves, rather than failing during initial collection.
+Validation: the test target builds and focused regressions pass. Broader CTest
+shard validation reports five native-build tests failing with linker
+`Bad system call` errors; the other tests in those shards pass.
+
+Deferred preparation tasks are keyed by registered declaration ID in the
+analyzer, with an ordered ID queue and stable task storage. The registry uses
+one declaration lifecycle: registered, pending, resolving, declared, defining, defined,
+and failed. Declared means preparation has completed; Defined means the semantic
+definition is complete. Immediate source preparation also marks declarations as
+declared, without downgrading definitions completed during preparation. This
+serial migration does not yet provide synchronization for workers. Unnamed
+`declare` requests receive identities for deferred work without publishing aliases
+or introducing names. Callable body-state tracking uses one shared scope guard;
+repeated failure reporting preserves the original diagnostic.
+
 Phase 1 remains in progress: complete the usable immutable contract boundary
 and extend dependency coverage before concurrent registries and module workers.
 Prerequisite scheduling does not itself enable parallel compilation.

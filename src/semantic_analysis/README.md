@@ -148,7 +148,7 @@ flowchart TD
 | Field | Type | Data held |
 | --- | --- | --- |
 | `declaration` | `std::shared_ptr<program::DeclarationRecord>` | Concrete class instance, which may still be unfinished. |
-| `state` | `DeclarationDefinitionState` | Reserved, Defined, or Failed; independent of record existence. |
+| `state` | `DeclarationState` | Registered, Pending, Resolving, Declared, Defining, Defined, or Failed; Declared exposes resolved declaration information, while Defined marks a complete semantic definition. |
 | `reservedPersistentId` | `std::optional<PersistentDeclarationId>` | Artifact identity retained before a record exists; then transferred into that record. |
 
 Class shape progress lives in `ClassConstructionData`, owned by the declaration's

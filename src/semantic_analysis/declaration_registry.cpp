@@ -35,6 +35,39 @@
 
 /** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
+
+bool DeclarationRegistry::isDeclarationDeclared(DeclarationId id) const {
+  const auto state = getDeclarationState(id);
+  return state == DeclarationState::Declared ||
+         state == DeclarationState::Defining ||
+         state == DeclarationState::Defined;
+}
+
+void DeclarationRegistry::setDeclarationState(DeclarationId id,
+                                              DeclarationState state) {
+  auto& current = entries_[getDeclarationPosition(id)].state;
+  if ((state == DeclarationState::Declared && isDeclarationDeclared(id)) ||
+      (state == DeclarationState::Failed && current == DeclarationState::Failed)) {
+    return;
+  }
+  const bool valid = (current == DeclarationState::Registered &&
+                      (state == DeclarationState::Pending ||
+                       state == DeclarationState::Declared)) ||
+                     (current == DeclarationState::Pending &&
+                      state == DeclarationState::Resolving) ||
+                     (current == DeclarationState::Resolving &&
+                      (state == DeclarationState::Declared ||
+                       state == DeclarationState::Failed)) ||
+                     (current == DeclarationState::Declared &&
+                      state == DeclarationState::Defining) ||
+                     (current == DeclarationState::Defining &&
+                      state == DeclarationState::Failed);
+  if (!valid) {
+    logAndThrowError("Invalid declaration contract preparation transition");
+  }
+  current = state;
+}
+
 const std::optional<PersistentDeclarationId>&
 DeclarationRegistry::getPersistentId(DeclarationId id) const {
   const auto& entry = entries_[getDeclarationPosition(id)];
@@ -613,7 +646,7 @@ void DeclarationRegistry::defineDeclaration(
   } else if (entry.declaration.get() != &record) {
     if (entry.declaration->getKind() == DeclarationKind::Variable &&
         record.getKind() == DeclarationKind::Binding &&
-        entry.state == DeclarationDefinitionState::Reserved) {
+        entry.state == DeclarationState::Registered) {
       // Catch parameters use variable syntax. Once their semantic role is
       // known, replace the unfinished storage record with a binding record.
       // Keep the original role for existing library identity metadata.
@@ -712,7 +745,7 @@ void DeclarationRegistry::defineDeclaration(
     entry.declaration->bundleHash = bundleHash;
   }
   entry.reservedPersistentId.reset();
-  entry.state = DeclarationDefinitionState::Defined;
+  entry.state = DeclarationState::Defined;
 }
 
 ClassShapePreparationState DeclarationRegistry::getClassShapePreparationState(

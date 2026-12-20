@@ -3,6 +3,7 @@
 #include "semantic_analysis/body_analysis/body_analyzer.h"
 
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <string>
 #include <utility>
@@ -13,6 +14,7 @@
 #include "ast/lambda_ast.h"
 #include "ast/prototype_ast.h"
 #include "ast/return_expr_ast.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
@@ -35,6 +37,30 @@ using sun::support::logAndThrowError;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
+
+/** Keeps callable definition-state tracking local to body analysis. */
+namespace {
+/** Begin a callable definition and retain failure if checking unwinds.
+ * For example, an unknown name in a function body leaves its declaration
+ * Failed. Successful checking leaves completion to the semantic record builder.
+ * @param registry Registry owning the declaration state.
+ * @param declarationId Callable whose signature has been resolved.
+ * @return Scope guard that records failure while preserving the original error.
+ */
+auto beginDefinition(DeclarationRegistry& registry,
+                     DeclarationId declarationId) {
+  registry.setDeclarationState(declarationId, DeclarationState::Declared);
+  registry.setDeclarationState(declarationId, DeclarationState::Defining);
+  const auto exceptionCount = std::uncaught_exceptions();
+  return llvm::make_scope_exit([&registry, declarationId, exceptionCount] {
+    if (std::uncaught_exceptions() > exceptionCount &&
+        registry.getDeclarationState(declarationId) ==
+            DeclarationState::Defining) {
+      registry.setDeclarationState(declarationId, DeclarationState::Failed);
+    }
+  });
+}
+}  // namespace
 
 void BodyAnalyzer::analyzeBlock(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
@@ -76,6 +102,9 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   }
 
   sema_.requireBodyAnalysisAllowed(func);
+  auto definition =
+      beginDefinition(ctx_.declarationRegistry(),
+                      ctx_.declarationRegistry().getDeclarationId(func));
 
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
@@ -372,6 +401,10 @@ void BodyAnalyzer::analyzeMethodWithBindings(
   signature.canThrow = proto.canThrow();
   sema_.builder().beginFunctionDeclarationConstruction(methodFunc, signature);
   sema_.builder().beginFunctionConstruction(methodFunc);
+  auto definition =
+      beginDefinition(ctx_.declarationRegistry(),
+                      ctx_.declarationRegistry().getDeclarationId(methodFunc));
+
   // A const method body sees the const view of its return type
   if (proto.isConstMethod()) {
     methodReturnType = sema_.typeResolver().createConstView(methodReturnType);
