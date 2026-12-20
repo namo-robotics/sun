@@ -394,6 +394,18 @@ Phase 1 remains in progress: complete the usable immutable contract boundary
 and extend dependency coverage before concurrent registries and module workers.
 Prerequisite scheduling does not itself enable parallel compilation.
 
+Constant dependency collection now follows concrete class annotations through
+their registered definition scopes, as it already does for generic classes and
+interfaces. A signature using a class with a pending array field stays pending
+until the dimension resolves. The regression checks that the signature then
+becomes declared without checking its body. The regression fails with the original
+traversal and passes with the change. The compiler and standard-library and TLS
+test binaries build successfully outside the sandbox; the sandboxed linker still
+fails with `Bad system call`. Full CTest validation reports two failures, both
+reproduced with the original traversal: imported interface inheritance reports
+an invalid declaration-state transition, and the URL-library import fixture
+reports a library identity mismatch. Six tests are skipped and two disabled.
+
 ### 1. Collect contracts, then resolve their prerequisites
 
 Split the current analyzer's declaration preparation from body analysis. Register

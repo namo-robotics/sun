@@ -800,6 +800,26 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[3])));
 }
 
+/** A concrete class's pending fields also defer signatures using that class. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       DefersSignatureUsingPendingConcreteClass) {
+  prepare(R"(
+    /** Its layout requires a compile-time value. */
+    class Buffer { var values: array<i32, count>; }
+    /** Collection must not enter this body. */
+    function consume(value: Buffer) i32 { return missing; }
+    const count: i64 = 2;
+  )", true);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Pending);
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Declared);
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
 /** A required callee can itself have a signature waiting for a constant. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        PrerequisiteResolvesPendingCalleeSignature) {

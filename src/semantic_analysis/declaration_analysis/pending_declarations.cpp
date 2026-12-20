@@ -10,6 +10,7 @@
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
+#include "types/class_type.h"
 #include "types/interface_type.h"
 
 /** Prepares declarations without entering bodies during initial collection. */
@@ -48,6 +49,15 @@ void DeclarationAnalyzer::collectConstantDependencies(
       collectConstantDependenciesInDefinitionScope(
           *found->second, scope, visitedDeclarations, dependencies);
       return;
+    }
+  }
+  if (const auto classType = ctx_.lookupClass(annotation.baseName)) {
+    const auto found =
+        ctx_.classDefinitions.find(classType->getDeclarationId());
+    if (found != ctx_.classDefinitions.end()) {
+      collectConstantDependenciesInDefinitionScope(
+          *found->second.node, found->second.scope, visitedDeclarations,
+          dependencies);
     }
   }
   if (const auto interfaceType = ctx_.lookupInterface(annotation.baseName)) {
