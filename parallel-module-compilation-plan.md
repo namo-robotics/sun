@@ -406,6 +406,23 @@ reproduced with the original traversal: imported interface inheritance reports
 an invalid declaration-state transition, and the URL-library import fixture
 reports a library identity mismatch. Six tests are skipped and two disabled.
 
+Template body validation now leaves declaration lifecycle state unchanged when
+semantic record construction is disabled. Previously, validating a retained
+imported interface default could try to move an already defined declaration back
+to defining. Concrete body construction still records definition failures. A
+focused regression checks that template validation preserves its declaration
+state without constructing a body, and the existing imported-interface test now
+passes for JIT and native execution. Validation: the build and focused tests
+pass. Full CTest now reports only the existing URL-library identity mismatch
+in shard 20; six tests are skipped and two disabled.
+
+Concrete callable signature construction now marks its declaration declared
+when the signature is ready, including generated specializations. The body-entry
+guard only advances to defining; it no longer hides missing signature preparation
+by marking a declaration declared itself. A focused regression checks readiness
+before a queued specialization body runs. The build and focused tests pass;
+full CTest still reports only the existing URL-library identity mismatch.
+
 ### 1. Collect contracts, then resolve their prerequisites
 
 Split the current analyzer's declaration preparation from body analysis. Register
