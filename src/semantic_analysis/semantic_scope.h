@@ -468,6 +468,18 @@ struct TypeParamsScope;
  */
 using SemanticScope = SemanticScopeBase;
 
+/** A type name's binding before its contract is resolved.
+ * For example, a pending class exposes its identity and source annotations.
+ * Syntax is absent for bound type parameters, resolved aliases, and declarations
+ * without retained source. The definition scope and syntax are borrowed.
+ */
+struct TypeDeclarationLookup {
+  DeclarationId declaration;
+  DeclarationKind kind;
+  const sun::ast::ExprAST* syntax;
+  SemanticScope* definitionScope;
+};
+
 /**
  * ===================================================================
  * Access control hooks for symbol lookup
@@ -770,11 +782,16 @@ struct SemanticScopeBase
   // These traverse the parent chain, import scopes,
   // and import bindings to find symbols.
 
-  /**
-   * Generic scope-chain traversal: calls finder(scope) at each scope in chain
+  /** Find a type binding without preparing its contract or constructing a type.
+   * For example, `buffers.Buffer` can identify a class with pending fields.
+   * Searches lexical scopes, transparent imports, and file-local bindings;
+   * aliases and type parameters stop lookup at their defining scope.
+   * @param name Unqualified or module-qualified source name.
+   * @param declarations Registry containing reserved identities and syntax.
+   * @return The nearest accessible binding, or no binding if none exists.
    */
-  template <typename ResultT, typename Finder>
-  ResultT lookupInChain(const std::string& name, Finder finder) const;
+  std::optional<TypeDeclarationLookup> lookupTypeDeclaration(
+      const std::string& name, const DeclarationRegistry& declarations);
 
   /**
    * Lookup a class by name in the scope chain
@@ -1235,64 +1252,5 @@ class AccessFilter {
     }
   }
 };
-
-// -------------------------------------------------------------------
-// Template implementation: lookupInChain
-// Traverses the scope chain (parent + import children + import bindings)
-// calling finder(scope) at each node.
-// finder signature: ResultT finder(const SemanticScopeBase* scope)
-// -------------------------------------------------------------------
-template <typename ResultT, typename Finder>
-ResultT SemanticScopeBase::lookupInChain(const std::string& name,
-                                         Finder finder) const {
-  AccessFilter filter(this);
-  auto probe = [&](const SemanticScopeBase* s) -> ResultT {
-    auto r = finder(s);
-    if (r && filter.admit(r)) {
-      return r;
-    }
-    return ResultT{};
-  };
-  for (auto* s = this; s != nullptr; s = s->parent) {
-    auto result = probe(s);
-    if (result) {
-      return result;
-    }
-    // Search direct import-scope children (one level of transparency)
-    for (const auto& [childName, child] : s->childModules) {
-      if (child && child->getType() == ScopeType::Import) {
-        result = probe(child.get());
-        if (result) {
-          return result;
-        }
-        for (const auto& [modName, modChild] : child->childModules) {
-          if (modChild && modChild->getType() == ScopeType::Module) {
-            result = probe(modChild.get());
-            if (result) {
-              return result;
-            }
-          }
-        }
-      }
-    }
-    // Search import bindings from using statements
-    for (const auto& binding : s->importBindings) {
-      if (!s->admitsImport(binding.sourceFileId)) {
-        continue;
-      }
-      if (!binding.sourceScope) {
-        continue;
-      }
-      if (binding.isWildcard || binding.localName == name) {
-        result = probe(binding.sourceScope);
-        if (result) {
-          return result;
-        }
-      }
-    }
-  }
-  filter.finish();
-  return ResultT{};
-}
 
 }  // namespace sun::semantic_analysis

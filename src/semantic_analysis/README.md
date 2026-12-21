@@ -52,6 +52,18 @@ layout, method signatures, and interface conformance share one entry point for
 declaration collection and class definition analysis. `DeclarationAnalyzer`
 tracks dependencies and dispatches class contracts to that entry point.
 
+Constant dependency collection follows concrete enum payloads as well as class
+and interface annotations. `SemanticScope::lookupTypeDeclaration()` finds the
+nearest type binding in one scope traversal and returns its declaration identity,
+kind, retained syntax, and definition scope without resolving its contract.
+It uses the scope's registered names and the declaration registry's source data;
+dependency collection does not look up each nominal type kind separately.
+Aliases and type parameters stop lookup before outer declarations, and import
+bindings retain their source names and file boundaries. A signature using an
+enum waits for payload dimensions resolved in the enum's definition scope.
+The serial pending-declaration drain completes these contracts before ordinary
+body analysis; this is not yet an immutable contract publication boundary.
+
 Solid arrows show the normal execution order and data flow. Dashed arrows
 show conditional paths, including requests to register generated declarations
 through `prepareGenerated()`. Failed checks report a `SunError`.

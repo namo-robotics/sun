@@ -2,7 +2,9 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <optional>
 #include <sstream>
+#include <string>
 
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
@@ -188,3 +190,135 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   EXPECT_EQ(context.lookupClass("Holder"), holder);
   context.exitScope();
 }
+
+/** Keeps declaration lookup fixtures local to this translation unit. */
+namespace {
+using namespace sun::semantic_analysis;
+
+/** Registers names without collecting contracts or checking bodies. */
+class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
+ protected:
+  std::shared_ptr<SemanticAnalysisState> results =
+      std::make_shared<SemanticAnalysisState>();
+  SemanticContext context{results};
+  std::unique_ptr<sun::ast::BlockExprAST> tree;
+
+  /** Register source identities and optionally scope bindings.
+   * For example, an unresolved class field is left untouched.
+   * @param source Source declarations to parse.
+   * @param registerTypes Whether to run the ordinary type registration pass.
+   */
+  void prepare(const std::string& source, bool registerTypes = true) {
+    std::istringstream input(source);
+    sun::parsing::Parser parser(input);
+    tree = parser.parseString(source);
+    passes::DeclarationIdentityPass(results->declarationRegistry,
+                                    results->prototypes).run(*tree);
+    passes::DeclarationNamingPass(results->expressions).run(*tree);
+    if (registerTypes) {
+      passes::TypeRegistrationPass(context).run(*tree);
+    }
+  }
+
+  /** Look up a binding using this fixture's registered identities.
+   * @param name Source type name.
+   * @return The accessible binding, if present.
+   */
+  std::optional<TypeDeclarationLookup> lookup(const std::string& name) {
+    return context.scope()->lookupTypeDeclaration(name,
+                                                  results->declarationRegistry);
+  }
+};
+
+/** A reserved identity is enough to find a class before creating its type. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, FindsReservedDeclarationWithoutType) {
+  prepare("/** Has an unresolved field. */ class Item { var field: Missing; }",
+          false);
+  const auto* syntax = tree->getBody().front().get();
+  const auto id = results->declarationRegistry.getDeclarationId(*syntax);
+  context.currentScope().registerTypeDeclaration("Item", id, "class");
+  const auto found = lookup("Item");
+  ASSERT_TRUE(found);
+  EXPECT_EQ(found->declaration, id);
+  EXPECT_EQ(found->kind, DeclarationKind::Class);
+  EXPECT_EQ(found->syntax, syntax);
+  EXPECT_EQ(found->definitionScope, context.scope());
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Registered);
+  EXPECT_EQ(context.lookupClass("Item"), nullptr);
+}
+
+/** A nearer enum stops lookup before an outer class with the same name. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
+  prepare(R"(
+    /** Outer class. */ class Item {}
+    /** Owns the nearer enum. */ module inner {
+      /** Inner enum. */ enum Item { Value }
+    }
+  )");
+  context.enterModuleScope("inner");
+  const auto found = lookup("Item");
+  ASSERT_TRUE(found);
+  EXPECT_EQ(found->kind, DeclarationKind::Enum);
+  EXPECT_EQ(found->definitionScope, context.scope());
+}
+
+/** A bound type parameter prevents lookup from inspecting an outer template. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
+  prepare("/** Outer template. */ class Item<T> { var field: T; }");
+  context.enterScope();
+  context.currentScope().typeParameters.emplace("Item", sun::types::Types::Int32());
+  const auto found = lookup("Item");
+  ASSERT_TRUE(found);
+  EXPECT_EQ(found->kind, DeclarationKind::TypeParameter);
+  EXPECT_EQ(found->syntax, nullptr);
+  EXPECT_EQ(found->definitionScope, context.scope());
+}
+
+/** A completed source alias keeps its identity without requesting its syntax. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, ResolvedAliasRetainsIdentity) {
+  prepare("declare Number = i32;");
+  const auto unresolved = lookup("Number");
+  ASSERT_TRUE(unresolved);
+  EXPECT_EQ(unresolved->syntax, tree->getBody().front().get());
+  context.currentScope().declareTypeAlias("Number", sun::types::Types::Int32());
+  const auto resolved = lookup("Number");
+  ASSERT_TRUE(resolved);
+  EXPECT_EQ(resolved->declaration, unresolved->declaration);
+  EXPECT_EQ(resolved->kind, DeclarationKind::Alias);
+  EXPECT_EQ(resolved->syntax, nullptr);
+}
+
+/** A renamed import is available only in the file that introduced it. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
+  prepare(R"(
+    /** Supplies a template. */ public module source {
+      /** Exported template. */ public class Item<T> { var field: T; }
+    }
+  )");
+  auto* source = context.lookupModuleScope("source");
+  ImportBinding binding("LocalItem", source, "Item");
+  binding.sourceFileId = 1;
+  context.currentScope().importBindings.push_back(binding);
+  EXPECT_FALSE(lookup("LocalItem"));
+  SemanticContext::SourceFileGuard file(context, 1);
+  const auto found = lookup("LocalItem");
+  ASSERT_TRUE(found);
+  EXPECT_EQ(found->kind, DeclarationKind::Class);
+  EXPECT_EQ(found->definitionScope, source);
+  const auto* generic = context.lookupGenericClass("LocalItem");
+  ASSERT_NE(generic, nullptr);
+  EXPECT_EQ(generic->declarationId, found->declaration);
+}
+
+/** Qualified lookup rejects a private declaration before resolving its type. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, RejectsPrivateQualifiedDeclaration) {
+  prepare(R"(
+    /** Owns a private declaration. */ public module source {
+      /** Private class. */ class Secret { var field: Missing; }
+    }
+  )");
+  EXPECT_THROW(lookup("source.Secret"), sun::support::SunError);
+}
+
+}  // namespace
