@@ -61,6 +61,26 @@ dependency collection does not look up each nominal type kind separately.
 Aliases and type parameters stop lookup before outer declarations, and import
 bindings retain their source names and file boundaries. A signature using an
 enum waits for payload dimensions resolved in the enum's definition scope.
+When inspecting template syntax, dependency collection enters a type-parameter
+scope with the template's registered binders and uses ordinary lookup. For example,
+the field `value: T` in `Box<T>` does not depend on an outer class named `T`.
+Method parameter scopes inherit their enclosing template's bindings. Following a
+separate type definition switches to that definition's own lookup context.
+The context's scope tree owns parameter scopes so deferred dimensions can retain
+them. The declaration analyzer keeps no separate scope cache.
+Prototype analysis facts retain each callable's lexical definition scope.
+Registration records module functions; member preparation records class and
+interface methods before resolving their signatures. Generated-function
+preparation records its active lexical context, and local functions register
+when body traversal reaches their declaration. `getFunctionInfo()` requires
+this recorded scope and never captures the signature requester's scope.
+For a method on `Box<i32>`, this is the class instance's scope binding `T` to
+`i32`; specializing `convert<f64>` adds a child scope binding only `U` to `f64`.
+Signature checking and deferred specialized bodies use that retained context.
+Cloned interface defaults keep their interface definition scope, including its
+concrete parameters and private names. Prototype facts no longer duplicate
+these bindings in name/type lists. Scope references remain frontend data and
+are not published in the semantic program.
 The serial pending-declaration drain completes these contracts before ordinary
 body analysis; this is not yet an immutable contract publication boundary.
 

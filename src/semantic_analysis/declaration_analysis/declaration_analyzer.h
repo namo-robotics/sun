@@ -83,6 +83,8 @@ class DeclarationAnalyzer {
    * params. Does NOT register the function — caller is responsible for that.
    * Returns FunctionInfo with returnType set if explicit, nullptr if needs
    * inference. Interface return types describe owned values.
+   * Requires a definition scope recorded during declaration preparation;
+   * never selects a defining scope from the requesting context.
    */
   FunctionInfo getFunctionInfo(sun::ast::FunctionAST &func);
 
@@ -248,6 +250,18 @@ class DeclarationAnalyzer {
   std::map<DeclarationId, std::exception_ptr> declarationFailures_;
   /** Dependency chain used to report actual contract cycles. */
   std::vector<const sun::ast::ExprAST *> resolvingDeclarations_;
+
+  /** Enter a scope binding a template's parameters for dependency lookup.
+   * For example, Box<T>'s field annotations find its parameter T before an
+   * outer class named T. The context's scope tree owns the new scope while
+   * deferred dimensions borrow it. The caller restores the enclosing scope.
+   * @param declaration Registered source identity owning the parameter binders.
+   * @param parameters Written parameters to bind to their semantic types.
+   * An empty parameter list leaves the current scope unchanged.
+   */
+  void enterDependencyParameterScope(
+      const sun::ast::SourceDeclaration &declaration,
+      const std::vector<sun::ast::TypeParameter> &parameters);
 
   /** Collect value dependencies from annotations, aliases, and generic shapes.
    * For example, `array<i32, count>` needs the value of `count` before its type

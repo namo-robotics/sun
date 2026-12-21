@@ -678,10 +678,9 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
                 method.paramTypes);
             ctx_.state().prototypes.get(proto).setResolvedReturnType(
                 method.returnType);
-            ctx_.state().prototypes.get(proto).setTypeBindings(
-                ctx_.state()
-                    .prototypes.get(original->getProto())
-                    .getTypeBindings());
+            const auto& prototypes = ctx_.state().prototypes;
+            ctx_.state().prototypes.get(proto).definitionScope =
+                prototypes.get(original->getProto()).definitionScope;
             function->setPrecompiled(false);
             const_cast<sun::ast::ClassDefinitionAST&>(classDef)
                 .getMutableMethods()
@@ -836,6 +835,11 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                        .getDeclarationIdentity(field.declaration)
                        .id)
         .visibility = field.visibility;
+  }
+
+  for (const auto& method : interfaceDef.getMethods()) {
+    ctx_.state().prototypes.get(method.function->getProto()).definitionScope =
+        ctx_.scope();
   }
 
   // Add methods to the interface type, rejecting duplicate signatures.

@@ -199,6 +199,10 @@ void SemanticAnalyzer::prepareGenerated(const ExprAST& expression,
           expression, owner,
           owner ? registry.getDeclarationRecord(owner).module : DeclarationId{},
           origin);
+  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(&expression)) {
+    ctx_.state().prototypes.get(function->getProto()).definitionScope =
+        ctx_.scope();
+  }
 }
 
 void SemanticAnalyzer::prepareGenerated(ExprAST& expression,

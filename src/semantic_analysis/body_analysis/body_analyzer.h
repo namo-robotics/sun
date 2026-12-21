@@ -25,12 +25,14 @@ class BodyAnalyzer {
   /** Bind a lambda's parameters and captures before checking its body. */
   void analyzeLambda(sun::ast::LambdaAST &lambda);
 
-  /** Check a specialized class method under its concrete type bindings. */
-  void analyzeMethodWithBindings(
+  /** Check a specialized or default method in its prepared definition scope.
+   * For example, a method in Box<i32> inherits T = i32 from its class scope.
+   * @param method Method whose signature and body are checked.
+   * @param classType Class providing the receiver and member context.
+   */
+  void analyzeMethodBody(
       sun::ast::FunctionAST &method,
-      std::shared_ptr<sun::types::ClassType> classType,
-      const std::vector<std::string> &typeParams,
-      const std::vector<sun::types::TypePtr> &typeArgs);
+      std::shared_ptr<sun::types::ClassType> classType);
 
   /** Checks bounded exception transfer and its declared propagation boundary.
    */

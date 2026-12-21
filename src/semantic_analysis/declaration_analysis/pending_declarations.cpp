@@ -9,10 +9,27 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
 
 /** Prepares declarations without entering bodies during initial collection. */
 namespace sun::semantic_analysis {
+
+void DeclarationAnalyzer::enterDependencyParameterScope(
+    const ast::SourceDeclaration& declaration,
+    const std::vector<ast::TypeParameter>& parameters) {
+  if (parameters.empty()) {
+    return;
+  }
+  auto& registry = ctx_.declarationRegistry();
+  const auto& identity = registry.getDeclarationIdentity(declaration);
+  std::vector<sun::types::TypePtr> bindings;
+  for (size_t index = 0; index < parameters.size(); ++index) {
+    bindings.push_back(makeTypeParameter(parameters[index], registry,
+                                         identity.typeParameters.at(index)));
+  }
+  ctx_.enterTypeParamScope(ast::typeParameterNames(parameters), bindings);
+}
 
 void DeclarationAnalyzer::collectConstantDependencies(
     const ast::TypeAnnotation& annotation,
@@ -98,6 +115,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
   } else if (const auto* interface =
                  dynamic_cast<const ast::InterfaceDefinitionAST*>(
                      &declaration)) {
+    SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    enterDependencyParameterScope(interface->sourceDeclaration(),
+                                  interface->getTypeParameters());
     if (interface->getParent()) {
       collectConstantDependencies(*interface->getParent(), visitedDeclarations,
                                   dependencies);
@@ -112,6 +132,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
   } else if (const auto* definition =
                  dynamic_cast<const ast::ClassDefinitionAST*>(&declaration)) {
+    SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    enterDependencyParameterScope(definition->sourceDeclaration(),
+                                  definition->getTypeParameters());
     for (const auto& interface : definition->getImplementedInterfaces()) {
       collectConstantDependencies(ast::TypeAnnotation(interface.name),
                                   visitedDeclarations, dependencies);
@@ -137,6 +160,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
     std::vector<ConstantDependency>& dependencies) {
   SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
   const auto& prototype = function.getProto();
+  SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  enterDependencyParameterScope(prototype.sourceDeclaration(),
+                                prototype.getTypeParameters());
   for (const auto& [name, type] : prototype.getArgs()) {
     collectConstantDependencies(type, visitedDeclarations, dependencies);
   }
@@ -150,6 +176,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
     const ast::EnumDefinitionAST& enumeration,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
+  SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  enterDependencyParameterScope(enumeration.sourceDeclaration(),
+                                enumeration.getTypeParameters());
   for (const auto& variant : enumeration.getVariants()) {
     for (const auto& payload : variant.payloadTypes) {
       collectConstantDependencies(payload, visitedDeclarations, dependencies);

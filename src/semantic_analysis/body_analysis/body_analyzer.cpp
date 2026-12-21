@@ -6,14 +6,12 @@
 #include <exception>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "ast/block_expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
 #include "ast/prototype_ast.h"
-#include "ast/return_expr_ast.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
@@ -375,32 +373,18 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   ctx_.exitScope();
 }
 
-// Analyze one (cloned) method body of a specialized class. The caller has
-// entered the specialized class's scope inside the template's definition
-// scope, so the body sees exactly the names the template was written against.
-void BodyAnalyzer::analyzeMethodWithBindings(
+void BodyAnalyzer::analyzeMethodBody(
     sun::ast::FunctionAST& methodFunc,
-    std::shared_ptr<sun::types::ClassType> classType,
-    const std::vector<std::string>& typeParams,
-    const std::vector<TypePtr>& typeArgs) {
+    std::shared_ptr<sun::types::ClassType> classType) {
   sema_.requireBodyAnalysisAllowed(methodFunc);
   SemanticContext::SourceFileGuard sourceFile(ctx_,
                                               methodFunc.getSourceFileId());
-  // Step 2: Set up scope with type parameter bindings (only if needed)
-  // For generic class methods, type bindings are already in the Class scope
-  bool needsTypeParamScope =
-      !typeParams.empty() && typeParams.size() == typeArgs.size();
-  if (needsTypeParamScope) {
-    ctx_.enterTypeParamScope(typeParams, typeArgs);
-  }
-
-  // Step 3: Set class context for 'this' member access resolution
+  // Set class context for member access through this.
   auto savedClass = ctx_.getCurrentClass();
   if (classType) {
     ctx_.setCurrentClass(classType);
   }
 
-  // Step 4: Enter method scope and declare 'this' parameter
   // Compute method signature with substituted param types for nested function
   // qualification
   const auto& proto = methodFunc.getProto();
@@ -461,26 +445,10 @@ void BodyAnalyzer::analyzeMethodWithBindings(
   // Analyze the source body after its parameters are in scope.
   analyzeFunctionStatements(methodFunc);
 
-  if (proto.getName() == "init" && methodReturnType &&
-      !methodReturnType->isVoid()) {
-    if (!sun::semantic_analysis::alwaysExits(ctx_.expressionFacts(),
-                                             methodFunc.getBody())) {
-      auto success = std::make_unique<sun::ast::ReturnExprAST>();
-      success->setLocation(methodFunc.getLocation());
-      analyzeReturnExpr(*success);
-      const_cast<BlockExprAST&>(methodFunc.getBody())
-          .addExpression(std::move(success));
-    }
-  }
-
   sema_.builder().constructBlock(methodFunc.getBody());
   sema_.builder().finishFunctionConstruction(methodFunc);
 
-  // Step 7: Pop scopes and restore context
-  ctx_.exitScope();  // method scope
-  if (needsTypeParamScope) {
-    ctx_.exitScope();  // type param scope
-  }
+  ctx_.exitScope();
   ctx_.setCurrentClass(savedClass);
 }
 

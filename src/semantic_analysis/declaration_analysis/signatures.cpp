@@ -87,8 +87,16 @@ FunctionInfo DeclarationAnalyzer::getFunctionInfo(FunctionAST& func) {
   SemanticContext::SourceFileGuard sourceFile(ctx_, func.getSourceFileId());
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
 
+  const auto& prototypes = ctx_.state().prototypes;
+  const auto& signature = prototypes.get(proto);
+  if (!signature.definitionScope) {
+    logAndThrowError("Internal error: function definition scope was not registered",
+                     func.getLocation());
+  }
+  SemanticContext::ScopeSwitchGuard definitionScope(ctx_,
+                                                   signature.definitionScope);
+
   // Only declared generic parameters may remain unresolved in a signature.
-  SemanticContext::ScopeSwitchGuard signatureScope(ctx_, ctx_.scope());
   if (!proto.getTypeParameters().empty()) {
     std::vector<TypePtr> parameters;
     for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {

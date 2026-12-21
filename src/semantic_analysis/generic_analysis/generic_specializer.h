@@ -62,14 +62,6 @@ class GenericSpecializer {
   const GenericClassInfo *lookupGenericClassOf(
       const sun::types::ClassType &specialized) const;
 
-  /**
-   * The scope a class's template was declared in: for a specialization, the
-   * generic's; for a plain class with generic methods, its own registration.
-   * Null when the class has no template.
-   */
-  SemanticScope *classDefinitionScope(
-      const sun::types::ClassType &classType) const;
-
   /** Drain prepared specialization bodies in FIFO order, including new jobs.
    * Direct instantiation callers must drain before consuming analyzed bodies.
    * On failure, discard remaining work and preserve the original diagnostic.

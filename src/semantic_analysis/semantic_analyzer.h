@@ -243,7 +243,10 @@ class SemanticAnalyzer {
   /** Construct owned semantic output from facts selected by analysis. */
   program::SemanticUnitBuilder &builder() { return *builder_; }
 
-  /** Assign identities to newly generated syntax before resolving it. */
+  /** Assign identities to generated syntax before resolving it.
+   * A generated function also records the current lexical scope as its
+   * defining scope. Nested declarations register when their scopes are entered.
+   */
   void prepareGenerated(const ExprAST &expression, DeclarationId owner = {},
                         const ExprAST *origin = nullptr);
 

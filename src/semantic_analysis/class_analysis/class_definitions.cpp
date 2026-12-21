@@ -3,7 +3,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <vector>
 
 #include "ast/ast_common.h"
 #include "ast/class_definition_ast.h"
@@ -268,31 +267,17 @@ void ClassAnalyzer::declareClassMethods(
 void ClassAnalyzer::analyzeClassMethods(
     sun::ast::ClassDefinitionAST& classDef,
     const std::shared_ptr<sun::types::ClassType>& classType) {
+  const auto& prototypes = ctx_.state().prototypes;
   for (const auto& methodDecl : classDef.getMethods()) {
     SemanticContext::SourceFileGuard file(
         ctx_, methodDecl.function->getSourceFileId());
     const auto& proto = methodDecl.function->getProto();
     auto* member = classType->getMethodForArgs(
-        proto.getName(),
-        ctx_.state().prototypes.get(proto).getResolvedParamTypes());
+        proto.getName(), prototypes.get(proto).getResolvedParamTypes());
     if (member && member->defaultImplementation) {
-      auto module = ctx_.state()
-                        .declarationRegistry
-                        .getDeclarationRecord(member->defaultImplementation)
-                        .module;
-      auto* scope = module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
-      SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
-      std::vector<std::string> names;
-      std::vector<TypePtr> arguments;
-      for (const auto& [name, argument] :
-           ctx_.state().prototypes.get(proto).getTypeBindings()) {
-        names.push_back(name);
-        arguments.push_back(argument);
-      }
+      SemanticContext::ScopeSwitchGuard definitionScope(
+          ctx_, prototypes.get(proto).definitionScope);
       if (proto.isGeneric()) {
-        if (!names.empty()) {
-          ctx_.enterTypeParamScope(names, arguments);
-        }
         auto info = sema_.declarations().getFunctionInfo(*methodDecl.function);
         sema_.declarations().applyFunctionInfoToProto(
             const_cast<PrototypeAST&>(proto), info);
@@ -300,10 +285,11 @@ void ClassAnalyzer::analyzeClassMethods(
             *methodDecl.function, info);
         sema_.analyzeTemplateBody(*methodDecl.function);
       } else {
-        sema_.bodies().analyzeMethodWithBindings(*methodDecl.function,
-                                                 classType, names, arguments);
+        sema_.bodies().analyzeMethodBody(*methodDecl.function, classType);
       }
-    } else if (ctx_.state().prototypes.isTemplate(proto)) {
+    } else if (prototypes.isTemplate(proto)) {
+      SemanticContext::ScopeSwitchGuard definitionScope(
+          ctx_, prototypes.get(proto).definitionScope);
       sema_.analyzeTemplateBody(*methodDecl.function);
     } else {
       sema_.builder().beginFunctionConstruction(*methodDecl.function);
@@ -367,6 +353,11 @@ void ClassAnalyzer::analyzePartialClass(
 
     // Enter a Class scope to contain extension method scopes
     ctx_.enterClassScope(existingClass->getQualifiedName());
+
+    for (const auto& method : classDef.getMethods()) {
+      ctx_.state().prototypes.get(method.function->getProto()).definitionScope =
+          ctx_.scope();
+    }
 
     // Register all extension methods first
     for (const auto& methodDecl : classDef.getMethods()) {
