@@ -52,6 +52,7 @@ void DeclarationRegistry::setDeclarationState(DeclarationId id,
   }
   const bool valid = (current == DeclarationState::Registered &&
                       (state == DeclarationState::Pending ||
+                       state == DeclarationState::Failed ||
                        state == DeclarationState::Declared)) ||
                      (current == DeclarationState::Pending &&
                       state == DeclarationState::Resolving) ||
@@ -59,7 +60,8 @@ void DeclarationRegistry::setDeclarationState(DeclarationId id,
                       (state == DeclarationState::Declared ||
                        state == DeclarationState::Failed)) ||
                      (current == DeclarationState::Declared &&
-                      state == DeclarationState::Defining) ||
+                      (state == DeclarationState::Defining ||
+                       state == DeclarationState::Failed)) ||
                      (current == DeclarationState::Defining &&
                       state == DeclarationState::Failed);
   if (!valid) {

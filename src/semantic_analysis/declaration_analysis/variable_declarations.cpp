@@ -80,6 +80,14 @@ void DeclarationAnalyzer::verifyGlobalVarIsNotRepeated(
 
 void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
                                         SemanticScope& scope) {
+  const auto id = ctx_.declarationRegistry().getDeclarationId(global);
+  if (ctx_.declarationRegistry().getDeclarationState(id) ==
+      DeclarationState::Pending) {
+    resolvePendingDeclaration(global);
+    if (ctx_.expressionFacts().get(global)) {
+      return;
+    }
+  }
   const std::string& name = global.getName();
   verifyGlobalVarIsNotRepeated(global);
 

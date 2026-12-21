@@ -1396,6 +1396,19 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersGenericEnumPayloadDimensions) {
   }
 }
 
+/** Reading a forward global completes and removes its pending type inference. */
+TEST_F(TypeAnalysis_SpecializationBodies, RemovesForwardGlobalPrerequisite) {
+  prepare(R"(
+    const earlier = later;
+    const later = 42;
+  )", true);
+  ASSERT_EQ(analyzer.declarations().pendingDeclarationCount(), 2u);
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclaration(
+      *tree->getBody().front()));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  EXPECT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+}
+
 /** Repeated requests for a failed contract preserve its original exception. */
 TEST_F(TypeAnalysis_SpecializationBodies, RetainsPendingDeclarationFailure) {
   prepare(R"(
@@ -1420,7 +1433,38 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsPendingDeclarationFailure) {
   } catch (const sun::support::SunError&) {
     EXPECT_EQ(std::current_exception(), originalFailure);
   }
-  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  try {
+    analyzer.declarations().resolvePendingDeclarations();
+    FAIL() << "Draining again must preserve a prior declaration failure";
+  } catch (const sun::support::SunError&) {
+    EXPECT_EQ(std::current_exception(), originalFailure);
+  }
+}
+
+/** Immediate contract failures retain their state and original exception. */
+TEST_F(TypeAnalysis_SpecializationBodies, RetainsImmediateDeclarationFailure) {
+  std::exception_ptr originalFailure;
+  try {
+    prepare(R"(
+      /** Its signature references an unknown type. */
+      function value(input: Missing) i32 { return 7; }
+    )", true);
+    FAIL() << "An unknown parameter type must fail contract collection";
+  } catch (const sun::support::SunError&) {
+    originalFailure = std::current_exception();
+  }
+  ASSERT_NE(originalFailure, nullptr);
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front());
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Failed);
+  try {
+    analyzer.declarations().collectDeclarations(*tree);
+    FAIL() << "A failed declaration must not be retried";
+  } catch (const sun::support::SunError&) {
+    EXPECT_EQ(std::current_exception(), originalFailure);
+  }
 }
 
 /** A queued specialization is declared before its body begins construction. */

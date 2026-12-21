@@ -166,53 +166,64 @@ void DeclarationAnalyzer::collectConstantDependenciesInDefinitionScope(
   collectConstantDependencies(declaration, visitedDeclarations, dependencies);
 }
 
-bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration) {
+std::vector<DeclarationAnalyzer::ConstantDependency>
+DeclarationAnalyzer::getConstantDependencies(const ast::ExprAST& declaration) {
   // Imported contracts already carry concrete dimensions. Source collection,
   // including direct pass callers, records unresolved contracts without bodies.
   if (sema_.phase() == SemanticAnalysisPhase::PrepareImports ||
       declaration.isPrecompiled()) {
-    return false;
+    return {};
   }
   std::set<const ast::ExprAST*> visitedDeclarations;
   std::vector<ConstantDependency> dependencies;
   collectConstantDependencies(declaration, visitedDeclarations, dependencies);
-  const auto* variable =
-      dynamic_cast<const ast::VariableCreationAST*>(&declaration);
-  const bool inferred = variable && !variable->hasTypeAnnotation();
-  const bool pending = inferred || !dependencies.empty();
-  if (!pending) {
+  return dependencies;
+}
+
+bool DeclarationAnalyzer::requiresDeferredTypeInference(
+    const ast::ExprAST& declaration) const {
+  if (sema_.phase() == SemanticAnalysisPhase::PrepareImports ||
+      declaration.isPrecompiled()) {
     return false;
   }
+  const auto* variable =
+      dynamic_cast<const ast::VariableCreationAST*>(&declaration);
+  return variable && !variable->hasTypeAnnotation();
+}
+
+void DeclarationAnalyzer::deferDeclaration(
+    ast::ExprAST& declaration,
+    std::vector<ConstantDependency> dependencies) {
   const auto id = ctx_.declarationRegistry().getDeclarationId(declaration);
   if (pendingDeclarations_
           .emplace(id,
                    PendingDeclaration{
-                       &declaration, ctx_.scope(), std::move(dependencies), {}})
+                       &declaration, ctx_.scope(), std::move(dependencies)})
           .second) {
-    pendingDeclarationOrder_.push_back(id);
+    pendingDeclarationQueue_.push_back(id);
     ctx_.declarationRegistry().setDeclarationState(id,
                                                    DeclarationState::Pending);
   }
-  return true;
+}
+
+void DeclarationAnalyzer::rethrowDeclarationFailure(
+    DeclarationId declaration) const {
+  if (const auto failure = declarationFailures_.find(declaration);
+      failure != declarationFailures_.end()) {
+    std::rethrow_exception(failure->second);
+  }
 }
 
 void DeclarationAnalyzer::resolvePendingDeclaration(
     const ast::ExprAST& declaration) {
   auto& registry = ctx_.declarationRegistry();
   const auto id = registry.getDeclarationId(declaration);
+  rethrowDeclarationFailure(id);
   const auto found = pendingDeclarations_.find(id);
-  if (found == pendingDeclarations_.end() ||
-      registry.isDeclarationDeclared(id)) {
+  if (found == pendingDeclarations_.end()) {
     return;
   }
   auto& pending = found->second;
-  if (registry.getDeclarationState(id) == DeclarationState::Failed) {
-    if (pending.failure) {
-      std::rethrow_exception(pending.failure);
-    }
-    support::logAndThrowError("Declaration resolution previously failed",
-                              declaration.getLocation());
-  }
   if (ctx_.isCollectingDeclarations()) {
     support::logAndThrowError(
         "Unresolved compile-time declaration dependency during collection",
@@ -229,8 +240,11 @@ void DeclarationAnalyzer::resolvePendingDeclaration(
   }
   registry.setDeclarationState(id, DeclarationState::Resolving);
   resolvingDeclarations_.push_back(&declaration);
-  auto restore =
-      llvm::make_scope_exit([&] { resolvingDeclarations_.pop_back(); });
+  /** Remove finished work and restore the dependency chain on either outcome. */
+  auto finishResolution = llvm::make_scope_exit([&] {
+    pendingDeclarations_.erase(id);
+    resolvingDeclarations_.pop_back();
+  });
   SemanticContext::ScopeSwitchGuard scope(ctx_, pending.scope);
   SemanticContext::SourceFileGuard file(ctx_, declaration.getSourceFileId());
   SemanticContext::LocationGuard location(ctx_, declaration.getLocation());
@@ -244,16 +258,25 @@ void DeclarationAnalyzer::resolvePendingDeclaration(
     resolveDeclarationContract(*pending.syntax);
     registry.setDeclarationState(id, DeclarationState::Declared);
   } catch (...) {
-    pending.failure = std::current_exception();
+    declarationFailures_.try_emplace(id, std::current_exception());
     registry.setDeclarationState(id, DeclarationState::Failed);
     throw;
   }
 }
 
 void DeclarationAnalyzer::resolvePendingDeclarations() {
-  for (size_t index = 0; index < pendingDeclarationOrder_.size(); ++index) {
-    resolvePendingDeclaration(
-        *pendingDeclarations_.at(pendingDeclarationOrder_[index]).syntax);
+  if (!declarationFailures_.empty()) {
+    std::rethrow_exception(declarationFailures_.begin()->second);
+  }
+  while (!pendingDeclarationQueue_.empty()) {
+    const auto id = pendingDeclarationQueue_.front();
+    /** Consume the ID after prerequisite signature lookup stops needing it. */
+    auto consume = llvm::make_scope_exit(
+        [&] { pendingDeclarationQueue_.pop_front(); });
+    if (const auto pending = pendingDeclarations_.find(id);
+        pending != pendingDeclarations_.end()) {
+      resolvePendingDeclaration(*pending->second.syntax);
+    }
   }
 }
 
@@ -265,9 +288,13 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
   auto completeInScope = [&](SemanticScope* scope,
                              const std::string& baseName) {
     bool found = false;
-    for (size_t index = 0; index < pendingDeclarationOrder_.size(); ++index) {
-      const auto id = pendingDeclarationOrder_[index];
-      const auto& pending = pendingDeclarations_.at(id);
+    for (size_t index = 0; index < pendingDeclarationQueue_.size(); ++index) {
+      const auto id = pendingDeclarationQueue_[index];
+      const auto task = pendingDeclarations_.find(id);
+      if (task == pendingDeclarations_.end()) {
+        continue;
+      }
+      const auto& pending = task->second;
       const auto* function =
           dynamic_cast<const ast::FunctionAST*>(pending.syntax);
       if (function && function->getProto().getName() == baseName &&
@@ -307,11 +334,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
 }
 
 size_t DeclarationAnalyzer::pendingDeclarationCount() const {
-  size_t count = 0;
-  for (const auto& [id, declaration] : pendingDeclarations_) {
-    count += !ctx_.declarationRegistry().isDeclarationDeclared(id);
-  }
-  return count;
+  return pendingDeclarations_.size();
 }
 
 }  // namespace sun::semantic_analysis
