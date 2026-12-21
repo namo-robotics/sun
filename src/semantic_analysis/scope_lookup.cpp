@@ -72,6 +72,72 @@ DottedName splitDotted(const std::string& name) {
   return {name.substr(0, lastDot), name.substr(lastDot + 1)};
 }
 
+/** Search lexical scopes and imports with one name-aware probe.
+ * For example, an import named Local probes its source declaration's name.
+ * The probe decides whether a binding is accessible and ready for its caller.
+ * @param start First scope to inspect; constness is preserved for the probe.
+ * @param name Source name requested by the caller.
+ * @param probe Function receiving each candidate scope and its local name.
+ * @return The first accepted binding, or an empty result.
+ */
+template <typename Result, typename Scope, typename Probe>
+Result findInScopeChain(Scope* start, const std::string& name, Probe probe) {
+  for (auto* scope = start; scope; scope = scope->parent) {
+    if (auto result = probe(scope, name)) {
+      return result;
+    }
+    for (const auto& [childName, child] : scope->childModules) {
+      if (!child || child->getType() != ScopeType::Import) {
+        continue;
+      }
+      if (auto result = probe(child.get(), name)) {
+        return result;
+      }
+      for (const auto& [moduleName, module] : child->childModules) {
+        if (module && module->getType() == ScopeType::Module) {
+          if (auto result = probe(module.get(), name)) {
+            return result;
+          }
+        }
+      }
+    }
+    for (const auto& binding : scope->importBindings) {
+      if (binding.sourceScope && scope->admitsImport(binding.sourceFileId) &&
+          (binding.isWildcard || binding.localName == name)) {
+        if (auto result = probe(binding.sourceScope,
+                                binding.isWildcard ? name : binding.sourceName)) {
+          return result;
+        }
+      }
+    }
+  }
+  return Result{};
+}
+
+/** Find an accessible type using the common scope traversal.
+ * For example, a class lookup filters private candidates before returning.
+ * @param start Scope whose access context performs lookup.
+ * @param name Source type name.
+ * @param finder Function reading one scope's binding for a supplied name.
+ * @return The first accessible binding, or an empty result; denied access throws.
+ */
+template <typename Result, typename Finder>
+Result lookupVisibleInScopeChain(const SemanticScopeBase* start,
+                                const std::string& name, Finder finder) {
+  AccessFilter filter(start);
+  /** Apply access checks to one candidate without resolving its type. */
+  auto probe = [&](const SemanticScopeBase* scope,
+                   const std::string& localName) -> Result {
+    auto result = finder(scope, localName);
+    return result && filter.admit(result) ? result : Result{};
+  };
+  auto result = findInScopeChain<Result>(start, name, probe);
+  if (!result) {
+    filter.finish();
+  }
+  return result;
+}
+
 /**
  * Check the enum and every module in its qualified path before returning it.
  */
@@ -237,6 +303,83 @@ void SemanticScope::collectFunctions(const std::string& name,
   }
 }
 
+std::optional<TypeDeclarationLookup> SemanticScopeBase::lookupTypeDeclaration(
+    const std::string& name, const DeclarationRegistry& declarations) {
+  AccessFilter filter(this);
+  /** Inspect one scope's binding without following its parent or resolving it. */
+  auto probe = [&](SemanticScope* scope, const std::string& localName)
+      -> std::optional<TypeDeclarationLookup> {
+    if (scope->typeParameters.contains(localName)) {
+      return TypeDeclarationLookup{{}, DeclarationKind::TypeParameter, nullptr,
+                                   scope};
+    }
+    DeclarationId declaration;
+    if (const auto alias = scope->typeAliasDeclarations.find(localName);
+        alias != scope->typeAliasDeclarations.end()) {
+      declaration = declarations.getDeclarationId(*alias->second);
+    } else if (scope->typeAliases.contains(localName)) {
+      return TypeDeclarationLookup{{}, DeclarationKind::Alias, nullptr, scope};
+    } else if (const auto nominal = scope->nominalDeclarations_.find(localName);
+               nominal != scope->nominalDeclarations_.end()) {
+      declaration = nominal->second;
+    } else {
+      return std::nullopt;
+    }
+    const auto kind = declarations.getSourceKind(declaration);
+    const auto* syntax = declarations.getSourceDeclaration(declaration).astNode;
+    if (syntax) {
+      const char* kindName = "type alias";
+      switch (kind) {
+        case DeclarationKind::Class:
+          kindName = "class";
+          break;
+        case DeclarationKind::Interface:
+          kindName = "interface";
+          break;
+        case DeclarationKind::Enum:
+          kindName = "enum";
+          break;
+        default:
+          break;
+      }
+      if (!filter.admitItem(
+              {kindName, localName, "", syntax->getVisibility(), declaration})) {
+        return std::nullopt;
+      }
+    } else if (!scope->hasAccessibleSymbol(localName, filter)) {
+      return std::nullopt;
+    }
+    return TypeDeclarationLookup{
+        declaration, kind,
+        kind == DeclarationKind::Alias && scope->typeAliases.contains(localName)
+            ? nullptr
+            : syntax,
+        scope};
+  };
+
+  if (const auto dotted = splitDotted(name)) {
+    if (auto* module = lookupModuleScope(dotted.modulePath)) {
+      for (auto* scope = module;
+           scope && scope->getType() == ScopeType::Module;
+           scope = scope->parent) {
+        if (!isLibraryScope(scope->scopeName)) {
+          filter.admit(static_cast<const ModuleScope&>(*scope));
+        }
+      }
+      auto result = probe(module, dotted.symbol);
+      filter.finish();
+      return result;
+    }
+    return std::nullopt;
+  }
+  auto result = findInScopeChain<std::optional<TypeDeclarationLookup>>(
+      this, name, probe);
+  if (!result) {
+    filter.finish();
+  }
+  return result;
+}
+
 // -------------------------------------------------------------------
 // lookupClass — find a class in the scope chain
 // -------------------------------------------------------------------
@@ -249,9 +392,11 @@ std::shared_ptr<ClassType> SemanticScopeBase::lookupClass(
       }
     }
   }
-  return lookupInChain<std::shared_ptr<ClassType>>(
-      name,
-      [&](const SemanticScopeBase* scope) { return scope->findClass(name); });
+  return lookupVisibleInScopeChain<std::shared_ptr<ClassType>>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findClass(localName);
+      });
 }
 
 // -------------------------------------------------------------------
@@ -269,9 +414,10 @@ const GenericClassInfo* SemanticScopeBase::lookupGenericClass(
     }
   }
 
-  return lookupInChain<const GenericClassInfo*>(
-      name, [&](const SemanticScopeBase* scope) {
-        return scope->findGenericClass(name);
+  return lookupVisibleInScopeChain<const GenericClassInfo*>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findGenericClass(localName);
       });
 }
 
@@ -287,9 +433,10 @@ std::shared_ptr<InterfaceType> SemanticScopeBase::lookupInterface(
       }
     }
   }
-  return lookupInChain<std::shared_ptr<InterfaceType>>(
-      name, [&](const SemanticScopeBase* scope) {
-        return scope->findInterface(name);
+  return lookupVisibleInScopeChain<std::shared_ptr<InterfaceType>>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findInterface(localName);
       });
 }
 
@@ -307,9 +454,10 @@ const GenericInterfaceInfo* SemanticScopeBase::lookupGenericInterface(
     }
   }
 
-  return lookupInChain<const GenericInterfaceInfo*>(
-      name, [&](const SemanticScopeBase* scope) {
-        return scope->findGenericInterface(name);
+  return lookupVisibleInScopeChain<const GenericInterfaceInfo*>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findGenericInterface(localName);
       });
 }
 
@@ -326,9 +474,11 @@ std::shared_ptr<EnumType> SemanticScopeBase::lookupEnum(
       }
     }
   }
-  return lookupInChain<std::shared_ptr<EnumType>>(
-      name,
-      [&](const SemanticScopeBase* scope) { return scope->findEnum(name); });
+  return lookupVisibleInScopeChain<std::shared_ptr<EnumType>>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findEnum(localName);
+      });
 }
 
 // -------------------------------------------------------------------
@@ -344,9 +494,10 @@ const GenericEnumInfo* SemanticScopeBase::lookupGenericEnum(
       }
     }
   }
-  return lookupInChain<const GenericEnumInfo*>(
-      name, [&](const SemanticScopeBase* scope) {
-        return scope->findGenericEnum(name);
+  return lookupVisibleInScopeChain<const GenericEnumInfo*>(
+      this, name,
+      [](const SemanticScopeBase* scope, const std::string& localName) {
+        return scope->findGenericEnum(localName);
       });
 }
 

@@ -39,7 +39,9 @@
 #include "support/timing/timing_stage.h"
 #include "types/array_type.h"
 #include "types/class_type.h"
+#include "types/enum_type.h"
 #include "types/interface_type.h"
+#include "types/pointer_types.h"
 #include "types/type_factory.h"
 
 /** Keeps the preparation-only fixture local to these tests. */
@@ -841,6 +843,60 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
             DeclarationState::Declared);
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** An enum parameter waits for its payload's layout before becoming ready. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       DefersSignatureUsingPendingConcreteEnum) {
+  prepare(R"(
+    /** Collection must not enter this body. */
+    function consume(value: Packet) i32 { return missing; }
+    /** Its payload depends on Buffer's layout. */
+    enum Packet { Data(Buffer) }
+    /** Its layout requires a compile-time value. */
+    class Buffer { var values: array<i32, count>; }
+    const count: i64 = 2;
+  )", true);
+  const auto& function = *tree->getBody()[0];
+  const auto functionId = results->declarationRegistry.getDeclarationId(function);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Pending);
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Declared);
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Payload dimensions use the enum's scope even when referenced elsewhere. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ConcreteEnumDependencyRetainsDefinitionScope) {
+  prepare(R"(
+    /** Uses a different local dimension from the enum's module. */
+    module requester {
+      /** Its parameter uses the enum's private dimension. */
+      function consume(value: data.Packet) i32 { return missing; }
+      const count: i64 = 9;
+    }
+    /** Owns the payload dimension. */
+    public module data {
+      /** Carries an address whose pointee has a fixed dimension. */
+      public enum Packet { Data(raw_ptr<array<i32, count>>) }
+      const count: i64 = 2;
+    }
+  )", true);
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+  const auto enumeration = context.lookupEnum("data.Packet");
+  ASSERT_NE(enumeration, nullptr);
+  const auto* variant = enumeration->getVariant("Data");
+  ASSERT_NE(variant, nullptr);
+  ASSERT_EQ(variant->payloadTypes.size(), 1u);
+  const auto pointer = std::dynamic_pointer_cast<sun::types::RawPointerType>(
+      variant->payloadTypes.front());
+  ASSERT_NE(pointer, nullptr);
+  const auto array = std::dynamic_pointer_cast<sun::types::ArrayType>(
+      pointer->getPointeeType());
+  ASSERT_NE(array, nullptr);
+  EXPECT_EQ(array->getDimensions(), std::vector<size_t>{2});
 }
 
 /** A required callee can itself have a signature waiting for a constant. */

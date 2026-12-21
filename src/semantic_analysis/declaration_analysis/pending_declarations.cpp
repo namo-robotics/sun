@@ -10,8 +10,6 @@
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
-#include "types/class_type.h"
-#include "types/interface_type.h"
 
 /** Prepares declarations without entering bodies during initial collection. */
 namespace sun::semantic_analysis {
@@ -40,59 +38,33 @@ void DeclarationAnalyzer::collectConstantDependencies(
   for (const auto& argument : annotation.typeArguments) {
     collectConstantDependencies(*argument, visitedDeclarations, dependencies);
   }
-  for (auto* scope = ctx_.scope(); scope; scope = scope->parent) {
-    if (scope->typeAliases.contains(annotation.baseName)) {
-      return;
-    }
-    if (auto found = scope->typeAliasDeclarations.find(annotation.baseName);
-        found != scope->typeAliasDeclarations.end()) {
-      collectConstantDependenciesInDefinitionScope(
-          *found->second, scope, visitedDeclarations, dependencies);
-      return;
-    }
+  const auto declaration = ctx_.scope()->lookupTypeDeclaration(
+      annotation.baseName, ctx_.declarationRegistry());
+  if (!declaration || !declaration->syntax) {
+    return;
   }
-  if (const auto classType = ctx_.lookupClass(annotation.baseName)) {
-    const auto found =
-        ctx_.classDefinitions.find(classType->getDeclarationId());
-    if (found != ctx_.classDefinitions.end()) {
-      collectConstantDependenciesInDefinitionScope(
-          *found->second.node, found->second.scope, visitedDeclarations,
-          dependencies);
-    }
-  }
-  if (const auto interfaceType = ctx_.lookupInterface(annotation.baseName)) {
-    const auto found =
-        ctx_.interfaceDefinitions.find(interfaceType->getDeclarationId());
-    if (found != ctx_.interfaceDefinitions.end()) {
-      collectConstantDependenciesInDefinitionScope(
-          *found->second.node, found->second.scope, visitedDeclarations,
-          dependencies);
-    }
-  } else if (const auto* generic =
-                 ctx_.lookupGenericInterface(annotation.baseName)) {
-    const auto definitionScope = generic->definitionScope.lock();
-    collectConstantDependenciesInDefinitionScope(
-        *generic->AST, definitionScope.get(), visitedDeclarations,
-        dependencies);
-  }
-  if (!annotation.typeArguments.empty()) {
-    if (const auto* generic = ctx_.lookupGenericEnum(annotation.baseName)) {
-      const auto definitionScope = generic->definitionScope.lock();
-      SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope.get());
-      SemanticContext::SourceFileGuard file(ctx_,
-                                            generic->AST->getSourceFileId());
-      if (visitedDeclarations.insert(generic->AST).second) {
-        collectConstantDependencies(*generic->AST, visitedDeclarations,
-                                    dependencies);
+  if (declaration->kind == DeclarationKind::Enum) {
+    const auto& enumeration =
+        static_cast<const ast::EnumDefinitionAST&>(*declaration->syntax);
+    if (enumeration.isGeneric()) {
+      if (annotation.typeArguments.empty() ||
+          !visitedDeclarations.insert(&enumeration).second) {
+        return;
       }
+      SemanticContext::ScopeSwitchGuard scope(ctx_, declaration->definitionScope);
+      SemanticContext::SourceFileGuard file(ctx_, enumeration.getSourceFileId());
+      collectConstantDependencies(enumeration, visitedDeclarations, dependencies);
+      return;
     }
-    if (const auto* generic = ctx_.lookupGenericClass(annotation.baseName)) {
-      const auto definitionScope = generic->definitionScope.lock();
-      collectConstantDependenciesInDefinitionScope(
-          *generic->AST, definitionScope.get(), visitedDeclarations,
-          dependencies);
-    }
+  } else if (declaration->kind == DeclarationKind::Class &&
+             annotation.typeArguments.empty() &&
+             static_cast<const ast::ClassDefinitionAST&>(*declaration->syntax)
+                 .isGeneric()) {
+    return;
   }
+  collectConstantDependenciesInDefinitionScope(
+      *declaration->syntax, declaration->definitionScope, visitedDeclarations,
+      dependencies);
 }
 
 void DeclarationAnalyzer::collectConstantDependencies(

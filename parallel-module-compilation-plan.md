@@ -444,6 +444,16 @@ Validation: the full build, focused regressions, and full CTest pass, with six
 tests skipped and two disabled. The earlier URL-library identity mismatch did
 not recur. Native linking required execution outside the sandbox.
 
+Constant dependency collection now follows concrete enum payloads through one
+scope-tree lookup shared with the existing type-specific lookups. The result
+supplies the registered identity, declaration kind, retained syntax, and
+definition scope without requiring a resolved type object. Aliases and type
+parameters stop the search at their binding; imports retain their source names,
+file boundaries, and visibility checks. Regressions cover pending enum payloads,
+definition-site constants, reserved identities without type objects, shadowing,
+aliases, and imports. This extends serial dependency coverage; the immutable
+contract boundary and module workers remain unfinished.
+
 ### 1. Collect contracts, then resolve their prerequisites
 
 Split the current analyzer's declaration preparation from body analysis. Register
