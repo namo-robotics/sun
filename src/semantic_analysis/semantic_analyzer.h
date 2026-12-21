@@ -63,6 +63,8 @@ enum class SemanticAnalysisPhase {
   OutsideProgramAnalysis,
   PrepareImports,
   RegisterDeclarations,
+  BindImports,
+  MergePartialClasses,
   CollectDeclarations,
   EvaluateConstants,
   AnalyzeBodies,
@@ -113,34 +115,43 @@ class SemanticAnalyzer {
   void checkImportedAssertions(const ast::BlockExprAST &block,
                                bool imported = false);
   // Recursively checks statements and manages function scopes.
-  BodyAnalyzer bodies_{ctx_, *this};
+  BodyAnalyzer bodyAnalyzer_{ctx_, *this};
 
   // Builds and caches every specialization the program asks for.
-  GenericSpecializer generics_{ctx_, *this};
+  GenericSpecializer genericSpecializer_{ctx_, *this};
 
   // Resolve written types and scoped substitutions, requesting specializations
   // as needed.
-  type_analysis::TypeResolver resolver_{ctx_, generics_, *this};
+  type_analysis::TypeResolver typeResolver_{ctx_, genericSpecializer_, *this};
 
   // Checks enum definitions, variant construction, and match patterns.
-  EnumAnalyzer enums_{ctx_, *this, generics_, resolver_};
+  EnumAnalyzer enumAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
 
   // Resolves interface contracts and checks their implementations.
-  InterfaceAnalyzer interfaces_{ctx_, *this, generics_, resolver_};
+  InterfaceAnalyzer interfaceAnalyzer_{ctx_, *this, genericSpecializer_,
+                                       typeResolver_};
 
-  DeclarationAnalyzer declarations_{ctx_, *this};
-  ClassAnalyzer classes_{ctx_, *this};
-  ExpressionAnalyzer expressions_{ctx_, *this};
+  DeclarationAnalyzer declarationAnalyzer_{ctx_, *this};
+  ClassAnalyzer classAnalyzer_{ctx_, *this};
+  ExpressionAnalyzer expressionAnalyzer_{ctx_, *this};
 
   // Resolves and checks every form of call.
-  CallAnalyzer calls_{ctx_, *this, generics_, resolver_};
+  CallAnalyzer callAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
 
   /** Register and check loaded bundles before visiting source declarations. */
   void prepareImports(sun::ast::BlockExprAST &block);
-  /** Assign source identities and names, then register globals, types, and
-   * templates in their scopes. */
+  /** Assign identities and names and register globals, types, and templates. */
   void registerDeclarations(sun::ast::BlockExprAST &block,
                             const std::string &artifactHash);
+  /** Bind imports in registered module scopes before resolving class targets.
+   * @param block Registered source or imported module declarations.
+   */
+  void bindImports(sun::ast::BlockExprAST &block);
+  /** Merge partial-class methods after imports are bound, before contracts
+   * resolve.
+   * @param block Registered source or imported module declarations.
+   */
+  void mergePartialClasses(sun::ast::BlockExprAST &block);
   /** Resolve fields, signatures, and conformance using registered declarations.
    */
   void collectDeclarations(sun::ast::BlockExprAST &block);
@@ -243,31 +254,31 @@ class SemanticAnalyzer {
                         const ExprAST *origin = nullptr);
 
   /** Recursive statement and function-body checking. */
-  BodyAnalyzer &bodies() { return bodies_; }
+  BodyAnalyzer &bodies() { return bodyAnalyzer_; }
 
   /** Monomorphization: the specializations this run has built. */
-  GenericSpecializer &generics() { return generics_; }
+  GenericSpecializer &generics() { return genericSpecializer_; }
 
   /** Type-annotation resolution and scoped substitutions. */
-  type_analysis::TypeResolver &typeResolver() { return resolver_; }
+  type_analysis::TypeResolver &typeResolver() { return typeResolver_; }
 
   /** Enum definitions, variant construction, and match patterns. */
-  EnumAnalyzer &enums() { return enums_; }
+  EnumAnalyzer &enums() { return enumAnalyzer_; }
 
   /** Interface contracts, default methods, and class conformance. */
-  InterfaceAnalyzer &interfaces() { return interfaces_; }
+  InterfaceAnalyzer &interfaces() { return interfaceAnalyzer_; }
 
   /** Declaration checks, signatures, and global initializer dependencies. */
-  DeclarationAnalyzer &declarations() { return declarations_; }
+  DeclarationAnalyzer &declarations() { return declarationAnalyzer_; }
 
   /** Class definitions, partial classes, and packed layout restrictions. */
-  ClassAnalyzer &classes() { return classes_; }
+  ClassAnalyzer &classes() { return classAnalyzer_; }
 
   /** Expression checking, result types, conversions, and value access. */
-  ExpressionAnalyzer &expressions() { return expressions_; }
+  ExpressionAnalyzer &expressions() { return expressionAnalyzer_; }
 
   /** Call resolution and checking. */
-  CallAnalyzer &calls() { return calls_; }
+  CallAnalyzer &calls() { return callAnalyzer_; }
 
   /** The global scope, for debugging and visualization. */
   const SemanticScope &getRootScope() const { return ctx_.rootScope(); }

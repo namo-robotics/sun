@@ -40,7 +40,7 @@ void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
 
   auto resultType =
       unifyTernaryTypes(thenType, elseType, ternary.getLocation());
-  ctx_.expressionFacts().set(ternary, resultType);
+  ctx_.expressionFacts().setExpressionType(ternary, resultType);
   sema_.builder().constructBranch(ternary, *ternary.getCond(),
                                   *ternary.getThen(), ternary.getElse(),
                                   resultType);

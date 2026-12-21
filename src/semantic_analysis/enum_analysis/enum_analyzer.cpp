@@ -134,7 +134,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
            ctx_.declarationRegistry().getDeclarationId(enumDef)});
     }
 
-    ctx_.expressionFacts().set(enumDef, Types::Void());
+    ctx_.expressionFacts().setExpressionType(enumDef, Types::Void());
     return;
   }
 
@@ -162,7 +162,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   // Register the enum in the namespace
   ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
 
-  ctx_.expressionFacts().set(enumDef, Types::Void());
+  ctx_.expressionFacts().setExpressionType(enumDef, Types::Void());
   sema_.builder().constructEnumDefinition(enumType);
 }
 
@@ -263,7 +263,8 @@ bool EnumAnalyzer::tryAnalyzeEnumConstruction(CallExprAST& callExpr,
     return false;
   }
   if (auto enumType = ctx_.lookupEnum(enumName)) {
-    ctx_.expressionFacts().set(*memberAccess.getObject(), enumType);
+    ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
+                                             enumType);
     analyzeEnumVariantConstruction(callExpr, memberAccess, enumType);
     return true;
   }
@@ -330,8 +331,8 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
       args, variant->payloadTypes, enumType->getBaseName() + "." + variantName,
       callExpr.getLocation());
 
-  ctx_.expressionFacts().set(memberAccess, enumType);
-  ctx_.expressionFacts().set(callExpr, enumType);
+  ctx_.expressionFacts().setExpressionType(memberAccess, enumType);
+  ctx_.expressionFacts().setExpressionType(callExpr, enumType);
   sema_.builder().constructEnum(callExpr, enumType, *variant);
 }
 
@@ -370,7 +371,8 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
       expected &&
       expected->sourceDeclaration(ctx_.state().declarationRegistry) ==
           ctx_.declarationRegistry().getDeclarationId(*(genericInfo.AST))) {
-    ctx_.expressionFacts().set(*memberAccess.getObject(), expected);
+    ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
+                                             expected);
     analyzeEnumVariantConstruction(callExpr, memberAccess, expected);
     return;
   }
@@ -413,7 +415,8 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
     logAndThrowError("Failed to instantiate generic enum '" + genericName + "'",
                      callExpr.getLocation());
   }
-  ctx_.expressionFacts().set(*memberAccess.getObject(), specialized);
+  ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
+                                           specialized);
   analyzeEnumVariantConstruction(callExpr, memberAccess, specialized);
 }
 
@@ -462,8 +465,8 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
                          "." + memberAccess.getMemberName() + "(...)'",
                      memberAccess.getLocation());
   }
-  ctx_.expressionFacts().set(*memberAccess.getObject(), expected);
-  ctx_.expressionFacts().set(memberAccess, expected);
+  ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(), expected);
+  ctx_.expressionFacts().setExpressionType(memberAccess, expected);
   sema_.builder().constructEnumValue(memberAccess, expected, variant->value);
   return true;
 }
@@ -566,7 +569,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
         logWarning("Typed match arm is unreachable",
                    arm.pattern->getLocation());
       }
-      ctx_.expressionFacts().set(*(arm.pattern), enumType);
+      ctx_.expressionFacts().setExpressionType(*(arm.pattern), enumType);
       auto& binding = arm.bindings.front();
 
       sema_.builder().constructTypedPattern(arm, enumType, bindingType);
@@ -667,12 +670,13 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
 
     // Set resolved types on the pattern nodes so codegen and tooling see a
     // consistent tree (they are not analyzed via analyzeExpr).
-    ctx_.expressionFacts().set(patternAccess, enumType);
+    ctx_.expressionFacts().setExpressionType(patternAccess, enumType);
     if (!enumType->hasPayload()) {
       sema_.builder().constructEnumValue(patternAccess, enumType,
                                          variant->value);
     }
-    ctx_.expressionFacts().set(*patternAccess.getObject(), enumType);
+    ctx_.expressionFacts().setExpressionType(*patternAccess.getObject(),
+                                             enumType);
 
     // Bindings live in a per-arm scope
     ctx_.enterScope();

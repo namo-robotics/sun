@@ -263,6 +263,8 @@ TEST(Tooling_Frontend_DeclarationNames,
   DeclarationNamingPass{analyzer.context().expressionFacts()}.run(*program);
   analyzer.prepareGenerated(*program);
 
+  analyzer.declarations().bindImports(*program);
+  analyzer.declarations().mergePartialClasses(*program);
   EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*program));
   EXPECT_EQ(analyzer.context().getAllFunctions("answer").size(), 1u);
 

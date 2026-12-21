@@ -61,6 +61,8 @@ extern const StageDefinition MoonImports;
 extern const StageDefinition SemanticAnalysis;
 extern const StageDefinition SemanticPrepareImports;
 extern const StageDefinition SemanticRegisterDeclarations;
+extern const StageDefinition SemanticBindImports;
+extern const StageDefinition SemanticMergePartialClasses;
 extern const StageDefinition SemanticCollectDeclarations;
 extern const StageDefinition SemanticEvaluateConstants;
 extern const StageDefinition SemanticAnalyzePrerequisiteBodies;

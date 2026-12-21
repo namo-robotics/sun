@@ -332,8 +332,8 @@ Required body checks are nested work within constant evaluation. The old
 after bodies and global initialization decisions, before semantic publication.
 
 Resolved declaration types now populate the canonical declaration records during
-`collectDeclarations`. Pending callbacks populate those same records during
-`evaluateConstants`. There is no separate `ConstructDeclarations` traversal:
+`collectDeclarations`. Pending declaration resolution populates those same records
+during `evaluateConstants`. There is no separate `ConstructDeclarations` traversal:
 body analysis attaches checked bodies and initializers to the existing records.
 Scope lookup tables still provide frontend lookup indexes, but completing a
 contract also writes its resolved signature, fields, or storage type to the
@@ -422,6 +422,27 @@ guard only advances to defining; it no longer hides missing signature preparatio
 by marking a declaration declared itself. A focused regression checks readiness
 before a queued specialization body runs. The build and focused tests pass;
 full CTest still reports only the existing URL-library identity mismatch.
+
+Pending declarations retain syntax, definition scope, constant dependencies,
+and the original failure, without storing callbacks. Repeated failed requests
+rethrow the same exception without retrying resolution. Immediate and deferred
+resolution share `resolveDeclarationContract`, also used by interface shape
+requests. Class registration still precedes member
+resolution, and imported class conformance remains in definition analysis.
+Class layout, method-signature, and conformance rules now live in `ClassAnalyzer`;
+declaration collection and class definition analysis use its
+`resolveClassContract` entry point.
+
+The analyzer runs import binding and partial-class merging as separate timed
+phases after type registration, before collecting contracts. Imported bundles
+follow the same order. Regression coverage verifies rejection of invalid partial
+targets during merging, retained failures, and existing module/import behavior.
+This remains a serial pipeline; concurrent publication and module workers are
+not yet implemented.
+
+Validation: the full build, focused regressions, and full CTest pass, with six
+tests skipped and two disabled. The earlier URL-library identity mismatch did
+not recur. Native linking required execution outside the sandbox.
 
 ### 1. Collect contracts, then resolve their prerequisites
 

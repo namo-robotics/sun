@@ -26,9 +26,9 @@ void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
   SemanticContext::LocationGuard location(ctx_, expr.getLocation());
   passes::assignLocalDeclarationName(ctx_.expressionFacts(), expr,
                                      ctx_.getCurrentScopePath());
-  if (!declarations_.tryAnalyzeDeclaration(expr) &&
-      !bodies_.tryAnalyzeStatement(expr, expectedType)) {
-    expressions_.analyzeExpression(expr, expectedType);
+  if (!declarationAnalyzer_.tryAnalyzeDeclaration(expr) &&
+      !bodyAnalyzer_.tryAnalyzeStatement(expr, expectedType)) {
+    expressionAnalyzer_.analyzeExpression(expr, expectedType);
   }
 }
 
@@ -43,7 +43,7 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
   /** Release partial output after success or a diagnostic; do not retry
    * analysis. */
   auto reset = llvm::make_scope_exit([&] {
-    generics_.discardPendingBodies();
+    genericSpecializer_.discardPendingBodies();
     builder_ = std::make_unique<program::SemanticUnitBuilder>(ctx_);
   });
   if (partial) {
@@ -52,6 +52,8 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
   try {
     runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
     runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::BindImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::MergePartialClasses, block, artifactHash);
     runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
     runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
@@ -61,7 +63,7 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
              artifactHash);
     return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
   } catch (...) {
-    generics_.discardPendingBodies();
+    genericSpecializer_.discardPendingBodies();
     if (partial) {
       *partial = builder().takeConstructionSnapshot();
     }

@@ -3,12 +3,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <vector>
 
 #include "ast/ast_common.h"
 #include "ast/class_definition_ast.h"
 #include "ast/member_assignment_ast.h"
 #include "ast/prototype_ast.h"
-#include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/declaration_analysis/declaration_rules.h"
@@ -89,31 +89,6 @@ void ClassAnalyzer::mergeSourcePartialClass(
   mergedSourceExtensions_.insert(&extension);
 }
 
-void ClassAnalyzer::prepareClassContract(
-    sun::ast::ClassDefinitionAST& classDef,
-    const std::shared_ptr<sun::types::ClassType>& classType) {
-  const auto id = classType->getDeclarationId();
-  if (preparedClassContracts_.contains(id)) {
-    return;
-  }
-  SemanticContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
-  SemanticContext::LocationGuard location(ctx_, classDef.getLocation());
-  SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
-  const auto previousClass = ctx_.getCurrentClass();
-  ctx_.setCurrentClass(classType);
-  auto restoreClass =
-      llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
-  ctx_.enterClassScope(ctx_.expressionFacts().name(classDef));
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-  for (const auto& lifetime : classDef.getLifetimeParameters()) {
-    ctx_.declareLifetime(lifetime.name);
-  }
-  sema_.interfaces().validateInterfaceImplementation(classDef, classType);
-  sema_.builder().constructClassDefinition(classType, &classDef);
-  sema_.builder().completeClassContracts(id);
-  preparedClassContracts_.insert(id);
-}
-
 void ClassAnalyzer::analyzeClassDefinition(
     sun::ast::ClassDefinitionAST& classDef) {
   // Partial classes: add methods to the primary class.
@@ -126,12 +101,21 @@ void ClassAnalyzer::analyzeClassDefinition(
 
   validateClassDeclaration(classDef);
 
-  if (registerClassTemplate(classDef)) {
+  if (classDef.isGeneric()) {
+    registerClassTemplate(classDef);
+    ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
     return;
   }
+  if (classDef.hasGenericMethods()) {
+    registerClassTemplate(classDef);
+  }
 
-  const auto classType = registerClassShape(classDef);
-  prepareClassContract(classDef, classType);
+  const auto classType = registerClassType(classDef);
+  resolveClassContract(classDef);
+  /** Imported classes defer conformance checks until definition analysis. */
+  if (classDef.isPrecompiled()) {
+    completeClassContract(classDef, classType);
+  }
 
   // Save old class context and set new one
   auto savedClass = ctx_.getCurrentClass();
@@ -158,38 +142,24 @@ void ClassAnalyzer::analyzeClassDefinition(
 
   // Set resolved type to the class type so codegen can get the qualified
   // name
-  ctx_.expressionFacts().set(classDef, classType);
+  ctx_.expressionFacts().setExpressionType(classDef, classType);
   sema_.builder().constructClassDefinition(classType);
   sema_.builder().completeClassContracts(classType->getDeclarationId());
 }
 
-bool ClassAnalyzer::registerClassTemplate(
+void ClassAnalyzer::registerClassTemplate(
     sun::ast::ClassDefinitionAST& classDef) {
-  const auto& baseName = classDef.getName();
-  const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
-  // Register in generic class table if this is a generic class or has
-  // generic methods (needed for instantiateGenericMethod to find the def)
-  if (classDef.isGeneric() || classDef.hasGenericMethods()) {
-    GenericClassInfo genericInfo;
-    genericInfo.declarationId =
-        ctx_.declarationRegistry().getDeclarationId(classDef);
-    genericInfo.AST = &classDef;
-    genericInfo.typeParameters = classDef.getTypeParameters();
-    genericInfo.definitionScope = ctx_.scope()->shared_from_this();
-    genericInfo.qualifiedName = qualifiedClass;
-    ctx_.currentScope().declareGenericClass(baseName, genericInfo);
-
-    // Generic class templates are not analyzed further until instantiated
-    if (classDef.isGeneric()) {
-      ctx_.expressionFacts().set(classDef, Types::Void());
-      return true;
-    }
-  }
-
-  return false;
+  GenericClassInfo genericInfo;
+  genericInfo.declarationId =
+      ctx_.declarationRegistry().getDeclarationId(classDef);
+  genericInfo.AST = &classDef;
+  genericInfo.typeParameters = classDef.getTypeParameters();
+  genericInfo.definitionScope = ctx_.scope()->shared_from_this();
+  genericInfo.qualifiedName = ctx_.expressionFacts().name(classDef);
+  ctx_.currentScope().declareGenericClass(classDef.getName(), genericInfo);
 }
 
-std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
+std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(
     sun::ast::ClassDefinitionAST& classDef) {
   const auto& baseName = classDef.getName();
   const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
@@ -208,10 +178,6 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassShape(
   // Register the class BEFORE processing fields to allow self-referential
   // types (e.g., var next: raw_ptr<Node> inside class Node)
   ctx_.currentScope().declareClass(baseName, classType);
-
-  /** Module classes reuse their prepared shape; local classes prepare it here.
-   */
-  sema_.declarations().registerClassShape(classDef, qualifiedClass, classType);
 
   return classType;
 }
@@ -376,7 +342,7 @@ void ClassAnalyzer::analyzePartialClass(
     sun::ast::ClassDefinitionAST& classDef) {
   const std::string& baseName = classDef.getName();
   if (mergedSourceExtensions_.contains(&classDef)) {
-    ctx_.expressionFacts().set(classDef, Types::Void());
+    ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
     return;
   }
 
@@ -449,7 +415,7 @@ void ClassAnalyzer::analyzePartialClass(
     // Generic definitions receive their methods before specialization.
     mergeSourcePartialClass(classDef);
   }
-  ctx_.expressionFacts().set(classDef, Types::Void());
+  ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
 }
 
 }  // namespace sun::semantic_analysis

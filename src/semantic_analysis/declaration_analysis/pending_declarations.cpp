@@ -194,8 +194,7 @@ void DeclarationAnalyzer::collectConstantDependenciesInDefinitionScope(
   collectConstantDependencies(declaration, visitedDeclarations, dependencies);
 }
 
-bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
-                                           std::function<void()> prepare) {
+bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration) {
   // Imported contracts already carry concrete dimensions. Source collection,
   // including direct pass callers, records unresolved contracts without bodies.
   if (sema_.phase() == SemanticAnalysisPhase::PrepareImports ||
@@ -214,9 +213,9 @@ bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
   }
   const auto id = ctx_.declarationRegistry().getDeclarationId(declaration);
   if (pendingDeclarations_
-          .emplace(id, PendingDeclaration{&declaration, ctx_.scope(),
-                                          std::move(prepare),
-                                          std::move(dependencies)})
+          .emplace(id,
+                   PendingDeclaration{
+                       &declaration, ctx_.scope(), std::move(dependencies), {}})
           .second) {
     pendingDeclarationOrder_.push_back(id);
     ctx_.declarationRegistry().setDeclarationState(id,
@@ -225,7 +224,7 @@ bool DeclarationAnalyzer::deferDeclaration(ast::ExprAST& declaration,
   return true;
 }
 
-void DeclarationAnalyzer::requirePreparedDeclaration(
+void DeclarationAnalyzer::resolvePendingDeclaration(
     const ast::ExprAST& declaration) {
   auto& registry = ctx_.declarationRegistry();
   const auto id = registry.getDeclarationId(declaration);
@@ -236,7 +235,10 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
   }
   auto& pending = found->second;
   if (registry.getDeclarationState(id) == DeclarationState::Failed) {
-    support::logAndThrowError("Declaration preparation previously failed",
+    if (pending.failure) {
+      std::rethrow_exception(pending.failure);
+    }
+    support::logAndThrowError("Declaration resolution previously failed",
                               declaration.getLocation());
   }
   if (ctx_.isCollectingDeclarations()) {
@@ -246,7 +248,7 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
   }
   if (registry.getDeclarationState(id) == DeclarationState::Resolving) {
     std::string chain;
-    for (const auto* dependency : preparingDeclarations_) {
+    for (const auto* dependency : resolvingDeclarations_) {
       chain += dependency->toString() + " -> ";
     }
     support::logAndThrowError("Compile-time declaration dependency cycle: " +
@@ -254,9 +256,9 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
                               declaration.getLocation());
   }
   registry.setDeclarationState(id, DeclarationState::Resolving);
-  preparingDeclarations_.push_back(&declaration);
+  resolvingDeclarations_.push_back(&declaration);
   auto restore =
-      llvm::make_scope_exit([&] { preparingDeclarations_.pop_back(); });
+      llvm::make_scope_exit([&] { resolvingDeclarations_.pop_back(); });
   SemanticContext::ScopeSwitchGuard scope(ctx_, pending.scope);
   SemanticContext::SourceFileGuard file(ctx_, declaration.getSourceFileId());
   SemanticContext::LocationGuard location(ctx_, declaration.getLocation());
@@ -267,9 +269,10 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
                                                       dependency.sourceFile);
       sema_.typeResolver().resolveArrayDimension(*dependency.dimension);
     }
-    pending.prepare();
+    resolveDeclarationContract(*pending.syntax);
     registry.setDeclarationState(id, DeclarationState::Declared);
   } catch (...) {
+    pending.failure = std::current_exception();
     registry.setDeclarationState(id, DeclarationState::Failed);
     throw;
   }
@@ -277,7 +280,7 @@ void DeclarationAnalyzer::requirePreparedDeclaration(
 
 void DeclarationAnalyzer::resolvePendingDeclarations() {
   for (size_t index = 0; index < pendingDeclarationOrder_.size(); ++index) {
-    requirePreparedDeclaration(
+    resolvePendingDeclaration(
         *pendingDeclarations_.at(pendingDeclarationOrder_[index]).syntax);
   }
 }
@@ -297,7 +300,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
           dynamic_cast<const ast::FunctionAST*>(pending.syntax);
       if (function && function->getProto().getName() == baseName &&
           pending.scope == scope) {
-        requirePreparedDeclaration(*function);
+        resolvePendingDeclaration(*function);
         found = true;
       }
     }

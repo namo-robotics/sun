@@ -57,9 +57,9 @@ void BodyAnalyzer::analyzeVariableAssignment(
                            varInfo->type->toDisplayString() + "'",
                        varAssign.getLocation());
     }
-    ctx_.expressionFacts().set(varAssign, varInfo->type);
+    ctx_.expressionFacts().setExpressionType(varAssign, varInfo->type);
   } else {
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         varAssign,
         requireResolvedType(ctx_.expressionFacts(), *varAssign.getValue()));
   }
@@ -177,7 +177,7 @@ void BodyAnalyzer::analyzeCompoundAssignment(
       compound.getLocation());
 
   // Compound assignment is a statement; codegen returns the stored value
-  ctx_.expressionFacts().set(compound, Types::Void());
+  ctx_.expressionFacts().setExpressionType(compound, Types::Void());
   sema_.builder().constructAssignment(
       compound, ctx_.expressionFacts().target(*(compound.getTarget())),
       indexedSetter);
@@ -199,7 +199,7 @@ void BodyAnalyzer::analyzeMemberAssignment(
   // mod.global = value: a write to a module-level variable, not a field
   if (objectType && objectType->isModule()) {
     analyzeModuleGlobalAssignment(memberAssign, *objectType);
-    ctx_.expressionFacts().set(memberAssign, Types::Void());
+    ctx_.expressionFacts().setExpressionType(memberAssign, Types::Void());
     return;
   }
 
@@ -250,7 +250,7 @@ void BodyAnalyzer::analyzeMemberAssignment(
     }
   }
 
-  ctx_.expressionFacts().set(memberAssign, Types::Void());
+  ctx_.expressionFacts().setExpressionType(memberAssign, Types::Void());
   if (objectType && objectType->isClass()) {
     const auto* field = static_cast<const ClassType&>(*objectType)
                             .getField(memberAssign.getMemberName());
@@ -299,7 +299,7 @@ void BodyAnalyzer::analyzeIndexedAssignment(
   sema_.expressions().coerceIntegerLiteral(valueExpr, elementType,
                                            /*throwOnFail=*/true);
 
-  ctx_.expressionFacts().set(
+  ctx_.expressionFacts().setExpressionType(
       assignment,
       requireResolvedType(ctx_.expressionFacts(), *assignment.getValue()));
   sema_.builder().constructIndexedAssignment(assignment, indexedSetter);

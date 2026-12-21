@@ -117,7 +117,7 @@ bool tryCoerceIntegerLiteral(ExpressionFacts& expressionFacts, ExprAST* expr,
 
   if (literalFitsInType(numLit.getMagnitude(), numLit.isNegative(),
                         targetType->getKind())) {
-    expressionFacts.set(*(expr), targetType);
+    expressionFacts.setExpressionType(*(expr), targetType);
     return true;
   }
 
@@ -213,7 +213,7 @@ TypePtr resolveArrayLiteralType(ExpressionFacts& expressionFacts,
       arrLit.getLocation(),
       arrLit.getElements().empty() ? "Cannot infer type of empty array literal"
                                    : "Cannot infer array element type");
-  expressionFacts.set(arrLit, selected);
+  expressionFacts.setExpressionType(arrLit, selected);
   return selected;
 }
 

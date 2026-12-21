@@ -45,6 +45,11 @@ class InterfaceAnalyzer {
   /** Resolves an interface's complete inherited shape without checking bodies.
    */
   void ensureInterfaceShape(DeclarationId declaration);
+  /** Complete an interface whose required constants have been resolved.
+   * @param declaration Local ID of the registered interface definition.
+   */
+  void completeInterfaceShape(DeclarationId declaration);
+
   /**
    * Records a registered class's interface claims before constraint checking.
    * Field inheritance and method conformance remain part of class analysis.
@@ -102,11 +107,6 @@ class InterfaceAnalyzer {
   std::set<DeclarationId> preparingTypes_;
   std::set<DeclarationId> analyzedInterfaceBodies_;
   std::set<DeclarationId> resolvingInterfaceParents_;
-
-  /** Complete an interface whose required constants have been resolved.
-   * @param declaration Local ID of the registered interface definition.
-   */
-  void completeInterfaceShape(DeclarationId declaration);
 
   /** Resolves the local members and inherited contract of an interface. */
   void prepareInterfaceShape(sun::ast::InterfaceDefinitionAST &interfaceDef);

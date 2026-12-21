@@ -49,7 +49,7 @@ bool DeclarationAnalyzer::tryAnalyzeDeclaration(ExprAST& expr) {
 
     case ASTNodeType::USING: {
       registerUsing(static_cast<sun::ast::UsingAST&>(expr));
-      ctx_.expressionFacts().set(expr, Types::Void());
+      ctx_.expressionFacts().setExpressionType(expr, Types::Void());
       break;
     }
 

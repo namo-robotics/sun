@@ -1,6 +1,7 @@
 /** Checks explicit scheduling of prepared generic specialization bodies. */
 #include <gtest/gtest.h>
 
+#include <exception>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -87,6 +88,11 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
       PersistentDeclarationId::assignOriginals(
           *tree, results->declarationRegistry, std::string(64, 'f'));
       analyzer.builder().setConstructionEnabled(true);
+    }
+    {
+      SemanticContext::CollectDeclarationsGuard collection(context);
+      analyzer.declarations().bindImports(*tree);
+      analyzer.declarations().mergePartialClasses(*tree);
     }
     analyzer.declarations().collectDeclarations(*tree);
   }
@@ -208,13 +214,30 @@ TEST_F(TypeAnalysis_SpecializationBodies,
                          "Redefinition of enum 'Item'");
 }
 
-/** A partial declaration must resolve a primary class during collection. */
+/** Invalid partial targets fail during partial-class merging, before contracts
+ * resolve. */
 TEST_F(TypeAnalysis_SpecializationBodies, RejectsPartialOfUnknownClass) {
-  expectPreparationError(R"(
-      /** Has no primary class anywhere in the program. */
-      partial class Missing {}
-    )",
-                         "Cannot extend unknown class 'Missing'");
+  parse(R"(
+    /** Has no primary class anywhere in the program. */
+    partial class Missing {}
+  )");
+  sun::support::TimingSession session(true, false);
+  try {
+    analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+    FAIL() << "An unknown partial-class target must fail merging";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(
+        std::string(error.what()).find("Cannot extend unknown class 'Missing'"),
+        std::string::npos);
+  }
+  bool hasMergeStage = false;
+  for (const auto& record : session.records()) {
+    hasMergeStage |= record.stage ==
+                     &sun::support::timing_stages::SemanticMergePartialClasses;
+    EXPECT_NE(record.stage,
+              &sun::support::timing_stages::SemanticCollectDeclarations);
+  }
+  EXPECT_TRUE(hasMergeStage);
 }
 
 /** A nested module cannot add methods to a class owned by its parent. */
@@ -1171,6 +1194,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
   const std::vector<const stages::StageDefinition*> expected{
       &stages::SemanticPrepareImports,
       &stages::SemanticRegisterDeclarations,
+      &stages::SemanticBindImports,
+      &stages::SemanticMergePartialClasses,
       &stages::SemanticCollectDeclarations,
       &stages::SemanticEvaluateConstants,
       &stages::SemanticAnalyzeBodies,
@@ -1313,6 +1338,33 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersGenericEnumPayloadDimensions) {
         std::string(error.what()).find("unsupported type 'array<i32, 2>'"),
         std::string::npos);
   }
+}
+
+/** Repeated requests for a failed contract preserve its original exception. */
+TEST_F(TypeAnalysis_SpecializationBodies, RetainsPendingDeclarationFailure) {
+  prepare(R"(
+    declare Values = array<i32, missing>;
+  )",
+          true);
+  const auto& declaration = *tree->getBody().front();
+  const auto id = results->declarationRegistry.getDeclarationId(declaration);
+  std::exception_ptr originalFailure;
+  try {
+    analyzer.declarations().resolvePendingDeclarations();
+    FAIL() << "An unknown array dimension must fail declaration resolution";
+  } catch (const sun::support::SunError&) {
+    originalFailure = std::current_exception();
+  }
+  ASSERT_NE(originalFailure, nullptr);
+  ASSERT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Failed);
+  try {
+    analyzer.declarations().resolvePendingDeclaration(declaration);
+    FAIL() << "A failed declaration must not be retried";
+  } catch (const sun::support::SunError&) {
+    EXPECT_EQ(std::current_exception(), originalFailure);
+  }
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
 }
 
 /** A queued specialization is declared before its body begins construction. */

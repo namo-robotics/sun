@@ -118,11 +118,11 @@ bool CallAnalyzer::analyzeSpecialIntrinsicCall(CallExprAST& callExpr) {
                      callExpr.getLocation());
   }
   auto result = Types::Bool();
-  ctx_.expressionFacts().set(
+  ctx_.expressionFacts().setExpressionType(
       *(const_cast<ExprAST*>(callExpr.getCallee())),
       std::make_shared<FunctionType>(
           result, std::vector<TypePtr>{*valueType, *valueType}));
-  ctx_.expressionFacts().set(callExpr, result);
+  ctx_.expressionFacts().setExpressionType(callExpr, result);
 
   sema_.builder().constructDivisionOverflow(callExpr, *valueType);
   return true;
@@ -172,7 +172,7 @@ void CallAnalyzer::analyzeDeclaredIntrinsicCall(
   validateArguments(arguments, function.getParamTypes(), false,
                     call.getFunctionName(), call.getLocation());
   ctx_.expressionFacts().setCalleeType(call, signature);
-  ctx_.expressionFacts().set(call, function.getReturnType());
+  ctx_.expressionFacts().setExpressionType(call, function.getReturnType());
   if (sun::intrinsics::isExceptionIntrinsic(
           sun::intrinsics::getIntrinsic(call.getFunctionName()))) {
     sema_.builder().constructIntrinsic(call, signature);
@@ -193,7 +193,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
                      genericCall.getLocation());
   }
   auto resultType = resolveIntrinsicCallType(genericCall);
-  ctx_.expressionFacts().set(genericCall, resultType);
+  ctx_.expressionFacts().setExpressionType(genericCall, resultType);
   if (genericCall.getFunctionName() == "_is") {
     if (genericCall.getArgs().size() != 1 ||
         ctx_.expressionFacts().typeArguments(genericCall).size() != 1) {
@@ -426,7 +426,7 @@ DeclarationId CallAnalyzer::recordInitArgumentConversions(
           genericCall.getLocation());
     }
     ctx_.expressionFacts().setTarget(genericCall, init->declarationId);
-    ctx_.expressionFacts().set(genericCall, init->returnType);
+    ctx_.expressionFacts().setExpressionType(genericCall, init->returnType);
   }
   std::vector<TypePtr> paramTypes{argTypes[0]};
   for (size_t i = 0; i < ctorArgTypes.size(); ++i) {
