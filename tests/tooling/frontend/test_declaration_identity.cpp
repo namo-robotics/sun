@@ -325,6 +325,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
   analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
+  EXPECT_EQ(results->prototypes.get(function.getProto()).definitionScope,
+            analyzer.context().scope());
   auto id = results->declarationRegistry.getDeclarationId(function);
   ASSERT_TRUE(id);
   auto count = results->declarationRegistry.getDeclarationCount();
@@ -643,6 +645,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_EQ(table.getDeclarationCount(), size);
 }
 
+/** Template identity and method scopes survive renamed instances and callers. */
 TEST(Tooling_Frontend_DeclarationIdentity,
      resolved_generic_templates_ignore_names_and_request_scope) {
   auto ast = parse(R"(
@@ -673,10 +676,11 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto* info = analyzer.generics().lookupGenericClassOf(*instance);
   ASSERT_NE(info, nullptr);
   EXPECT_EQ(info->AST, &generic);
-  EXPECT_EQ(analyzer.generics().classDefinitionScope(*instance),
-            SemanticContext::definitionScopeOf(*info));
-  EXPECT_NE(analyzer.generics().findGenericMethodAST(instance.get(), "echo"),
-            nullptr);
+  auto* method = analyzer.generics().findGenericMethodAST(instance.get(), "echo");
+  ASSERT_NE(method, nullptr);
+  auto* scope = results->prototypes.get(method->getProto()).definitionScope;
+  ASSERT_NE(scope, nullptr);
+  EXPECT_EQ(scope->parent, SemanticContext::definitionScopeOf(*info));
   auto unknown =
       types->getClass(results->declarationRegistry.registerDeclaration(
           DeclarationKind::Class, "Box"));

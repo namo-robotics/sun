@@ -23,6 +23,7 @@
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
@@ -253,6 +254,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   EXPECT_TRUE(analyzer.context().expressionFacts().get(counter));
 }
 
+/** Registered signatures are available before invalid bodies are checked. */
 TEST(Tooling_Frontend_DeclarationNames,
      collection_does_not_check_function_bodies) {
   auto program = parseDeclarations(R"(
@@ -263,6 +265,8 @@ TEST(Tooling_Frontend_DeclarationNames,
   DeclarationNamingPass{analyzer.context().expressionFacts()}.run(*program);
   analyzer.prepareGenerated(*program);
 
+  sun::semantic_analysis::passes::TypeRegistrationPass(analyzer.context())
+      .run(*program);
   analyzer.declarations().bindImports(*program);
   analyzer.declarations().mergePartialClasses(*program);
   EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*program));

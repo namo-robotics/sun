@@ -14,6 +14,7 @@
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
 #include "ast/variable_creation_ast.h"
+#include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
@@ -124,6 +125,48 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   }
 };
 }  // namespace
+
+/** Signature lookup cannot choose a scope for an unregistered declaration. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsUnregisteredFunctionScope) {
+  parse(R"(
+    /** Has no registered lexical context yet. */
+    function value() i32 { return 1; }
+  )");
+  auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.declarations().getFunctionInfo(function),
+      "definition scope was not registered");
+  EXPECT_EQ(results->prototypes.get(function.getProto()).definitionScope, nullptr);
+}
+
+/** Registration fixes lexical lookup before any caller requests a signature. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FunctionScopeIsRegisteredBeforeSignatureLookup) {
+  parse(R"(
+    declare Number = i32;
+    /** Uses the alias in its defining scope. */
+    function value(argument: Number) Number { return argument; }
+  )");
+  passes::DeclarationIdentityPass(results->declarationRegistry,
+                                  results->prototypes).run(*tree);
+  passes::DeclarationNamingPass(results->expressions).run(*tree);
+  passes::TypeRegistrationPass(context).run(*tree);
+  auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[1]);
+  auto* definitionScope = context.scope();
+  ASSERT_EQ(results->prototypes.get(function.getProto()).definitionScope,
+            definitionScope);
+  SemanticContext::ScopeSwitchGuard restore(context, context.scope());
+  context.enterScope();
+  context.currentScope().typeAliases["Number"] = Types::Int64();
+  auto* requestingScope = context.scope();
+  auto signature = analyzer.declarations().getFunctionInfo(function);
+  ASSERT_EQ(signature.paramTypes.size(), 1u);
+  EXPECT_TRUE(signature.paramTypes.front()->equals(*Types::Int32()));
+  EXPECT_TRUE(signature.returnType->equals(*Types::Int32()));
+  EXPECT_EQ(context.scope(), requestingScope);
+  EXPECT_EQ(results->prototypes.get(function.getProto()).definitionScope,
+            definitionScope);
+}
 
 /** Active preparation cannot satisfy another request for the same shape. */
 TEST_F(TypeAnalysis_SpecializationBodies, RejectsClassShapePreparationReentry) {
@@ -825,6 +868,110 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[3])));
 }
 
+/** Describes a declaration whose parameter must hide an outer class. */
+struct ParameterShadowingCase {
+  const char* name;
+  const char* source;
+};
+
+/** Checks the same dependency rule for each kind of generic declaration. */
+class TypeAnalysis_ParameterShadowing
+    : public TypeAnalysis_SpecializationBodies,
+      public ::testing::WithParamInterface<ParameterShadowingCase> {};
+
+/** A parameter must not inherit constant dependencies from an outer namesake. */
+TEST_P(TypeAnalysis_ParameterShadowing, DoesNotInheritOuterConstantDependency) {
+  prepare(GetParam().source, true);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[2]);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Declared);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    GenericDeclarations, TypeAnalysis_ParameterShadowing,
+    ::testing::Values(
+        ParameterShadowingCase{"ClassField", R"(
+    /** Its layout is unrelated to Box's type parameter. */
+    class T { var values: array<i32, count>; }
+    /** Uses its own parameter rather than the outer class. */
+    class Box<T> { var value: T; }
+    /** Collection prepares this signature without entering its body. */
+    function consume(value: Box<i32>) i32 { return missing; }
+    const count: i64 = 2;
+  )"},
+        ParameterShadowingCase{"EnumPayload", R"(
+    /** Its dimension is unrelated to the enum payload. */
+    class T { var values: array<i32, count>; }
+    /** Carries the supplied type rather than the outer class. */
+    enum Packet<T> { Data(T) }
+    /** Needs only the concrete integer payload contract. */
+    function consume(value: Packet<i32>) i32 { return missing; }
+    const count: i64 = 2;
+  )"},
+        ParameterShadowingCase{"InterfaceMethod", R"(
+    /** Its dimension is unrelated to the interface's parameter. */
+    class T { var values: array<i32, count>; }
+    /** Describes a method using the supplied type. */
+    interface Source<T> {
+      /** Returns the supplied type. */
+      method read() T;
+    }
+    /** Needs only the concrete integer method signature. */
+    function consume(value: Source<i32>) i32 { return missing; }
+    const count: i64 = 2;
+  )"}),
+    /** Give each declaration kind a separately reported test name. */
+    [](const ::testing::TestParamInfo<ParameterShadowingCase>& info) {
+      return info.param.name;
+    });
+
+/** Method parameter scopes inherit class parameters and bind their own names. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       GenericMethodParametersHideOuterConstantDependencies) {
+  prepare(R"(
+    /** Its dimension is unrelated to Box's class parameter. */
+    class T { var values: array<i32, count>; }
+    /** Its dimension is unrelated to Box's method parameter. */
+    class U { var values: array<i32, count>; }
+    /** Its method uses both levels of parameter bindings. */
+    class Box<T> {
+      /** Collection must not enter this generic body. */
+      method convert<U>(value: U) T { return missing; }
+    }
+    /** Needs Box's contract without either outer class's layout. */
+    function consume(value: Box<i32>) i32 { return missing; }
+    const count: i64 = 2;
+  )", true);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[3]);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Declared);
+}
+
+/** Template parameters do not hide names inside separately defined types. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       GenericDependencyUsesReferencedDefinitionParameters) {
+  prepare(R"(
+    /** Its dimension is needed through Holder, outside Box's parameter scope. */
+    class T { var values: array<i32, count>; }
+    /** Refers to the outer T in its own definition scope. */
+    class Holder { var value: T; }
+    /** Its parameter must not hide Holder's dependency. */
+    class Box<T> { var value: Holder; }
+    /** Waits for Holder's required dimension. */
+    function consume(value: Box<i32>) i32 { return missing; }
+    const count: i64 = 2;
+  )", true);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[3]);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Pending);
+  ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
+            DeclarationState::Declared);
+}
+
 /** A concrete class's pending fields also defer signatures using that class. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        DefersSignatureUsingPendingConcreteClass) {
@@ -957,6 +1104,84 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   }
   EXPECT_EQ(context.scope(), scope);
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** Methods retain distinct class scopes when their owner has several instances. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       GenericMethodsRetainTheirClassInstanceScope) {
+  prepare(R"(
+    /** Supplies a class parameter used in a generic method's body. */
+    class Box<T> {
+      /** Returns a value with the enclosing class's type. */
+      method value<U>(argument: U) T { var result: T = 0; return result; }
+    }
+  )");
+  auto& generics = analyzer.generics();
+  auto first = generics.instantiateGenericClass("Box", {Types::Int32()});
+  auto second = generics.instantiateGenericClass("Box", {Types::Int64()});
+  auto* firstTemplate = generics.findGenericMethodAST(first.get(), "value");
+  auto* secondTemplate = generics.findGenericMethodAST(second.get(), "value");
+  ASSERT_NE(firstTemplate, nullptr);
+  ASSERT_NE(secondTemplate, nullptr);
+  auto* firstScope =
+      results->prototypes.get(firstTemplate->getProto()).definitionScope;
+  auto* secondScope =
+      results->prototypes.get(secondTemplate->getProto()).definitionScope;
+  ASSERT_NE(firstScope, nullptr);
+  ASSERT_NE(secondScope, nullptr);
+  EXPECT_NE(firstScope, secondScope);
+  EXPECT_EQ(firstScope->getType(), ScopeType::Class);
+  EXPECT_TRUE(firstScope->typeParameters.at("T")->equals(*Types::Int32()));
+  EXPECT_TRUE(secondScope->typeParameters.at("T")->equals(*Types::Int64()));
+  EXPECT_FALSE(firstScope->typeParameters.contains("U"));
+  auto firstMethod =
+      generics.instantiateGenericMethod(first, "value", {Types::Int64()});
+  auto secondMethod =
+      generics.instantiateGenericMethod(second, "value", {Types::Int32()});
+  ASSERT_NE(firstMethod, nullptr);
+  ASSERT_NE(secondMethod, nullptr);
+  auto* methodScope =
+      results->prototypes.get(firstMethod->getProto()).definitionScope;
+  ASSERT_NE(methodScope, nullptr);
+  EXPECT_EQ(methodScope->parent, firstScope);
+  EXPECT_TRUE(methodScope->typeParameters.contains("U"));
+  EXPECT_FALSE(methodScope->typeParameters.contains("T"));
+  EXPECT_TRUE(results->prototypes.get(firstMethod->getProto())
+                  .getResolvedReturnType()->equals(*Types::Int32()));
+  EXPECT_TRUE(results->prototypes.get(secondMethod->getProto())
+                  .getResolvedReturnType()->equals(*Types::Int64()));
+  EXPECT_NO_THROW(generics.analyzePendingBodies());
+}
+
+/** A cloned generic default keeps the interface's private lexical names. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       GenericDefaultRetainsInterfaceDefinitionScope) {
+  prepare(R"(
+    /** Owns the default implementation and its private helper. */
+    public module providers {
+      /** Supplies the default's result. */
+      function hidden() i32 { return 7; }
+      /** Provides a generic method using an interface parameter. */
+      public interface Provider<T> {
+        /** Resolves T and hidden where the interface was defined. */
+        method value<U>(argument: U) i32 {
+          var item: T = 0;
+          return hidden();
+        }
+      }
+    }
+    /** Owns the implementing class, without access to hidden. */
+    public module consumers {
+      /** Inherits the provider's generic method. */
+      public class Box<T> implements providers.Provider<T> {}
+    }
+  )");
+  auto& generics = analyzer.generics();
+  auto owner =
+      generics.instantiateGenericClass("consumers.Box", {Types::Int32()});
+  ASSERT_NE(generics.instantiateGenericMethod(owner, "value", {Types::Int64()}),
+            nullptr);
+  EXPECT_NO_THROW(generics.analyzePendingBodies());
 }
 
 /** Invalid class, function and method bodies fail only at the explicit drain.

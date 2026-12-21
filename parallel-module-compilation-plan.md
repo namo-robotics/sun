@@ -467,6 +467,28 @@ suite pass, with six tests skipped and two disabled. Native linking required
 execution outside the sandbox. This remains a serial pipeline; the immutable
 contract boundary and module workers are unfinished.
 
+Constant dependency collection uses ordinary name lookup in type-parameter
+scopes with registered parameter identities. For example, a field of type `T`
+in `Box<T>` no longer inherits array dimensions from an unrelated outer class
+named `T`. References to separate definitions use those definitions' scopes,
+so genuine constant dependencies remain pending.
+
+Declaration preparation records callable defining scopes before signature lookup.
+Generic methods inherit their class instance's bindings and bind their own
+parameters; cloned interface defaults retain the interface's lexical context.
+Missing registration is rejected instead of capturing the requester's scope.
+The semantic-analysis README describes scope ownership and deferred use.
+
+Regression coverage checks parameter shadowing across declaration kinds,
+dependencies through separate definitions, distinct class instance bindings,
+private-name lookup in interface defaults, and signature lookup from conflicting
+requester scopes. Phase 1 remains in progress: immutable contract publication
+and concurrent module contexts are unfinished.
+
+Validation: the full build, twelve focused tests, and full CTest suite pass,
+with six tests skipped and two disabled. Native linking required execution
+outside the sandbox.
+
 ### 1. Collect contracts, then resolve their prerequisites
 
 Split the current analyzer's declaration preparation from body analysis. Register

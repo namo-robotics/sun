@@ -174,6 +174,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       case ASTNodeType::FUNCTION: {
         auto& function = static_cast<FunctionAST&>(*expr);
         const auto& prototype = function.getProto();
+        ctx_.state().prototypes.get(prototype).definitionScope = ctx_.scope();
         if (!prototype.getName().empty() &&
             ctx_.state().prototypes.isTemplate(prototype)) {
           ctx_.currentScope().declareGenericFunction(

@@ -177,6 +177,14 @@ void ClassAnalyzer::registerClassShape(
     }
   }
 
+  /** Retain the class context as the lexical definition scope of its methods. */
+  SemanticContext::ScopeSwitchGuard methodDefinitionScope(ctx_, ctx_.scope());
+  ctx_.enterClassScope(classType->getQualifiedName());
+  for (const auto& method : classDef.getMethods()) {
+    ctx_.state().prototypes.get(method.function->getProto()).definitionScope =
+        ctx_.scope();
+  }
+
   // Method signatures ('this' resolves against the class being shaped)
   auto savedClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);

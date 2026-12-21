@@ -35,9 +35,16 @@ bool DeclarationAnalyzer::tryAnalyzeDeclaration(ExprAST& expr) {
           static_cast<sun::ast::ReferenceCreationAST&>(expr));
       break;
 
-    case ASTNodeType::FUNCTION:
-      analyzeFunctionDefinition(static_cast<FunctionAST&>(expr));
+    case ASTNodeType::FUNCTION: {
+      auto& function = static_cast<FunctionAST&>(expr);
+      /** Local declarations acquire their scope when lexical traversal reaches them. */
+      if (!ctx_.isAtModuleLevel()) {
+        ctx_.state().prototypes.get(function.getProto()).definitionScope =
+            ctx_.scope();
+      }
+      analyzeFunctionDefinition(function);
       break;
+    }
 
     case ASTNodeType::MODULE:
       analyzeModuleDefinition(static_cast<sun::ast::ModuleAST&>(expr));

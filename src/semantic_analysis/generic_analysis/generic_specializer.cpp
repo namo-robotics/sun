@@ -162,15 +162,6 @@ const GenericClassInfo* GenericSpecializer::lookupGenericClassOf(
       specialized.sourceDeclaration(ctx_.state().declarationRegistry));
 }
 
-// Scope a class's template was declared in: for a specialization, the
-// generic's; for a plain class with generic methods, its own registration
-// (hasGenericMethods() registers a GenericClassInfo too). nullptr if unknown.
-SemanticScope* GenericSpecializer::classDefinitionScope(
-    const ClassType& classType) const {
-  const GenericClassInfo* info = lookupGenericClassOf(classType);
-  return info ? SemanticContext::definitionScopeOf(*info) : nullptr;
-}
-
 // Instantiate a generic class with specific type arguments
 std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     const std::string& baseName, const std::vector<TypePtr>& typeArgs) {
@@ -398,19 +389,6 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     ctx_.state().prototypes.get(clonedProto).setResolvedParamTypes(paramTypes);
     ctx_.state().prototypes.get(clonedProto).setResolvedReturnType(returnType);
 
-    // Retain class-level type bindings for method-body analysis, such as
-    // T -> f32 when resolving _store<T> inside Vec<f32>.
-    std::vector<std::pair<std::string, TypePtr>> bindings;
-    for (size_t i = 0;
-         i < genericClassInfo->typeParameters.size() && i < typeArgs.size();
-         ++i) {
-      bindings.emplace_back(genericClassInfo->typeParameters[i].name,
-                            typeArgs[i]);
-    }
-    ctx_.state()
-        .prototypes.get(clonedProto)
-        .setTypeBindings(std::move(bindings));
-
     // Register the method by its source name (skip if type already
     // exists)
     std::string methodNameForScope = proto.getName();
@@ -633,32 +611,15 @@ void GenericSpecializer::analyzePendingBodies() {
 
 void GenericSpecializer::analyzeClassBody(
     ClassDefinitionAST& ast, std::shared_ptr<ClassType> classType) {
+  const auto& prototypes = ctx_.state().prototypes;
   for (auto& method : ast.getMutableMethods()) {
     if (method.function->getProto().isGeneric()) {
       continue;
     }
     const auto& proto = method.function->getProto();
-    std::vector<std::string> names;
-    std::vector<TypePtr> arguments;
-    for (const auto& [name, argument] :
-         ctx_.state().prototypes.get(proto).getTypeBindings()) {
-      names.push_back(name);
-      arguments.push_back(argument);
-    }
-    SemanticContext::ScopeSwitchGuard definitionScope(ctx_, ctx_.scope());
-    auto* member = classType->getMethodForArgs(
-        proto.getName(),
-        ctx_.state().prototypes.get(proto).getResolvedParamTypes());
-    if (member && member->defaultImplementation) {
-      auto module = ctx_.state()
-                        .declarationRegistry
-                        .getDeclarationRecord(member->defaultImplementation)
-                        .module;
-      ctx_.enterScope(module ? *ctx_.lookupModuleScope(module)
-                             : ctx_.rootScope());
-    }
-    sema_.bodies().analyzeMethodWithBindings(*method.function, classType, names,
-                                             arguments);
+    SemanticContext::ScopeSwitchGuard definitionScope(
+        ctx_, prototypes.get(proto).definitionScope);
+    sema_.bodies().analyzeMethodBody(*method.function, classType);
   }
   for (const auto& method : ast.getMethods()) {
     if (!method.isConstructor || method.function->getProto().isGeneric()) {
@@ -985,16 +946,6 @@ GenericSpecializer::instantiateGenericFunction(
     // plain name stays the one written in the source.
     ctx_.expressionFacts().setName(clonedProto, specializedName);
 
-    // Build and store type parameter bindings (e.g., T -> i32)
-    // These are used by codegen to resolve nested generic calls
-    std::vector<std::pair<std::string, TypePtr>> bindings;
-    for (size_t i = 0; i < typeParams.size() && i < typeArgs.size(); ++i) {
-      bindings.emplace_back(typeParams[i], typeArgs[i]);
-    }
-    ctx_.state()
-        .prototypes.get(clonedProto)
-        .setTypeBindings(std::move(bindings));
-
     clonedProto.clearTypeParameters();
     ctx_.state().prototypes.get(clonedProto).setResolvedParamTypes(paramTypes);
     ctx_.state().prototypes.get(clonedProto).setResolvedReturnType(returnType);
@@ -1154,50 +1105,16 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
     return cacheIt->second.specializedAST;
   }
 
-  // Set up scopes for type substitution:
-  // 1. Class-level type parameters (if specialized generic class)
-  // 2. Method-level type parameters
-
-  std::vector<std::string> allTypeParams;
-  std::vector<TypePtr> allTypeArgs;
-
-  // Collect class-level type parameter bindings for specialized generic classes
-  if (classType->isSpecialized()) {
-    auto* genericInfo = lookupGenericClassOf(*classType);
-    if (genericInfo) {
-      std::vector<std::string> classTypeParams =
-          typeParameterNames(genericInfo->typeParameters);
-      const auto& classTypeArgs = classType->getTypeArguments();
-      for (size_t i = 0; i < classTypeParams.size() && i < classTypeArgs.size();
-           ++i) {
-        allTypeParams.push_back(classTypeParams[i]);
-        allTypeArgs.push_back(classTypeArgs[i]);
-      }
-    }
+  const auto& prototypes = ctx_.state().prototypes;
+  auto* methodDefinitionScope = prototypes.get(proto).definitionScope;
+  if (!methodDefinitionScope) {
+    logAndThrowError("Generic method has no prepared definition scope",
+                     genericMethodAST->getLocation());
   }
-
-  // A cloned interface default retains its interface's concrete bindings.
-  for (const auto& [name, argument] :
-       ctx_.state().prototypes.get(proto).getTypeBindings()) {
-    allTypeParams.push_back(name);
-    allTypeArgs.push_back(argument);
-  }
-
-  // Add method-level type parameter bindings
-  for (size_t i = 0; i < methodTypeParams.size(); ++i) {
-    allTypeParams.push_back(methodTypeParams[i].name);
-    allTypeArgs.push_back(methodTypeArgs[i]);
-  }
-
-  /**
-   * Enter scope and add all type bindings, inside the class's definition
-   * scope so the body resolves names as written at the definition site
-   */
-  SemanticContext::ScopeSwitchGuard definitionScope(
-      ctx_, classDefinitionScope(*classType));
+  SemanticContext::ScopeSwitchGuard definitionScope(ctx_, methodDefinitionScope);
   SemanticContext::SourceFileGuard definitionFile(
       ctx_, genericMethodAST->getSourceFileId());
-  ctx_.enterTypeParamScope(allTypeParams, allTypeArgs);
+  ctx_.enterTypeParamScope(proto.getTypeParameterNames(), methodTypeArgs);
   checkTypeParameterConstraints(methodTypeParams, methodTypeArgs,
                                 "generic method", methodName,
                                 genericMethodAST->getLocation());
@@ -1225,13 +1142,6 @@ std::shared_ptr<FunctionAST> GenericSpecializer::instantiateGenericMethod(
   // Name the specialization here, where it is made; call sites copy this name
   // rather than spelling one of their own.
   ctx_.expressionFacts().setName(clonedProto, specializedName);
-
-  // Store type bindings on the prototype
-  std::vector<std::pair<std::string, TypePtr>> bindings;
-  for (size_t i = 0; i < allTypeParams.size(); ++i) {
-    bindings.emplace_back(allTypeParams[i], allTypeArgs[i]);
-  }
-  ctx_.state().prototypes.get(clonedProto).setTypeBindings(std::move(bindings));
 
   // Clear type parameters (this is no longer a generic method)
   clonedProto.clearTypeParameters();
@@ -1491,12 +1401,6 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             member->paramTypes);
         ctx_.state().prototypes.get(proto).setResolvedReturnType(
             member->returnType);
-        std::vector<std::pair<std::string, TypePtr>> bindings;
-        for (size_t i = 0; i < typeArgs.size(); ++i) {
-          bindings.emplace_back(genericInfo->typeParameters[i].name,
-                                typeArgs[i]);
-        }
-        ctx_.state().prototypes.get(proto).setTypeBindings(std::move(bindings));
         function->setPrecompiled(false);
         ctx_.state().functions.retain(
             ctx_.declarationRegistry().getDeclarationId(original),

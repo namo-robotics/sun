@@ -7,20 +7,29 @@
 
 /** Resolves declarations and checks Sun programs. */
 namespace sun::semantic_analysis {
+/** Lexical scope owned by the semantic context. */
+struct SemanticScopeBase;
+
 using sun::types::TypePtr;
 
-/** The signature, captures, and generic bindings selected for one prototype.
- * For example, a specialization of identity<T> stores the selected T here;
+/** The signature, captures, and defining scope selected for one prototype.
+ * For example, a specialization of identity<T> retains the scope binding T;
  * its source prototype continues to describe only the written declaration.
  */
 struct PrototypeSignature {
+  /** Borrowed lexical context used to resolve this callable.
+   * Source templates retain the scope before their own type parameters;
+   * generated concrete callables may retain applied argument bindings.
+   * For example, a method in Box<i32> retains the class scope binding T to i32.
+   * The context's scope tree owns this scope through deferred body analysis.
+   */
+  SemanticScopeBase* definitionScope = nullptr;
   std::vector<sun::semantic_analysis::Capture> captures;
   std::vector<TypePtr> resolvedParamTypes;
   bool resolvedParamTypesSet = false;
   TypePtr resolvedReturnType;
   std::vector<TypePtr> resolvedVariadicTypes;
   bool resolvedVariadicTypesSet = false;
-  std::vector<std::pair<std::string, TypePtr>> typeBindings;
 
   /** Record the bindings selected for a closure in this session. */
   void setCaptures(const std::vector<sun::semantic_analysis::Capture>& value) {
@@ -89,18 +98,6 @@ struct PrototypeSignature {
 
   /** Reports whether this object has resolved variadic types. */
   bool hasResolvedVariadicTypes() const { return resolvedVariadicTypesSet; }
-
-  /**
-   * Type parameter bindings for specialized generic functions
-   */
-  void setTypeBindings(std::vector<std::pair<std::string, TypePtr>> bindings) {
-    typeBindings = std::move(bindings);
-  }
-
-  /** Returns the type bindings stored by this object. */
-  const std::vector<std::pair<std::string, TypePtr>>& getTypeBindings() const {
-    return typeBindings;
-  }
 };
 
 /** Owns temporary signatures independently of syntax and published output. */
