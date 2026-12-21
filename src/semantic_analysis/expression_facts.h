@@ -79,7 +79,8 @@ class ExpressionFacts {
   }
 
   /** Record the type selected by analysis or contextual literal inference. */
-  void set(const ast::ExprAST& expression, sun::types::TypePtr type) {
+  void setExpressionType(const ast::ExprAST& expression,
+                         sun::types::TypePtr type) {
     facts_[expression.syntaxIdentity()].type = std::move(type);
   }
 

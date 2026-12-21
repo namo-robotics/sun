@@ -49,7 +49,7 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
       sema_.builder().beginLambdaConstruction(lambda, lambdaInfo, lambdaType);
   sema_.bodies().analyzeLambda(lambda);
   sema_.builder().finishLambdaConstruction(lambda, construction);
-  ctx_.expressionFacts().set(lambda, lambdaType);
+  ctx_.expressionFacts().setExpressionType(lambda, lambdaType);
 }
 
 }  // namespace sun::semantic_analysis

@@ -38,7 +38,7 @@ void BodyAnalyzer::analyzeThrow(sun::ast::ThrowAST& statement) {
                      statement.getLocation());
   }
   sema_.builder().constructThrow(statement);
-  ctx_.expressionFacts().set(statement, Types::Void());
+  ctx_.expressionFacts().setExpressionType(statement, Types::Void());
 }
 
 void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
@@ -78,7 +78,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
         }
       }
       preceding.push_back(type);
-      ctx_.expressionFacts().set(binding, type);
+      ctx_.expressionFacts().setExpressionType(binding, type);
       sema_.builder().beginCatchConstruction(binding, type);
       ctx_.currentScope().declareVariable(
           binding.getName(), type, false, false,
@@ -92,6 +92,6 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
     ctx_.exitScope();
   }
   sema_.builder().constructTry(statement);
-  ctx_.expressionFacts().set(statement, Types::Void());
+  ctx_.expressionFacts().setExpressionType(statement, Types::Void());
 }
 }  // namespace sun::semantic_analysis

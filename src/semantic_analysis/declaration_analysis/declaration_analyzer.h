@@ -1,6 +1,6 @@
 /** Provides focused checking services for one semantic analysis session. */
 #pragma once
-#include <functional>
+#include <exception>
 #include <map>
 #include <optional>
 #include <set>
@@ -24,17 +24,33 @@ class DeclarationAnalyzer {
   DeclarationAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
-  /** Collect imported declarations before checking any imported bodies. */
+  /** Bind imports throughout the module tree before resolving declarations.
+   * For example, a child module can use a parent's file-local import.
+   * @param block Registered module syntax; imported bundle wrappers are
+   * skipped.
+   */
+  void bindImports(sun::ast::BlockExprAST &block);
+
+  /** Merge partial-class methods into their primary definitions throughout
+   * modules. For example, a partial Item's methods join Item before signatures
+   * resolve. Imports must already be bound so target lookup uses the
+   * definition's context.
+   * @param block Registered module syntax; imported bundle wrappers are
+   * skipped.
+   */
+  void mergePartialClasses(sun::ast::BlockExprAST &block);
+
+  /** Collect imported contracts after imports are bound and partial classes
+   * merged. */
   void collectDeclarations(
       const std::vector<sun::ast::MoonScopeAST *> &imports);
 
   /**
-   * Bind imports and resolve class shapes and concrete function signatures
-   * in the scopes prepared by TypeRegistrationPass before checking bodies. This
-   * allows forward references between declarations at the same scope level,
-   * and lets a `using` anywhere in the block serve every declaration in it.
-   * Imported bundle wrappers are skipped; import preparation invokes this
-   * same operation directly on their contents.
+   * Resolve class shapes and concrete function signatures before checking
+   * bodies. The caller must register types, bind imports, and merge partial
+   * classes first. This allows forward references between declarations at the
+   * same scope level. Imported bundle wrappers are skipped; import preparation
+   * invokes this same operation directly on their contents.
    */
   void collectDeclarations(sun::ast::BlockExprAST &block);
 
@@ -44,9 +60,11 @@ class DeclarationAnalyzer {
   void resolvePendingDeclarations();
 
   /** Finish a pending declaration in its definition scope, diagnosing cycles.
+   * Failed declaration resolution rethrows its original exception without
+   * retrying work.
    * @param declaration Source declaration whose contract is needed now.
    */
-  void requirePreparedDeclaration(const sun::ast::ExprAST &declaration);
+  void resolvePendingDeclaration(const sun::ast::ExprAST &declaration);
 
   /** Complete visible pending overload signatures before prerequisite lookup.
    * @param name Lexical or module-qualified callable name; normal lookup still
@@ -57,17 +75,6 @@ class DeclarationAnalyzer {
   /** Count unresolved contracts without exposing mutable preparation records.
    */
   size_t pendingDeclarationCount() const;
-
-  /**
-   * Register a non-generic class's fields and method signatures on its
-   * ClassType so that any body analyzed afterwards — including bodies of
-   * generic specializations triggered from function signatures — can call
-   * its methods regardless of declaration order.
-   */
-  void registerClassShape(
-      sun::ast::ClassDefinitionAST &classDef,
-      const sun::semantic_analysis::QualifiedName &qualifiedClass,
-      std::shared_ptr<sun::types::ClassType> classType);
 
   /**
    * Extract function signature info (param types, captures, explicit return
@@ -172,13 +179,26 @@ class DeclarationAnalyzer {
 
   /** Queue declarations with value-dependent annotations before mutating them.
    * @param declaration Declaration in its definition scope.
-   * @param prepare Operation that resolves its complete contract.
    * @return Whether work was queued instead of performed by the caller.
    */
-  bool deferDeclaration(sun::ast::ExprAST &declaration,
-                        std::function<void()> prepare);
+  bool deferDeclaration(sun::ast::ExprAST &declaration);
+
+  /** Resolve a declaration's contract after its required constants are ready.
+   * For example, a function declaration registers its resolved signature.
+   * The caller supplies the definition scope and manages declaration state.
+   * Classes must already have their type, name, and storage properties
+   * registered. Imported class conformance remains part of definition analysis.
+   * @param declaration Registered syntax whose contract is resolved by kind.
+   */
+  void resolveDeclarationContract(sun::ast::ExprAST &declaration);
 
  private:
+  /** Resolve one available contract, or queue it until its constants are ready.
+   * For example, an array return type can wait for a named dimension.
+   * @param declaration Registered syntax in its definition scope.
+   */
+  void collectDeclarationContract(sun::ast::ExprAST &declaration);
+
   /** A named array dimension evaluated in the annotation's definition context.
    */
   struct ConstantDependency {
@@ -187,33 +207,34 @@ class DeclarationAnalyzer {
     sun::support::SourceFileId sourceFile;
   };
 
-  /** Deferred work and its definition scope, retained until preparation ends.
+  /** Deferred work and its definition scope, retained until resolution ends.
    */
   struct PendingDeclaration {
-    const sun::ast::ExprAST *syntax;
+    sun::ast::ExprAST *syntax;
     SemanticScope *scope;
-    std::function<void()> prepare;
     std::vector<ConstantDependency> constants;
+    /** Original declaration resolution failure shared by later requests. */
+    std::exception_ptr failure;
   };
 
   /** Stable source-order work list, independent of recursively completed work.
    */
   std::vector<DeclarationId> pendingDeclarationOrder_;
-  /** Preparation tasks keyed by their registered declaration identity. */
+  /** Declaration resolution tasks keyed by registered declaration identity. */
   std::map<DeclarationId, PendingDeclaration> pendingDeclarations_;
   /** Dependency chain used to report actual contract cycles. */
-  std::vector<const sun::ast::ExprAST *> preparingDeclarations_;
+  std::vector<const sun::ast::ExprAST *> resolvingDeclarations_;
 
   /** Collect value dependencies from annotations, aliases, and generic shapes.
    * For example, `array<i32, count>` needs the value of `count` before its type
-   * can be prepared. If that dimension is unresolved, record it with its scope
-   * and source file for later evaluation; do not evaluate it here. Follow nested
-   * annotations and referenced definitions to find such dimensions there too,
-   * using each definition's own lookup context.
+   * can be resolved. If that dimension is unresolved, record it with its scope
+   * and source file for later evaluation; do not evaluate it here. Follow
+   * nested annotations and referenced definitions to find such dimensions there
+   * too, using each definition's own lookup context.
    *
    * @param annotation Type whose compile-time dependencies are inspected.
-   * @param visitedDeclarations Alias or template syntax already inspected on this
-   * traversal.
+   * @param visitedDeclarations Alias or template syntax already inspected on
+   * this traversal.
    * @param dependencies Destination for dimensions and their definition scopes.
    */
   void collectConstantDependencies(
@@ -221,14 +242,16 @@ class DeclarationAnalyzer {
       std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
 
-  /** Find unresolved array dimensions needed to prepare a declaration.
+  /** Find unresolved array dimensions needed to resolve a declaration.
    * For example, `function values() array<i32, count> { return missing; }`
-   * needs `count` to prepare its return type. Inspect the return annotation and
+   * needs `count` to resolve its return type. Inspect the return annotation and
    * record the unresolved dimension without checking the body. For classes and
-   * interfaces, also inspect fields, method signatures, and inherited contracts.
+   * interfaces, also inspect fields, method signatures, and inherited
+   * contracts.
    *
    * @param declaration Source syntax in its definition scope.
-   * @param visitedDeclarations Definitions already inspected in this dependency traversal.
+   * @param visitedDeclarations Definitions already inspected in this dependency
+   * traversal.
    * @param dependencies Destination for borrowed dimensions and their scopes.
    */
   void collectConstantDependencies(
@@ -273,16 +296,11 @@ class DeclarationAnalyzer {
       std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
 
-  /** Bind imports and source extensions throughout the module tree.
-   * @param block Registered module syntax; imported bundle wrappers are
-   * skipped.
-   */
-  void bindImportsAndExtensions(sun::ast::BlockExprAST &block);
-
-  /** Resolve declarations after imports in every definition scope are bound.
+  /** Resolve available contracts and record declarations waiting for constants.
+   * Imports must be bound and partial classes merged before this traversal.
    * @param block Registered source or imported declarations.
    */
-  void collectPreparedDeclarations(sun::ast::BlockExprAST &block);
+  void collectDeclarationContracts(sun::ast::BlockExprAST &block);
 
   /** Resolve and cache a declare statement without constructing its body.
    * @param declaration Syntax visited in its definition scope.

@@ -88,7 +88,7 @@ void ExpressionAnalyzer::coerceBinaryLiteralOperands(
     if (!target->isFloatingPoint()) {
       return false;
     }
-    ctx_.expressionFacts().set(*(expr), target);
+    ctx_.expressionFacts().setExpressionType(*(expr), target);
     sema_.builder().constructLiteral(num, target);
     return true;
   };
@@ -157,7 +157,7 @@ void ExpressionAnalyzer::analyzeNumberLiteral(ExprAST& expr,
     if (num.isInteger()) {
       coerceIntegerLiteral(&expr, suffixType, /*throwOnFail=*/true);
     } else {
-      ctx_.expressionFacts().set(expr, suffixType);
+      ctx_.expressionFacts().setExpressionType(expr, suffixType);
       sema_.builder().constructLiteral(num, suffixType);
     }
     return;
@@ -174,7 +174,7 @@ void ExpressionAnalyzer::analyzeNumberLiteral(ExprAST& expr,
           num.isInteger(), num.isInteger() ? num.getMagnitude() : 0,
           num.isInteger() && num.isNegative()),
       expr.getLocation(), "Cannot determine numeric literal type");
-  ctx_.expressionFacts().set(expr, inferredType);
+  ctx_.expressionFacts().setExpressionType(expr, inferredType);
   if (num.isInteger() && num.isNegative()) {
     // A negative magnitude beyond the signed range cannot default to u64.
     coerceIntegerLiteral(&expr, inferredType,
@@ -207,7 +207,7 @@ void ExpressionAnalyzer::analyzeIndexExpr(sun::ast::IndexAST& arrIdx) {
       sema_.analyzeExpr(const_cast<ExprAST&>(*idx->getEnd()));
     }
     // Each SliceExprAST resolves to the slice type
-    ctx_.expressionFacts().set(*idx, Types::Slice());
+    ctx_.expressionFacts().setExpressionType(*idx, Types::Slice());
   }
   // `c[i]` on a class calls __index__ / __slice__, a method like any
   // other: it needs a mutable receiver unless declared const, and a
@@ -261,7 +261,7 @@ void ExpressionAnalyzer::analyzeIndexExpr(sun::ast::IndexAST& arrIdx) {
   if (receiverImmutable) {
     resultType = sema_.typeResolver().createConstView(resultType);
   }
-  ctx_.expressionFacts().set(arrIdx, resultType);
+  ctx_.expressionFacts().setExpressionType(arrIdx, resultType);
   if (selectedGetter) {
     sema_.builder().constructClassIndex(arrIdx, *selectedGetter, resultType);
   } else {
@@ -278,7 +278,7 @@ void ExpressionAnalyzer::analyzeSliceExpr(ExprAST& expr) {
   if (sliceExpr.hasEnd()) {
     sema_.analyzeExpr(const_cast<ExprAST&>(*sliceExpr.getEnd()));
   }
-  ctx_.expressionFacts().set(expr, Types::Slice());
+  ctx_.expressionFacts().setExpressionType(expr, Types::Slice());
 }
 
 void ExpressionAnalyzer::checkNumericOperands(
@@ -424,7 +424,7 @@ void ExpressionAnalyzer::analyzeBinaryExpr(sun::ast::BinaryExprAST& binExpr,
                     requireResolvedType(ctx_.expressionFacts(),
                                         *binExpr.getRHS())),
                 binExpr.getLocation(), "Cannot determine binary operand types");
-  ctx_.expressionFacts().set(binExpr, resultType);
+  ctx_.expressionFacts().setExpressionType(binExpr, resultType);
   sema_.builder().constructValue(
       binExpr, resultType,
       requireResolvedType(ctx_.expressionFacts(), *binExpr.getLHS())
@@ -472,7 +472,7 @@ void ExpressionAnalyzer::analyzeUnaryExpr(sun::ast::UnaryExprAST& unaryExpr) {
     }
   }
 
-  ctx_.expressionFacts().set(
+  ctx_.expressionFacts().setExpressionType(
       unaryExpr,
       requireInferredType(
           sun::semantic_analysis::type_analysis::TypeInferer::unary(
@@ -495,7 +495,7 @@ void ExpressionAnalyzer::analyzeMemberAccess(
     const auto& varRef = static_cast<const sun::ast::VariableReferenceAST&>(
         *memberAccess.getObject());
     if (auto enumType = ctx_.lookupEnum(varRef.getName())) {
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           const_cast<ExprAST&>(*memberAccess.getObject()), enumType);
       isEnumAccess = true;
     } else if (sema_.enums().tryAnalyzeGenericEnumUnitVariant(memberAccess,
@@ -522,7 +522,8 @@ void ExpressionAnalyzer::analyzeMemberAccess(
     return;
   }
 
-  ctx_.expressionFacts().set(memberAccess, resolveMemberType(memberAccess));
+  ctx_.expressionFacts().setExpressionType(memberAccess,
+                                           resolveMemberType(memberAccess));
   // A method in value position becomes a bound method reference with
   // lambda type (call-position callees don't route through this case).
   maybeResolveBoundMethodRef(memberAccess, expectedType);
@@ -568,7 +569,7 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                        match.functionInfo->declarationId);
       sema_.builder().constructRead(memberAccess,
                                     match.functionInfo->declarationId);
-      ctx_.expressionFacts().set(memberAccess, candidate);
+      ctx_.expressionFacts().setExpressionType(memberAccess, candidate);
       return true;
     }
   }
@@ -604,7 +605,7 @@ void ExpressionAnalyzer::analyzeQualifiedName(
     checkExternVariableAccessAllowed(*varInfo, fullName,
                                      qualName.getLocation());
     ctx_.expressionFacts().setTarget(qualName, varInfo->declarationId);
-    ctx_.expressionFacts().set(qualName, varInfo->type);
+    ctx_.expressionFacts().setExpressionType(qualName, varInfo->type);
     return;
   }
 
@@ -614,14 +615,14 @@ void ExpressionAnalyzer::analyzeQualifiedName(
   const FunctionInfo* funcInfo = ctx_.lookupQualifiedFunction(fullName);
   if (funcInfo) {
     ctx_.expressionFacts().setTarget(qualName, funcInfo->declarationId);
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         qualName, Types::Function(funcInfo->returnType, funcInfo->paramTypes,
                                   funcInfo->canThrow, funcInfo->isCExtern));
     return;
   }
 
   // Unknown qualified name - default to f64
-  ctx_.expressionFacts().set(qualName, Types::Float64());
+  ctx_.expressionFacts().setExpressionType(qualName, Types::Float64());
 }
 
 }  // namespace sun::semantic_analysis

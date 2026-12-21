@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "abi/exception_layout.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
@@ -19,22 +18,16 @@
 #include "ast/prototype_ast.h"
 #include "ast/using_ast.h"
 #include "ast/variable_creation_ast.h"
-#include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/call_analysis/method_signature_set.h"
-#include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_scope.h"
-#include "support/config.h"
 #include "support/error.h"
 #include "types/array_type.h"
 #include "types/class_type.h"
-#include "types/enum_type.h"
 #include "types/function_type.h"
 #include "types/pointer_types.h"
 #include "types/reference_type.h"
@@ -57,42 +50,6 @@ using sun::support::logAndThrowError;
 /** Collects declarations before analyzing their definitions. */
 namespace sun::semantic_analysis {
 
-/** Calculates bounded, trivially movable exception storage without owned
- * pointers. */
-static std::pair<std::size_t, std::size_t> exceptionFieldLayout(
-    const TypePtr& type, const sun::support::SourceLocation& location) {
-  if (auto enumeration = std::dynamic_pointer_cast<sun::types::EnumType>(type);
-      enumeration && !enumeration->hasPayload()) {
-    return exceptionFieldLayout(enumeration->getUnderlyingType(), location);
-  }
-  if (auto array = std::dynamic_pointer_cast<sun::types::ArrayType>(type)) {
-    if (array->isUnsized()) {
-      logAndThrowError("Exception arrays must have fixed dimensions", location);
-    }
-    auto [size, alignment] =
-        exceptionFieldLayout(array->getElementType(), location);
-    for (auto dimension : array->getDimensions()) {
-      if (dimension &&
-          size > sun::abi::exceptions::payloadCapacity / dimension) {
-        logAndThrowError("Exception payload exceeds the bounded capacity",
-                         location);
-      }
-      size *= dimension;
-    }
-    return {size, alignment};
-  }
-  if (!(type->isIntegral() || type->isFloatingPoint() || type->isBool() ||
-        type->isChar())) {
-    logAndThrowError(
-        "Exception payload fields must be scalar numbers, bool, char, or fixed "
-        "arrays of them",
-        location);
-  }
-  const std::size_t size =
-      type->isBool() ? 1 : (type->isChar() ? 4 : type->numericBitWidth() / 8);
-  return {size, size};
-}
-
 void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
   // Only hoist at module level (not inside function bodies where captures
   // and local variable ordering matter)
@@ -101,11 +58,10 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
   }
 
   SemanticContext::CollectDeclarationsGuard collection(ctx_);
-  bindImportsAndExtensions(block);
-  collectPreparedDeclarations(block);
+  collectDeclarationContracts(block);
 }
 
-void DeclarationAnalyzer::bindImportsAndExtensions(BlockExprAST& block) {
+void DeclarationAnalyzer::bindImports(BlockExprAST& block) {
   // Bind this block's imports before anything in it is resolved. Declaration
   // order does not matter at module level, and a merged bundle places every
   // file-level `using` after the modules it precedes in source, so the
@@ -119,21 +75,15 @@ void DeclarationAnalyzer::bindImportsAndExtensions(BlockExprAST& block) {
     }
   }
 
-  // Bind nested imports and attach source extensions before resolving
-  // contracts.
+  // Bind parent imports before visiting child modules.
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
-      case ASTNodeType::CLASS_DEFINITION: {
-        sema_.classes().mergeSourcePartialClass(
-            static_cast<ClassDefinitionAST&>(*expr));
-        break;
-      }
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
-        bindImportsAndExtensions(const_cast<BlockExprAST&>(nsDecl.getBody()));
+        bindImports(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
       }
       case ASTNodeType::MOON_SCOPE: {
@@ -146,8 +96,7 @@ void DeclarationAnalyzer::bindImportsAndExtensions(BlockExprAST& block) {
         }
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
-        bindImportsAndExtensions(
-            const_cast<BlockExprAST&>(moonScope.getBody()));
+        bindImports(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
       }
       default:
@@ -156,32 +105,110 @@ void DeclarationAnalyzer::bindImportsAndExtensions(BlockExprAST& block) {
   }
 }
 
-void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
+void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
+  for (const auto& expr : block.getBody()) {
+    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    switch (expr->getType()) {
+      case ASTNodeType::CLASS_DEFINITION: {
+        sema_.classes().mergeSourcePartialClass(
+            static_cast<ClassDefinitionAST&>(*expr));
+        break;
+      }
+      case ASTNodeType::MODULE: {
+        auto& nsDecl = static_cast<ModuleAST&>(*expr);
+        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        ctx_.enterModuleScope(nsDecl.getName());
+        mergePartialClasses(const_cast<BlockExprAST&>(nsDecl.getBody()));
+        break;
+      }
+      case ASTNodeType::MOON_SCOPE: {
+        // The bundle being built: its sources are collected here, in
+        // declaration order with everything else, under the bundle's hash.
+        // Imported bundles were completed by import preparation.
+        auto& moonScope = static_cast<MoonScopeAST&>(*expr);
+        if (!moonScope.isOwnBundle()) {
+          break;
+        }
+        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        ctx_.enterModuleScope(moonScope.getContentHash());
+        mergePartialClasses(const_cast<BlockExprAST&>(moonScope.getBody()));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+void DeclarationAnalyzer::resolveDeclarationContract(
+    ast::ExprAST& declaration) {
+  switch (declaration.getType()) {
+    case ASTNodeType::DECLARE_TYPE:
+      prepareTypeDeclaration(static_cast<ast::DeclareTypeAST&>(declaration));
+      break;
+    case ASTNodeType::CLASS_DEFINITION:
+      sema_.classes().resolveClassContract(
+          static_cast<ClassDefinitionAST&>(declaration));
+      break;
+    case ASTNodeType::INTERFACE_DEFINITION:
+      sema_.interfaces().completeInterfaceShape(
+          ctx_.declarationRegistry().getDeclarationId(declaration));
+      break;
+    case ASTNodeType::ENUM_DEFINITION: {
+      auto& definition = static_cast<ast::EnumDefinitionAST&>(declaration);
+      sema_.enums().analyzeEnumDefinition(definition);
+      if (definition.isGeneric()) {
+        sema_.builder().beginDeclarationConstruction(definition);
+      }
+      break;
+    }
+    case ASTNodeType::VARIABLE_CREATION: {
+      auto& variable = static_cast<VariableCreationAST&>(declaration);
+      if (variable.hasTypeAnnotation()) {
+        collectSourceVariable(variable);
+      } else {
+        analyzeVariableCreation(variable);
+      }
+      break;
+    }
+    case ASTNodeType::FUNCTION:
+      collectFunctionSignature(static_cast<FunctionAST&>(declaration));
+      break;
+    default:
+      logAndThrowError("Unsupported declaration kind for contract resolution",
+                       declaration.getLocation());
+  }
+}
+
+void DeclarationAnalyzer::collectDeclarationContract(
+    ast::ExprAST& declaration) {
+  if (deferDeclaration(declaration)) {
+    return;
+  }
+  resolveDeclarationContract(declaration);
+  auto& registry = ctx_.declarationRegistry();
+  registry.setDeclarationState(registry.getDeclarationId(declaration),
+                               DeclarationState::Declared);
+}
+
+void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_,
                                                 expression->getSourceFileId());
     if (auto* declaration =
             dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
-      auto prepare = [this, declaration] {
-        prepareTypeDeclaration(*declaration);
-      };
-      if (!deferDeclaration(*declaration, prepare)) {
-        prepare();
-        ctx_.declarationRegistry().setDeclarationState(
-            ctx_.declarationRegistry().getDeclarationId(*declaration),
-            DeclarationState::Declared);
-      }
+      collectDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
       SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(module->getName());
-      collectPreparedDeclarations(const_cast<BlockExprAST&>(module->getBody()));
+      collectDeclarationContracts(const_cast<BlockExprAST&>(module->getBody()));
     } else if (auto* moon = dynamic_cast<MoonScopeAST*>(expression.get());
                moon && moon->isOwnBundle()) {
       sema_.builder().beginDeclarationConstruction(*moon);
       SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(moon->getContentHash());
-      collectPreparedDeclarations(const_cast<BlockExprAST&>(moon->getBody()));
+      collectDeclarationContracts(const_cast<BlockExprAST&>(moon->getBody()));
     }
   }
 
@@ -220,7 +247,6 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       sema_.builder().beginDeclarationConstruction(classDef);
       continue;
     }
-    QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
     if (ctx_.declarationRegistry().isClassShapePrepared(
             ctx_.declarationRegistry().getDeclarationId(classDef))) {
       continue;
@@ -235,18 +261,7 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
         ctx_.declarationRegistry().getDeclarationId(classDef)) {
       continue;
     }
-    auto prepare = [this, &classDef, qualifiedClass, classType] {
-      registerClassShape(classDef, qualifiedClass, classType);
-      if (!classDef.isPrecompiled()) {
-        sema_.classes().prepareClassContract(classDef, classType);
-      }
-    };
-    if (!deferDeclaration(classDef, prepare)) {
-      prepare();
-      ctx_.declarationRegistry().setDeclarationState(
-          ctx_.declarationRegistry().getDeclarationId(classDef),
-          DeclarationState::Declared);
-    }
+    collectDeclarationContract(classDef);
   }
 
   // Register functions (signatures only, no body analysis).
@@ -255,18 +270,7 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() == ASTNodeType::ENUM_DEFINITION) {
       auto& definition = static_cast<ast::EnumDefinitionAST&>(*expr);
-      auto prepare = [this, &definition] {
-        sema_.enums().analyzeEnumDefinition(definition);
-        if (definition.isGeneric()) {
-          sema_.builder().beginDeclarationConstruction(definition);
-        }
-      };
-      if (!deferDeclaration(definition, prepare)) {
-        prepare();
-        ctx_.declarationRegistry().setDeclarationState(
-            ctx_.declarationRegistry().getDeclarationId(definition),
-            DeclarationState::Declared);
-      }
+      collectDeclarationContract(definition);
       continue;
     }
     if (expr->getType() == ASTNodeType::VARIABLE_CREATION) {
@@ -276,32 +280,14 @@ void DeclarationAnalyzer::collectPreparedDeclarations(BlockExprAST& block) {
       } else if (variable.isPrecompiled()) {
         registerImportedVariable(variable);
       } else {
-        auto prepare = [this, &variable] {
-          if (variable.hasTypeAnnotation()) {
-            collectSourceVariable(variable);
-          } else {
-            analyzeVariableCreation(variable);
-          }
-        };
-        if (!deferDeclaration(variable, prepare)) {
-          prepare();
-          ctx_.declarationRegistry().setDeclarationState(
-              ctx_.declarationRegistry().getDeclarationId(variable),
-              DeclarationState::Declared);
-        }
+        collectDeclarationContract(variable);
       }
       continue;
     }
 
     if (expr->getType() == ASTNodeType::FUNCTION) {
       auto& function = static_cast<FunctionAST&>(*expr);
-      auto prepare = [this, &function] { collectFunctionSignature(function); };
-      if (!deferDeclaration(function, prepare)) {
-        prepare();
-        ctx_.declarationRegistry().setDeclarationState(
-            ctx_.declarationRegistry().getDeclarationId(function),
-            DeclarationState::Declared);
-      }
+      collectDeclarationContract(function);
     }
   }
 }
@@ -544,150 +530,12 @@ void DeclarationAnalyzer::registerNativeFunction(
                            proto.getLocation());
 }
 
-void DeclarationAnalyzer::registerClassShape(
-    ClassDefinitionAST& classDef, const QualifiedName& qualifiedClass,
-    std::shared_ptr<sun::types::ClassType> classType) {
-  auto& registry = ctx_.declarationRegistry();
-  const auto declaration = registry.getDeclarationId(classDef);
-  if (!registry.beginClassShapePreparation(declaration)) {
-    return;
-  }
-  auto retainFailure = llvm::make_scope_exit(
-      [&] { registry.failClassShapePreparation(declaration); });
-
-  // The class's declared lifetimes must be visible before any signature
-  // that applies them ('ref Bus<'this>') resolves
-  {
-    std::vector<std::string> lifetimeNames;
-    for (const auto& lp : classDef.getLifetimeParameters()) {
-      lifetimeNames.push_back(lp.name);
-    }
-    classType->setLifetimeParams(std::move(lifetimeNames));
-  }
-
-  if (classDef.isException() && classDef.getExceptionParent()) {
-    auto resolved = sema_.typeResolver().typeAnnotationToType(
-        *classDef.getExceptionParent());
-    if (!resolved->isClass() ||
-        !static_cast<sun::types::ClassType*>(resolved.get())->isException()) {
-      logAndThrowError("An exception can only extend another exception",
-                       classDef.getLocation());
-    }
-    auto parent = std::static_pointer_cast<sun::types::ClassType>(resolved);
-    for (auto ancestor = parent; ancestor;
-         ancestor = ancestor->getExceptionParent()) {
-      if (ancestor == classType) {
-        logAndThrowError("Exception family inheritance cannot contain a cycle",
-                         classDef.getLocation());
-      }
-    }
-    const auto definition =
-        ctx_.classDefinitions.find(parent->getDeclarationId());
-    if (!parent->getFields().empty() ||
-        (definition != ctx_.classDefinitions.end() &&
-         !definition->second.node->getFields().empty())) {
-      logAndThrowError(
-          "The initial exception prototype requires parent families without "
-          "fields",
-          classDef.getLocation());
-    }
-    classType->setExceptionParent(parent);
-  }
-  // Fields
-  for (const auto& field : classDef.getFields()) {
-    if (classType->hasField(field.name)) {
-      logAndThrowError("Field '" + field.name + "' already exists in class '" +
-                           classDef.getName() + "'",
-                       field.location);
-    }
-    TypePtr fieldType = sema_.typeResolver().typeAnnotationToType(field.type);
-
-    if constexpr (sun::support::Config::FORBID_REF_FIELDS_IN_CLASSES) {
-      if (fieldType && fieldType->isReference()) {
-        logAndThrowError("Field '" + field.name + "' in class '" +
-                             classDef.getName() + "' has reference type '" +
-                             fieldType->toDisplayString() +
-                             "'. References cannot be stored in class "
-                             "fields. Use a pointer type or store a copy.",
-                         field.location);
-      }
-    }
-
-    if (classDef.isException()) {
-      exceptionFieldLayout(fieldType, field.location);
-    }
-    checkPackedFieldType(classDef, field, fieldType);
-    classType
-        ->addField(field.name, fieldType,
-                   ctx_.declarationRegistry()
-                       .getDeclarationIdentity(field.declaration)
-                       .id)
-        .visibility = field.visibility;
-  }
-
-  // Implemented interfaces (fields inherited, implementation recorded)
-  sema_.interfaces().inheritInterfaceFields(classDef, classType);
-
-  if (classDef.isException()) {
-    std::size_t bytes = 0;
-    std::size_t maximumAlignment = 1;
-    for (const auto& field : classType->getFields()) {
-      auto [size, alignment] =
-          exceptionFieldLayout(field.type, classDef.getLocation());
-      bytes = (bytes + alignment - 1) / alignment * alignment + size;
-      maximumAlignment = std::max(maximumAlignment, alignment);
-    }
-    bytes =
-        (bytes + maximumAlignment - 1) / maximumAlignment * maximumAlignment;
-    if (bytes > sun::abi::exceptions::payloadCapacity) {
-      logAndThrowError("Exception payload exceeds the bounded capacity",
-                       classDef.getLocation());
-    }
-  }
-
-  // Method signatures ('this' resolves against the class being shaped)
-  auto savedClass = ctx_.getCurrentClass();
-  ctx_.setCurrentClass(classType);
-  auto restoreClass =
-      llvm::make_scope_exit([&] { ctx_.setCurrentClass(savedClass); });
-  MethodSignatureSet methodSignatures(ctx_, sema_.typeResolver());
-  for (const auto& methodDecl : classDef.getMethods()) {
-    FunctionInfo methodInfo = getFunctionInfo(*methodDecl.function);
-    PrototypeAST& proto =
-        const_cast<PrototypeAST&>(methodDecl.function->getProto());
-    if (!methodSignatures.insert(proto, methodInfo.paramTypes)) {
-      logAndThrowError(
-          "Function '" + proto.getName() + "' is already defined in this scope",
-          methodDecl.function->getLocation());
-    }
-    applyFunctionInfoToProto(proto, methodInfo);
-    auto& method =
-        classType->addMethod(proto.getName(), methodInfo.returnType,
-                             methodInfo.paramTypes, methodDecl.isConstructor,
-                             proto.getTypeParameterNames(), proto.canThrow());
-    method.declarationId = ctx_.declarationRegistry().getDeclarationId(proto);
-    if (proto.getName() == "deinit") {
-      classType->setDeinitializer(method.declarationId);
-    }
-    method.visibility = methodVisibility(*methodDecl.function);
-    method.isConst = methodDecl.isConst;
-    method.isUnsafe = methodDecl.function->getProto().isUnsafeMethod();
-    method.isSynthesizedConstructor =
-        methodDecl.function->isSynthesizedConstructor();
-  }
-  registry.completeClassShapePreparation(declaration);
-  retainFailure.release();
-}
-
 void DeclarationAnalyzer::collectDeclarations(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
   SemanticContext::CollectDeclarationsGuard collection(ctx_);
-  passes::forEachImportedBody(
-      imports, ctx_,
-      [this](sun::ast::BlockExprAST& body) { bindImportsAndExtensions(body); });
   passes::forEachImportedBody(imports, ctx_,
                               [this](sun::ast::BlockExprAST& body) {
-                                collectPreparedDeclarations(body);
+                                collectDeclarationContracts(body);
                               });
 }
 

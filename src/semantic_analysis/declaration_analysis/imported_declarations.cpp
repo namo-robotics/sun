@@ -29,7 +29,7 @@ void DeclarationAnalyzer::registerImportedVariable(
   if (!type) {
     return;
   }
-  ctx_.expressionFacts().set(varCreate, type);
+  ctx_.expressionFacts().setExpressionType(varCreate, type);
 
   // A `const` the library computed at compile time can be computed with here
   // too; the storage is still the library's.

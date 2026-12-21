@@ -52,7 +52,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
     case ASTNodeType::CHAR_LITERAL: {
       // 'a' is always a char and b'a' is always a u8; neither takes its type
       // from context the way an integer literal does.
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           expr, static_cast<const sun::ast::CharLiteralAST&>(expr).isByte()
                     ? Types::UInt8()
                     : Types::Char());
@@ -62,21 +62,21 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
     }
 
     case ASTNodeType::STRING_LITERAL: {
-      ctx_.expressionFacts().set(expr, Types::String());
+      ctx_.expressionFacts().setExpressionType(expr, Types::String());
       sema_.builder().constructValue(
           static_cast<const sun::ast::StringLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::BOOL_LITERAL: {
-      ctx_.expressionFacts().set(expr, Types::Bool());
+      ctx_.expressionFacts().setExpressionType(expr, Types::Bool());
       sema_.builder().constructValue(
           static_cast<const sun::ast::BoolLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::NULL_LITERAL: {
-      ctx_.expressionFacts().set(expr, Types::NullPointer());
+      ctx_.expressionFacts().setExpressionType(expr, Types::NullPointer());
       sema_.builder().constructValue(
           static_cast<const sun::ast::NullLiteralAST&>(expr));
       break;
@@ -103,7 +103,8 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
 
     case ASTNodeType::VARIABLE_REFERENCE: {
       if (expr.getModuleDeclaration()) {
-        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
+        ctx_.expressionFacts().setExpressionType(expr,
+                                                 resolveModuleReference(expr));
         break;
       }
       auto& varRef = static_cast<sun::ast::VariableReferenceAST&>(expr);
@@ -127,7 +128,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         }
         if (matches.size() == 1) {
           const FunctionInfo& match = matches.front();
-          ctx_.expressionFacts().set(
+          ctx_.expressionFacts().setExpressionType(
               expr, Types::Function(match.returnType, match.paramTypes,
                                     match.canThrow, match.isCExtern));
           ctx_.expressionFacts().setName(varRef, match.qualifiedName);
@@ -155,7 +156,8 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         }
       }
 
-      ctx_.expressionFacts().set(expr, resolveVariableReferenceType(varRef));
+      ctx_.expressionFacts().setExpressionType(
+          expr, resolveVariableReferenceType(varRef));
       sun::semantic_analysis::QualifiedName resolved =
           ctx_.resolveNameWithUsings(varRef.getName());
       ctx_.expressionFacts().setName(varRef, resolved);
@@ -194,16 +196,17 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
 
     case ASTNodeType::QUALIFIED_NAME:
       if (expr.getModuleDeclaration()) {
-        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
+        ctx_.expressionFacts().setExpressionType(expr,
+                                                 resolveModuleReference(expr));
       } else {
         analyzeQualifiedName(static_cast<sun::ast::QualifiedNameAST&>(expr));
       }
       break;
 
     case ASTNodeType::THIS: {
-      ctx_.expressionFacts().set(expr, ctx_.getCurrentClass()
-                                           ? ctx_.getCurrentClass()
-                                           : Types::Void());
+      ctx_.expressionFacts().setExpressionType(
+          expr,
+          ctx_.getCurrentClass() ? ctx_.getCurrentClass() : Types::Void());
       if (const auto* receiver = ctx_.currentScope().lookupVariable("this")) {
         sema_.builder().constructRead(expr, receiver->declarationId);
       }
@@ -212,7 +215,8 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
 
     case ASTNodeType::MEMBER_ACCESS:
       if (expr.getModuleDeclaration()) {
-        ctx_.expressionFacts().set(expr, resolveModuleReference(expr));
+        ctx_.expressionFacts().setExpressionType(expr,
+                                                 resolveModuleReference(expr));
       } else {
         analyzeMemberAccess(static_cast<MemberAccessAST&>(expr), expectedType);
       }
@@ -226,7 +230,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
     case ASTNodeType::PACK_EXPANSION: {
       // Pack expansion is handled at codegen time
       // Just set the resolved type for now
-      ctx_.expressionFacts().set(expr, Types::Void());
+      ctx_.expressionFacts().setExpressionType(expr, Types::Void());
       break;
     }
 

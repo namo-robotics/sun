@@ -190,7 +190,7 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
         /*isParam=*/false, varCreate.isConst(),
         ctx_.declarationRegistry().getDeclarationId(varCreate));
   }
-  ctx_.expressionFacts().set(varCreate, type);
+  ctx_.expressionFacts().setExpressionType(varCreate, type);
   sema_.builder().constructVariable(varCreate, type);
 }
 
@@ -226,7 +226,7 @@ void DeclarationAnalyzer::collectExternVariable(
   TypePtr type =
       sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
   QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
-  ctx_.expressionFacts().set(varCreate, type);
+  ctx_.expressionFacts().setExpressionType(varCreate, type);
 
   auto found = ctx_.scope()->variables.find(varCreate.getName());
   if (found != ctx_.scope()->variables.end()) {
@@ -268,7 +268,7 @@ void DeclarationAnalyzer::analyzeExternVariable(
   if (!type) {
     type = sema_.typeResolver().typeAnnotationToType(
         *varCreate.getTypeAnnotation());
-    ctx_.expressionFacts().set(varCreate, type);
+    ctx_.expressionFacts().setExpressionType(varCreate, type);
   }
   if (!sun::semantic_analysis::c_abi::isValue(type)) {
     logAndThrowError("Extern variable '" + varCreate.getName() +
@@ -401,7 +401,7 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
       refCreate.getName(), refType, false, false,
       ctx_.declarationRegistry().getDeclarationId(refCreate));
   // Set the resolved type
-  ctx_.expressionFacts().set(refCreate, refType);
+  ctx_.expressionFacts().setExpressionType(refCreate, refType);
   sema_.builder().constructReference(refCreate, refType);
 }
 

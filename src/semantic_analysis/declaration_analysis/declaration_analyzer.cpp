@@ -76,7 +76,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   }
 
   // Set the function type on the function node
-  ctx_.expressionFacts().set(
+  ctx_.expressionFacts().setExpressionType(
       func, Types::Function(funcInfo.returnType, funcInfo.paramTypes,
                             funcInfo.canThrow));
   sema_.builder().finishFunctionConstruction(func);
@@ -115,7 +115,7 @@ void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
 
   // Exit the namespace scope
   ctx_.exitScope();
-  ctx_.expressionFacts().set(nsDecl, Types::Void());
+  ctx_.expressionFacts().setExpressionType(nsDecl, Types::Void());
 }
 
 void DeclarationAnalyzer::analyzeMoonScope(sun::ast::ExprAST& expr) {
@@ -142,13 +142,13 @@ void DeclarationAnalyzer::analyzeMoonScope(sun::ast::ExprAST& expr) {
   if (!contentHash.empty()) {
     ctx_.exitScope();
   }
-  ctx_.expressionFacts().set(expr, Types::Void());
+  ctx_.expressionFacts().setExpressionType(expr, Types::Void());
 }
 
 void DeclarationAnalyzer::analyzeDeclareType(
     sun::ast::DeclareTypeAST& declareExpr) {
   const auto resolvedType = prepareTypeDeclaration(declareExpr);
-  ctx_.expressionFacts().set(declareExpr, Types::Void());
+  ctx_.expressionFacts().setExpressionType(declareExpr, Types::Void());
   sema_.builder().constructTypeDeclaration(declareExpr, resolvedType);
 }
 
@@ -197,7 +197,7 @@ TypePtr DeclarationAnalyzer::resolveTypeAlias(const std::string& name) {
     if (auto found = scope->typeAliasDeclarations.find(name);
         found != scope->typeAliasDeclarations.end()) {
       SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
-      requirePreparedDeclaration(*found->second);
+      resolvePendingDeclaration(*found->second);
       return prepareTypeDeclaration(*found->second);
     }
   }

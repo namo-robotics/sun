@@ -298,7 +298,7 @@ void CallAnalyzer::recordCallResult(CallExprAST& callExpr,
                                     const TypePtr& resultType,
                                     const std::string& funcName,
                                     bool calleeIsIntrinsic) {
-  ctx_.expressionFacts().set(callExpr, resultType);
+  ctx_.expressionFacts().setExpressionType(callExpr, resultType);
   if (calleeIsIntrinsic && sun::intrinsics::hasSemanticIntrinsic(
                                sun::intrinsics::getIntrinsic(funcName))) {
     sema_.builder().constructIntrinsic(callExpr, callableType);
@@ -435,9 +435,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
     }
     checkExternCallAllowed(*out.function, varRef.getName(),
                            callExpr.getLocation());
-    ctx_.expressionFacts().set(varRef, Types::Function(out.function->returnType,
-                                                       out.function->paramTypes,
-                                                       out.function->canThrow));
+    ctx_.expressionFacts().setExpressionType(
+        varRef,
+        Types::Function(out.function->returnType, out.function->paramTypes,
+                        out.function->canThrow));
     // Set qualified name from the resolved function (handles import scopes)
     if (!out.function->qualifiedName.empty()) {
       ctx_.expressionFacts().setName(varRef, out.function->qualifiedName);
@@ -450,7 +451,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
   // A class constructor call, ClassName(args...): a stack-allocated instance
   out.classType = ctx_.lookupClass(resolved.baseName);
   if (out.classType) {
-    ctx_.expressionFacts().set(varRef, out.classType);
+    ctx_.expressionFacts().setExpressionType(varRef, out.classType);
     return out;
   }
 
@@ -471,7 +472,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
       ctx_.expressionFacts().setTarget(varRef, out.function->declarationId);
       ctx_.expressionFacts().setTarget(callExpr, out.function->declarationId);
     }
-    ctx_.expressionFacts().set(varRef, target.calleeType);
+    ctx_.expressionFacts().setExpressionType(varRef, target.calleeType);
     return out;
   }
 
@@ -550,7 +551,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
           resolveModuleQualifiedCall(memberAccess, objectType, argTypes)) {
     // Module-qualified call: the overload is chosen from the argument
     // types here. the selected signature must be retained for result typing.
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         memberAccess, Types::Function(modFunc->returnType, modFunc->paramTypes,
                                       modFunc->canThrow));
     ctx_.expressionFacts().setTarget(callExpr, modFunc->declarationId);
@@ -593,7 +594,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
                              memberAccess.getLocation());
       out.methodDeclaration = selected->declarationId;
       ctx_.expressionFacts().setTarget(memberAccess, selected->declarationId);
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           memberAccess,
           Types::Function(selected->returnType, selected->paramTypes,
                           selected->canThrow, selected->isUnsafe));
@@ -608,22 +609,22 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
     const auto resultType = type_analysis::resolveStaticPtrMethodType(
         *staticPtr, memberAccess.getMemberName(), callExpr.getArgs().size(),
         memberAccess.getLocation());
-    ctx_.expressionFacts().set(memberAccess, resultType);
+    ctx_.expressionFacts().setExpressionType(memberAccess, resultType);
     sema_.builder().constructStaticPointerQuery(callExpr, memberAccess,
                                                 resultType);
   } else if (objectType && objectType->isArray()) {
     // Array builtin methods: ndims(), dim(i)
-    ctx_.expressionFacts().set(memberAccess,
-                               type_analysis::resolveArrayMethodType(
-                                   memberAccess.getMemberName(), argTypes,
-                                   memberAccess.getLocation()));
+    ctx_.expressionFacts().setExpressionType(
+        memberAccess, type_analysis::resolveArrayMethodType(
+                          memberAccess.getMemberName(), argTypes,
+                          memberAccess.getLocation()));
     sema_.builder().constructArrayQuery(callExpr, memberAccess, objectType);
   } else {
     // Not a class type (interface, module, ptr-to-class, builtin...).
     // Set the type directly (the object is already analyzed) instead of
     // analyzeExpr, so a ptr-to-class method callee is not converted to a
     // bound-method lambda — call position requires a FunctionType.
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         memberAccess, sema_.expressions().resolveMemberType(memberAccess));
     if (objectType && objectType->isInterface()) {
       const auto* iface =
@@ -668,7 +669,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       callableField->type->isCallable()) {
     ctx_.expressionFacts().setTarget(memberAccess,
                                      callableField->declarationId);
-    ctx_.expressionFacts().set(memberAccess, callableField->type);
+    ctx_.expressionFacts().setExpressionType(memberAccess, callableField->type);
     sema_.builder().constructField(memberAccess, *memberAccess.getObject(),
                                    *callableField);
     return out;
@@ -717,7 +718,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           parameters.push_back(resolver_.substituteTypeParameters(parameter));
         }
       }
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           memberAccess, Types::Function(result, std::move(parameters),
                                         method->canThrow, method->isUnsafe));
       checkReceiver(*method);
@@ -763,11 +764,11 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           parameters.push_back(resolver_.substituteTypeParameters(parameter));
         }
       }
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           memberAccess, Types::Function(result, std::move(parameters),
                                         method->canThrow, method->isUnsafe));
     } else {
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           memberAccess, sema_.expressions().resolveMemberType(memberAccess));
     }
     if (method) {
@@ -781,7 +782,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
           ctx_.accessibleMethodForArgs(*classType, methodName, argTypes, loc)) {
     ctx_.expressionFacts().setTarget(memberAccess, method->declarationId);
     out.methodDeclaration = method->declarationId;
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         memberAccess, Types::Function(method->returnType, method->paramTypes,
                                       method->canThrow, method->isUnsafe));
     checkReceiver(*method);
@@ -800,12 +801,12 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   if (const auto* method = ctx_.accessibleMethod(*classType, methodName, loc)) {
     out.methodDeclaration = method->declarationId;
     ctx_.expressionFacts().setTarget(memberAccess, method->declarationId);
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         memberAccess, Types::Function(method->returnType, method->paramTypes,
                                       method->canThrow, method->isUnsafe));
     checkReceiver(*method);
   } else {
-    ctx_.expressionFacts().set(
+    ctx_.expressionFacts().setExpressionType(
         memberAccess, sema_.expressions().resolveMemberType(memberAccess));
   }
   return out;
@@ -1048,7 +1049,7 @@ void CallAnalyzer::expandPackArguments(
           logAndThrowError("Variadic element has no declaration identity");
         }
         ctx_.expressionFacts().setTarget(*(vref), binding->declarationId);
-        ctx_.expressionFacts().set(*(vref), types[i]);
+        ctx_.expressionFacts().setExpressionType(*(vref), types[i]);
         sema_.builder().constructRead(*vref, binding->declarationId);
         rebuilt.push_back(std::move(vref));
       }
@@ -1114,7 +1115,7 @@ CallAnalyzer::resolveModuleQualifiedGenericCall(
     ctx_.expressionFacts().setTarget(
         memberAccess, target.specialized->asFunctionInfo().declarationId);
   }
-  ctx_.expressionFacts().set(memberAccess, target.calleeType);
+  ctx_.expressionFacts().setExpressionType(memberAccess, target.calleeType);
 
   CalleeResolution out;
   out.takesPack = target.takesPack;
@@ -1131,7 +1132,7 @@ QualifiedName CallAnalyzer::resolveGenericFunctionValue(
   auto target = resolveGenericCallTarget(generic, expected.getParamTypes(), {},
                                          generic.qualifiedName.display(),
                                          reference.getLocation());
-  ctx_.expressionFacts().set(reference, target.calleeType);
+  ctx_.expressionFacts().setExpressionType(reference, target.calleeType);
   if (!target.specialized) {
     return generic.qualifiedName;
   }
@@ -1409,8 +1410,8 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
         /*cVariadic=*/false, funcName, genericCall.getLocation());
   }
 
-  ctx_.expressionFacts().set(genericCall,
-                             resolveGenericFunctionCallType(genericCall));
+  ctx_.expressionFacts().setExpressionType(
+      genericCall, resolveGenericFunctionCallType(genericCall));
   if (selectedFunction) {
     sema_.builder().constructValue(genericCall, selectedFunction);
   }
@@ -1471,7 +1472,7 @@ void CallAnalyzer::analyzeGenericClassConstruction(
         genericCall, Types::Function(specializedClass, expectedParamTypes));
   }
 
-  ctx_.expressionFacts().set(genericCall, specializedClass);
+  ctx_.expressionFacts().setExpressionType(genericCall, specializedClass);
   sema_.builder().constructClass(genericCall, args, specializedClass,
                                  constructor);
 }

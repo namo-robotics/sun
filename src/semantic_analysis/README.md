@@ -35,17 +35,26 @@ flowchart LR
 
 `registerDeclarations()` assigns source identities and names, creates frontend
 type objects, and registers globals, types, and templates in their scopes.
-`collectDeclarations()` then resolves their fields, signatures, and conformance.
+`bindImports()` and `mergePartialClasses()` then run as separate operations,
+in that order. `collectDeclarations()` only resolves contracts and records
+declarations waiting for constants. Imported bundles follow the same ordering inside
+`prepareImports()`.
 
 [`DeclarationAnalyzer`](declaration_analysis/declaration_analyzer.h) collects
-imports, class and interface shapes, and signatures after type registration, then checks
-bodies and initializers. Collection defers specialization bodies until signatures
-are ready. Source and imported variables share binding checks; only the same
-imported declaration ID may be registered repeatedly.
+class and interface shapes and signatures after registration, import binding,
+and partial-class merging, then checks bodies and initializers. Collection defers
+specialization bodies until signatures are ready. Source and imported variables
+share binding checks; only the same imported declaration ID may be registered
+repeatedly.
+
+Class contract rules belong to `ClassAnalyzer::resolveClassContract()`: field
+layout, method signatures, and interface conformance share one entry point for
+declaration collection and class definition analysis. `DeclarationAnalyzer`
+tracks dependencies and dispatches class contracts to that entry point.
 
 Solid arrows show the normal execution order and data flow. Dashed arrows
-show conditional paths. Three operations can trigger `prepareGenerated()` on
-demand, and analysis can report a `SunError` if a check fails.
+show conditional paths, including requests to register generated declarations
+through `prepareGenerated()`. Failed checks report a `SunError`.
 
 ```mermaid
 flowchart TD
@@ -61,18 +70,20 @@ flowchart TD
     subgraph Analysis["SemanticAnalyzer"]
         Analyze["analyzeProgram()"] --> ImportsReady["prepareImports()"]
         ImportsReady --> Declare["registerDeclarations()"]
-        Declare --> Resolve["collectDeclarations()"]
+        Declare --> BindImports["bindImports()"]
+        BindImports --> MergePartials["mergePartialClasses()"]
+        MergePartials --> Resolve["collectDeclarations()"]
         Resolve --> Constants["evaluateConstants()"]
         Constants --> Bodies["analyzeBodies()"]
         Bodies --> GlobalsReady["evaluateGlobalInitializers()"]
         GlobalsReady --> Assertions["checkImportedAssertions()"]
-        ImportsReady & Resolve & Bodies -.-> Generated["prepareGenerated()"]
-        Resolve & Bodies --> Builder["SemanticUnitBuilder"]
+        ImportsReady & Resolve & Constants & Bodies -.-> Generated["prepareGenerated()"]
+        Resolve & Constants & Bodies --> Builder["SemanticUnitBuilder"]
         Declare --> Registry["DeclarationRegistry<br/>owned by SemanticAnalysisState"]
         Registry -->|shared declaration IDs| Resolve
         Builder <-->|reserve IDs and read persistent keys| Registry
-        GlobalsReady --> Publish
-        Builder --> Publish["SemanticUnitBuilder::publish()"]
+        Assertions --> Publish
+        Builder --> Publish["SemanticUnitBuilder::finishProgramConstruction()"]
     end
 
     Syntax --> Analyze
@@ -96,7 +107,7 @@ flowchart TD
     class Source,Records,Requirements,Stubs input
     style Syntax fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#172554
     style Imports fill:#f8fafc,stroke:#60a5fa,color:#172554
-    class Analyze,ImportsReady,Declare,Resolve,Bodies,GlobalsReady,Generated,Builder,Registry,Publish operation
+    class Analyze,ImportsReady,Declare,BindImports,MergePartials,Resolve,Constants,Bodies,GlobalsReady,Assertions,Generated,Builder,Registry,Publish operation
     class Tree,Declarations,Types,Sources,Globals output
     style Program fill:#f0fdf4,stroke:#16a34a,stroke-width:2px,color:#14532d
     class Diagnostics failure
@@ -285,84 +296,3 @@ flowchart TD
 | `enclosing` | `DeclarationId` | Enclosing instance, when present. |
 | `arguments` | `std::vector<sun::types::TypePtr>` | Ordered type arguments, compared by semantic equality including nominal identities. |
 | `variadic` | `std::optional<std::vector<sun::types::TypePtr>>` | Optional variadic pack; absence differs from an empty pack. |
-
-## Preparation profiling and body-phase checks
-
-The serial analyzer records separate timing scopes for import preparation,
-source declaration registration, declaration collection, constant evaluation,
-body analysis, global initializer evaluation, imported ABI assertions, and
-program publication. Specialization body drains
-have nested timing scopes. The existing `semantic analysis` aggregate is
-unchanged; nested durations must not be added to it.
-
-Callable body entry checks `SemanticAnalysisPhase` and throws a compiler error
-unless the phase permits ordinary or prerequisite bodies. Direct helper
-calls outside whole-program analysis remain supported. Declaration collection
-forbids body entry even for these direct calls. The check runs before entering
-function, lambda, or specialized-method body scopes. Normal analysis cleanup
-restores the phase and discards queued specialization bodies after failure.
-
-Import preparation retains unspecialized template syntax without rechecking its
-body. Signatures and other declaration information are still prepared. Empty
-compiled stubs have no bodies to check. Concrete specializations clone retained
-syntax and analyze it afresh during the body phase.
-
-Module aliases are reserved during type registration. Declaration collection
-first binds imports throughout the module tree, then resolves aliases in their
-definition scopes, including forward alias chains and specializations requested
-only by `declare` statements. A recursive alias dependency reports its chain.
-Body traversal reuses the resolved target when constructing the alias record;
-local aliases retain their lexical declaration order.
-
-Explicitly typed source globals whose types are immediately available receive
-their scope binding during collection, without checking their runtime initializer. Prepared types are kept
-separate from initializer-completion facts. Lookup still analyzes an unfinished
-initializer when needed, preserving constant dependencies and cycle diagnostics.
-Collection queues declarations with named array dimensions and inferred globals
-instead of disabling early preparation for the whole input. Pending work retains
-its definition scope and source syntax. After independent signatures are ready,
-`EvaluateConstants` completes these declarations. An alias or layout
-needed by a prerequisite can recursively complete another pending declaration;
-active contract dependencies detect cycles.
-
-When a required constant calls a plain source function, the constant evaluator
-requests that function's checked body within `EvaluateConstants`. This is
-part of constant evaluation, not a separate pipeline phase.
-Evaluation can discover further callees and recursive calls. Each prerequisite
-body is constructed once and skipped during ordinary body traversal. An ordinary
-runtime initializer call does not request prerequisite bodies just because it is
-a call. Constant evaluation retains its existing purity rules, supported forms,
-and execution limits; unsupported required constants remain diagnostics.
-
-The `semantic evaluate constants` timing scope records pending work and
-required evaluation. Nested `semantic analyze prerequisite bodies` scopes identify
-the bodies actually checked for those values.
-
-Collection populates the canonical declaration records as each contract resolves.
-For example, a function record has its signature and parameters before its body
-is checked, and an explicitly typed global has its storage type before its
-initializer is checked. Pending callbacks populate those same records during
-constant evaluation. There is no separate declaration-construction traversal.
-Body analysis attaches checked bodies and initializers; publication retains an
-immutable copy. Scope tables remain lookup indexes
-alongside these records.
-
-Collection also resolves every non-generic interface, including unused ones.
-Interfaces with constant-dependent fields, method signatures, or inherited
-contracts remain pending; classes implementing them retain those dependencies.
-Concrete source classes also validate conformance and publish inherited default
-method signatures during collection or pending completion. Same-module source
-partial methods are attached before collection, preserving their file imports.
-Partial declarations must belong to the primary class's logical module, including
-reopened fragments and declarations in different files. Collection rejects
-cross-module and imported targets before adding methods to their contracts.
-Method bodies remain deferred.
-There is no construction-input preparation phase. Imported ABI assertions run
-after body analysis and global initializer evaluation, just before publication.
-
-These phases do not publish immutable contracts or enable module workers. Source
-bodies still share one context and builder, and initializer analysis can request
-another global's initializer synchronously. Completing the contract boundary and
-dependency coverage for other body-dependent declarations remains phase 1 work.
-Concurrent registries, private module contexts, and direct per-module native
-emission remain prerequisites for the parallel module pipeline.

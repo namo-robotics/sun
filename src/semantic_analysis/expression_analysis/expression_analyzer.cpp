@@ -187,7 +187,7 @@ void ExpressionAnalyzer::analyzeStructLiteral(
                      literal.getLocation());
   }
 
-  ctx_.expressionFacts().set(literal, expectedType);
+  ctx_.expressionFacts().setExpressionType(literal, expectedType);
   sema_.builder().constructStructLiteral(literal, expectedType, selectedFields);
 }
 
@@ -310,7 +310,7 @@ void ExpressionAnalyzer::maybeResolveBoundMethodRef(
   // with a `[ref ...]` capture list apply to it.
   static_cast<LambdaType*>(boundType.get())->setHasRefCaptures(true);
   sema_.builder().constructBoundMethod(memberAccess, *chosen, boundType);
-  ctx_.expressionFacts().set(memberAccess, std::move(boundType));
+  ctx_.expressionFacts().setExpressionType(memberAccess, std::move(boundType));
   ctx_.expressionFacts().setTarget(memberAccess, chosen->declarationId);
   ctx_.expressionFacts().setBoundMethod(memberAccess, true);
 }

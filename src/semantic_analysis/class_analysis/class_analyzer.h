@@ -17,15 +17,15 @@ class ClassAnalyzer {
   ClassAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
-  /** Complete interface conformance and inherited signatures without bodies.
-   * For example, an interface default becomes callable before the class's
-   * methods are analyzed. Repeated requests reuse the prepared contract.
-   * @param classDef Concrete definition whose fields and signatures are ready.
-   * @param classType Registered receiver type for those signatures.
+  /** Resolve a registered concrete class's fields, signatures, and conformance.
+   * For example, an inherited default method becomes callable before body
+   * checks. Required constants must be resolved and the definition scope
+   * active. Imported classes resolve their shape here; conformance is checked
+   * later during definition analysis. Repeated requests reuse completed work.
+   * @param classDef Concrete definition whose type and storage properties are
+   * registered.
    */
-  void prepareClassContract(
-      sun::ast::ClassDefinitionAST &classDef,
-      const std::shared_ptr<sun::types::ClassType> &classType);
+  void resolveClassContract(sun::ast::ClassDefinitionAST &classDef);
 
   /** Merge a same-module source partial class into its primary definition.
    * For example:
@@ -48,6 +48,25 @@ class ClassAnalyzer {
   void analyzeClassDefinition(sun::ast::ClassDefinitionAST &classDef);
 
  private:
+  /** Register a concrete class's fields and method signatures without bodies.
+   * For example, later bodies can call methods declared after their caller.
+   * @param classDef Definition supplying member annotations and signatures.
+   * @param classType Registered class type receiving the resolved shape.
+   */
+  void registerClassShape(
+      sun::ast::ClassDefinitionAST &classDef,
+      const std::shared_ptr<sun::types::ClassType> &classType);
+
+  /** Complete interface conformance and inherited signatures without bodies.
+   * For example, an interface default becomes callable before the class's
+   * methods are analyzed. Repeated requests reuse the prepared contract.
+   * @param classDef Concrete definition whose fields and signatures are ready.
+   * @param classType Registered receiver type for those signatures.
+   */
+  void completeClassContract(
+      sun::ast::ClassDefinitionAST &classDef,
+      const std::shared_ptr<sun::types::ClassType> &classType);
+
   /** Check unmerged local partial methods, or reuse the module-level merge.
    * @param classDef Partial declaration in its definition scope.
    */
@@ -64,19 +83,17 @@ class ClassAnalyzer {
 
   /** Retain class templates needed by later class or method specialization.
    * For example, a concrete class with generic methods still registers its
-   * source.
-   * @param classDef Definition supplying type parameters and definition scope.
-   * @return True when a generic class is fully handled without checking its
-   * body.
+   * source. The caller decides whether concrete class analysis continues.
+   * @param classDef Generic class or class with generic methods, registered in
+   * its definition scope.
    */
-  bool registerClassTemplate(sun::ast::ClassDefinitionAST &classDef);
-  /** Register a class before resolving its members and inherited interface
-   * fields. For example, a Node field can refer to Node while its shape is
-   * being prepared.
+  void registerClassTemplate(sun::ast::ClassDefinitionAST &classDef);
+  /** Register a class's type and storage properties before resolving members.
+   * For example, binding Node first lets its fields refer to Node itself.
    * @param classDef Definition supplying storage properties and member syntax.
-   * @return Registered class type with its available field and method shape.
+   * @return Registered class type; member contracts are resolved separately.
    */
-  std::shared_ptr<sun::types::ClassType> registerClassShape(
+  std::shared_ptr<sun::types::ClassType> registerClassType(
       sun::ast::ClassDefinitionAST &classDef);
 
   /** Check class names, duplicate members and declared field lifetimes.

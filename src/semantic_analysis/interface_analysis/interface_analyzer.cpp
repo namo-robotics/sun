@@ -173,15 +173,13 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
   SemanticContext::SourceFileGuard file(ctx_,
                                         found->second.node->getSourceFileId());
   if (ctx_.isCollectingDeclarations()) {
-    if (sema_.declarations().deferDeclaration(
-            *found->second.node,
-            [this, declaration] { completeInterfaceShape(declaration); })) {
+    if (sema_.declarations().deferDeclaration(*found->second.node)) {
       return;
     }
   } else {
-    sema_.declarations().requirePreparedDeclaration(*found->second.node);
+    sema_.declarations().resolvePendingDeclaration(*found->second.node);
   }
-  completeInterfaceShape(declaration);
+  sema_.declarations().resolveDeclarationContract(*found->second.node);
 }
 
 void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
@@ -814,7 +812,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
       generics_.instantiateGenericInterface(
           ctx_.expressionFacts().name(interfaceDef).lookupName(), arguments);
     }
-    ctx_.expressionFacts().set(interfaceDef, Types::Void());
+    ctx_.expressionFacts().setExpressionType(interfaceDef, Types::Void());
     return;
   }
 
@@ -902,7 +900,7 @@ void InterfaceAnalyzer::analyzeInterfaceDefinition(
   if (!analyzedInterfaceBodies_.insert(id).second) {
     return;
   }
-  ctx_.expressionFacts().set(interfaceDef, Types::Void());
+  ctx_.expressionFacts().setExpressionType(interfaceDef, Types::Void());
   if (interfaceDef.isGeneric()) {
     return;
   }

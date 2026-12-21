@@ -56,7 +56,7 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
     ctx_.exitScope();
   }
 
-  ctx_.expressionFacts().set(ifExpr, Types::Void());
+  ctx_.expressionFacts().setExpressionType(ifExpr, Types::Void());
   sema_.builder().constructBranch(ifExpr, *ifExpr.getCond(), *ifExpr.getThen(),
                                   ifExpr.getElse());
 }
@@ -76,7 +76,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
         expectedType);
     const auto resultType =
         preparedMatchType(ctx_.expressionFacts(), matchExpr);
-    ctx_.expressionFacts().set(matchExpr, resultType);
+    ctx_.expressionFacts().setExpressionType(matchExpr, resultType);
     sema_.builder().constructMatch(matchExpr, resultType);
     checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
     return;
@@ -119,7 +119,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
           !sun::types::isMutableRef(bindingType), false,
           arm.pattern->getLocation());
       ctx_.expressionFacts().matchedTags(*arm.body) = {0};
-      ctx_.expressionFacts().set(*(arm.pattern), discType);
+      ctx_.expressionFacts().setExpressionType(*(arm.pattern), discType);
       auto& binding = arm.bindings.front();
 
       sema_.builder().constructTypedPattern(arm, discType, bindingType);
@@ -158,7 +158,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
   const auto resultType =
       allArmsMatch ? expectedType
                    : preparedMatchType(ctx_.expressionFacts(), matchExpr);
-  ctx_.expressionFacts().set(matchExpr, resultType);
+  ctx_.expressionFacts().setExpressionType(matchExpr, resultType);
   sema_.builder().constructMatch(matchExpr, resultType);
   checkOwnedMatchCoverage(ctx_.expressionFacts(), matchExpr, discType);
   checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
@@ -180,8 +180,9 @@ void BodyAnalyzer::analyzeForLoop(sun::ast::ForExprAST& forExpr) {
   sema_.builder().beginLoopConstruction();
   sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getBody()));
   ctx_.exitScope();
-  ctx_.expressionFacts().set(forExpr,
-                             Types::Float64());  // for loops return 0.0
+  ctx_.expressionFacts().setExpressionType(
+      forExpr,
+      Types::Float64());  // for loops return 0.0
   sema_.builder().finishLoopConstruction(
       forExpr, forExpr.getCondition(), *forExpr.getBody(),
       forExpr.getIncrement(), forExpr.getInit());
@@ -321,8 +322,9 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   sema_.analyzeExpr(const_cast<ExprAST&>(*forInExpr.getBody()));
   ctx_.exitScope();
 
-  ctx_.expressionFacts().set(forInExpr,
-                             Types::Float64());  // for-in loops return 0.0
+  ctx_.expressionFacts().setExpressionType(
+      forInExpr,
+      Types::Float64());  // for-in loops return 0.0
   sema_.builder().finishIterationConstruction(forInExpr, selectedFactory,
                                               *nextMethod);
 }
@@ -341,11 +343,11 @@ void BodyAnalyzer::analyzeUnsafeBlock(sun::ast::UnsafeBlockAST& unsafeBlock) {
 
   sema_.builder().constructUnsafe(unsafeBlock);
   const auto& body = unsafeBlock.getBody();
-  ctx_.expressionFacts().set(unsafeBlock,
-                             body.isEmpty()
-                                 ? Types::Void()
-                                 : requireResolvedType(ctx_.expressionFacts(),
-                                                       *body.getBody().back()));
+  ctx_.expressionFacts().setExpressionType(
+      unsafeBlock, body.isEmpty()
+                       ? Types::Void()
+                       : requireResolvedType(ctx_.expressionFacts(),
+                                             *body.getBody().back()));
 }
 
 void BodyAnalyzer::analyzeReturnExpr(sun::ast::ReturnExprAST& returnExpr) {
@@ -397,14 +399,14 @@ void BodyAnalyzer::analyzeReturnExpr(sun::ast::ReturnExprAST& returnExpr) {
       sema_.expressions().checkMoveSource(*returnExpr.getValue(),
                                           returnExpr.getLocation());
     }
-    ctx_.expressionFacts().set(returnExpr, valueType);
+    ctx_.expressionFacts().setExpressionType(returnExpr, valueType);
   } else {
     if (declaredReturn && !declaredReturn->isVoid()) {
       logAndThrowError("Return requires a value of type '" +
                            declaredReturn->toDisplayString() + "'",
                        returnExpr.getLocation());
     }
-    ctx_.expressionFacts().set(returnExpr, Types::Void());
+    ctx_.expressionFacts().setExpressionType(returnExpr, Types::Void());
   }
   sema_.builder().constructReturn(returnExpr, declaredReturn);
 }

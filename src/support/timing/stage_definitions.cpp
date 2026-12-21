@@ -104,6 +104,17 @@ constinit const StageDefinition SemanticRegisterDeclarations =
         "Assigns source identities and names and registers globals, types, and "
         "templates in their scopes.");
 
+constinit const StageDefinition SemanticBindImports =
+    detail::DefinitionFactory::make("semantic bind imports", Category::Compiler,
+                                    "Binds imports in registered module scopes "
+                                    "before contract resolution.");
+
+constinit const StageDefinition SemanticMergePartialClasses =
+    detail::DefinitionFactory::make("semantic merge partial classes",
+                                    Category::Compiler,
+                                    "Merges partial-class methods into primary "
+                                    "definitions before contract resolution.");
+
 constinit const StageDefinition SemanticCollectDeclarations =
     detail::DefinitionFactory::make("semantic collect declarations",
                                     Category::Compiler,
@@ -411,6 +422,8 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &SemanticAnalysis,
       &SemanticPrepareImports,
       &SemanticRegisterDeclarations,
+      &SemanticBindImports,
+      &SemanticMergePartialClasses,
       &SemanticCollectDeclarations,
       &SemanticEvaluateConstants,
       &SemanticAnalyzePrerequisiteBodies,

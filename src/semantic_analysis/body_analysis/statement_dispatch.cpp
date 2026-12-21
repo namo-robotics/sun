@@ -52,7 +52,7 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
       auto& block = static_cast<BlockExprAST&>(expr);
       ctx_.enterScope();
       analyzeBlock(block);
-      ctx_.expressionFacts().set(
+      ctx_.expressionFacts().setExpressionType(
           expr, preparedBlockType(ctx_.expressionFacts(), block));
       ctx_.exitScope();
       break;
@@ -83,8 +83,9 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
       sema_.analyzeExpr(const_cast<ExprAST&>(*whileExpr.getBody()));
       sema_.builder().finishLoopConstruction(
           whileExpr, whileExpr.getCondition(), *whileExpr.getBody());
-      ctx_.expressionFacts().set(expr,
-                                 Types::Float64());  // while loops return 0.0
+      ctx_.expressionFacts().setExpressionType(
+          expr,
+          Types::Float64());  // while loops return 0.0
       break;
     }
 
@@ -109,7 +110,7 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
     case ASTNodeType::CONTINUE_STMT:
       // Neither yields a value, but a block that ends in one still needs a
       // prepared type when it sits in a match arm or another value position
-      ctx_.expressionFacts().set(expr, Types::Void());
+      ctx_.expressionFacts().setExpressionType(expr, Types::Void());
       sema_.builder().constructLoopExit(
           expr, expr.getType() == ASTNodeType::CONTINUE_STMT);
       break;

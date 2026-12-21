@@ -691,7 +691,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
       const auto found =
           ctx_.classDefinitions.find(classType->getDeclarationId());
       if (found != ctx_.classDefinitions.end()) {
-        sema_.declarations().requirePreparedDeclaration(*found->second.node);
+        sema_.declarations().resolvePendingDeclaration(*found->second.node);
       }
     }
     return classType;

@@ -51,6 +51,17 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
       registerDeclarations(block, artifactHash);
       break;
     }
+    case SemanticAnalysisPhase::BindImports: {
+      support::TimingStage timing(support::timing_stages::SemanticBindImports);
+      bindImports(block);
+      break;
+    }
+    case SemanticAnalysisPhase::MergePartialClasses: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticMergePartialClasses);
+      mergePartialClasses(block);
+      break;
+    }
     case SemanticAnalysisPhase::CollectDeclarations: {
       support::TimingStage timing(
           support::timing_stages::SemanticCollectDeclarations);
@@ -116,7 +127,12 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::DeclarationNamingPass(ctx_.expressionFacts())
       .run(imports, ctx_.getCurrentScopePath());
   passes::TypeRegistrationPass(ctx_).run(imports);
-  declarations_.collectDeclarations(imports);
+  passes::forEachImportedBody(
+      imports, ctx_, [this](ast::BlockExprAST& body) { bindImports(body); });
+  passes::forEachImportedBody(imports, ctx_, [this](ast::BlockExprAST& body) {
+    mergePartialClasses(body);
+  });
+  declarationAnalyzer_.collectDeclarations(imports);
   passes::ImportCompletionPass(*this).run(imports);
 }
 
@@ -135,22 +151,32 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
   passes::TypeRegistrationPass(ctx_).run(block);
 }
 
+void SemanticAnalyzer::bindImports(sun::ast::BlockExprAST& block) {
+  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  declarationAnalyzer_.bindImports(block);
+}
+
+void SemanticAnalyzer::mergePartialClasses(sun::ast::BlockExprAST& block) {
+  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  declarationAnalyzer_.mergePartialClasses(block);
+}
+
 void SemanticAnalyzer::collectDeclarations(sun::ast::BlockExprAST& block) {
-  declarations_.collectDeclarations(block);
+  declarationAnalyzer_.collectDeclarations(block);
 }
 
 void SemanticAnalyzer::evaluateConstants() {
-  declarations_.resolvePendingDeclarations();
-  if (declarations_.pendingDeclarationCount() != 0) {
+  declarationAnalyzer_.resolvePendingDeclarations();
+  if (declarationAnalyzer_.pendingDeclarationCount() != 0) {
     support::logAndThrowError(
         "Constant evaluation left unresolved declarations");
   }
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
-  generics_.analyzePendingBodies();
+  genericSpecializer_.analyzePendingBodies();
   passes::BodyAnalysisPass(*this).run(block);
-  generics_.analyzePendingBodies();
+  genericSpecializer_.analyzePendingBodies();
 }
 
 void SemanticAnalyzer::evaluateGlobalInitializers(
@@ -241,7 +267,7 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
   ctx_.setCurrentClass(nullptr);
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(currentClass); });
-  declarations_.requirePreparedDeclaration(function);
+  declarationAnalyzer_.resolvePendingDeclaration(function);
   analyzeExpr(const_cast<ast::FunctionAST&>(function));
   prerequisiteBodies_.insert(&function);
 }
@@ -256,7 +282,7 @@ void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
   /** Restore output even when template checking reports a diagnostic. */
   auto restore =
       llvm::make_scope_exit([&] { builder().setConstructionEnabled(enabled); });
-  bodies_.analyzeFunction(function);
+  bodyAnalyzer_.analyzeFunction(function);
 }
 
 }  // namespace sun::semantic_analysis
