@@ -180,15 +180,28 @@ void DeclarationAnalyzer::resolveDeclarationContract(
   }
 }
 
-void DeclarationAnalyzer::collectDeclarationContract(
+void DeclarationAnalyzer::tryResolveDeclarationContract(
     ast::ExprAST& declaration) {
-  if (deferDeclaration(declaration)) {
-    return;
-  }
-  resolveDeclarationContract(declaration);
   auto& registry = ctx_.declarationRegistry();
-  registry.setDeclarationState(registry.getDeclarationId(declaration),
-                               DeclarationState::Declared);
+  const auto id = registry.getDeclarationId(declaration);
+  rethrowDeclarationFailure(id);
+  try {
+    auto constantDependencies = getConstantDependencies(declaration);
+    if (!constantDependencies.empty()) {
+      deferDeclaration(declaration, std::move(constantDependencies));
+      return;
+    }
+    if (requiresDeferredTypeInference(declaration)) {
+      deferDeclaration(declaration, {});
+      return;
+    }
+    resolveDeclarationContract(declaration);
+    registry.setDeclarationState(id, DeclarationState::Declared);
+  } catch (...) {
+    declarationFailures_.try_emplace(id, std::current_exception());
+    registry.setDeclarationState(id, DeclarationState::Failed);
+    throw;
+  }
 }
 
 void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
@@ -197,7 +210,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
                                                 expression->getSourceFileId());
     if (auto* declaration =
             dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
-      collectDeclarationContract(*declaration);
+      tryResolveDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
       SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
@@ -261,7 +274,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
         ctx_.declarationRegistry().getDeclarationId(classDef)) {
       continue;
     }
-    collectDeclarationContract(classDef);
+    tryResolveDeclarationContract(classDef);
   }
 
   // Register functions (signatures only, no body analysis).
@@ -270,7 +283,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() == ASTNodeType::ENUM_DEFINITION) {
       auto& definition = static_cast<ast::EnumDefinitionAST&>(*expr);
-      collectDeclarationContract(definition);
+      tryResolveDeclarationContract(definition);
       continue;
     }
     if (expr->getType() == ASTNodeType::VARIABLE_CREATION) {
@@ -280,14 +293,14 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
       } else if (variable.isPrecompiled()) {
         registerImportedVariable(variable);
       } else {
-        collectDeclarationContract(variable);
+        tryResolveDeclarationContract(variable);
       }
       continue;
     }
 
     if (expr->getType() == ASTNodeType::FUNCTION) {
       auto& function = static_cast<FunctionAST&>(*expr);
-      collectDeclarationContract(function);
+      tryResolveDeclarationContract(function);
     }
   }
 }

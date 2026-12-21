@@ -1,5 +1,6 @@
 /** Provides focused checking services for one semantic analysis session. */
 #pragma once
+#include <deque>
 #include <exception>
 #include <map>
 #include <optional>
@@ -72,7 +73,7 @@ class DeclarationAnalyzer {
    */
   void requireFunctionSignatures(const std::string &name);
 
-  /** Count unresolved contracts without exposing mutable preparation records.
+  /** Count queued or resolving contracts, excluding completed and failed work.
    */
   size_t pendingDeclarationCount() const;
 
@@ -177,12 +178,6 @@ class DeclarationAnalyzer {
   /** Checks declaration nodes and returns false for other syntax. */
   bool tryAnalyzeDeclaration(sun::ast::ExprAST &expr);
 
-  /** Queue declarations with value-dependent annotations before mutating them.
-   * @param declaration Declaration in its definition scope.
-   * @return Whether work was queued instead of performed by the caller.
-   */
-  bool deferDeclaration(sun::ast::ExprAST &declaration);
-
   /** Resolve a declaration's contract after its required constants are ready.
    * For example, a function declaration registers its resolved signature.
    * The caller supplies the definition scope and manages declaration state.
@@ -192,12 +187,18 @@ class DeclarationAnalyzer {
    */
   void resolveDeclarationContract(sun::ast::ExprAST &declaration);
 
- private:
   /** Resolve one available contract, or queue it until its constants are ready.
    * For example, an array return type can wait for a named dimension.
+   * Failures mark the declaration failed and are retained for later requests.
    * @param declaration Registered syntax in its definition scope.
    */
-  void collectDeclarationContract(sun::ast::ExprAST &declaration);
+  void tryResolveDeclarationContract(sun::ast::ExprAST &declaration);
+
+ private:
+  /** Rethrow a declaration's original resolution failure, if one was recorded.
+   * @param declaration Registered identity whose prior failure is checked.
+   */
+  void rethrowDeclarationFailure(DeclarationId declaration) const;
 
   /** A named array dimension evaluated in the annotation's definition context.
    */
@@ -207,21 +208,44 @@ class DeclarationAnalyzer {
     sun::support::SourceFileId sourceFile;
   };
 
+  /** Find unresolved constants without queuing work or changing declaration state.
+   * For example, an array dimension can refer to a named constant.
+   * @param declaration Registered syntax in its definition scope.
+   * @return Unresolved constants and their lookup contexts; empty for imports.
+   */
+  std::vector<ConstantDependency> getConstantDependencies(
+      const sun::ast::ExprAST &declaration);
+
+  /** Check whether a source global needs initializer analysis to infer its type.
+   * @param declaration Registered syntax whose type inference is inspected.
+   * @return Whether type inference must wait until after declaration collection.
+   */
+  bool requiresDeferredTypeInference(const sun::ast::ExprAST &declaration) const;
+
+  /** Queue a declaration whose unresolved prerequisites have been collected.
+   * For example, a global needing type inference is queued with no constants.
+   * Repeated requests preserve the original queued work and its order.
+   * @param declaration Registered syntax in its definition scope.
+   * @param dependencies Unresolved constants retained by the queued task.
+   */
+  void deferDeclaration(sun::ast::ExprAST &declaration,
+                        std::vector<ConstantDependency> dependencies);
+
   /** Deferred work and its definition scope, retained until resolution ends.
    */
   struct PendingDeclaration {
     sun::ast::ExprAST *syntax;
     SemanticScope *scope;
     std::vector<ConstantDependency> constants;
-    /** Original declaration resolution failure shared by later requests. */
-    std::exception_ptr failure;
   };
 
-  /** Stable source-order work list, independent of recursively completed work.
+  /** Source-order queue consumed by the drain; completed dependencies are skipped.
    */
-  std::vector<DeclarationId> pendingDeclarationOrder_;
-  /** Declaration resolution tasks keyed by registered declaration identity. */
+  std::deque<DeclarationId> pendingDeclarationQueue_;
+  /** Queued or resolving tasks keyed by registered declaration identity. */
   std::map<DeclarationId, PendingDeclaration> pendingDeclarations_;
+  /** Original contract failures, shared by immediate and deferred requests. */
+  std::map<DeclarationId, std::exception_ptr> declarationFailures_;
   /** Dependency chain used to report actual contract cycles. */
   std::vector<const sun::ast::ExprAST *> resolvingDeclarations_;
 

@@ -64,6 +64,14 @@ enum waits for payload dimensions resolved in the enum's definition scope.
 The serial pending-declaration drain completes these contracts before ordinary
 body analysis; this is not yet an immutable contract publication boundary.
 
+Immediate and deferred resolution mark failures and retain their original
+exceptions by declaration identity. Later requests and drains rethrow these
+exceptions without retrying partially completed work.
+The pending-task map contains only queued or resolving declarations. Resolution
+removes completed and failed tasks, while failures remain separately available
+for repeated requests. The drain consumes its source-order queue and skips
+declarations already resolved as prerequisites of earlier work.
+
 Solid arrows show the normal execution order and data flow. Dashed arrows
 show conditional paths, including requests to register generated declarations
 through `prepareGenerated()`. Failed checks report a `SunError`.

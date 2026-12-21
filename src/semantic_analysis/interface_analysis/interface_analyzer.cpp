@@ -173,12 +173,10 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
   SemanticContext::SourceFileGuard file(ctx_,
                                         found->second.node->getSourceFileId());
   if (ctx_.isCollectingDeclarations()) {
-    if (sema_.declarations().deferDeclaration(*found->second.node)) {
-      return;
-    }
-  } else {
-    sema_.declarations().resolvePendingDeclaration(*found->second.node);
+    sema_.declarations().tryResolveDeclarationContract(*found->second.node);
+    return;
   }
+  sema_.declarations().resolvePendingDeclaration(*found->second.node);
   sema_.declarations().resolveDeclarationContract(*found->second.node);
 }
 

@@ -423,12 +423,12 @@ by marking a declaration declared itself. A focused regression checks readiness
 before a queued specialization body runs. The build and focused tests pass;
 full CTest still reports only the existing URL-library identity mismatch.
 
-Pending declarations retain syntax, definition scope, constant dependencies,
-and the original failure, without storing callbacks. Repeated failed requests
-rethrow the same exception without retrying resolution. Immediate and deferred
-resolution share `resolveDeclarationContract`, also used by interface shape
-requests. Class registration still precedes member
-resolution, and imported class conformance remains in definition analysis.
+Pending declarations retain syntax, definition scope, and constant dependencies
+without storing callbacks. Original failures are retained separately. Repeated
+failed requests rethrow the same exception without retrying resolution.
+Immediate and deferred resolution share `resolveDeclarationContract`, also used
+by interface shape requests. Class registration still precedes member resolution,
+and imported class conformance remains in definition analysis.
 Class layout, method-signature, and conformance rules now live in `ClassAnalyzer`;
 declaration collection and class definition analysis use its
 `resolveClassContract` entry point.
@@ -453,6 +453,19 @@ file boundaries, and visibility checks. Regressions cover pending enum payloads,
 definition-site constants, reserved identities without type objects, shadowing,
 aliases, and imports. This extends serial dependency coverage; the immutable
 contract boundary and module workers remain unfinished.
+
+Immediate and deferred contract resolution now retain original failures by
+declaration identity. Completed and failed tasks leave the pending map, and the
+source-order queue is consumed while draining. Forward global reads use the same
+resolution path; tasks completed as dependencies are skipped by the drain.
+Active tasks remain visible for cycle detection. Repeated requests and drains
+rethrow retained failures without retrying partially completed work.
+
+Regressions cover immediate failure retention, failure retention after task
+removal, and forward global completion before draining. The full build and CTest
+suite pass, with six tests skipped and two disabled. Native linking required
+execution outside the sandbox. This remains a serial pipeline; the immutable
+contract boundary and module workers are unfinished.
 
 ### 1. Collect contracts, then resolve their prerequisites
 
