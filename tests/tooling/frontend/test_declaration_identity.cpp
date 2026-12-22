@@ -343,14 +343,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(result.error);
   const auto& generic =
       static_cast<const FunctionAST&>(*result.ast->getBody()[0]);
-  ASSERT_EQ(result.state->functions
-                .instances(
+  ASSERT_EQ(result.state->specializer
+                .getFunctionInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
   const auto target = result.state->declarationRegistry.getDeclarationId(
-      *(result.state->functions
-            .instances(
+      *(result.state->specializer
+            .getFunctionInstances(
                 result.state->declarationRegistry.getDeclarationId(generic))
             .begin()
             ->second));
@@ -403,17 +403,19 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto second = types.getClass(results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Local"));
   SpecializationKey key{templateId, {}, {first}, std::nullopt};
-  auto instance = types.specialize(key);
-  EXPECT_EQ(types.specialize(key), instance);
-  EXPECT_NE(types.specialize({templateId, {}, {second}, std::nullopt}),
+  auto instance = results.specializer.reserveSpecialization(key);
+  EXPECT_EQ(results.specializer.reserveSpecialization(key), instance);
+  EXPECT_NE(results.specializer.reserveSpecialization(
+                {templateId, {}, {second}, std::nullopt}),
             instance);
-  EXPECT_NE(types.specialize({otherTemplate, {}, {first}, std::nullopt}),
+  EXPECT_NE(results.specializer.reserveSpecialization(
+                {otherTemplate, {}, {first}, std::nullopt}),
             instance);
   ASSERT_TRUE(results.declarationRegistry.isSpecialization(instance));
   EXPECT_EQ(results.declarationRegistry.getSpecializationOrigin(instance),
             templateId);
   first->addField("recursive", Types::Reference(first));
-  EXPECT_EQ(types.specialize(key), instance);
+  EXPECT_EQ(results.specializer.reserveSpecialization(key), instance);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -426,26 +428,26 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       DeclarationKind::Class, "Owner");
   SpecializationKey key{
       source, {}, {Types::Reference(Types::Int32())}, std::nullopt};
-  auto instance = types.specialize(key);
+  auto instance = results.specializer.reserveSpecialization(key);
   SpecializationKey equal{
       source, {}, {Types::Reference(Types::Int32())}, std::nullopt};
-  EXPECT_EQ(types.specialize(equal), instance);
+  EXPECT_EQ(results.specializer.reserveSpecialization(equal), instance);
   EXPECT_EQ(sun::semantic_analysis::SpecializationKeyHash{}(key),
             sun::semantic_analysis::SpecializationKeyHash{}(equal));
   equal.arguments = {Types::Reference(Types::Int32(), false)};
-  EXPECT_NE(types.specialize(equal), instance);
+  EXPECT_NE(results.specializer.reserveSpecialization(equal), instance);
   equal = key;
   equal.enclosing = owner;
-  auto owned = types.specialize(equal);
+  auto owned = results.specializer.reserveSpecialization(equal);
   EXPECT_NE(owned, instance);
   EXPECT_EQ(results.declarationRegistry.getDeclarationRecord(owned).owner,
             owner);
   equal = key;
   equal.variadic = std::vector<sun::types::TypePtr>{};
-  auto emptyPack = types.specialize(equal);
+  auto emptyPack = results.specializer.reserveSpecialization(equal);
   EXPECT_NE(emptyPack, instance);
   equal.variadic = std::vector<sun::types::TypePtr>{Types::Int32()};
-  EXPECT_NE(types.specialize(equal), emptyPack);
+  EXPECT_NE(results.specializer.reserveSpecialization(equal), emptyPack);
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity,
@@ -458,16 +460,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(result.error);
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
-  ASSERT_EQ(result.state->classes
-                .instances(
+  ASSERT_EQ(result.state->specializer
+                .getClassInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
-  const auto& [id, instance] =
-      *result.state->classes
-           .instances(
-               result.state->declarationRegistry.getDeclarationId(generic))
-           .begin();
+  const auto instances = result.state->specializer.getClassInstances(
+      result.state->declarationRegistry.getDeclarationId(generic));
+  const auto& [id, instance] = *instances.begin();
   EXPECT_EQ(result.state->declarationRegistry.getDeclarationId(*(instance)),
             id);
   EXPECT_EQ(result.state->types->getClass(id)->getDeclarationId(), id);
@@ -475,7 +475,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_TRUE(result.semantic->declarations().get(id).getSpecialization());
   EXPECT_EQ(result.semantic->declarations().get(id).getSpecialization()->origin,
             result.state->declarationRegistry.getDeclarationId(generic));
-  EXPECT_EQ(result.state->getDeclarationConstruction(id).specialization->source,
+  EXPECT_EQ(result.state->specializer.getSpecialization(id)->source,
             result.state->declarationRegistry.getDeclarationId(generic));
   for (const auto& method : instance->getMethods()) {
     EXPECT_EQ(result.state->declarationRegistry
@@ -505,14 +505,14 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(result.error);
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
-  ASSERT_EQ(result.state->classes
-                .instances(
+  ASSERT_EQ(result.state->specializer
+                .getClassInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
                 .size(),
             1u);
   const auto id =
-      result.state->classes
-          .instances(
+      result.state->specializer
+          .getClassInstances(
               result.state->declarationRegistry.getDeclarationId(generic))
           .begin()
           ->first;
@@ -573,9 +573,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_FALSE(first->equals(*second));
   auto source = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Box");
-  auto instance = types.specialize({source, {}, {first}, std::nullopt});
-  EXPECT_EQ(instance, types.specialize({source, {}, {repeated}, std::nullopt}));
-  EXPECT_NE(instance, types.specialize({source, {}, {second}, std::nullopt}));
+  auto instance = results.specializer.reserveSpecialization(
+      {source, {}, {first}, std::nullopt});
+  EXPECT_EQ(instance, results.specializer.reserveSpecialization(
+                          {source, {}, {repeated}, std::nullopt}));
+  EXPECT_NE(instance, results.specializer.reserveSpecialization(
+                          {source, {}, {second}, std::nullopt}));
   auto projection =
       static_cast<const sun::types::TypeParameterType&>(*first).project(
           sun::types::TypeProjection::ReturnType);
@@ -650,24 +653,25 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& first = static_cast<const ModuleAST&>(*ast->getBody()[0]);
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*first.getBody().getBody()[0]);
-  ASSERT_EQ(
-      results->classes
-          .instances(results->declarationRegistry.getDeclarationId(generic))
-          .size(),
-      1u);
+  ASSERT_EQ(results->specializer
+                .getClassInstances(
+                    results->declarationRegistry.getDeclarationId(generic))
+                .size(),
+            1u);
   auto instance = types->getClass(
-      results->classes
-          .instances(results->declarationRegistry.getDeclarationId(generic))
+      results->specializer
+          .getClassInstances(
+              results->declarationRegistry.getDeclarationId(generic))
           .begin()
           ->first);
   instance->setGenericQualifiedName({{"second"}, "Box"});
   instance->setQualifiedName({{"second"}, "Box"});
   analyzer.context().enterModuleScope("second");
-  auto* info = analyzer.generics().lookupGenericClassOf(*instance);
+  auto* info = analyzer.generics().lookupGenericClassOf(analyzer, *instance);
   ASSERT_NE(info, nullptr);
   EXPECT_EQ(info->AST, &generic);
-  auto* method =
-      analyzer.generics().findGenericMethodAST(instance.get(), "echo");
+  auto* method = analyzer.generics().findGenericMethodAST(
+      analyzer, instance.get(), "echo");
   ASSERT_NE(method, nullptr);
   auto* scope =
       results
@@ -681,7 +685,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       types->getClass(results->declarationRegistry.registerDeclaration(
           DeclarationKind::Class, "Box"));
   unknown->setQualifiedName({{"first"}, "Box"});
-  EXPECT_EQ(analyzer.generics().lookupGenericClassOf(*unknown), nullptr);
+  EXPECT_EQ(analyzer.generics().lookupGenericClassOf(analyzer, *unknown),
+            nullptr);
   analyzer.context().exitScope();
 }
 
@@ -702,11 +707,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     auto type =
         types->getClass(results->declarationRegistry.getDeclarationId(local));
     type->setQualifiedName({{}, "unrelated"});
-    auto* info = analyzer.generics().lookupGenericClassOf(*type);
+    auto* info = analyzer.generics().lookupGenericClassOf(analyzer, *type);
     ASSERT_NE(info, nullptr);
     EXPECT_EQ(info->AST, &local);
-    EXPECT_EQ(analyzer.generics().findGenericMethodAST(type.get(), "echo"),
-              local.getMethods()[0].function.get());
+    EXPECT_EQ(
+        analyzer.generics().findGenericMethodAST(analyzer, type.get(), "echo"),
+        local.getMethods()[0].function.get());
   }
 }
 
@@ -736,8 +742,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   for (const auto id : result.state->declarationRegistry.getDeclarationIds()) {
     const auto& instance =
         result.state->declarationRegistry.getDeclarationRecord(id);
-    if (!result.state->getDeclarationConstruction(id).specialization ||
-        result.state->getDeclarationConstruction(id).specialization->source !=
+    if (!result.state->specializer.getSpecialization(id) ||
+        result.state->specializer.getSpecialization(id)->source !=
             result.state->declarationRegistry.getDeclarationId(generic)) {
       continue;
     }
@@ -947,10 +953,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       DeclarationKind::TypeParameter, "U");
   auto argument = Types::TypeParameter(
       "U", {}, binder, results->declarationRegistry.getSessionIdentity());
-  auto abstractEnum =
-      analyzer.generics().instantiateGenericEnum(*enumInfo, {argument});
+  auto abstractEnum = analyzer.generics().instantiateGenericEnum(
+      analyzer, *enumInfo, {argument});
   auto abstractInterface = analyzer.generics().instantiateGenericInterface(
-      *interfaceInfo, {argument});
+      analyzer, *interfaceInfo, {argument});
   abstractEnum->setGenericQualifiedName({{}, "unrelated"});
   abstractInterface->setGenericQualifiedName({{}, "unrelated"});
   analyzer.context().enterTypeParamScope({"U"}, {Types::Int32()});
@@ -959,17 +965,18 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto concreteInterface =
       analyzer.typeResolver().substituteTypeParameters(abstractInterface);
   EXPECT_EQ(concreteEnum, analyzer.generics().instantiateGenericEnum(
-                              *enumInfo, {Types::Int32()}));
+                              analyzer, *enumInfo, {Types::Int32()}));
   EXPECT_EQ(concreteInterface, analyzer.generics().instantiateGenericInterface(
-                                   *interfaceInfo, {Types::Int32()}));
+                                   analyzer, *interfaceInfo, {Types::Int32()}));
   analyzer.context().exitScope();
 
   auto borrowed = analyzer.generics().instantiateGenericEnum(
-      *enumInfo, {Types::Reference(Types::Int32())});
+      analyzer, *enumInfo, {Types::Reference(Types::Int32())});
   borrowed->setGenericQualifiedName({{}, "unrelated"});
-  EXPECT_EQ(analyzer.typeResolver().createConstView(borrowed),
-            analyzer.generics().instantiateGenericEnum(
-                *enumInfo, {Types::Reference(Types::Int32(), false)}));
+  EXPECT_EQ(
+      analyzer.typeResolver().createConstView(borrowed),
+      analyzer.generics().instantiateGenericEnum(
+          analyzer, *enumInfo, {Types::Reference(Types::Int32(), false)}));
   auto variant = parse("Choice.None;");
   {
     sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
@@ -1112,8 +1119,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
                 .find("module 'library'"),
             std::string::npos);
 
-  auto instance =
-      types.specialize({source, {}, {Types::Int32()}, std::nullopt});
+  auto instance = results.specializer.reserveSpecialization(
+      {source, {}, {Types::Int32()}, std::nullopt});
   auto specialized = types.bindClassName(instance, {{"alias"}, "Box_i32"});
   auto& specializedField = specialized->addField("hidden", Types::Int32());
   specializedField.visibility = sun::semantic_analysis::Visibility::Private;

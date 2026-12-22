@@ -219,8 +219,8 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         // Re-instantiate the generic with substituted type args
-        if (auto* info = generics_.lookupGenericClassOf(*ct)) {
-          return generics_.instantiateGenericClass(*info, newArgs);
+        if (auto* info = specializer_.lookupGenericClassOf(sema_, *ct)) {
+          return specializer_.instantiateGenericClass(sema_, *info, newArgs);
         }
         logAndThrowError("Cannot resolve generic class for '" +
                          ct->getDisplayName() + "'");
@@ -251,7 +251,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         if (!info) {
           logAndThrowError("Selected generic interface is not registered");
         }
-        return generics_.instantiateGenericInterface(*info, newArgs);
+        return specializer_.instantiateGenericInterface(sema_, *info, newArgs);
       }
     }
     return type;
@@ -278,7 +278,7 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         if (!info) {
           logAndThrowError("Selected generic enum is not registered");
         }
-        return generics_.instantiateGenericEnum(*info, newArgs);
+        return specializer_.instantiateGenericEnum(sema_, *info, newArgs);
       }
     }
     return type;
@@ -398,17 +398,17 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
       if (kind == DeclarationKind::Class) {
         auto* info = ctx_.lookupGenericClass(id);
         if (info) {
-          return generics_.instantiateGenericClass(*info, arguments);
+          return specializer_.instantiateGenericClass(sema_, *info, arguments);
         }
       } else if (kind == DeclarationKind::Interface) {
         auto* info = ctx_.lookupGenericInterface(id);
         if (info) {
-          return generics_.instantiateGenericInterface(*info, arguments);
+          return specializer_.instantiateGenericInterface(sema_, *info, arguments);
         }
       } else if (kind == DeclarationKind::Enum) {
         auto* info = ctx_.lookupGenericEnum(id);
         if (info) {
-          return generics_.instantiateGenericEnum(*info, arguments);
+          return specializer_.instantiateGenericEnum(sema_, *info, arguments);
         }
       }
       logAndThrowError("Imported generic type has no registered template",
@@ -637,7 +637,8 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // Generic enum (e.g., Option<i32>) — checked first to avoid the noisy
     // unknown-class/interface fallthrough below
     if (auto* info = ctx_.lookupGenericEnum(lookupName)) {
-      auto specializedEnum = generics_.instantiateGenericEnum(*info, typeArgs);
+      auto specializedEnum =
+          specializer_.instantiateGenericEnum(sema_, *info, typeArgs);
       if (specializedEnum) {
         return specializedEnum;
       }
@@ -646,7 +647,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // Generic interface (e.g., IIterator<i32, Range>)
     if (auto* info = ctx_.lookupGenericInterface(lookupName)) {
       auto specializedInterface =
-          generics_.instantiateGenericInterface(*info, typeArgs);
+          specializer_.instantiateGenericInterface(sema_, *info, typeArgs);
       if (specializedInterface) {
         return specializedInterface;
       }
@@ -656,7 +657,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // rather than from inside the instantiation helper.
     if (ctx_.lookupGenericClass(lookupName)) {
       auto specializedClass =
-          generics_.instantiateGenericClass(lookupName, typeArgs);
+          specializer_.instantiateGenericClass(sema_, lookupName, typeArgs);
       if (specializedClass) {
         return specializedClass;
       }
@@ -766,7 +767,7 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
     if (!info) {
       logAndThrowError("Selected generic enum is not registered");
     }
-    return generics_.instantiateGenericEnum(*info, args);
+    return specializer_.instantiateGenericEnum(sema_, *info, args);
   }
   return type;
 }

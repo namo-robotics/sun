@@ -131,7 +131,8 @@ lookups check table membership. Different ID kinds cannot be passed or compared
 interchangeably.
 
 Declaration record classes live in [declarations/records/](../declarations/records/),
-with supporting metadata in [declarations/](../declarations/). Each type has its
+with supporting metadata in [declarations/](../declarations/) and
+[specialization/](../specialization/). Each type has its
 own header. [DeclarationRecord](../declarations/records/declaration_record.h)
 holds common identity, provenance and definition metadata. Concrete classes fix
 their declaration kind; a variable cannot be changed into a function by assigning

@@ -630,19 +630,6 @@ DeclarationId DeclarationRegistry::registerDeclaration(
       getDeclarationRecord(dependency);
     }
   }
-  std::optional<GeneratedIdentity> generated;
-  if (!specialization && origin && owner) {
-    generated.emplace(origin, owner, generatedRole, generatedSlot);
-    if (auto existing = generatedDeclarations_.find(*generated);
-        existing != generatedDeclarations_.end()) {
-      const auto& record = getDeclarationRecord(existing->second);
-      if (getSourceKind(existing->second) != kind || record.name != name ||
-          record.module != module) {
-        logAndThrowError("Conflicting generated declaration identity");
-      }
-      return existing->second;
-    }
-  }
   auto id = allocateDeclarationId();
   auto record = createRecord(
       kind == DeclarationKind::Reference ? DeclarationKind::Variable : kind);
@@ -659,9 +646,6 @@ DeclarationId DeclarationRegistry::registerDeclaration(
   }
   entries_[getDeclarationPosition(id)].declaration = std::move(record);
   id = initializePersistentId(id, specialization);
-  if (generated) {
-    generatedDeclarations_.emplace(std::move(*generated), id);
-  }
   return id;
 }
 

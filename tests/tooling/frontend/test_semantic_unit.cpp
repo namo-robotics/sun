@@ -30,7 +30,7 @@
 #include "semantic_analysis/declarations/records/parameter_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
-#include "semantic_analysis/declarations/specialization.h"
+#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"

@@ -670,7 +670,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
   // argument types are known, so overloaded constructors resolve and the
   // specialization is keyed by the pack's argument types.
   sun::ast::FunctionAST* genericMethod =
-      generics_.findGenericMethodAST(classType, methodName);
+      specializer_.findGenericMethodAST(sema_, classType, methodName);
   bool variadicMethod =
       genericMethod && genericMethod->getProto().hasVariadicParam();
   const sun::types::ClassField* callableField = classType->getField(methodName);
@@ -698,8 +698,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
 
     auto mutableClassType = std::static_pointer_cast<ClassType>(objectType);
     // Retain the selected specialization independently of its symbol.
-    auto specialized = generics_.instantiateGenericMethod(
-        mutableClassType, methodName, typeArgPtrs, packArgTypes);
+    auto specialized = specializer_.instantiateGenericMethod(
+        sema_, mutableClassType, methodName, typeArgPtrs, packArgTypes);
     if (specialized) {
       ctx_.expressionFacts().setTarget(memberAccess, specialized);
       out.methodDeclaration = specialized;
@@ -747,8 +747,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
     ctx_.expressionFacts().setTypeArguments(memberAccess, arguments);
     if (method && !arguments.empty() &&
         arguments.size() == method->typeParameters.size()) {
-      auto specialized = generics_.instantiateGenericMethod(
-          std::static_pointer_cast<ClassType>(objectType), methodName,
+      auto specialized = specializer_.instantiateGenericMethod(
+          sema_, std::static_pointer_cast<ClassType>(objectType), methodName,
           arguments);
       TypePtr result;
       std::vector<TypePtr> parameters;
@@ -1165,12 +1165,12 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
   }
 
   bool hasPack = prototype.hasVariadicParam();
-  if (generics_.templateStillAbstract(genericInfo, target.typeArgs)) {
+  if (specializer_.templateStillAbstract(sema_, genericInfo, target.typeArgs)) {
     // The substituted signature lists the fixed parameters only, so a pack
     // callee's extra arguments must not be counted against it yet.
     target.takesPack = hasPack;
     target.calleeType =
-        generics_.genericFunctionSignature(genericInfo, target.typeArgs);
+        specializer_.genericFunctionSignature(sema_, genericInfo, target.typeArgs);
     return target;
   }
 
@@ -1178,8 +1178,8 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
   if (hasPack) {
     packArgTypes = splitPackArgTypes(prototype, argTypes, displayName, loc);
   }
-  target.specialized = generics_.requireGenericSpecialization(
-      genericInfo, target.typeArgs, displayName, loc, packArgTypes);
+  target.specialized = specializer_.requireGenericSpecialization(
+      sema_, genericInfo, target.typeArgs, displayName, loc, packArgTypes);
   target.calleeType = ctx_.state().getCallableType(*target.specialized);
   return target;
 }
@@ -1399,11 +1399,12 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   // made yet - it is created when the outer generic is instantiated with
   // concrete types.
   std::vector<TypePtr> expectedParamTypes;
-  bool allConcrete = !generics_.templateStillAbstract(genFuncInfo, typeArgs);
+  bool allConcrete =
+      !specializer_.templateStillAbstract(sema_, genFuncInfo, typeArgs);
   DeclarationId selectedFunction;
   if (allConcrete) {
-    const auto specializedFunc = generics_.requireGenericSpecialization(
-        genFuncInfo, typeArgs, funcName, genericCall.getLocation(),
+    const auto specializedFunc = specializer_.requireGenericSpecialization(
+        sema_, genFuncInfo, typeArgs, funcName, genericCall.getLocation(),
         packArgTypes);
     // Fixed parameters followed by the pack's elements, so the checks below
     // line up positionally with the expanded argument list.
@@ -1451,7 +1452,7 @@ void CallAnalyzer::analyzeGenericClassConstruction(
   // Instantiate the generic class to get init method parameters
   std::vector<TypePtr> expectedParamTypes;
   auto specializedClass =
-      generics_.instantiateGenericClass(lookupName, typeArgs);
+      specializer_.instantiateGenericClass(sema_, lookupName, typeArgs);
   if (specializedClass) {
     if (auto* initMethod = ctx_.accessibleMethod(*specializedClass, "init",
                                                  genericCall.getLocation())) {
@@ -1628,7 +1629,8 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
           "_enum_from_int<T> requires exactly one integer argument",
           genericCall.getLocation());
     }
-    auto result = generics_.instantiateGenericEnum("std.Option", {typeArgs[0]});
+    auto result =
+        specializer_.instantiateGenericEnum(sema_, "std.Option", {typeArgs[0]});
     if (!result) {
       logAndThrowError("_enum_from_int<T> requires the standard library",
                        genericCall.getLocation());
@@ -1810,7 +1812,7 @@ TypePtr CallAnalyzer::resolveDeclaredIntrinsicSignature(
   }
   auto types = resolveGenericTypeArguments(
       declaration, arguments, declaration.getName(), location, explicitTypes);
-  return generics_.genericFunctionSignature(intrinsic, types);
+  return specializer_.genericFunctionSignature(sema_, intrinsic, types);
 }
 
 void CallAnalyzer::analyzeDeclaredIntrinsicCall(GenericCallAST& call,

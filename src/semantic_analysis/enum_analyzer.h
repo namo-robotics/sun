@@ -33,14 +33,14 @@ class TypeResolver;
 class EnumAnalyzer {
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
-  GenericSpecializer &generics_;
+  GenericSpecializer &specializer_;
   type_analysis::TypeResolver &resolver_;
 
  public:
   /** Share the context and analysis helpers for this compilation. */
   EnumAnalyzer(SemanticContext &ctx, SemanticAnalyzer &sema,
-               GenericSpecializer &generics, type_analysis::TypeResolver &types)
-      : ctx_(ctx), sema_(sema), generics_(generics), resolver_(types) {}
+               GenericSpecializer &specializer, type_analysis::TypeResolver &types)
+      : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(types) {}
 
   /**
    * Enum definition analysis: validation, payload resolution, registration

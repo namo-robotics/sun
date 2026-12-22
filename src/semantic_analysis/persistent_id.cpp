@@ -16,6 +16,7 @@
 #include "ast/moon_scope_ast.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/specialization/specialization_key.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/content_hash.h"
 #include "support/error.h"

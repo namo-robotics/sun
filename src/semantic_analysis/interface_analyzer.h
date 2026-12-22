@@ -31,7 +31,7 @@ class TypeResolver;
 class InterfaceAnalyzer {
   SemanticContext &ctx_;
   SemanticAnalyzer &sema_;
-  GenericSpecializer &generics_;
+  GenericSpecializer &specializer_;
   type_analysis::TypeResolver &resolver_;
   // Preparation resolves interface shapes and class interface claims; class
   // fields, method conformance, and bodies are checked separately.
@@ -43,9 +43,9 @@ class InterfaceAnalyzer {
  public:
   /** Borrows the context and analysis helpers for this compilation. */
   InterfaceAnalyzer(SemanticContext &ctx, SemanticAnalyzer &sema,
-                    GenericSpecializer &generics,
+                    GenericSpecializer &specializer,
                     type_analysis::TypeResolver &resolver)
-      : ctx_(ctx), sema_(sema), generics_(generics), resolver_(resolver) {}
+      : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(resolver) {}
 
   /**
    * Resolves declarations and checks types in this interface definition,

@@ -327,10 +327,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
   const auto* generic = context.lookupGenericClass(expected);
   ASSERT_TRUE(generic);
   auto specialized = analyzer.generics().instantiateGenericClass(
-      *generic, {sun::types::Types::Int32()});
+      analyzer, *generic, {sun::types::Types::Int32()});
   ASSERT_NE(specialized->getField("value"), nullptr);
   EXPECT_EQ(specialized->getField("value")->type, sun::types::Types::Int32());
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 
@@ -620,9 +620,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
   const auto generic = context.lookupGenericFunction("retained");
   ASSERT_TRUE(generic);
   ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(
-      generic, {sun::types::Types::Int32()}));
+      analyzer, generic, {sun::types::Types::Int32()}));
   try {
-    analyzer.generics().analyzePendingBodies();
+    analyzer.generics().analyzePendingBodies(analyzer);
     FAIL() << "Expected the concrete body to reject its unresolved name";
   } catch (const sun::support::SunError& error) {
     EXPECT_NE(std::string(error.what()).find("missing"), std::string::npos);

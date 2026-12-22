@@ -30,7 +30,7 @@ struct SourceLocation;
 #include "semantic_analysis/declaration_analyzer.h"
 #include "semantic_analysis/enum_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
-#include "semantic_analysis/generic_specializer.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/library_analysis_output.h"
@@ -89,7 +89,7 @@ class SemanticAnalyzer {
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodyAnalyzer_{ctx_, *this};
   // Builds and caches every specialization the program asks for.
-  GenericSpecializer genericSpecializer_{ctx_, *this};
+  GenericSpecializer &genericSpecializer_ = ctx_.state().specializer;
   // Resolve written types and scoped substitutions, requesting specializations
   // as needed.
   type_analysis::TypeResolver typeResolver_{ctx_, genericSpecializer_, *this};

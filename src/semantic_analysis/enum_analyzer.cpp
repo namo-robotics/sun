@@ -412,7 +412,8 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
                      callExpr.getLocation());
   }
 
-  auto specialized = generics_.instantiateGenericEnum(genericInfo, typeArgs);
+  auto specialized =
+      specializer_.instantiateGenericEnum(sema_, genericInfo, typeArgs);
   if (!specialized) {
     logAndThrowError("Failed to instantiate generic enum '" + genericName + "'",
                      callExpr.getLocation());

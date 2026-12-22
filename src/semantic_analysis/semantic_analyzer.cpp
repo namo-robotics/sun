@@ -183,9 +183,9 @@ void SemanticAnalyzer::evaluateConstants() {
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
-  genericSpecializer_.analyzePendingBodies();
+  genericSpecializer_.analyzePendingBodies(*this);
   passes::BodyAnalysisPass(*this).run(block);
-  genericSpecializer_.analyzePendingBodies();
+  genericSpecializer_.analyzePendingBodies(*this);
 }
 
 void SemanticAnalyzer::evaluateGlobalInitializers(

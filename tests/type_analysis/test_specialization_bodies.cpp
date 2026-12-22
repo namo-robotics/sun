@@ -1,10 +1,12 @@
 /** Checks explicit scheduling of prepared generic specialization bodies. */
 #include <gtest/gtest.h>
 
+#include <barrier>
 #include <exception>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -118,7 +120,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     const auto generic = context.lookupGenericFunction(name);
     EXPECT_TRUE(generic);
     return analyzer.generics()
-        .instantiateGenericFunction(generic, {Types::Int32()})
+        .instantiateGenericFunction(analyzer, generic, {Types::Int32()})
         .value();
   }
 };
@@ -786,7 +788,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, AliasSpecializationDefersBodies) {
   )");
   ASSERT_NE(context.findTypeAlias("Concrete"), nullptr);
   EXPECT_TRUE(analyzer.generics().hasPendingBodies());
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(),
+  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
                sun::support::SunError);
 }
 
@@ -1229,10 +1231,14 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   auto& generics = analyzer.generics();
-  auto first = generics.instantiateGenericClass("Box", {Types::Int32()});
-  auto second = generics.instantiateGenericClass("Box", {Types::Int64()});
-  auto* firstTemplate = generics.findGenericMethodAST(first.get(), "value");
-  auto* secondTemplate = generics.findGenericMethodAST(second.get(), "value");
+  auto first =
+      generics.instantiateGenericClass(analyzer, "Box", {Types::Int32()});
+  auto second =
+      generics.instantiateGenericClass(analyzer, "Box", {Types::Int64()});
+  auto* firstTemplate =
+      generics.findGenericMethodAST(analyzer, first.get(), "value");
+  auto* secondTemplate =
+      generics.findGenericMethodAST(analyzer, second.get(), "value");
   ASSERT_NE(firstTemplate, nullptr);
   ASSERT_NE(secondTemplate, nullptr);
   auto* firstScope = results
@@ -1252,10 +1258,10 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_TRUE(firstScope->typeParameters.at("T")->equals(*Types::Int32()));
   EXPECT_TRUE(secondScope->typeParameters.at("T")->equals(*Types::Int64()));
   EXPECT_FALSE(firstScope->typeParameters.contains("U"));
-  auto firstMethod =
-      generics.instantiateGenericMethod(first, "value", {Types::Int64()});
-  auto secondMethod =
-      generics.instantiateGenericMethod(second, "value", {Types::Int32()});
+  auto firstMethod = generics.instantiateGenericMethod(analyzer, first, "value",
+                                                       {Types::Int64()});
+  auto secondMethod = generics.instantiateGenericMethod(
+      analyzer, second, "value", {Types::Int32()});
   ASSERT_TRUE(firstMethod);
   ASSERT_TRUE(secondMethod);
   auto* methodScope =
@@ -1272,7 +1278,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       results->getCallable(results->getDeclarationPrototype(secondMethod))
           .getResolvedReturnType()
           ->equals(*Types::Int64()));
-  EXPECT_NO_THROW(generics.analyzePendingBodies());
+  EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
 }
 
 /** A cloned generic default keeps the interface's private lexical names. */
@@ -1299,11 +1305,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   auto& generics = analyzer.generics();
-  auto owner =
-      generics.instantiateGenericClass("consumers.Box", {Types::Int32()});
-  ASSERT_TRUE(
-      generics.instantiateGenericMethod(owner, "value", {Types::Int64()}));
-  EXPECT_NO_THROW(generics.analyzePendingBodies());
+  auto owner = generics.instantiateGenericClass(analyzer, "consumers.Box",
+                                                {Types::Int32()});
+  ASSERT_TRUE(generics.instantiateGenericMethod(analyzer, owner, "value",
+                                                {Types::Int64()}));
+  EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
 }
 
 /** Invalid class, function and method bodies fail only at the explicit drain.
@@ -1325,12 +1331,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
     }
   )");
   auto& generics = analyzer.generics();
-  auto type = generics.instantiateGenericClass("Box", {Types::Int32()});
+  auto type =
+      generics.instantiateGenericClass(analyzer, "Box", {Types::Int32()});
   ASSERT_NE(type->getField("value"), nullptr);
   auto callable = function("bad");
   EXPECT_EQ(results->getCallableSignature(callable).returnType, Types::Int32());
-  auto method = generics.instantiateGenericMethod(context.lookupClass("Owner"),
-                                                  "bad", {Types::Int32()});
+  auto method = generics.instantiateGenericMethod(
+      analyzer, context.lookupClass("Owner"), "bad", {Types::Int32()});
   ASSERT_TRUE(method);
   EXPECT_EQ(context.state()
                 .getCallable(results->getDeclarationPrototype(method))
@@ -1340,7 +1347,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
   auto* scope = context.scope();
   const auto file = context.currentSourceFileId();
   auto owner = context.getCurrentClass();
-  EXPECT_THROW(generics.analyzePendingBodies(), sun::support::SunError);
+  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
   EXPECT_FALSE(generics.hasPendingBodies());
   EXPECT_EQ(context.scope(), scope);
   EXPECT_EQ(context.currentSourceFileId(), file);
@@ -1357,10 +1364,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
     }
   )");
   function("standalone");
-  EXPECT_THROW(generics.analyzePendingBodies(), sun::support::SunError);
-  generics.instantiateGenericMethod(context.lookupClass("Other"), "bad",
-                                    {Types::Int32()});
-  EXPECT_THROW(generics.analyzePendingBodies(), sun::support::SunError);
+  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
+  generics.instantiateGenericMethod(analyzer, context.lookupClass("Other"),
+                                    "bad", {Types::Int32()});
+  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
   EXPECT_FALSE(generics.hasPendingBodies());
 }
 
@@ -1385,7 +1392,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
            ->getBody()
            .getBody()
            .back()));
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
   EXPECT_TRUE(analyzer.context().expressionFacts().get(
       *results->getDeclarationSyntax<sun::ast::FunctionAST>(first)
@@ -1395,7 +1402,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   function("first");
   function("second");
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
-  EXPECT_NO_THROW(analyzer.generics().analyzePendingBodies());
+  EXPECT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
 }
 
 /** Constructor initialization checks remain deferred along with class bodies.
@@ -1409,9 +1416,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConstructorChecksWaitUntilDrain) {
       init() {}
     }
   )");
-  ASSERT_NO_THROW(
-      analyzer.generics().instantiateGenericClass("Box", {Types::Int32()}));
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(),
+  ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
+      analyzer, "Box", {Types::Int32()}));
+  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
                sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
@@ -1461,8 +1468,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
       generic->typeParameters[0], results->declarationRegistry,
       results->declarationRegistry.getSourceDeclaration(*(generic->AST))
           .getTypeParameters()[0]);
-  ASSERT_NO_THROW(
-      analyzer.generics().instantiateGenericClass(*generic, {parameter}));
+  ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
+      analyzer, *generic, {parameter}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 
   PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
@@ -1476,8 +1483,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
               results->declarationRegistry),
           {PersistentTypeId::primitive("i32")})
           .encoding());
-  ASSERT_NO_THROW(
-      analyzer.generics().instantiateGenericClass(*generic, {Types::Int32()}));
+  ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
+      analyzer, *generic, {Types::Int32()}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 
@@ -1500,13 +1507,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsClassFunctionAndMethodChain) {
     }
   )");
   function("start");
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
   function("finish");
-  auto box =
-      analyzer.generics().instantiateGenericClass("Box", {Types::Int32()});
-  auto method = analyzer.generics().instantiateGenericMethod(box, "answer",
-                                                             {Types::Int32()});
+  auto box = analyzer.generics().instantiateGenericClass(analyzer, "Box",
+                                                         {Types::Int32()});
+  auto method = analyzer.generics().instantiateGenericMethod(
+      analyzer, box, "answer", {Types::Int32()});
   ASSERT_TRUE(method);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
@@ -1526,7 +1533,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
       results->declarationRegistry.getSourceDeclaration(*(box->AST))
           .getTypeParameters()[0]);
   auto callable = analyzer.generics().instantiateGenericFunction(
-      context.lookupGenericFunction("identity"), {parameter});
+      analyzer, context.lookupGenericFunction("identity"), {parameter});
   EXPECT_FALSE(callable);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
@@ -1543,9 +1550,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, FreeCallableDoesNotInheritThis) {
       method call<T>() i32 { return outside<T>(); }
     }
   )");
-  analyzer.generics().instantiateGenericMethod(context.lookupClass("Owner"),
-                                               "call", {Types::Int32()});
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(),
+  analyzer.generics().instantiateGenericMethod(
+      analyzer, context.lookupClass("Owner"), "call", {Types::Int32()});
+  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
                sun::support::SunError);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
@@ -1673,7 +1680,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto callable = function("value");
   SemanticContext::CollectDeclarationsGuard collection(context);
   try {
-    analyzer.generics().analyzePendingBodies();
+    analyzer.generics().analyzePendingBodies(analyzer);
     FAIL() << "Expected the specialization drain to reject body entry";
   } catch (const sun::support::SunError& error) {
     EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
@@ -1894,4 +1901,97 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersUnnamedTypeRequest) {
   ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
   EXPECT_TRUE(results->declarationRegistry.isDeclarationDeclared(id));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+}
+
+/** Concurrent requests share one reservation, AST, and set of members. */
+TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsShareClassSyntax) {
+  prepare(R"(
+    /** Supplies a generated field and method to check single construction. */
+    class Box<T> {
+      var value: T;
+      /** Returns the stored value. */
+      method read() T { return this.value; }
+    }
+  )");
+  const auto* generic = context.lookupGenericClass("Box");
+  ASSERT_NE(generic, nullptr);
+  const auto argument = Types::Int32();
+  const SpecializationKey key{
+      generic->declarationId, {}, {argument}, std::nullopt};
+  constexpr size_t workerCount = 8;
+  std::barrier start(static_cast<std::ptrdiff_t>(workerCount));
+  std::vector<DeclarationId> ids(workerCount);
+  std::vector<std::shared_ptr<sun::ast::ClassDefinitionAST>> syntax(
+      workerCount);
+  std::vector<std::exception_ptr> failures(workerCount);
+  std::vector<std::jthread> workers;
+  for (size_t i = 0; i < workerCount; ++i) {
+    /** Request the same instance after all workers are ready. */
+    workers.emplace_back([&, i] {
+      start.arrive_and_wait();
+      try {
+        ids[i] = results->specializer.reserveSpecialization(key);
+        const auto type = results->specializer.instantiateGenericClass(
+            analyzer, *generic, {argument});
+        syntax[i] =
+            results->specializer.getClassSyntax(type->getDeclarationId());
+      } catch (...) {
+        failures[i] = std::current_exception();
+      }
+    });
+  }
+  workers.clear();
+  for (size_t i = 0; i < workerCount; ++i) {
+    ASSERT_EQ(failures[i], nullptr);
+    EXPECT_EQ(ids[i], ids.front());
+    EXPECT_EQ(syntax[i], syntax.front());
+  }
+  ASSERT_NE(syntax.front(), nullptr);
+  EXPECT_EQ(
+      results->specializer.getClassInstances(generic->declarationId).size(),
+      1u);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationId(*syntax.front()),
+            ids.front());
+  EXPECT_EQ(results->types->getClass(ids.front())->getFields().size(), 1u);
+}
+
+/** Failed specialization requests rethrow the original error to every worker.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsRetainBodyFailure) {
+  prepare(R"(
+    /** Its valid signature lets construction finish before body checking fails. */
+    function broken<T>() i32 { return missing; }
+  )",
+          true);
+  const auto generic = context.lookupGenericFunction("broken");
+  const auto argument = Types::Int32();
+  ASSERT_TRUE(results->specializer.instantiateGenericFunction(analyzer, generic,
+                                                              {argument}));
+  std::exception_ptr original;
+  try {
+    results->specializer.analyzePendingBodies(analyzer);
+  } catch (const sun::support::SunError&) {
+    original = std::current_exception();
+  }
+  ASSERT_NE(original, nullptr);
+  std::barrier start(2);
+  std::vector<std::exception_ptr> failures(2);
+  std::vector<std::jthread> workers;
+  for (size_t i = 0; i < failures.size(); ++i) {
+    /** Retry a failed specialization without restarting its construction. */
+    workers.emplace_back([&, i] {
+      start.arrive_and_wait();
+      try {
+        results->specializer.instantiateGenericFunction(analyzer, generic,
+                                                        {argument});
+      } catch (...) {
+        failures[i] = std::current_exception();
+      }
+    });
+  }
+  workers.clear();
+  for (const auto& failure : failures) {
+    EXPECT_EQ(failure, original);
+  }
+  EXPECT_FALSE(results->specializer.hasPendingBodies());
 }

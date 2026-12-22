@@ -801,8 +801,9 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                 .getTypeParameters()
                 .at(i)));
       }
-      generics_.instantiateGenericInterface(
-          ctx_.expressionFacts().name(interfaceDef).lookupName(), arguments);
+      specializer_.instantiateGenericInterface(
+          sema_, ctx_.expressionFacts().name(interfaceDef).lookupName(),
+          arguments);
     }
     ctx_.expressionFacts().setExpressionType(interfaceDef, Types::Void());
     return;

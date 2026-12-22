@@ -1,0 +1,1754 @@
+/** @file Creates and retains generic instances for one analysis session. */
+#include "semantic_analysis/specialization/generic_specializer.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ast/ast_common.h"
+#include "ast/block_expr_ast.h"
+#include "ast/class_definition_ast.h"
+#include "ast/function_ast.h"
+#include "ast/member_assignment_ast.h"
+#include "ast/prototype_ast.h"
+#include "ast/type_annotation.h"
+#include "ast/type_constraint.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/call_analysis/method_signature_set.h"
+#include "semantic_analysis/class_analysis/field_initialization.h"
+#include "semantic_analysis/class_analysis/packed_layout.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "semantic_analysis/type_analysis/type_parameter.h"
+#include "semantic_analysis/type_analysis/type_rules.h"
+#include "semantic_analysis/type_analysis/type_traits.h"
+#include "semantic_analysis/type_registry.h"
+#include "support/config.h"
+#include "support/error.h"
+#include "support/timing/timing_stage.h"
+#include "types/argument_compatibility.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/interface_type.h"
+#include "types/type.h"
+#include "types/type_factory.h"
+#include "types/type_utils.h"
+
+using sun::semantic_analysis::SpecializationKey;
+using sun::types::ClassType;
+using sun::types::InterfaceType;
+using sun::types::TypePtr;
+using sun::types::Types;
+
+using sun::ast::ClassDefinitionAST;
+using sun::ast::FunctionAST;
+using sun::ast::PrototypeAST;
+using sun::ast::typeParameterNames;
+using sun::support::logAndThrowError;
+using sun::support::SourceLocation;
+
+/** Resolves declarations and checks the types and meaning of Sun programs. */
+namespace sun::semantic_analysis {
+using sun::types::EnumType;
+using sun::types::Type;
+
+using sun::semantic_analysis::formatFunctionSignature;
+using sun::semantic_analysis::type_analysis::anyMentionsTypeParameter;
+using sun::semantic_analysis::type_analysis::mentionsTypeParameter;
+using sun::types::isAssignableTo;
+using sun::types::unwrapRef;
+
+/** Keeps constraint pairing helpers local to specialization. */
+namespace {
+/** Borrows a constrained parameter, its supplied argument, and its constraint.
+ */
+struct ConstrainedTypeArgument {
+  const sun::ast::TypeParameter& parameter;
+  const TypePtr& argument;
+  const sun::ast::TypeConstraint& constraint;
+};
+
+/**
+ * Pair constrained parameters with non-null supplied arguments in declaration
+ * order. The returned entries borrow the inputs, which must outlive them.
+ * Arity validation remains the caller's responsibility.
+ */
+std::vector<ConstrainedTypeArgument> constrainedTypeArguments(
+    const std::vector<sun::ast::TypeParameter>& parameters,
+    const std::vector<TypePtr>& arguments) {
+  std::vector<ConstrainedTypeArgument> result;
+  for (size_t i = 0; i < parameters.size() && i < arguments.size(); ++i) {
+    if (parameters[i].constraint && arguments[i]) {
+      result.push_back(
+          {parameters[i], arguments[i], *parameters[i].constraint});
+    }
+  }
+  return result;
+}
+}  // namespace
+
+GenericSpecializer::SignaturePreparation::SignaturePreparation(Entry& entry)
+    : entry_(entry),
+      previous_(std::exchange(entry.preparation, PreparationState::Preparing)),
+      exceptionCount_(std::uncaught_exceptions()) {}
+
+GenericSpecializer::SignaturePreparation::~SignaturePreparation() {
+  if (std::uncaught_exceptions() == exceptionCount_ &&
+      previous_ != PreparationState::Preparing) {
+    finish();
+  } else {
+    entry_.preparation = previous_;
+  }
+}
+
+void GenericSpecializer::SignaturePreparation::finish() {
+  entry_.preparation = PreparationState::Ready;
+}
+
+SemanticContext& GenericSpecializer::getContext(
+    SemanticAnalyzer& analyzer) const {
+  auto& context = analyzer.context();
+  if (&context.declarationRegistry() != &declarations_) {
+    logAndThrowError(
+        "Specialization worker belongs to another analysis session");
+  }
+  return context;
+}
+
+DeclarationId GenericSpecializer::reserveSpecialization(
+    const SpecializationKey& key) {
+  std::lock_guard lock(mutex_);
+  if (auto id = findSpecialization(key)) {
+    return id;
+  }
+  const auto& source = declarations_.getDeclarationRecord(key.source);
+  auto id = declarations_.registerDeclaration(
+      declarations_.getSourceKind(key.source), source.name,
+      key.enclosing ? key.enclosing : source.owner, source.module,
+      key.getIdentity(declarations_), key.source);
+  entries_[id].source = key.source;
+  entries_[id].key = key;
+  specializations_.emplace(key, id);
+  return id;
+}
+
+DeclarationId GenericSpecializer::findSpecialization(
+    const SpecializationKey& key) const {
+  std::lock_guard lock(mutex_);
+  const auto found = specializations_.find(key);
+  if (found == specializations_.end()) {
+    return {};
+  }
+  const auto& entry = entries_.at(found->second);
+  if (entry.failure) {
+    std::rethrow_exception(entry.failure);
+  }
+  return found->second;
+}
+
+std::optional<SpecializationKey> GenericSpecializer::getSpecialization(
+    DeclarationId id) const {
+  std::lock_guard lock(mutex_);
+  const auto found = entries_.find(id);
+  return found == entries_.end() ? std::nullopt : found->second.key;
+}
+
+bool GenericSpecializer::isPreparing(DeclarationId id) const {
+  std::lock_guard lock(mutex_);
+  const auto found = entries_.find(id);
+  return found != entries_.end() &&
+         found->second.preparation == PreparationState::Preparing;
+}
+
+void GenericSpecializer::retainSyntax(DeclarationId source,
+                                      DeclarationId instance,
+                                      std::shared_ptr<ast::ExprAST> syntax) {
+  std::lock_guard lock(mutex_);
+  auto& entry = entries_[instance];
+  if (entry.syntax && entry.syntax != syntax) {
+    logAndThrowError("Specialization syntax was already constructed");
+  }
+  entry.source = source;
+  entry.syntax = std::move(syntax);
+}
+
+std::shared_ptr<ast::ClassDefinitionAST> GenericSpecializer::getClassSyntax(
+    DeclarationId id) const {
+  std::lock_guard lock(mutex_);
+  const auto found = entries_.find(id);
+  return found == entries_.end()
+             ? nullptr
+             : std::dynamic_pointer_cast<ast::ClassDefinitionAST>(
+                   found->second.syntax);
+}
+
+std::shared_ptr<ast::FunctionAST> GenericSpecializer::getFunctionSyntax(
+    DeclarationId id) const {
+  std::lock_guard lock(mutex_);
+  const auto found = entries_.find(id);
+  return found == entries_.end() ? nullptr
+                                 : std::dynamic_pointer_cast<ast::FunctionAST>(
+                                       found->second.syntax);
+}
+
+std::map<DeclarationId, std::shared_ptr<ast::ClassDefinitionAST>>
+GenericSpecializer::getClassInstances(DeclarationId source) const {
+  std::lock_guard lock(mutex_);
+  std::map<DeclarationId, std::shared_ptr<ast::ClassDefinitionAST>> result;
+  for (const auto& [id, entry] : entries_) {
+    if (entry.source == source) {
+      if (auto syntax = std::dynamic_pointer_cast<ast::ClassDefinitionAST>(
+              entry.syntax)) {
+        result.emplace(id, std::move(syntax));
+      }
+    }
+  }
+  return result;
+}
+
+std::map<DeclarationId, std::shared_ptr<ast::FunctionAST>>
+GenericSpecializer::getFunctionInstances(DeclarationId source) const {
+  std::lock_guard lock(mutex_);
+  std::map<DeclarationId, std::shared_ptr<ast::FunctionAST>> result;
+  for (const auto& [id, entry] : entries_) {
+    if (entry.source == source) {
+      if (auto syntax =
+              std::dynamic_pointer_cast<ast::FunctionAST>(entry.syntax)) {
+        result.emplace(id, std::move(syntax));
+      }
+    }
+  }
+  return result;
+}
+
+void GenericSpecializer::discardPendingBodies() {
+  std::lock_guard lock(mutex_);
+  if (const auto failure = std::current_exception()) {
+    for (const auto& pending : pendingBodies_) {
+      entries_[pending.declaration].failure = failure;
+    }
+  }
+  pendingBodies_.clear();
+}
+
+bool GenericSpecializer::hasPendingBodies() const {
+  std::lock_guard lock(mutex_);
+  return !pendingBodies_.empty();
+}
+
+void GenericSpecializer::checkTypeParameterConstraints(
+    SemanticAnalyzer& analyzer,
+    const std::vector<sun::ast::TypeParameter>& typeParams,
+    const std::vector<TypePtr>& typeArgs, const std::string& what,
+    const std::string& name, std::optional<SourceLocation> loc) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  const auto constrainedArguments =
+      constrainedTypeArguments(typeParams, typeArgs);
+  if (constrainedArguments.empty()) {
+    return;
+  }
+  SemanticContext::ScopeSwitchGuard bindings(context, context.scope());
+  context.enterTypeParamScope(typeParameterNames(typeParams), typeArgs);
+  for (const auto& [parameter, arg, constraint] : constrainedArguments) {
+    TypePtr requirement =
+        constraint.typeArguments.empty()
+            ? analyzer.typeResolver().typeAnnotationToType(
+                  constraint.toAnnotation())
+            : analyzer.typeResolver().resolveConstraintInterface(constraint);
+    if (mentionsTypeParameter(arg)) {
+      continue;
+    }
+    if (!constraint.typeArguments.empty() &&
+        mentionsTypeParameter(requirement)) {
+      continue;
+    }
+    if (type_analysis::satisfies(arg, requirement)) {
+      continue;
+    }
+
+    // Resolving a field such as Server<Concrete> can check this constraint
+    // before Concrete's implemented interfaces have been recorded.
+    auto valueType = unwrapRef(arg);
+    if (valueType && valueType->isClass() && requirement->isInterface()) {
+      analyzer.interfaces().ensureClassInterfaces(
+          static_cast<const ClassType&>(*valueType).getDeclarationId());
+      if (type_analysis::satisfies(arg, requirement)) {
+        continue;
+      }
+    }
+
+    // Point at the constraint itself when it carries a span; a declaration
+    // parsed from a bundle has none, so fall back to the caller's location.
+    std::optional<SourceLocation> at =
+        constraint.span.endOffset.has_value()
+            ? std::optional<SourceLocation>(constraint.span)
+            : loc;
+    logAndThrowError("type argument '" + arg->toDisplayString() +
+                         "' does not satisfy constraint '" +
+                         constraint.toString() + "' on type parameter '" +
+                         parameter.name + "' of " + what + " '" + name + "'",
+                     at);
+  }
+}
+
+// -------------------------------------------------------------------
+
+const GenericClassInfo* GenericSpecializer::lookupGenericClassOf(
+    SemanticAnalyzer& analyzer, const ClassType& specialized) const {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  return context.lookupGenericClass(
+      specialized.sourceDeclaration(context.state().declarationRegistry));
+}
+
+// Instantiate a generic class with specific type arguments
+std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
+    SemanticAnalyzer& analyzer, const std::string& baseName,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  auto* genericClassInfo = context.lookupGenericClass(baseName);
+  if (!genericClassInfo || !genericClassInfo->AST) {
+    logAndThrowError("Unknown generic class '" + baseName + "'");
+  }
+  return instantiateGenericClass(analyzer, *genericClassInfo, typeArgs);
+}
+
+std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
+    SemanticAnalyzer& analyzer, const GenericClassInfo& info,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  DeclarationId instanceId;
+  try {
+    auto& context = getContext(analyzer);
+    const GenericClassInfo* genericClassInfo = &info;
+    const std::string& baseName = info.qualifiedName.baseName;
+
+    /**
+     * The template's members, interfaces and bodies are analyzed in the scope
+     * the template was declared in, wherever this instantiation was requested
+     * from: names resolve as they do at the definition site (transitive
+     * dependencies of its module included) and access control sees the
+     * template's own module.
+     */
+    SemanticContext::DeclarationScopeGuard definitionScope(
+        context, genericClassInfo->declarationId);
+
+    // Verify type argument count matches
+    if (typeArgs.size() != genericClassInfo->typeParameters.size()) {
+      logAndThrowError("Generic class '" + baseName + "' expects " +
+                       std::to_string(genericClassInfo->typeParameters.size()) +
+                       " type arguments, got " +
+                       std::to_string(typeArgs.size()));
+    }
+    checkTypeParameterConstraints(analyzer, genericClassInfo->typeParameters,
+                                  typeArgs, "generic class", baseName);
+
+    const auto& specializedQName = genericClassInfo->qualifiedName;
+
+    // Resolve members of shapes such as Vec<Sample<T>> for template signatures.
+    // Only concrete specializations may have their bodies checked and emitted.
+    const bool abstractShape = anyMentionsTypeParameter(typeArgs);
+
+    SpecializationKey key{
+        genericClassInfo->declarationId, {}, typeArgs, std::nullopt};
+    if (auto existingId = findSpecialization(key);
+        existingId &&
+        entries_.at(existingId).preparation != PreparationState::Reserved) {
+      auto existing = context.types()->getClass(existingId);
+      if (auto syntax = getClassSyntax(existingId); syntax && !abstractShape) {
+        analyzer.builder().constructClassDefinition(existing, syntax.get());
+        analyzer.builder().completeClassContracts(existing->getDeclarationId());
+      }
+      return existing;
+    }
+    instanceId = reserveSpecialization(key);
+    SignaturePreparation preparation(entries_.at(instanceId));
+    const bool compiledShape =
+        !abstractShape && genericClassInfo->AST->isPrecompiled() &&
+        genericClassInfo->AST->hasCompiledSpecialization(
+            sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
+                instanceId, context.state().declarationRegistry)
+                .encoding());
+    auto specializedClass = context.types()->getSpecializedClass(
+        instanceId, specializedQName, genericClassInfo->qualifiedName,
+        typeArgs);
+
+    specializedClass->setLifetimeParams(sun::ast::lifetimeParameterNames(
+        genericClassInfo->AST->getLifetimeParameters()));
+
+    // Push a scope for class-level type parameter bindings
+    context.enterClassScope(specializedQName);
+    context.currentScope().declareTypeParameters(
+        typeParameterNames(genericClassInfo->typeParameters), typeArgs);
+    context.state().registerDeclarationDefinitionScope(instanceId,
+                                                       context.scope());
+
+    // Layout is a property of the generic definition, so every specialization
+    // inherits its packing and explicit alignment requirements.
+    specializedClass->setPacked(genericClassInfo->AST->isPacked());
+    specializedClass->setAlignment(genericClassInfo->AST->getAlignment());
+    specializedClass->setVisibility(genericClassInfo->AST->getVisibility());
+
+    // Add fields with substituted types (skip if type already exists or already
+    // has fields from a previous instantiation in another scope)
+    if (specializedClass->getFields().empty()) {
+      for (const auto& field : genericClassInfo->AST->getFields()) {
+        auto fieldType =
+            analyzer.typeResolver().typeAnnotationToType(field.type);
+        // Checked per specialization: whether a type argument is packable is
+        // only knowable once T is substituted
+        checkPackedFieldType(*genericClassInfo->AST, field, fieldType);
+        auto id = context.state().declarationRegistry.registerDeclaration(
+            DeclarationKind::Field, field.name, instanceId,
+            context.state()
+                .declarationRegistry.getDeclarationRecord(instanceId)
+                .module,
+            {},
+            context.declarationRegistry().getDeclarationId(field.declaration));
+        context.state().registerDeclarationDefinitionScope(id, context.scope());
+        specializedClass->addField(field.name, fieldType, id).visibility =
+            field.visibility;
+      }
+    }
+
+    // Handle implemented interfaces from the generic class definition
+    // Substitute type parameters and add to the specialized class
+    std::vector<sun::ast::ImplementedInterfaceAST> interfacesClone;
+    for (const auto& ifaceRef :
+         genericClassInfo->AST->getImplementedInterfaces()) {
+      auto interfaceType = analyzer.interfaces().resolveImplementedInterface(
+          *genericClassInfo->AST, ifaceRef);
+
+      if (interfaceType) {
+        specializedClass->addImplementedInterface(*interfaceType);
+      }
+
+      // Clone interface reference for specialized AST
+      sun::ast::ImplementedInterfaceAST ifaceClone;
+      ifaceClone.name = ifaceRef.name;
+      ifaceClone.location = ifaceRef.location;
+      ifaceClone.declarationPersistentId = ifaceRef.declarationPersistentId;
+      for (const auto& ta : ifaceRef.typeArguments) {
+        ifaceClone.typeArguments.push_back(ta);
+      }
+      interfacesClone.push_back(std::move(ifaceClone));
+    }
+
+    // Save old class context and set new one for method analysis
+    auto savedClass = context.getCurrentClass();
+    context.setCurrentClass(specializedClass);
+
+    // Clone fields for specialized AST (TypeAnnotation as-is - codegen uses
+    // ClassType for resolved types)
+    std::vector<sun::ast::ClassFieldDecl> fieldsClone;
+    for (const auto& field : genericClassInfo->AST->getFields()) {
+      fieldsClone.push_back(
+          {field.name, field.type, field.location, field.visibility, field.doc,
+           field.initializer && !compiledShape ? field.initializer->clone()
+                                               : nullptr});
+    }
+
+    for (size_t i = 0; i < fieldsClone.size(); ++i) {
+      auto& field = fieldsClone[i];
+      context.declarationRegistry().setDeclarationId(
+          field.declaration,
+          specializedClass->getField(field.name)->declarationId);
+    }
+
+    // Clone methods for specialized AST - each specialization gets its own
+    // method ASTs so resolved types don't conflict between specializations
+    std::vector<sun::ast::ClassMethodDecl> methodsClone;
+    for (const auto& methodDecl : genericClassInfo->AST->getMethods()) {
+      sun::ast::ClassMethodDecl methodClone;
+      if (compiledShape &&
+          !context.state().isTemplate(methodDecl.function->getProto())) {
+        // Preserve the callable shape without copying or analyzing its body.
+        const auto& original = *methodDecl.function;
+        methodClone.function =
+            std::make_unique<FunctionAST>(original.getProto().clone(), nullptr);
+        methodClone.function->setPrecompiled(true);
+        methodClone.function->setVisibility(original.getVisibility());
+        methodClone.function->setLocation(original.getLocation());
+        methodClone.function->inheritSourceFile(original.getSourceFileId());
+        methodClone.function->setSynthesizedConstructor(
+            original.isSynthesizedConstructor());
+      } else {
+        auto funcClone = methodDecl.function->clone();
+        methodClone.function.reset(
+            static_cast<FunctionAST*>(funcClone.release()));
+      }
+      methodClone.isConstructor = methodDecl.isConstructor;
+      methodClone.isConst = methodDecl.isConst;
+      methodsClone.push_back(std::move(methodClone));
+    }
+
+    // Cloning drops analysis metadata. Name the generated methods before
+    // resolving signatures, using the specialized class as their scope.
+    auto methodScope = specializedQName.scopePath;
+    methodScope.push_back(specializedQName.baseName);
+    for (size_t i = 0; i < methodsClone.size(); ++i) {
+      analyzer.prepareGenerated(
+          *methodsClone[i].function, methodScope, instanceId,
+          genericClassInfo->AST->getMethods()[i].function.get());
+    }
+
+    // PASS 1: Register all methods first (so methods can call each other)
+    MethodSignatureSet methodSignatures(context, analyzer.typeResolver());
+    for (size_t i = 0; i < methodsClone.size(); ++i) {
+      const auto& methodClone = methodsClone[i];
+      const auto& proto = methodClone.function->getProto();
+
+      // Resolve class bindings while retaining declared method parameters.
+      auto signature =
+          analyzer.declarations().resolveCallableInputs(*methodClone.function);
+      TypePtr returnType = signature.returnType;
+      std::vector<TypePtr> paramTypes = std::move(signature.paramTypes);
+      if (!methodSignatures.insert(proto, paramTypes)) {
+        logAndThrowError("Function '" + proto.getName() +
+                             "' is already defined in this scope",
+                         methodClone.function->getLocation());
+      }
+
+      // Attach the resolved method to this concrete class.
+      auto& method = specializedClass->addMethod(
+          proto.getName(), returnType, paramTypes, methodClone.isConstructor,
+          proto.getTypeParameterNames(), proto.canThrow());
+      method.declarationId =
+          context.declarationRegistry().getDeclarationId(proto);
+      if (proto.getName() == "deinit") {
+        specializedClass->setDeinitializer(method.declarationId);
+      }
+      method.visibility = methodVisibility(*methodClone.function);
+      method.isConst = methodClone.isConst;
+      method.isUnsafe = methodClone.function->getProto().isUnsafeMethod();
+      method.isSynthesizedConstructor =
+          methodClone.function->isSynthesizedConstructor();
+
+      // Update the cloned method's prototype with resolved types
+      PrototypeAST& clonedProto =
+          const_cast<PrototypeAST&>(methodClone.function->getProto());
+      context.expressionFacts().setName(clonedProto, signature.qualifiedName);
+      context.state()
+          .getCallable(clonedProto)
+          .setResolvedParamTypes(paramTypes);
+      context.state()
+          .getCallable(clonedProto)
+          .setResolvedReturnType(returnType);
+
+      // Register the method by its source name (skip if type already
+      // exists)
+      std::string methodNameForScope = proto.getName();
+
+      // For methods, add 'this' as first parameter type
+      std::vector<TypePtr> methodParamTypes;
+      methodParamTypes.push_back(specializedClass);  // this parameter
+      for (const auto& pt : paramTypes) {
+        methodParamTypes.push_back(pt);
+      }
+      CallableInputs methodInfo{returnType, methodParamTypes, {}};
+      methodInfo.declarationId =
+          context.declarationRegistry().getDeclarationId(proto);
+      context.currentScope().declareFunction(methodNameForScope,
+                                             methodInfo.declarationId,
+                                             context.currentLocation());
+    }
+
+    auto& identity =
+        context.declarationRegistry()
+            .getMutableDeclarationRecord<GenericDeclarationRecord>(instanceId);
+    for (auto source : context.declarationRegistry()
+                           .getSourceDeclaration(*(genericClassInfo->AST))
+                           .getLifetimeParameters()) {
+      const auto& parameter =
+          context.state().declarationRegistry.getDeclarationRecord(source);
+      identity.lifetimeParameters.push_back(
+          context.state().declarationRegistry.registerDeclaration(
+              DeclarationKind::LifetimeParameter, parameter.name, instanceId,
+              context.state()
+                  .declarationRegistry.getDeclarationRecord(instanceId)
+                  .module,
+              {}, source));
+    }
+
+    // Compiled shapes need local signatures, but their bodies and constructor
+    // checks were completed when the bundle was built.
+    bool needsPass2 = !genericClassInfo->typeParameters.empty();
+    if (compiledShape ||
+        (genericClassInfo->AST->isPrecompiled() && !needsPass2)) {
+      // Create specialized AST even for precompiled classes
+      auto specializedAST = std::make_shared<ClassDefinitionAST>(
+          baseName, std::vector<sun::ast::TypeParameter>{},
+          std::move(interfacesClone), std::move(fieldsClone),
+          std::move(methodsClone), genericClassInfo->AST->isPrecompiled());
+      context.declarationRegistry().setDeclarationId(*specializedAST,
+                                                     instanceId);
+      specializedAST->setLifetimeParameters(
+          genericClassInfo->AST->getLifetimeParameters());
+      specializedAST->setIsPacked(genericClassInfo->AST->isPacked());
+      specializedAST->setAlignment(genericClassInfo->AST->getAlignment());
+      specializedAST->setVisibility(genericClassInfo->AST->getVisibility());
+
+      // Keep instantiated syntax in this analysis session until its body is
+      // resolved.
+      retainSyntax(genericClassInfo->declarationId, instanceId, specializedAST);
+      context.state().declarations[instanceId].syntax = specializedAST.get();
+
+      // Imported instances still need local requirement-to-method identities.
+      analyzer.interfaces().validateInterfaceImplementation(*specializedAST,
+                                                            specializedClass);
+      preparation.finish();
+      analyzer.builder().constructClassDefinition(specializedClass,
+                                                  specializedAST.get());
+      analyzer.builder().completeClassContracts(
+          specializedClass->getDeclarationId());
+
+      // Restore old class context
+      context.setCurrentClass(savedClass);
+      context.exitScope();
+      return specializedClass;
+    }
+
+    // Create the specialized ClassDefinitionAST with the cloned methods (bodies
+    // analyzed below, through this AST).
+    // Note: Specializations are NOT precompiled - even if the generic class
+    // came from a precompiled .moon file, new specializations with user-defined
+    // type args (e.g., Unique<Point>) need codegen since they don't exist in
+    // the library bitcode.
+    auto specializedAST = std::make_shared<ClassDefinitionAST>(
+        baseName, std::vector<sun::ast::TypeParameter>{},  // empty - no longer
+                                                           // generic
+        std::move(interfacesClone), std::move(fieldsClone),
+        std::move(methodsClone),  // cloned methods
+        false);                   // NOT precompiled - needs codegen
+    context.declarationRegistry().setDeclarationId(*specializedAST, instanceId);
+    // Lifetime declarations are erased from specialization keys but stay on
+    // specialized syntax so construction can publish each class's contracts.
+    specializedAST->setLifetimeParameters(
+        genericClassInfo->AST->getLifetimeParameters());
+    specializedAST->setIsPacked(genericClassInfo->AST->isPacked());
+    specializedAST->setAlignment(genericClassInfo->AST->getAlignment());
+    specializedAST->setVisibility(genericClassInfo->AST->getVisibility());
+    specializedAST->setLocation(genericClassInfo->AST->getLocation());
+    specializedAST->inheritSourceFile(genericClassInfo->AST->getSourceFileId());
+
+    // Interface conformance is checked per specialization (signatures are
+    // only known once T is substituted)
+    analyzer.interfaces().validateInterfaceImplementation(*specializedAST,
+                                                          specializedClass);
+    preparation.finish();
+
+    // Keep instantiated syntax in this analysis session until its body is
+    // resolved.
+    retainSyntax(genericClassInfo->declarationId, instanceId, specializedAST);
+    context.state().declarations[instanceId].syntax = specializedAST.get();
+
+    // An abstract shape's bodies are never checked here. Only its members are
+    // wanted, and those are in place by now; the bodies are checked when a real
+    // specialization is made, which is also the only version anyone emits.
+    // Checking them here would mean checking them against a type argument that
+    // is not a type — `Thread<_return_type_of<F>>` names what F returns, which
+    // nothing can answer until F is known.
+    if (abstractShape) {
+      context.setCurrentClass(savedClass);
+      context.exitScope();
+      return specializedClass;
+    }
+
+    analyzer.builder().constructClassDefinition(specializedClass,
+                                                specializedAST.get());
+    analyzer.builder().completeClassContracts(
+        specializedClass->getDeclarationId());
+    for (const auto& method : specializedAST->getMethods()) {
+      analyzer.builder().beginFunctionDeclarationConstruction(
+          context.declarationRegistry().getDeclarationId(*method.function));
+    }
+    pendingBodies_.push_back(
+        {context.declarationRegistry().getDeclarationId(*specializedAST),
+         specializedClass});
+
+    // Restore old class context
+    context.setCurrentClass(savedClass);
+
+    // Pop the class-level type parameter scope
+    context.exitScope();
+
+    return specializedClass;
+  } catch (...) {
+    if (instanceId) {
+      entries_.at(instanceId).failure = std::current_exception();
+    }
+    throw;
+  }
+}
+
+void GenericSpecializer::analyzePendingBodies(SemanticAnalyzer& analyzer) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  support::TimingStage timing(
+      support::timing_stages::SemanticAnalyzeSpecializationBodies);
+  DeclarationId activeBody;
+  try {
+    while (!pendingBodies_.empty()) {
+      activeBody = {};
+      const auto next = std::find_if(
+          pendingBodies_.begin(), pendingBodies_.end(),
+          [&](const auto& candidate) {
+            return analyzer.builder().needsSemanticBody(candidate.declaration);
+          });
+      if (next == pendingBodies_.end()) {
+        break;
+      }
+      auto job = std::move(*next);
+      pendingBodies_.erase(next);
+      activeBody = job.declaration;
+      SemanticContext::DeclarationScopeGuard scope(context, job.declaration);
+
+      /** Restore the caller's class even if a queued body throws. */
+      struct ClassGuard {
+        SemanticContext& context;
+        std::shared_ptr<ClassType> saved;
+
+        /** Retain the caller's class while checking a prepared body. */
+        explicit ClassGuard(SemanticContext& context)
+            : context(context), saved(context.getCurrentClass()) {}
+
+        /** Restore the caller's class after body checking. */
+        ~ClassGuard() { context.setCurrentClass(saved); }
+      } restoreClass(context);
+
+      context.setCurrentClass(job.ownerClass);
+      auto* syntax = const_cast<ast::ExprAST*>(
+          context.state().getDeclarationSyntax(job.declaration));
+      if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
+        analyzeClassBody(analyzer, *definition, job.ownerClass);
+      } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
+        const auto owner = context.declarationRegistry()
+                               .getDeclarationRecord(job.declaration)
+                               .owner;
+        if (owner && context.declarationRegistry().getSourceKind(owner) ==
+                         DeclarationKind::Interface) {
+          analyzer.analyzeTemplateBody(*function);
+        } else {
+          analyzeCallableBody(analyzer, *function, job.ownerClass,
+                              job.isMethod);
+        }
+      } else {
+        logAndThrowError("Deferred body has no registered source declaration");
+      }
+    }
+  } catch (...) {
+    if (activeBody) {
+      entries_[activeBody].failure = std::current_exception();
+    }
+    discardPendingBodies();
+    throw;
+  }
+}
+
+void GenericSpecializer::analyzeClassBody(
+    SemanticAnalyzer& analyzer, ClassDefinitionAST& ast,
+    std::shared_ptr<ClassType> classType) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  for (auto& method : ast.getMutableMethods()) {
+    if (method.function->getProto().isGeneric()) {
+      continue;
+    }
+    SemanticContext::DeclarationScopeGuard definitionScope(
+        context,
+        context.declarationRegistry().getDeclarationId(*method.function));
+    analyzer.bodies().analyzeMethodBody(*method.function, classType);
+  }
+  for (const auto& method : ast.getMethods()) {
+    if (!method.isConstructor || method.function->getProto().isGeneric()) {
+      continue;
+    }
+    checkFieldInitialization(
+        context.expressionFacts(), context.state(), *method.function,
+        *classType, ast.getMethods(),
+        [&](const sun::ast::MemberAssignmentAST& assignment, bool startsLife) {
+          analyzer.builder().constructFieldInitialization(assignment,
+                                                          startsLife);
+        });
+  }
+  analyzer.builder().constructClassDefinition(classType, &ast);
+  analyzer.builder().completeClassContracts(classType->getDeclarationId());
+}
+
+void GenericSpecializer::analyzeCallableBody(
+    SemanticAnalyzer& analyzer, FunctionAST& ast,
+    std::shared_ptr<ClassType> classType, bool isMethod) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  analyzer.requireBodyAnalysisAllowed(ast);
+  const auto& proto = ast.getProto();
+  const auto& paramTypes =
+      context.state().getCallable(proto).getResolvedParamTypes();
+  auto returnType = context.state().getCallable(proto).getResolvedReturnType();
+  analyzer.builder().beginFunctionDeclarationConstruction(
+      context.declarationRegistry().getDeclarationId(ast));
+  if (proto.isConstMethod()) {
+    returnType = analyzer.typeResolver().createConstView(returnType);
+  }
+  context.enterFunctionScope(
+      formatFunctionSignature(context.expressionFacts().name(proto).display(),
+                              paramTypes),
+      context.expressionFacts().name(proto), proto.canThrow(), returnType,
+      /*isGenericSpecialization=*/true);
+  declareVariadicPack(analyzer, proto);
+  if (isMethod) {
+    context.declareVariable("this", classType, true, proto.isConstMethod(),
+                            analyzer.builder().semanticReceiver(ast));
+  }
+  for (size_t i = 0; i < proto.getArgs().size(); ++i) {
+    context.declareVariable(
+        proto.getArgs()[i].first, paramTypes[i], true, false,
+        context.declarationRegistry().getSourceParameters(proto).at(i));
+  }
+  for (const auto& capture : context.state().getCallable(proto).getCaptures()) {
+    context.declareVariable(capture.name, capture.type, false, capture.isConst,
+                            capture.declarationId);
+  }
+  analyzer.builder().beginFunctionConstruction(ast);
+  analyzer.bodies().analyzeBlock(
+      const_cast<sun::ast::BlockExprAST&>(ast.getBody()));
+  analyzer.builder().finishFunctionConstruction(ast);
+  context.exitScope();
+}
+
+// -------------------------------------------------------------------
+// Value packs
+// -------------------------------------------------------------------
+
+void GenericSpecializer::declareVariadicPack(SemanticAnalyzer& analyzer,
+                                             const PrototypeAST& proto) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  if (!proto.hasVariadicParam()) {
+    return;
+  }
+  auto* fnScope = context.currentFunctionScope();
+  if (!fnScope) {
+    return;
+  }
+
+  const sun::ast::VariadicParam& pack = proto.getVariadicParam();
+  const auto& types =
+      context.state().getCallable(proto).getResolvedVariadicTypes();
+
+  // The pack itself, so `args...` in the body can be expanded into concrete
+  // typed arguments. Recorded even when empty — an empty pack expands to no
+  // arguments, which is different from having no pack. context.exitScope()
+  // drops it.
+  fnScope->variadicParam = {pack.name, types};
+
+  // Its elements, under the names codegen gives the parameters. The expansion
+  // rewrites `args...` into references to exactly these.
+  for (size_t i = 0; i < types.size(); ++i) {
+    context.declareVariable(
+        pack.elementName(i), types[i], true, false,
+        context.declarationRegistry().getVariadicParameters(proto).at(i));
+  }
+}
+
+void GenericSpecializer::applyVariadicParamTypes(
+    SemanticAnalyzer& analyzer, PrototypeAST& clonedProto,
+    const PrototypeAST& proto, const std::vector<TypePtr>& variadicArgTypes,
+    std::optional<SourceLocation> loc) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  // The pack's arity and element types come from the call, which is what lets
+  // one `create<Point>` site select init(i32) and another init(i32, i32).
+  context.state()
+      .getCallable(clonedProto)
+      .setResolvedVariadicTypes(variadicArgTypes);
+
+  // A bare `args...` takes whatever the call passes. Anything other than
+  // `_params_of<T>` is recorded and left unchecked.
+  if (!proto.hasVariadicTypeAnnotation()) {
+    return;
+  }
+  const sun::ast::TypeAnnotation& annot = proto.getVariadicTypeAnnotation();
+  if (annot.baseName != "_params_of" || annot.typeArguments.empty()) {
+    return;
+  }
+
+  TypePtr target =
+      analyzer.typeResolver().typeAnnotationToType(*annot.typeArguments[0]);
+  if (!target) {
+    return;
+  }
+
+  const std::string got =
+      "(" + sun::types::formatTypeList(variadicArgTypes) + ")";
+
+  // Preserve the selected constructor's reference parameters. Treating them
+  // as value arguments would move their sources into temporary pack storage.
+  if (target->isClass()) {
+    auto* targetClass = static_cast<ClassType*>(target.get());
+    const auto* constructor =
+        targetClass->getMethodForArgs("init", variadicArgTypes);
+    if (targetClass->getMethod("init") && !constructor) {
+      logAndThrowError("No matching constructor for '" +
+                           target->toDisplayString() + "' with arguments " +
+                           got,
+                       loc);
+    }
+    if (constructor) {
+      context.state()
+          .getCallable(clonedProto)
+          .setResolvedVariadicTypes(constructor->paramTypes);
+    }
+    return;
+  }
+
+  // `_params_of<F>` for a lambda or named-function value: the parameters it
+  // takes. There is only one parameter list, so a mismatch is an error
+  // rather than a failed overload match.
+  const std::vector<TypePtr>* params = nullptr;
+  if (target->isLambda()) {
+    params =
+        &static_cast<sun::types::LambdaType*>(target.get())->getParamTypes();
+  } else if (target->isFunction()) {
+    params =
+        &static_cast<sun::types::FunctionType*>(target.get())->getParamTypes();
+  }
+  if (params) {
+    bool matches = params->size() == variadicArgTypes.size();
+    for (size_t i = 0; matches && i < params->size(); ++i) {
+      matches = isAssignableTo(variadicArgTypes[i], (*params)[i]);
+    }
+    if (!matches) {
+      logAndThrowError("Pack '" + proto.getVariadicParamName() +
+                           "' fills the parameters of " +
+                           target->toDisplayString() + ", which takes (" +
+                           sun::types::formatTypeList(*params) + "); got " +
+                           got,
+                       loc);
+    }
+    context.state().getCallable(clonedProto).setResolvedVariadicTypes(*params);
+  }
+}
+
+// -------------------------------------------------------------------
+// Generic function support
+// -------------------------------------------------------------------
+
+// Type-argument inference for calls lives in generic_type_arguments.cpp.
+
+DeclarationId GenericSpecializer::requireGenericSpecialization(
+    SemanticAnalyzer& analyzer, DeclarationId genericInfo,
+    const std::vector<TypePtr>& typeArgs, const std::string& displayName,
+    std::optional<SourceLocation> loc,
+    const std::optional<std::vector<TypePtr>>& variadicArgTypes) {
+  auto specialized = instantiateGenericFunction(analyzer, genericInfo, typeArgs,
+                                                variadicArgTypes);
+  if (!specialized) {
+    logAndThrowError("Failed to instantiate generic function '" + displayName +
+                         "' with the given type arguments",
+                     loc);
+  }
+  return *specialized;
+}
+
+std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
+    SemanticAnalyzer& analyzer, DeclarationId genericInfo,
+    const std::vector<TypePtr>& typeArgs,
+    const std::optional<std::vector<TypePtr>>& variadicArgTypes) {
+  std::lock_guard lock(mutex_);
+  DeclarationId instanceId;
+  try {
+    auto& context = getContext(analyzer);
+    const FunctionAST* genericFunc =
+        context.state().getDeclarationSyntax<FunctionAST>(genericInfo);
+    if (!genericFunc) {
+      return std::nullopt;
+    }
+    const PrototypeAST& proto = genericFunc->getProto();
+
+    // A callable needs concrete arguments before its body can be queued.
+    if (anyMentionsTypeParameter(typeArgs)) {
+      return std::nullopt;
+    }
+
+    // A pack's arity and types come from the actual call arguments. Without
+    // them (nullopt, e.g. from type inference) there is nothing to specialize
+    // yet; the call-site trigger supplies them and does the real work.
+    if (proto.hasVariadicParam() && !variadicArgTypes) {
+      return std::nullopt;
+    }
+
+    // Inside a template body the arguments are still type parameters; the real
+    // specialization is made when the enclosing generic gets concrete types.
+    if (variadicArgTypes && anyMentionsTypeParameter(*variadicArgTypes)) {
+      return std::nullopt;
+    }
+
+    std::vector<std::string> typeParams = proto.getTypeParameterNames();
+    const std::string funcName =
+        context.state().getDeclarationName(genericInfo).empty()
+            ? proto.getName()
+            : context.state().getDeclarationName(genericInfo).display();
+    const auto& specializedName =
+        context.state().getDeclarationName(genericInfo);
+
+    SpecializationKey key{context.declarationRegistry().getDeclarationId(proto),
+                          {},
+                          typeArgs,
+                          variadicArgTypes};
+    instanceId = reserveSpecialization(key);
+    SignaturePreparation preparation(entries_.at(instanceId));
+    if (auto existing = getFunctionSyntax(instanceId)) {
+      analyzer.builder().beginFunctionDeclarationConstruction(
+          context.declarationRegistry().getDeclarationId(*existing));
+      return instanceId;
+    }
+
+    // Verify type argument count
+    if (typeArgs.size() != typeParams.size()) {
+      logAndThrowError("Generic function '" + funcName + "' expects " +
+                       std::to_string(typeParams.size()) +
+                       " type arguments, got " +
+                       std::to_string(typeArgs.size()));
+    }
+
+    // Enter scope and bind type parameters
+    // Analyze the body in the scope the template was declared in (a module,
+    // or the enclosing specialized function for nested generics — that is
+    // where its captures and outer type bindings live)
+    SemanticContext::DeclarationScopeGuard definitionScope(context,
+                                                           genericInfo);
+    checkTypeParameterConstraints(analyzer, proto.getTypeParameters(), typeArgs,
+                                  "generic function", funcName,
+                                  proto.getLocation());
+    context.enterTypeParamScope(typeParams, typeArgs);
+
+    // Substitute parameter types
+    std::vector<TypePtr> paramTypes;
+    for (const auto& [argName, argType] : proto.getArgs()) {
+      TypePtr paramType = analyzer.typeResolver().typeAnnotationToType(argType);
+
+      // Generic functions follow the same ownership rules as ordinary
+      // functions.
+      if (sun::support::Config::REQUIRE_REF_FOR_COMPOUND_PARAMS && paramType &&
+          sun::types::typeMovesOnRead(paramType)) {
+        logAndThrowError("Parameter '" + argName + "' has compound type '" +
+                             paramType->toDisplayString() +
+                             "' which cannot be passed by value. Use 'ref " +
+                             paramType->toDisplayString() + "' instead.",
+                         genericFunc->getLocation());
+      }
+
+      paramTypes.push_back(paramType);
+    }
+
+    // Substitute return type
+    TypePtr returnType;
+    if (proto.hasReturnType()) {
+      returnType =
+          analyzer.typeResolver().typeAnnotationToType(*proto.getReturnType());
+    } else {
+      returnType = Types::Void();
+    }
+
+    // Substitute capture types (field-by-field rebuild; keep byRef intact)
+    std::vector<sun::semantic_analysis::Capture> substitutedCaptures;
+    for (const auto& cap : context.state().getCallable(proto).getCaptures()) {
+      sun::semantic_analysis::Capture subCap = cap;
+      subCap.type = analyzer.typeResolver().substituteTypeParameters(cap.type);
+      substitutedCaptures.push_back(subCap);
+    }
+
+    // Clone the function AST and re-analyze with type parameter bindings.
+    auto cloned = genericFunc->clone();
+    auto clonedFunc = std::shared_ptr<FunctionAST>(
+        static_cast<FunctionAST*>(cloned.release()));
+
+    // Update the prototype for the specialized function:
+    // - Preserve the written name
+    // - Clear type parameters so it's no longer treated as generic
+    // - Set resolved types so codegen can use them directly
+    // - Store type bindings for nested generic call resolution
+    PrototypeAST& clonedProto =
+        const_cast<PrototypeAST&>(clonedFunc->getProto());
+    // Name the emitted function and its nested declarations. The prototype's
+    // plain name stays the one written in the source.
+    context.expressionFacts().setName(clonedProto, specializedName);
+
+    clonedProto.clearTypeParameters();
+    context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
+    context.state().getCallable(clonedProto).setResolvedParamTypes(paramTypes);
+    context.state().getCallable(clonedProto).setResolvedReturnType(returnType);
+    context.state().getCallable(clonedProto).setCaptures(substitutedCaptures);
+
+    if (variadicArgTypes) {
+      applyVariadicParamTypes(analyzer, clonedProto, proto, *variadicArgTypes,
+                              genericFunc->getLocation());
+    }
+
+    // Clear resolved types for fresh analysis
+    context.expressionFacts().clearTree(*clonedFunc);
+    context.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
+    analyzer.prepareGenerated(*clonedFunc, {}, genericFunc);
+
+    // Publish the prepared callable before recursion can request it again.
+    clonedFunc->setPrecompiled(false);
+    retainSyntax(context.declarationRegistry().getDeclarationId(*(genericFunc)),
+                 instanceId, clonedFunc);
+    analyzer.builder().beginFunctionDeclarationConstruction(
+        context.declarationRegistry().getDeclarationId(*clonedFunc));
+
+    // A nested function may borrow its definition's receiver, but a free
+    // function must never inherit the class of the caller requesting it.
+    std::shared_ptr<ClassType> enclosingClass;
+    if (const auto* receiver = context.currentScope().lookupVariable("this")) {
+      auto receiverType = unwrapRef(receiver->type);
+      if (receiverType && receiverType->isClass()) {
+        enclosingClass = std::static_pointer_cast<ClassType>(receiverType);
+      }
+    }
+    if (clonedFunc->hasBody()) {
+      pendingBodies_.push_back({instanceId, enclosingClass});
+    }
+
+    context.exitScope();  // type parameter scope
+
+    return instanceId;
+  } catch (...) {
+    if (instanceId) {
+      entries_.at(instanceId).failure = std::current_exception();
+    }
+    throw;
+  }
+}
+
+// -------------------------------------------------------------------
+// Generic method instantiation
+// -------------------------------------------------------------------
+
+// Find the generic method's FunctionAST on a class by name. Resolves the class
+// definition (specialized AST when available, else the generic definition) and
+// returns the first generic method matching `methodName`, or nullptr.
+FunctionAST* GenericSpecializer::findGenericMethodAST(
+    SemanticAnalyzer& analyzer, const ClassType* classType,
+    const std::string& methodName) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  if (!classType) {
+    return nullptr;
+  }
+
+  const ClassDefinitionAST* classDef = nullptr;
+  // Resolve methods in the concrete class syntax retained by this session.
+  if (classType->isSpecialized()) {
+    auto* genericInfo = lookupGenericClassOf(analyzer, *classType);
+    if (genericInfo && genericInfo->AST) {
+      auto specAST = getClassSyntax(classType->getDeclarationId());
+      classDef = specAST ? specAST.get() : genericInfo->AST;
+    }
+  } else {
+    // Plain classes can also declare generic methods.
+    auto* genericInfo = lookupGenericClassOf(analyzer, *classType);
+    if (genericInfo) {
+      classDef = genericInfo->AST;
+    }
+  }
+
+  if (!classDef) {
+    classDef = context.state().getDeclarationSyntax<ClassDefinitionAST>(
+        classType->getDeclarationId());
+  }
+  if (!classDef) {
+    return nullptr;
+  }
+
+  for (const auto& methodDecl : classDef->getMethods()) {
+    if (methodDecl.function->getProto().getName() == methodName &&
+        methodDecl.function->getProto().isGeneric()) {
+      return methodDecl.function.get();
+    }
+  }
+  return nullptr;
+}
+
+DeclarationId GenericSpecializer::instantiateGenericMethod(
+    SemanticAnalyzer& analyzer, std::shared_ptr<ClassType> classType,
+    const std::string& methodName, const std::vector<TypePtr>& methodTypeArgs,
+    const std::optional<std::vector<TypePtr>>& variadicArgTypes) {
+  std::lock_guard lock(mutex_);
+  DeclarationId instanceId;
+  try {
+    auto& context = getContext(analyzer);
+    if (!classType || methodName.empty() || methodTypeArgs.empty()) {
+      return {};
+    }
+
+    // Inside a generic template body (analyzed with T bound to itself), the
+    // type args are still type parameters; a real specialization is created
+    // when the enclosing generic is instantiated with concrete types.
+    if (anyMentionsTypeParameter(methodTypeArgs) ||
+        (variadicArgTypes && anyMentionsTypeParameter(*variadicArgTypes))) {
+      return {};
+    }
+
+    // Preserve the source name; the specialization key identifies arguments.
+    const auto specializedName =
+        classType->getQualifiedName().memberNamed(methodName);
+
+    // Find the method's FunctionAST from the class definition
+    FunctionAST* genericMethodAST =
+        findGenericMethodAST(analyzer, classType.get(), methodName);
+    if (!genericMethodAST) {
+      return {};  // Generic method not found
+    }
+
+    const PrototypeAST& proto = genericMethodAST->getProto();
+    const auto& methodTypeParams = proto.getTypeParameters();
+
+    // A variadic method's arity/types come from the actual call arguments. If
+    // we weren't given them (nullopt, e.g. invoked from type inference), defer:
+    // the call-site trigger will specialize with the real variadic arg types.
+    if (proto.hasVariadicParam() && !variadicArgTypes) {
+      return {};
+    }
+
+    if (methodTypeArgs.size() != methodTypeParams.size()) {
+      logAndThrowError(
+          "Type argument count mismatch for generic method " + methodName,
+          genericMethodAST->getLocation());
+      return {};
+    }
+
+    SpecializationKey key{context.declarationRegistry().getDeclarationId(proto),
+                          classType->getDeclarationId(), methodTypeArgs,
+                          variadicArgTypes};
+    instanceId = reserveSpecialization(key);
+    SignaturePreparation preparation(entries_.at(instanceId));
+    if (auto existing = getFunctionSyntax(instanceId)) {
+      return instanceId;
+    }
+    SemanticContext::DeclarationScopeGuard definitionScope(context, key.source);
+    context.enterTypeParamScope(proto.getTypeParameterNames(), methodTypeArgs);
+    checkTypeParameterConstraints(analyzer, methodTypeParams, methodTypeArgs,
+                                  "generic method", methodName,
+                                  genericMethodAST->getLocation());
+
+    // Substitute types in parameters
+    std::vector<TypePtr> paramTypes;
+    for (const auto& [argName, argType] : proto.getArgs()) {
+      paramTypes.push_back(
+          analyzer.typeResolver().typeAnnotationToType(argType));
+    }
+
+    // Substitute return type
+    TypePtr returnType = proto.hasReturnType()
+                             ? analyzer.typeResolver().typeAnnotationToType(
+                                   *proto.getReturnType())
+                             : Types::Void();
+
+    // Clone the function AST for specialization
+    // clone() returns unique_ptr<ExprAST>, so cast to FunctionAST
+    auto cloned = genericMethodAST->clone();
+    auto clonedFunc = std::shared_ptr<FunctionAST>(
+        static_cast<FunctionAST*>(cloned.release()));
+
+    PrototypeAST& clonedProto =
+        const_cast<PrototypeAST&>(clonedFunc->getProto());
+
+    // Name the specialization here, where it is made; call sites copy this name
+    // rather than spelling one of their own.
+    context.expressionFacts().setName(clonedProto, specializedName);
+
+    // Clear type parameters (this is no longer a generic method)
+    clonedProto.clearTypeParameters();
+
+    // Store resolved types on prototype for codegen
+    context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
+    context.state().getCallable(clonedProto).setResolvedParamTypes(paramTypes);
+    context.state().getCallable(clonedProto).setResolvedReturnType(returnType);
+
+    if (proto.hasVariadicParam() && variadicArgTypes) {
+      applyVariadicParamTypes(analyzer, clonedProto, proto, *variadicArgTypes,
+                              genericMethodAST->getLocation());
+    }
+
+    // Clear any stale resolved types from previous specializations
+    context.expressionFacts().clearTree(*clonedFunc);
+    context.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
+    analyzer.prepareGenerated(*clonedFunc, {}, genericMethodAST);
+
+    // Recursive calls must see this same prototype and its prepared binders.
+    clonedFunc->setPrecompiled(false);
+    retainSyntax(
+        context.declarationRegistry().getDeclarationId(*(genericMethodAST)),
+        instanceId, clonedFunc);
+    analyzer.builder().beginFunctionDeclarationConstruction(
+        context.declarationRegistry().getDeclarationId(*clonedFunc));
+
+    if (clonedFunc->hasBody()) {
+      pendingBodies_.push_back({instanceId, classType, true});
+    }
+    context.exitScope();  // type parameter scope
+
+    return instanceId;
+  } catch (...) {
+    if (instanceId) {
+      entries_.at(instanceId).failure = std::current_exception();
+    }
+    throw;
+  }
+}
+
+// -------------------------------------------------------------------
+// Interface support
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+// Generic interface support
+// -------------------------------------------------------------------
+
+std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
+    SemanticAnalyzer& analyzer, const std::string& baseName,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  auto* info = context.lookupGenericInterface(baseName);
+  if (!info) {
+    logAndThrowError("Unknown generic interface '" + baseName + "'");
+  }
+  return instantiateGenericInterface(analyzer, *info, typeArgs);
+}
+
+std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
+    SemanticAnalyzer& analyzer, const GenericInterfaceInfo& info,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  DeclarationId instanceId;
+  try {
+    auto& context = getContext(analyzer);
+    const auto* genericInfo = &info;
+    if (!genericInfo->AST) {
+      logAndThrowError("Generic interface has no declaration");
+    }
+    const auto baseName = genericInfo->qualifiedName.display();
+
+    // Verify type argument count matches
+    if (typeArgs.size() != genericInfo->typeParameters.size()) {
+      logAndThrowError("Generic interface '" + baseName + "' expects " +
+                       std::to_string(genericInfo->typeParameters.size()) +
+                       " type arguments, got " +
+                       std::to_string(typeArgs.size()));
+    }
+    {
+      SemanticContext::DeclarationScopeGuard definitionScope(
+          context, genericInfo->declarationId);
+      checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
+                                    typeArgs, "generic interface", baseName);
+    }
+
+    SpecializationKey key{
+        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    if (auto existingId = findSpecialization(key);
+        existingId &&
+        entries_.at(existingId).preparation != PreparationState::Reserved) {
+      auto existing = context.types()->getInterface(existingId);
+
+      analyzer.builder().constructInterfaceDefinition(existing,
+                                                      *genericInfo->AST);
+      return existing;
+    }
+    instanceId = reserveSpecialization(key);
+    SignaturePreparation preparation(entries_.at(instanceId));
+    auto name = genericInfo->qualifiedName;
+    auto specializedInterface = context.types()->getSpecializedInterface(
+        instanceId, name, genericInfo->qualifiedName, typeArgs);
+
+    specializedInterface->setVisibility(genericInfo->AST->getVisibility());
+    specializedInterface->setLifetimeParams(sun::ast::lifetimeParameterNames(
+        genericInfo->AST->getLifetimeParameters()));
+
+    {
+      /**
+       * Member annotations resolve in the interface's definition scope; the
+       * result is registered in the requesting scope below
+       */
+      SemanticContext::DeclarationScopeGuard definitionScope(
+          context, genericInfo->declarationId);
+      // Push a scope for type parameter bindings
+      context.enterTypeParamScope(
+          typeParameterNames(genericInfo->typeParameters), typeArgs);
+      context.state().registerDeclarationDefinitionScope(instanceId,
+                                                         context.scope());
+
+      // Add fields with substituted types
+      for (const auto& field : genericInfo->AST->getFields()) {
+        auto fieldType =
+            analyzer.typeResolver().typeAnnotationToType(field.type);
+        auto id = context.state().declarationRegistry.registerDeclaration(
+            DeclarationKind::Field, field.name, instanceId,
+            context.state()
+                .declarationRegistry.getDeclarationRecord(instanceId)
+                .module,
+            {},
+            context.declarationRegistry().getDeclarationId(field.declaration));
+        context.state().registerDeclarationDefinitionScope(id, context.scope());
+        specializedInterface->addField(field.name, fieldType, id).visibility =
+            field.visibility;
+      }
+
+      // Add methods with substituted types
+      for (const auto& methodDecl : genericInfo->AST->getMethods()) {
+        const PrototypeAST& proto = methodDecl.function->getProto();
+
+        auto& declarations = context.state().declarationRegistry;
+        auto methodId = declarations.registerDeclaration(
+            DeclarationKind::Function, proto.getName(), instanceId,
+            declarations.getDeclarationRecord(instanceId).module, {},
+            context.declarationRegistry().getDeclarationId(proto));
+        context.state().registerDeclarationDefinitionScope(methodId,
+                                                           context.scope());
+        SemanticContext::ScopeSwitchGuard methodScope(context, context.scope());
+        std::vector<TypePtr> methodArguments;
+        for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
+          const auto& parameter = proto.getTypeParameters()[i];
+          auto binder = declarations.registerDeclaration(
+              DeclarationKind::TypeParameter, parameter.name, methodId,
+              declarations.getDeclarationRecord(instanceId).module, {},
+              context.declarationRegistry()
+                  .getSourceDeclaration(proto)
+                  .getTypeParameters()
+                  .at(i));
+          // Cloned method registration reuses the binders retained on this
+          // record.
+          declarations
+              .getMutableDeclarationRecord<GenericDeclarationRecord>(methodId)
+              .typeParameters.push_back(binder);
+          context.state().registerDeclarationDefinitionScope(binder,
+                                                             context.scope());
+          methodArguments.push_back(sun::semantic_analysis::makeTypeParameter(
+              parameter, declarations, binder));
+        }
+        context.enterTypeParamScope(proto.getTypeParameterNames(),
+                                    methodArguments);
+
+        // Get return type with substitution
+        TypePtr returnType;
+        if (proto.getReturnType()) {
+          returnType = analyzer.typeResolver().typeAnnotationToType(
+              *proto.getReturnType());
+        } else {
+          returnType = Types::Void();
+        }
+
+        // Get parameter types with substitution
+        std::vector<TypePtr> paramTypes;
+        for (const auto& [argName, argType] : proto.getArgs()) {
+          paramTypes.push_back(
+              analyzer.typeResolver().typeAnnotationToType(argType));
+        }
+
+        // Add method to interface type (preserve method-level generic type
+        // parameters)
+        auto& method = specializedInterface->addMethod(
+            proto.getName(), returnType, paramTypes, methodDecl.hasDefaultImpl,
+            proto.getTypeParameterNames());
+        method.declarationId = methodId;
+        method.genericArguments = methodArguments;
+        for (const auto& parameter : proto.getTypeParameters()) {
+          method.genericConstraints.push_back(
+              parameter.constraint
+                  ? analyzer.typeResolver().typeAnnotationToType(
+                        parameter.constraint->toAnnotation())
+                  : nullptr);
+        }
+        method.visibility = methodVisibility(*methodDecl.function);
+        method.isConst = methodDecl.isConst;
+        method.isUnsafe = methodDecl.function->getProto().isUnsafeMethod();
+        method.canThrow = methodDecl.function->getProto().canThrow();
+      }
+
+      analyzer.interfaces().mergeInterfaceParent(*specializedInterface,
+                                                 *genericInfo->AST);
+      if (!mentionsTypeParameter(specializedInterface)) {
+        auto receiverId =
+            context.state().declarationRegistry.registerDeclaration(
+                DeclarationKind::Class, "__interface_receiver", instanceId,
+                context.state()
+                    .declarationRegistry.getDeclarationRecord(instanceId)
+                    .module,
+                {}, instanceId, "interface-receiver");
+        context.state().registerDeclarationDefinitionScope(receiverId,
+                                                           context.scope());
+        auto receiver = context.types()->getClass(receiverId);
+        for (const auto& field : specializedInterface->getFields()) {
+          receiver->addField(field.name, field.type, field.declarationId)
+              .visibility = field.visibility;
+        }
+        for (const auto& member : specializedInterface->getMethods()) {
+          auto& method = receiver->addMethod(member.name, member.returnType,
+                                             member.paramTypes, false,
+                                             member.typeParameters);
+          method.declarationId = member.declarationId;
+          method.visibility = member.visibility;
+          method.isConst = member.isConst;
+          method.isUnsafe = member.isUnsafe;
+          method.canThrow = member.canThrow;
+        }
+        for (const auto& declaration : genericInfo->AST->getMethods()) {
+          const auto& original = *declaration.function;
+          const sun::types::InterfaceMethod* member = nullptr;
+          for (const auto& candidate : specializedInterface->getMethods()) {
+            if (context.state()
+                    .declarationRegistry
+                    .getDeclarationRecord(candidate.declarationId)
+                    .generatedOrigin ==
+                context.declarationRegistry().getDeclarationId(original)) {
+              member = &candidate;
+              break;
+            }
+          }
+          if (!member) {
+            continue;
+          }
+          auto clone = original.clone();
+          auto function = std::shared_ptr<FunctionAST>(
+              static_cast<FunctionAST*>(clone.release()));
+          context.expressionFacts().clearTree(*function);
+          context.declarationRegistry().setDeclarationId(*(function),
+                                                         member->declarationId);
+          analyzer.prepareGenerated(*function, instanceId, &original);
+          context.state().bindDeclarationSyntax(member->declarationId,
+                                                function.get());
+          auto& proto = const_cast<PrototypeAST&>(function->getProto());
+          context.expressionFacts().setName(
+              proto, context.expressionFacts().name(original.getProto()));
+          context.state().getCallable(proto).setResolvedParamTypes(
+              member->paramTypes);
+          context.state().getCallable(proto).setResolvedReturnType(
+              member->returnType);
+          function->setPrecompiled(false);
+          retainSyntax(context.declarationRegistry().getDeclarationId(original),
+                       member->declarationId, function);
+          if (declaration.hasDefaultImpl && !function->getProto().isGeneric()) {
+            pendingBodies_.push_back({member->declarationId, receiver, true});
+          }
+        }
+      }
+
+      // Pop the scope
+      context.exitScope();
+    }
+
+    analyzer.builder().constructInterfaceDefinition(specializedInterface,
+                                                    *genericInfo->AST);
+    return specializedInterface;
+  } catch (...) {
+    if (instanceId) {
+      entries_.at(instanceId).failure = std::current_exception();
+    }
+    throw;
+  }
+}
+
+// -------------------------------------------------------------------
+// Generic enum instantiation (monomorphization, mirrors generic classes):
+// resolve each variant's payload annotations under the type parameter
+// bindings and register the specialized EnumType. Specializations are
+// recorded on the template AST, like other generic ASTs.
+// -------------------------------------------------------------------
+
+std::shared_ptr<sun::types::EnumType>
+GenericSpecializer::instantiateGenericEnum(
+    SemanticAnalyzer& analyzer, const std::string& baseName,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  auto* info = context.lookupGenericEnum(baseName);
+  return info ? instantiateGenericEnum(analyzer, *info, typeArgs) : nullptr;
+}
+
+std::shared_ptr<sun::types::EnumType>
+GenericSpecializer::instantiateGenericEnum(
+    SemanticAnalyzer& analyzer, const GenericEnumInfo& info,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  DeclarationId instanceId;
+  try {
+    auto& context = getContext(analyzer);
+    const auto* genericInfo = &info;
+    if (!genericInfo->AST) {
+      logAndThrowError("Generic enum has no declaration");
+    }
+    const auto baseName = genericInfo->qualifiedName.display();
+    const auto& templateName = genericInfo->qualifiedName.baseName;
+
+    if (typeArgs.size() != genericInfo->typeParameters.size()) {
+      logAndThrowError("Generic enum '" + baseName + "' expects " +
+                       std::to_string(genericInfo->typeParameters.size()) +
+                       " type argument(s), got " +
+                       std::to_string(typeArgs.size()));
+    }
+    {
+      SemanticContext::DeclarationScopeGuard definitionScope(
+          context, genericInfo->declarationId);
+      checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
+                                    typeArgs, "generic enum", baseName);
+    }
+
+    // Resolve unresolved payloads for template signatures, but only record
+    // concrete enum specializations for code generation.
+    const bool abstractShape = anyMentionsTypeParameter(typeArgs);
+
+    SpecializationKey key{
+        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    if (auto existingId = findSpecialization(key);
+        existingId &&
+        entries_.at(existingId).preparation != PreparationState::Reserved) {
+      auto existing = context.types()->getEnum(existingId);
+
+      return existing;
+    }
+    instanceId = reserveSpecialization(key);
+    SignaturePreparation preparation(entries_.at(instanceId));
+    auto specialized =
+        context.types()->getEnum(instanceId, genericInfo->qualifiedName);
+
+    specialized->setUnderlyingType(
+        Types::fromString(genericInfo->AST->getUnderlyingTypeName()));
+    specialized->setGenericQualifiedName(genericInfo->qualifiedName);
+    specialized->setBaseName(templateName);
+    specialized->setGenericOrigin(templateName, typeArgs);
+    specialized->setVisibility(genericInfo->AST->getVisibility());
+    specialized->setQualifiedName(genericInfo->qualifiedName);
+
+    {
+      /**
+       * Payload annotations resolve in the enum's definition scope; the result
+       * is registered in the requesting scope below
+       */
+      SemanticContext::DeclarationScopeGuard definitionScope(
+          context, genericInfo->declarationId);
+      context.enterTypeParamScope(
+          typeParameterNames(genericInfo->typeParameters), typeArgs);
+      context.state().registerDeclarationDefinitionScope(instanceId,
+                                                         context.scope());
+      for (const auto& variant : genericInfo->AST->getVariants()) {
+        auto variantId =
+            context.state().declarationRegistry.registerDeclaration(
+                DeclarationKind::Variant, variant.name, instanceId,
+                context.state()
+                    .declarationRegistry.getDeclarationRecord(instanceId)
+                    .module,
+                {},
+                context.declarationRegistry().getDeclarationId(
+                    variant.declaration));
+        context.state().registerDeclarationDefinitionScope(variantId,
+                                                           context.scope());
+        specialized->addVariant(variant.name, variant.value, variantId);
+        if (!variant.hasPayload()) {
+          continue;
+        }
+        std::vector<TypePtr> payloadTypes;
+        for (const auto& annot : variant.payloadTypes) {
+          auto payloadType =
+              analyzer.typeResolver().typeAnnotationToType(annot);
+          // A generic enum's sole first-variant payload becomes unit for void.
+          if (payloadType->isVoid() && variant.payloadTypes.size() == 1 &&
+              &variant == &genericInfo->AST->getVariants().front()) {
+            continue;
+          }
+          if (!abstractShape) {
+            type_analysis::validateEnumPayloadType(
+                payloadType, *specialized, variant.name, variant.location);
+          }
+          payloadTypes.push_back(std::move(payloadType));
+        }
+        specialized->setVariantPayloadTypes(variant.name,
+                                            std::move(payloadTypes));
+      }
+      context.exitScope();
+    }
+
+    // Publish completed enum metadata; the type registry already owns the
+    // instance.
+    if (!abstractShape) {
+      analyzer.builder().constructEnumDefinition(specialized);
+    }
+    return specialized;
+  } catch (...) {
+    if (instanceId) {
+      entries_.at(instanceId).failure = std::current_exception();
+    }
+    throw;
+  }
+}
+
+TypePtr GenericSpecializer::genericFunctionSignature(
+    SemanticAnalyzer& analyzer, DeclarationId genericInfo,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  SemanticContext::DeclarationScopeGuard definitionScope(context, genericInfo);
+  const auto& proto = context.state().getDeclarationPrototype(genericInfo);
+  context.enterTypeParamScope(proto.getTypeParameterNames(), typeArgs);
+  std::vector<TypePtr> paramTypes;
+  for (const auto& [name, annot] : proto.getArgs()) {
+    paramTypes.push_back(analyzer.typeResolver().typeAnnotationToType(annot));
+  }
+  TypePtr returnType =
+      proto.getReturnType()
+          ? analyzer.typeResolver().typeAnnotationToType(*proto.getReturnType())
+          : Types::Void();
+  context.exitScope();
+  bool canThrow = proto.canThrow();
+  return Types::Function(returnType, paramTypes, canThrow);
+}
+
+bool GenericSpecializer::templateStillAbstract(
+    SemanticAnalyzer& analyzer, DeclarationId genericInfo,
+    const std::vector<TypePtr>& typeArgs) {
+  std::lock_guard lock(mutex_);
+  auto& context = getContext(analyzer);
+  if (anyMentionsTypeParameter(typeArgs)) {
+    return true;
+  }
+  // A template with no type parameters of its own still cannot be
+  // specialized while a type parameter it borrows from an enclosing generic
+  // is unbound — `function build(args...: _params_of<T>)` inside `outer<T>`.
+  const PrototypeAST* proto =
+      &context.state().getDeclarationPrototype(genericInfo);
+  if (!proto || !proto->hasVariadicTypeAnnotation()) {
+    return false;
+  }
+  // `_params_of` is not a type of its own; what may still be abstract is what
+  // it is applied to.
+  const sun::ast::TypeAnnotation& annot = proto->getVariadicTypeAnnotation();
+  if (annot.typeArguments.empty()) {
+    return false;
+  }
+
+  context.enterTypeParamScope(proto->getTypeParameterNames(), typeArgs);
+  bool abstract = false;
+  for (const auto& arg : annot.typeArguments) {
+    abstract = abstract ||
+               sun::semantic_analysis::type_analysis::mentionsTypeParameter(
+                   analyzer.typeResolver().typeAnnotationToType(*arg));
+  }
+  context.exitScope();
+  return abstract;
+}
+
+}  // namespace sun::semantic_analysis

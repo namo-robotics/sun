@@ -1,5 +1,4 @@
-/** Owns nominal type registration and specialization identities for a session.
- */
+/** Owns nominal frontend type views for a session. */
 #pragma once
 
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
@@ -10,48 +9,6 @@
 
 /** Registers declarations and their nominal types during semantic analysis. */
 namespace sun::semantic_analysis {
-/** The semantic inputs that distinguish instances of one template. */
-struct SpecializationKey {
-  DeclarationId source;
-  DeclarationId enclosing;
-  std::vector<sun::types::TypePtr> arguments;
-  std::optional<std::vector<sun::types::TypePtr>> variadic;
-
-  /** Convert frontend arguments to identity recipes without borrowing types.
-   * For example, a recursive class argument becomes its reserved declaration
-   * ID.
-   * @param registry Session registry resolving nominal identities.
-   * @return Canonical identity inputs for registration.
-   */
-  SpecializationIdentity getIdentity(const DeclarationRegistry& registry) const;
-
-  /** Compare semantic types, including nominal declaration identities. */
-  bool operator==(const SpecializationKey& other) const;
-};
-
-/** Bucket instances by template and argument kinds; equality checks structure.
- */
-struct SpecializationKeyHash {
-  /** Computes a hash for the supplied value for use in unordered containers. */
-  size_t operator()(const SpecializationKey& key) const {
-    size_t hash = key.source.index();
-    auto combine = [&](size_t value) { hash = hash * 31 + value; };
-    combine(key.enclosing.index());
-    combine(key.arguments.size());
-    for (const auto& arg : key.arguments) {
-      combine(arg ? static_cast<size_t>(arg->getKind()) + 1 : 0);
-    }
-    combine(key.variadic.has_value());
-    if (key.variadic) {
-      combine(key.variadic->size());
-      for (const auto& arg : *key.variadic) {
-        combine(arg ? static_cast<size_t>(arg->getKind()) + 1 : 0);
-      }
-    }
-    return hash;
-  }
-};
-
 /**
  * TypeRegistry - Per-compilation-unit registry for class and interface types.
  *
@@ -65,8 +22,6 @@ class TypeRegistry {
   DeclarationRegistry& declarations_;
   std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
       nominalTypes_;
-  std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
-      specializations_;
   /** Shared canonical types retained independently of body emission. */
   std::shared_ptr<program::TypeTable> canonicalTypes_;
 
@@ -182,27 +137,6 @@ class TypeRegistry {
     return type;
   }
 
-  /** Intern an instance before resolving its members or body. */
-  DeclarationId specialize(const SpecializationKey& key) {
-    auto found = specializations_.find(key);
-    if (found != specializations_.end()) {
-      return found->second;
-    }
-    const auto& source = declarations_.getDeclarationRecord(key.source);
-    auto id = declarations_.registerDeclaration(
-        declarations_.getSourceKind(key.source), source.name,
-        key.enclosing ? key.enclosing : source.owner, source.module,
-        key.getIdentity(declarations_), key.source);
-    specializations_.emplace(key, id);
-    return id;
-  }
-
-  /** Return an existing instance without allocating a declaration. */
-  DeclarationId findSpecialization(const SpecializationKey& key) const {
-    auto found = specializations_.find(key);
-    return found == specializations_.end() ? DeclarationId{} : found->second;
-  }
-
   /** Configure the class attached to an interned specialization. */
   std::shared_ptr<sun::types::ClassType> getSpecializedClass(
       DeclarationId id, const QualifiedName& name, const QualifiedName& source,
@@ -239,10 +173,7 @@ class TypeRegistry {
   /**
    * Clear all caches (useful for REPL reset)
    */
-  void clear() {
-    nominalTypes_.clear();
-    specializations_.clear();
-  }
+  void clear() { nominalTypes_.clear(); }
 
  private:
   /** Looks up the class, interface, or enum type for a declaration identity. */

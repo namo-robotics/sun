@@ -275,7 +275,8 @@ manifest { libraries: ["lib.moon"] }
   ASSERT_EQ(box->getCompiledSpecializations().size(), 1u);
   size_t compiled = 0;
   size_t fresh = 0;
-  for (const auto& [instanceId, shape] : analyzed.state->classes.instances(
+  for (const auto& [instanceId, shape] :
+       analyzed.state->specializer.getClassInstances(
            analyzed.state->declarationRegistry.getDeclarationId(*(box)))) {
     ASSERT_NE(shape, nullptr);
     if (shape->isPrecompiled()) {

@@ -32,8 +32,9 @@ files for construction inputs, state, and ownership effects.
 
 Declaration record classes live in
 [`declarations/records`](declarations/records/declaration_record.h), in
-`sun::semantic_analysis`. Their supporting enums, contracts, and specialization
-metadata live directly in `declarations`.
+`sun::semantic_analysis`. Their supporting enums and contracts live directly in `declarations`.
+The `specialization` folder contains the specializer, instance keys, and
+specialization metadata.
 Registration, checking, and publication share these records. The `program`
 namespace owns the resolved graph and storage containers, including `SemanticUnit`,
 `SemanticTree`, and `TypeTable`; it does not define a separate declaration hierarchy.
@@ -231,8 +232,7 @@ published programs own isolated records.
 | `expressions` | `ExpressionFacts` | Types and decisions associated with source expressions. |
 | `pendingCallables` | `unordered_map<DeclarationId, CallableConstructionData>` | Unfinished callable contracts; erased when prepared. |
 | `types` | `shared_ptr<TypeRegistry>` | Frontend type views and access to canonical types. |
-| `resolvingSpecializations` | `set<DeclarationId>` | Instances currently resolving their signatures. |
-| `functions`, `classes` | `InstantiatedSyntax<FunctionAST>`, `InstantiatedSyntax<ClassDefinitionAST>` | Owned concrete syntax for generic instances. |
+| `specializer` | `GenericSpecializer` | Synchronized specialization lookup, construction, generated syntax ownership, and deferred bodies. |
 
 ### SemanticContext
 
@@ -338,7 +338,6 @@ are isolated by the registry that owns the syntax map.
 | `globals_` | `unordered_map<QualifiedName, DeclarationId>` | Source-global variable handles by qualified name; first registration wins. |
 | `globalBaseNames_` | `unordered_set<string>` | Unqualified source-global names for quick rejection of absent names. |
 | `byPersistentId_` | `map<PersistentDeclarationId, DeclarationId>` | Canonical local handle for each persistent artifact identity. |
-| `generatedDeclarations_` | `map<GeneratedIdentity, DeclarationId>` | Generated handles keyed by an `(origin, owner, role, slot)` tuple. |
 | `dependents_` | `map<DeclarationId, set<DeclarationId>>` | Declarations whose identity recipes depend on a given handle. |
 | `ownedDeclarations_` | `unordered_map<DeclarationId, vector<DeclarationId>>` | Direct children in allocation order for published units. |
 | `maximumLocalId_` | `size_t` | Greatest local ID in a published registry. |
@@ -371,7 +370,7 @@ session’s local IDs.
 
 ### SpecializationIdentity
 
-[SpecializationIdentity](declarations/specialization_identity.h) stores the structural
+[SpecializationIdentity](specialization/specialization_identity.h) stores the structural
 inputs used to calculate a specialization's persistent ID. It belongs to the declaration
 record, or temporarily to an identity-only reservation. Unlike `Specialization`, its
 arguments do not depend on a semantic type table.
@@ -385,7 +384,7 @@ arguments do not depend on a semantic type table.
 
 ### IdentityType
 
-[IdentityType](declarations/specialization_identity.h) describes a type argument for persistent identity
+[IdentityType](specialization/specialization_identity.h) describes a type argument for persistent identity
 derivation. Nominal arguments refer to declarations without expanding their definitions,
 allowing recursive types to participate.
 
@@ -413,7 +412,6 @@ signatures and bodies use their definition scope rather than the requester’s s
 | --- | --- | --- |
 | `syntax` | `const ExprAST*` | Borrowed source or instantiated syntax; may be absent. |
 | `intrinsicPrototype` | `const PrototypeAST*` | Compiler-owned prototype for an intrinsic without an expression node. |
-| `specialization` | `optional<SpecializationKey>` | Frontend arguments for a concrete instance. |
 | `definitionScope` | `SemanticScopeBase*` | Borrowed lexical context, registered before resolution. |
 
 ### ClassConstructionData
@@ -495,20 +493,18 @@ to that expression.
 
 ### TypeRegistry
 
-[TypeRegistry](type_registry.h) reuses nominal frontend views and specialization
-identities during analysis. Nominal views borrow definitions from declaration records;
+[TypeRegistry](type_registry.h) reuses nominal frontend views during analysis. Nominal views borrow definitions from declaration records;
 canonical types remain available independently of body emission.
 
 | Field | Type | Purpose |
 | --- | --- | --- |
-| `declarations_` | `DeclarationRegistry&` | Borrowed declarations used to validate nominal kinds and allocate specialization identities. |
+| `declarations_` | `DeclarationRegistry&` | Borrowed declarations used to validate nominal kinds. |
 | `nominalTypes_` | `unordered_map<DeclarationId, shared_ptr<sun::types::NominalType>>` | Cached class, interface, and enum views; repeated lookup returns the same object. Definitions belong to declaration records. |
-| `specializations_` | `unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>` | Instance handles reserved before their members or bodies are resolved. |
 | `canonicalTypes_` | `shared_ptr<program::TypeTable>` | Session’s canonical types, also used to reconstruct frontend type views. |
 
 ### SpecializationKey
 
-[SpecializationKey](type_registry.h) identifies a concrete generic instance, such as
+[SpecializationKey](specialization/specialization_key.h) identifies a concrete generic instance, such as
 `Box<i32>`. Lookup compares semantic argument types and reserves an identity before
 resolving the instance’s members or body.
 
@@ -519,15 +515,28 @@ resolving the instance’s members or body.
 | `arguments` | `vector<sun::types::TypePtr>` | Ordered type arguments, compared by semantic equality including nominal identities. |
 | `variadic` | `optional<vector<sun::types::TypePtr>>` | Optional variadic pack; absence differs from an empty pack. |
 
-### InstantiatedSyntax
+### GenericSpecializer
 
-[InstantiatedSyntax](instantiated_syntax.h) owns generated syntax for generic instances
-during the session. Deferred signature and body work borrows these retained instances;
-published programs keep semantic records and source mappings.
+[GenericSpecializer](specialization/generic_specializer.h) owns generic instances for the session.
+For example, simultaneous requests for `Box<i32>` share one declaration and generated
+AST. It reserves identities before resolving recursive signatures and retains syntax
+until the session ends. Callers pass their analyzer context explicitly.
+
+Requests and deferred body checking are serialized by a recursive mutex. Other threads
+wait for the active request; recursive requests on that thread can use reserved
+identities. Signature and body failures retain their original exception for later
+requests. This protects calls through the service; it does not permit unsynchronized
+access to shared scopes, declaration records, type views, or returned mutable ASTs.
+Analyzer contexts and their defining scopes must remain alive while deferred work uses
+them. This change does not enable parallel body checking.
 
 | Field | Type | Purpose |
 | --- | --- | --- |
-| `templates_` | `map<DeclarationId, Instances>` | Source template ID to its instances; `Instances` maps instance IDs to `shared_ptr<Syntax>`. |
+| `declarations_` | `DeclarationRegistry&` | Session declarations used when reserving instances. |
+| `mutex_` | `recursive_mutex` | Serializes lookup and construction while allowing recursive requests. |
+| `specializations_` | `unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>` | One reserved identity for each template and argument combination. |
+| `entries_` | `map<DeclarationId, Entry>` | Source template, optional frontend key, owned AST, signature preparation state (`Reserved`, `Preparing`, or `Ready`), and retained failure for each instance or generated member. |
+| `pendingBodies_` | `deque<PendingBody>` | Prepared class and callable bodies awaiting explicit analysis. |
 
 ### ConstantValue
 
