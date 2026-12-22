@@ -659,7 +659,7 @@ std::vector<DeclarationId> DeclarationRegistry::getSourceParameters(
   if (!callable) {
     return {};
   }
-  const auto begin = callable->parameters.begin() + callable->hasReceiver;
+  const auto begin = callable->parameters.begin();
   std::vector<DeclarationId> result(begin,
                                     begin + callable->fixedParameterCount);
   if (callable->variadicParameter) {
@@ -672,8 +672,7 @@ std::vector<DeclarationId> DeclarationRegistry::getVariadicParameters(
     DeclarationId id) const {
   const auto& callable =
       dynamic_cast<const CallableDeclarationRecord&>(getDeclarationRecord(id));
-  return {callable.parameters.begin() + callable.hasReceiver +
-              callable.fixedParameterCount,
+  return {callable.parameters.begin() + callable.fixedParameterCount,
           callable.parameters.end()};
 }
 

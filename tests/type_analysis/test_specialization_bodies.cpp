@@ -184,6 +184,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReadsContractWithoutRetainedSyntax) {
   const auto id = context.currentScope().lookupQualifiedFunction("api.convert");
   ASSERT_TRUE(id);
   results->declarations.erase(id);
+  EXPECT_EQ(results->getCallableParamTypes(id),
+            (std::vector<sun::types::TypePtr>{Types::Int32()}));
+  EXPECT_FALSE(results->hasCallableVariadicTypes(id));
+  EXPECT_TRUE(results->getCallableVariadicTypes(id).empty());
   EXPECT_EQ(results->getCallableReturnType(id), Types::Int64());
   const auto signature = results->getCallableSignature(id);
   EXPECT_EQ(signature.qualifiedName, QualifiedName({"api"}, "convert"));
@@ -193,6 +197,84 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReadsContractWithoutRetainedSyntax) {
   ASSERT_EQ(signature.paramTypes.size(), 1u);
   EXPECT_EQ(signature.paramTypes.front(), Types::Int32());
   EXPECT_EQ(signature.returnType, Types::Int64());
+}
+
+/** Receiver exclusion uses contract metadata after frontend inputs are gone. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReadsMethodParametersWithoutSyntax) {
+  prepare(R"(
+    /** Supplies a receiver before its method body is checked. */
+    class Box {
+      /** Leaves body checking for a later phase. */
+      method convert(value: i32) i64 { return missing; }
+    }
+  )");
+  const auto& definition =
+      static_cast<const sun::ast::ClassDefinitionAST&>(*tree->getBody()[0]);
+  const auto id = results->declarationRegistry.getDeclarationId(
+      *definition.getMethods()[0].function);
+  ASSERT_TRUE(id);
+  results->declarations.erase(id);
+  EXPECT_EQ(results->getCallableParamTypes(id),
+            (std::vector<sun::types::TypePtr>{Types::Int32()}));
+}
+
+/** Variadic method contracts keep the receiver outside fixed and pack lists. */
+TEST_F(TypeAnalysis_SpecializationBodies, SeparatesVariadicMethodReceiver) {
+  prepare(R"(
+    /** Supplies a receiver for a variadic method specialization. */
+    class Box {
+      /** Leaves body checking for a later phase. */
+      method convert<T>(value: T, rest...) T { return missing; }
+    }
+  )");
+  const auto owner = context.lookupClass("Box");
+  ASSERT_TRUE(owner);
+  for (const auto& pack :
+       {std::vector<sun::types::TypePtr>{Types::Bool(), Types::Int64()},
+        std::vector<sun::types::TypePtr>{}}) {
+    const auto id = analyzer.generics().instantiateGenericMethod(
+        analyzer, owner, "convert", {Types::Int32()}, pack);
+    ASSERT_TRUE(id);
+    const auto& record = dynamic_cast<const FunctionDeclarationRecord&>(
+        results->declarationRegistry.getDeclarationRecord(id));
+    ASSERT_TRUE(record.receiver);
+    ASSERT_EQ(record.parameters.size(), 1u + pack.size());
+    EXPECT_NE(record.parameters.front(), record.receiver);
+    const auto signature = analyzer.builder().type(record.type);
+    EXPECT_EQ(signature.receiver,
+              results->declarationRegistry.getDeclarationRecord(record.receiver)
+                  .getType());
+    EXPECT_EQ(signature.parameters.size(), record.parameters.size());
+    EXPECT_EQ(record.lifetimes.parameters.size(), record.parameters.size());
+    results->declarations.erase(id);
+    EXPECT_EQ(results->getCallableParamTypes(id),
+              (std::vector<sun::types::TypePtr>{Types::Int32()}));
+    EXPECT_EQ(results->getCallableVariadicTypes(id), pack);
+  }
+}
+
+/** Expanded and empty packs remain distinguishable without retained syntax. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ReadsVariadicParametersWithoutSyntax) {
+  prepare(R"(
+    /** Prepares each pack without checking this invalid body. */
+    function convert<T>(value: T, rest...) T { return missing; }
+  )");
+  const auto generic = context.lookupGenericFunction("convert");
+  ASSERT_TRUE(generic);
+  for (const auto& pack :
+       {std::vector<sun::types::TypePtr>{Types::Bool(), Types::Int64()},
+        std::vector<sun::types::TypePtr>{}}) {
+    const auto id = analyzer.generics().instantiateGenericFunction(
+        analyzer, generic, {Types::Int32()}, pack);
+    ASSERT_TRUE(id);
+    results->declarations.erase(*id);
+    EXPECT_EQ(results->getCallableParamTypes(*id),
+              (std::vector<sun::types::TypePtr>{Types::Int32()}));
+    EXPECT_TRUE(results->hasCallableVariadicTypes(*id));
+    EXPECT_EQ(results->getCallableVariadicTypes(*id), pack);
+    EXPECT_NO_THROW(results->setCallableVariadicTypes(*id, pack));
+  }
 }
 
 /** Body checking cannot replace a completed contract with a different type. */
@@ -205,6 +287,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsChangingPreparedSignature) {
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
   const auto id = results->declarationRegistry.getDeclarationId(function);
   EXPECT_FALSE(results->pendingCallables.contains(id));
+  results->declarations.erase(id);
+  EXPECT_NO_THROW(results->setCallableParamTypes(id, {Types::Int32()}));
+  EXPECT_THROW(results->setCallableParamTypes(id, {Types::Int64()}),
+               sun::support::SunError);
   EXPECT_THROW(results->setCallableReturnType(id, Types::Int64()),
                sun::support::SunError);
   EXPECT_EQ(results->getCallableSignature(id).returnType, Types::Int32());

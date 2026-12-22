@@ -223,8 +223,7 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
         }
       }
       if (proto.hasVariadicParam() &&
-          record.parameters.size() ==
-              record.hasReceiver + record.fixedParameterCount) {
+          record.parameters.size() == record.fixedParameterCount) {
         const auto packSize =
             state_
                 .getCallableVariadicTypes(

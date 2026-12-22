@@ -858,3 +858,26 @@ synchronized publication, and module workers remain outstanding.
 Validation: the full build, four focused checks, and full CTest suite pass,
 with six tests skipped and two disabled. Building and native test execution
 used access outside the sandbox.
+
+### Separate method receivers from explicit parameters
+
+Callable records retain the receiver as a separate declaration local ID, and
+resolved function types retain its type separately. Parameter and lifetime lists
+contain only explicit parameters, including expanded variadic arguments. Prepared
+queries use these records without retained syntax; fixed parameters and empty or
+nonempty packs keep their existing meaning. Receiver lookup reads the canonical
+record rather than a separate construction map.
+
+Signature queries, constructors, interface matching, bound methods, borrow
+checking, Moon export, and tooling use this representation. Resolved calls still
+store operands in evaluation order, with the direct method receiver first. LLVM
+lowering preserves the method ABI, debug parameter numbering, and persistent
+function type identity encoding.
+
+Regression coverage checks syntax-independent queries, receiver separation,
+constructor and iterator publication, and empty and nonempty variadic packs.
+Synchronized publication and module workers remain outstanding.
+
+Validation: the full build, focused checks, and full CTest suite passed before
+this cleanup, with six tests skipped and two disabled. Cleanup validation is
+pending. Native builds and tests require access outside the sandbox.

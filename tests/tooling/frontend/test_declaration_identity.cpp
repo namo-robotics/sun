@@ -1268,11 +1268,16 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& record =
       dynamic_cast<const sun::semantic_analysis::CallableDeclarationRecord&>(
           registry.getSourceDeclaration(function));
-  ASSERT_TRUE(record.hasReceiver);
-  ASSERT_EQ(record.parameters.size(), 2u);
-  EXPECT_EQ(registry.getSourceParameters(function),
-            (std::vector<DeclarationId>{record.parameters[1]}));
-  EXPECT_EQ(registry.getDeclarationRecord(record.parameters[0]).name, "this");
+  ASSERT_TRUE(record.receiver);
+  ASSERT_EQ(record.parameters.size(), 1u);
+  EXPECT_EQ(registry.getSourceParameters(function), record.parameters);
+  EXPECT_EQ(registry.getDeclarationRecord(record.receiver).name, "this");
+  const auto& signature = result.state->types->getCanonicalType(record.type);
+  EXPECT_EQ(signature.receiver,
+            registry.getDeclarationRecord(record.receiver).getType());
+  ASSERT_EQ(signature.parameters.size(), 1u);
+  EXPECT_EQ(signature.parameters[0],
+            registry.getDeclarationRecord(record.parameters[0]).getType());
 }
 
 /** Syntax bindings reject declaration handles from an unrelated registry. */

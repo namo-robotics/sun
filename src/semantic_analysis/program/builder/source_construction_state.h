@@ -58,7 +58,6 @@ struct SourceConstructionState {
   std::map<DeclarationId, program::TypeId> classes;
   std::set<size_t> interfaceTypes;
   std::map<DeclarationId, program::TypeId> interfaces;
-  std::map<DeclarationId, DeclarationId> receivers;
   std::vector<DeclarationId> activeFunctions;
   /** Declarations selected for module construction; records live in the
    * registry. */

@@ -123,9 +123,7 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
 
   const auto& args = proto.getArgs();
   const auto* resolved = signature ? &signature->parameters : nullptr;
-  const size_t parameterOffset =
-      resolved && resolved->size() == args.size() + 1 ? 1 : 0;
-  if (resolved && resolved->size() != args.size() + parameterOffset) {
+  if (resolved && resolved->size() != args.size()) {
     resolved = nullptr;
   }
   for (size_t i = 0; i < args.size(); ++i) {
@@ -133,8 +131,8 @@ std::string renderPrototype(const sun::ast::PrototypeAST& proto,
       out += ", ";
     }
     out += args[i].first + ": ";
-    if (resolved && (*resolved)[i + parameterOffset]) {
-      out += queries.renderType((*resolved)[i + parameterOffset], bindings);
+    if (resolved && (*resolved)[i]) {
+      out += queries.renderType((*resolved)[i], bindings);
     } else {
       out += annotationText(args[i].second, source);
     }

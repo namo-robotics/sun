@@ -650,6 +650,9 @@ void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
                  canonical.getLifetimeParameters().end());
   if (const auto* callable =
           dynamic_cast<const CallableDeclarationRecord*>(&canonical)) {
+    if (callable->receiver) {
+      binders.push_back(callable->receiver);
+    }
     binders.insert(binders.end(), callable->parameters.begin(),
                    callable->parameters.end());
     if (callable->variadicParameter) {
@@ -756,6 +759,9 @@ void SemanticUnitBuilder::trackPersistentIdDependencies(TypeId id) {
     }
   } else {
     auto inputs = type.parameters;
+    if (type.receiver) {
+      inputs.push_back(type.receiver);
+    }
     if (type.element) {
       inputs.push_back(type.element);
     }
@@ -867,8 +873,8 @@ SemanticUnitBuilder::readyPersistentId(TypeId id) const {
         return {};
       }
       std::vector<Id> parameters;
-      for (auto parameter : t.parameters) {
-        auto value = input(parameter);
+      for (size_t i = 0; i < t.getCallOperandCount(); ++i) {
+        auto value = input(t.getCallOperandType(i));
         if (!value) {
           return {};
         }
@@ -1174,6 +1180,9 @@ void SemanticUnitBuilder::selectPublishedTypes() {
         retain = retain && program.declarations_.contains(declaration);
       }
       auto inputs = type.parameters;
+      if (type.receiver) {
+        inputs.push_back(type.receiver);
+      }
       inputs.insert(inputs.end(), type.interfaces.begin(),
                     type.interfaces.end());
       inputs.push_back(type.element);
@@ -1335,12 +1344,12 @@ void SemanticUnitBuilder::constructScalarLifetime(
     const auto& function = semanticFunction(constructor);
     const auto signature = this->type(function.type);
     std::vector<SemanticNodeId> arguments;
-    arguments.push_back(this->buildConvert(
-        signature.parameters.front(), ValueCategory::Value, source, pointer,
-        ConversionKind::RawPointerAsReference));
+    arguments.push_back(
+        this->buildConvert(signature.receiver, ValueCategory::Value, source,
+                           pointer, ConversionKind::RawPointerAsReference));
     for (size_t index = 1; index < call.getArgs().size(); ++index) {
       arguments.push_back(this->argument(
-          *call.getArgs()[index], signature.parameters.at(index), source));
+          *call.getArgs()[index], signature.parameters.at(index - 1), source));
     }
     construction_.nodes.insert_or_assign(
         &call, this->buildCall(unit, ValueCategory::Value, source,
@@ -1591,29 +1600,24 @@ void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
   const auto signature = this->type(function.type);
   std::vector<SemanticNodeId> arguments;
   auto calleeSignature = signature;
-  if (construction_.receivers.contains(target)) {
-    calleeSignature.parameters.erase(calleeSignature.parameters.begin());
-  }
+  calleeSignature.receiver = {};
   this->addSourceValue({this->origin(*call.getCallee()),
                         this->internType(calleeSignature),
                         this->reserveSemanticDeclaration(target)});
-  size_t parameterOffset = 0;
-  if (construction_.receivers.contains(target)) {
+  if (function.receiver) {
     const auto* member =
         dynamic_cast<const ast::MemberAccessAST*>(call.getCallee());
     if (!member) {
       support::logAndThrowError("Method call requires its selected receiver",
                                 call.getLocation());
     }
-    arguments.push_back(this->argument(*member->getObject(),
-                                       signature.parameters.front(), source));
-    parameterOffset = 1;
+    arguments.push_back(
+        this->argument(*member->getObject(), signature.receiver, source));
   }
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
-    if (i + parameterOffset < signature.parameters.size()) {
-      arguments.push_back(
-          this->argument(*call.getArgs()[i],
-                         signature.parameters.at(i + parameterOffset), source));
+    if (i < signature.parameters.size()) {
+      arguments.push_back(this->argument(*call.getArgs()[i],
+                                         signature.parameters.at(i), source));
       continue;
     }
     if (!signature.isCVariadic) {
@@ -1644,7 +1648,7 @@ void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
   std::optional<size_t> interfaceSlot;
   if (function.definition == DefinitionKind::Contract) {
     const auto& members =
-        this->type(this->type(signature.parameters.front()).element).members;
+        this->type(this->type(signature.receiver).element).members;
     interfaceSlot = std::find(members.begin(), members.end(),
                               this->reserveSemanticDeclaration(target)) -
                     members.begin();
@@ -1844,7 +1848,7 @@ void SemanticUnitBuilder::finishIterationConstruction(
     const auto call = this->buildCall(
         signature.result, ValueCategory::Value, source,
         this->reserveSemanticDeclaration(factory->declarationId), function.type,
-        {borrow(container, signature.parameters.at(0))});
+        {borrow(container, signature.receiver)});
     iterator = retain(call, "iteration.iterator");
   }
   const auto& function = semanticFunction(next.declarationId);
@@ -1852,8 +1856,8 @@ void SemanticUnitBuilder::finishIterationConstruction(
   auto value = this->buildCall(
       signature.result, ValueCategory::Value, source,
       this->reserveSemanticDeclaration(next.declarationId), function.type,
-      {borrow(iterator, signature.parameters.at(0)),
-       borrow(container, signature.parameters.at(1))});
+      {borrow(iterator, signature.receiver),
+       borrow(container, signature.parameters.at(0))});
   if (this->type(signature.result).kind == TypeKind::Reference) {
     const auto element = this->type(signature.result).element;
     value = this->buildLoad(element, ValueCategory::Value, source,
@@ -2500,6 +2504,9 @@ void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
     reserveSemanticDeclaration(record.module);
   }
   auto dependencies = record.parameters;
+  if (record.receiver) {
+    dependencies.push_back(record.receiver);
+  }
   dependencies.insert(dependencies.end(), record.lifetimeParameters.begin(),
                       record.lifetimeParameters.end());
   for (auto dependency : dependencies) {
@@ -2527,6 +2534,7 @@ void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
     }
     self(self, description.element);
     self(self, description.result);
+    self(self, description.receiver);
     for (auto parameter : description.parameters) {
       self(self, parameter);
     }
@@ -2862,7 +2870,6 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
         sourceContext().state().declarationRegistry.registerDeclaration(
             semantic_analysis::DeclarationKind::Parameter, "this", localId,
             identity.module, {}, {}, "receiver", 0);
-    construction_.receivers.emplace(localId, receiver);
     TypeRecord reference;
     reference.kind = TypeKind::Reference;
     reference.element =
@@ -2878,10 +2885,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     const auto published = this->reserveSemanticDeclaration(receiver);
     this->defineDeclaration(published, parameter);
     construction_.declarationTypes.emplace(receiver, parameter.type);
-    record.parameters.insert(record.parameters.begin(), published);
-    record.hasReceiver = true;
-    record.lifetimes.parameters.push_back({});
-    signature.parameters.push_back(parameter.type);
+    record.receiver = published;
+    signature.receiver = parameter.type;
   }
   for (size_t i = 0; i < resolved.paramTypes.size(); ++i) {
     const bool packed = i >= proto.getArgs().size();
@@ -2913,7 +2918,7 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     const auto parameterOutput = this->reserveSemanticDeclaration(parameterId);
     this->defineDeclaration(parameterOutput, parameter);
     construction_.declarationTypes.emplace(parameterId, parameter.type);
-    require(record.parameters.at(i + record.hasReceiver) == parameterOutput,
+    require(record.parameters.at(i) == parameterOutput,
             "Parameter construction changed its registered identity");
     signature.parameters.push_back(parameter.type);
   }
@@ -3074,7 +3079,7 @@ void SemanticUnitBuilder::constructBoundMethod(
   using namespace program;
   const auto& function = semanticFunction(method.declarationId);
   const auto signature = this->type(function.type);
-  const auto receiverType = signature.parameters.at(0);
+  const auto receiverType = signature.receiver;
   const auto source = this->origin(member);
   const auto receiver =
       this->argument(*member.getObject(), receiverType, source);
@@ -3083,7 +3088,7 @@ void SemanticUnitBuilder::constructBoundMethod(
   const auto closure = this->buildClosure(
       this->type(type), ValueCategory::Value, source,
       this->reserveSemanticDeclaration(method.declarationId),
-      {{function.parameters.at(0), storage,
+      {{function.receiver, storage,
         method.isConst ? CaptureMode::Borrow : CaptureMode::BorrowMutable}},
       {{}, true});
   construction_.nodes.insert_or_assign(&member, closure);
@@ -3094,10 +3099,9 @@ DeclarationId SemanticUnitBuilder::semanticReceiver(
   if (!constructionEnabled()) {
     return {};
   }
-  const auto found = construction_.receivers.find(
-      sourceContext().declarationRegistry().getDeclarationId(function));
-  return found == construction_.receivers.end() ? DeclarationId{}
-                                                : found->second;
+  return static_cast<const FunctionDeclarationRecord&>(
+             registry_->getSourceDeclaration(function))
+      .receiver;
 }
 
 void SemanticUnitBuilder::beginFunctionConstruction(
@@ -3448,12 +3452,12 @@ std::vector<program::SemanticNodeId> SemanticUnitBuilder::indexArguments(
     program::SourceOrigin source) {
   using namespace program;
   const auto signature = this->type(semanticFunction(method).type);
-  if (signature.parameters.size() < 2) {
+  if (!signature.receiver || signature.parameters.empty()) {
     support::logAndThrowError(
         "Index method requires receiver and index parameters");
   }
-  const auto receiver = this->type(signature.parameters[0]);
-  const auto indices = this->type(signature.parameters[1]);
+  const auto receiver = this->type(signature.receiver);
+  const auto indices = this->type(signature.parameters[0]);
   if (receiver.kind != TypeKind::Reference ||
       indices.kind != TypeKind::Reference ||
       this->type(indices.element).kind != TypeKind::Array ||
@@ -3461,11 +3465,11 @@ std::vector<program::SemanticNodeId> SemanticUnitBuilder::indexArguments(
     support::logAndThrowError("Index method requires a borrowed index array");
   }
   return {
-      this->buildConvert(signature.parameters[0], ValueCategory::Value, source,
+      this->buildConvert(signature.receiver, ValueCategory::Value, source,
                          index.receiverStorage,
                          receiver.isMutable ? ConversionKind::BorrowMutable
                                             : ConversionKind::Borrow),
-      this->buildConvert(signature.parameters[1], ValueCategory::Value, source,
+      this->buildConvert(signature.parameters[0], ValueCategory::Value, source,
                          index.indicesStorage, ConversionKind::ArrayToView)};
 }
 
@@ -3932,7 +3936,7 @@ void SemanticUnitBuilder::constructIndexedAssignment(
     const auto signature = this->type(function.type);
     auto arguments = this->indexArguments(index, setter, source);
     arguments.push_back(
-        this->convertCheckedValue(value, signature.parameters.at(2), source));
+        this->convertCheckedValue(value, signature.parameters.at(1), source));
     const auto call = this->buildCall(
         signature.result, ValueCategory::Value, source,
         this->reserveSemanticDeclaration(setter), function.type, arguments);
@@ -4217,7 +4221,7 @@ void SemanticUnitBuilder::constructClass(
     const auto signature = this->type(semanticFunction(constructor).type);
     for (size_t index = 0; index < arguments.size(); ++index) {
       value.arguments.push_back(this->argument(
-          *arguments[index], signature.parameters.at(index + 1), value.origin));
+          *arguments[index], signature.parameters.at(index), value.origin));
     }
   } else {
     if (!arguments.empty() || selected.getMethod("init")) {
@@ -4656,7 +4660,7 @@ void SemanticUnitBuilder::constructAssignment(
     const auto signature = this->type(function.type);
     auto arguments = this->indexArguments(index, setter, source);
     arguments.push_back(this->convertCheckedValue(
-        computed, signature.parameters.at(2), source));
+        computed, signature.parameters.at(1), source));
     const auto call = this->buildCall(
         signature.result, ValueCategory::Value, source,
         this->reserveSemanticDeclaration(setter), function.type, arguments);
@@ -5086,11 +5090,6 @@ SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
           &registry_->getDeclarationRecord(id));
       if (callable && callable->type) {
         construction_.functions.insert(id);
-        if (!callable->parameters.empty() &&
-            registry_->getDeclarationRecord(callable->parameters.front())
-                    .name == "this") {
-          construction_.receivers.emplace(id, callable->parameters.front());
-        }
       }
     }
     return;
@@ -5996,13 +5995,13 @@ void SemanticUnitBuilder::validate() const {
         (type.kind == TypeKind::Function || type.kind == TypeKind::Lambda) &&
             (type.isCVariadic
                  ? declaration.definition == DefinitionKind::Foreign &&
-                       args.size() >= type.parameters.size()
-                 : type.parameters.size() == args.size()),
+                       args.size() >= type.getCallOperandCount()
+                 : type.getCallOperandCount() == args.size()),
         "Call arguments do not match resolved signature");
     for (size_t i = 0; i < args.size(); ++i) {
       category(args[i], ValueCategory::Value);
-      if (i < type.parameters.size()) {
-        require(p.tree().node(args[i]).type == type.parameters[i],
+      if (i < type.getCallOperandCount()) {
+        require(p.tree().node(args[i]).type == type.getCallOperandType(i),
                 "Call argument requires an explicit conversion");
       } else {
         const auto& argument = p.types().get(p.tree().node(args[i]).type);
@@ -6038,6 +6037,11 @@ void SemanticUnitBuilder::validate() const {
     }
     if (t.result) {
       p.types().get(t.result);
+    }
+    if (t.receiver) {
+      require(t.kind == TypeKind::Function &&
+                  p.types().get(t.receiver).kind == TypeKind::Reference,
+              "Only method signatures have a reference receiver");
     }
     for (auto parameter : t.parameters) {
       p.types().get(parameter);
@@ -6170,6 +6174,9 @@ void SemanticUnitBuilder::validate() const {
       pending.emplace_back(index, true);
       const auto& type = p.types_->records_[index];
       auto edges = type.parameters;
+      if (type.receiver) {
+        edges.push_back(type.receiver);
+      }
       if (type.element) {
         edges.push_back(type.element);
       }
@@ -6256,11 +6263,11 @@ void SemanticUnitBuilder::validate() const {
           p.declarations().get<FunctionDeclarationRecord>(klass->destructor);
       const auto& signature = p.types().get(destructor.type);
       require(destructor.owner == p.types().get(klass->type).declaration &&
-                  signature.parameters.size() == 1 &&
+                  signature.receiver && signature.parameters.empty() &&
                   p.types().get(signature.result).kind == TypeKind::Void,
               "Class destructor must select an owned method with one receiver "
               "and no result");
-      const auto& receiver = p.types().get(signature.parameters.front());
+      const auto& receiver = p.types().get(signature.receiver);
       require(receiver.kind == TypeKind::Reference &&
                   receiver.element == klass->type && receiver.isMutable,
               "Class destructor must borrow its own mutable storage");
@@ -6273,9 +6280,9 @@ void SemanticUnitBuilder::validate() const {
               "An interface method contract requires an interface owner and no "
               "executable body");
       const auto& signature = p.types().get(d.getType());
-      require(!signature.parameters.empty(),
+      require(bool(signature.receiver),
               "Interface contract requires a receiver");
-      const auto& receiver = p.types().get(signature.parameters.front());
+      const auto& receiver = p.types().get(signature.receiver);
       require(receiver.kind == TypeKind::Reference &&
                   receiver.element == p.declarations().get(d.owner).getType(),
               "Interface contract must borrow its declared receiver type");
@@ -6347,14 +6354,10 @@ void SemanticUnitBuilder::validate() const {
         require(
             contract.definition == DefinitionKind::Contract &&
                 method.owner == p.types().get(klass->type).declaration &&
-                compatibleResult &&
-                required.parameters.size() == supplied.parameters.size() &&
-                !required.parameters.empty() &&
+                compatibleResult && required.receiver && supplied.receiver &&
                 (!contract.isConstMethod || method.isConstMethod) &&
                 supplied.requiresUnsafe == required.requiresUnsafe &&
-                std::equal(required.parameters.begin() + 1,
-                           required.parameters.end(),
-                           supplied.parameters.begin() + 1),
+                required.parameters == supplied.parameters,
             "Interface implementation does not match its selected contract");
       }
     }
@@ -6394,10 +6397,20 @@ void SemanticUnitBuilder::validate() const {
               "Declared lifetime has the wrong owner or kind");
     }
     if (callableRecord) {
-      require(
-          callableRecord->fixedParameterCount + callableRecord->hasReceiver <=
-              callableRecord->parameters.size(),
-          "Source parameter boundary exceeds the callable parameter list");
+      require(callableRecord->fixedParameterCount <=
+                  callableRecord->parameters.size(),
+              "Source parameter boundary exceeds the callable parameter list");
+      if (callableRecord->receiver) {
+        const auto& receiver = p.declarations().get(callableRecord->receiver);
+        require(d.getKind() == DeclarationKind::Function &&
+                    receiver.getKind() == DeclarationKind::Parameter &&
+                    receiver.owner == p.declarations_.ids_[i] &&
+                    std::find(callableRecord->parameters.begin(),
+                              callableRecord->parameters.end(),
+                              callableRecord->receiver) ==
+                        callableRecord->parameters.end(),
+                "Receiver must be a separate parameter owned by its callable");
+      }
       for (auto parameterId : callableRecord->parameters) {
         const auto& parameter = p.declarations().get(parameterId);
         require(parameter.getKind() == DeclarationKind::Parameter &&
@@ -6416,20 +6429,24 @@ void SemanticUnitBuilder::validate() const {
                     callableRecord->parameters.end(),
             "Source pack binder must be distinct from executable parameters");
       }
-      if (!callableRecord->parameters.empty() &&
-          d.definition != DefinitionKind::Template) {
+      if (d.definition != DefinitionKind::Template) {
         const auto& signature = p.types().get(d.getType());
-        require(callable(d.getKind()) && callableRecord->parameters.size() ==
-                                             signature.parameters.size(),
-                "Callable parameter declarations do not match its signature");
+        require(bool(callableRecord->receiver) == bool(signature.receiver) &&
+                    (!callableRecord->receiver ||
+                     p.declarations().get(callableRecord->receiver).getType() ==
+                         signature.receiver),
+                "Callable receiver does not match its signature");
+        require(
+            (callableRecord->parameters.empty() && !callableRecord->receiver) ||
+                callableRecord->parameters.size() ==
+                    signature.parameters.size(),
+            "Callable parameter declarations do not match its signature");
         for (size_t parameter = 0;
              parameter < callableRecord->parameters.size(); ++parameter) {
           const auto& value =
               p.declarations().get(callableRecord->parameters[parameter]);
-          require(value.getKind() == DeclarationKind::Parameter &&
-                      value.owner == p.declarations_.ids_[i] &&
-                      value.getType() == signature.parameters[parameter],
-                  "Callable parameter has the wrong owner or type");
+          require(value.getType() == signature.parameters[parameter],
+                  "Callable parameter does not match its signature type");
         }
       }
       std::set<size_t> captureDeclarations;
@@ -7334,9 +7351,9 @@ void SemanticUnitBuilder::validate() const {
           const auto& method =
               p.declarations().get<FunctionDeclarationRecord>(op.method);
           const auto& signature = p.types().get(method.type);
-          require(!signature.parameters.empty(),
+          require(bool(signature.receiver),
                   "Const method result view requires its receiver parameter");
-          const auto& receiver = p.types().get(signature.parameters.front());
+          const auto& receiver = p.types().get(signature.receiver);
           require(
               receiver.kind == TypeKind::Reference && !receiver.isMutable &&
                   p.types().get(receiver.element).kind == TypeKind::Nominal &&
@@ -7600,10 +7617,11 @@ void SemanticUnitBuilder::validate() const {
           const auto& signature = p.types().get(d.getType());
           require(
               callable(d.getKind()) && signature.kind == TypeKind::Function &&
-                  signature.parameters.size() == op.arguments.size() + 1 &&
+                  signature.receiver &&
+                  signature.parameters.size() == op.arguments.size() &&
                   p.types().get(signature.result).kind == TypeKind::Void,
               "Constructor requires a receiver and matching argument arity");
-          const auto& receiver = p.types().get(signature.parameters.front());
+          const auto& receiver = p.types().get(signature.receiver);
           require(receiver.kind == TypeKind::Reference && receiver.isMutable &&
                       receiver.element == n.type &&
                       d.owner == constructed.declaration,
@@ -7612,7 +7630,7 @@ void SemanticUnitBuilder::validate() const {
           for (size_t index = 0; index < op.arguments.size(); ++index) {
             category(op.arguments[index], ValueCategory::Value);
             require(p.tree().node(op.arguments[index]).type ==
-                        signature.parameters[index + 1],
+                        signature.parameters[index],
                     "Constructor argument requires an explicit conversion");
           }
         } else {
@@ -7660,21 +7678,20 @@ void SemanticUnitBuilder::validate() const {
                       DeclarationKind::Class &&
                   method.kind == TypeKind::Function &&
                   value.kind == TypeKind::Lambda && value.hasRefEnvironment &&
-                  method.parameters.size() == value.parameters.size() + 1 &&
+                  method.receiver && !value.receiver &&
                   method.result == value.result &&
                   method.canThrow == value.canThrow &&
                   method.requiresUnsafe == value.requiresUnsafe &&
-                  std::equal(value.parameters.begin(), value.parameters.end(),
-                             method.parameters.begin() + 1) &&
+                  method.parameters == value.parameters &&
                   op.captures.size() == 1 && !op.environment,
               "Bound method must retain its selected signature and receiver");
-          const auto& receiver = p.types().get(method.parameters.front());
+          const auto& receiver = p.types().get(method.receiver);
           const auto& capture = op.captures.front();
           category(capture.value, ValueCategory::Storage);
           require(n.category == ValueCategory::Value &&
                       receiver.kind == TypeKind::Reference &&
                       receiver.element == p.tree().node(capture.value).type &&
-                      capture.declaration == function.parameters.front() &&
+                      capture.declaration == function.receiver &&
                       capture.mode == (receiver.isMutable
                                            ? CaptureMode::BorrowMutable
                                            : CaptureMode::Borrow),
@@ -7800,9 +7817,9 @@ void SemanticUnitBuilder::validate() const {
         require(callable(next.getKind()) &&
                     next.owner == iterator.declaration &&
                     signature.result == protocol.resultType &&
-                    signature.parameters.size() == 1,
+                    signature.receiver && signature.parameters.empty(),
                 "Iteration next method has the wrong signature");
-        const auto& container = p.types().get(signature.parameters.front());
+        const auto& container = p.types().get(signature.receiver);
         require(container.kind == TypeKind::Reference &&
                     container.element == p.tree().node(op.iterable).type,
                 "Iteration next method requires the container by reference");

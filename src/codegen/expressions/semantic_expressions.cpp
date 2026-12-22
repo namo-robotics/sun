@@ -1150,10 +1150,9 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
           program.types().get(call.signature).canThrow, "");
       if (state_.semanticUnit().suppressesCleanup(id)) {
         scopes.markSemanticMoved(
-            receiver,
-            program.types()
-                .get(program.types().get(call.signature).parameters.front())
-                .element);
+            receiver, program.types()
+                          .get(program.types().get(call.signature).receiver)
+                          .element);
       }
       auto* value =
           (program.types().get(node.type).kind == TypeKind::StaticPointer ||
