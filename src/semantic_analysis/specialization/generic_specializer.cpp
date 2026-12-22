@@ -541,12 +541,12 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       PrototypeAST& clonedProto =
           const_cast<PrototypeAST&>(methodClone.function->getProto());
       context.expressionFacts().setName(clonedProto, signature.qualifiedName);
-      context.state()
-          .getCallable(clonedProto)
-          .setResolvedParamTypes(paramTypes);
-      context.state()
-          .getCallable(clonedProto)
-          .setResolvedReturnType(returnType);
+      context.state().setCallableParamTypes(
+          context.state().declarationRegistry.getDeclarationId(clonedProto),
+          paramTypes);
+      context.state().setCallableReturnType(
+          context.state().declarationRegistry.getDeclarationId(clonedProto),
+          returnType);
 
       // Register the method by its source name (skip if type already
       // exists)
@@ -795,11 +795,10 @@ void GenericSpecializer::analyzeCallableBody(
   auto& context = getContext(analyzer);
   analyzer.requireBodyAnalysisAllowed(ast);
   const auto& proto = ast.getProto();
-  const auto& paramTypes =
-      context.state().getCallable(proto).getResolvedParamTypes();
-  auto returnType = context.state().getCallable(proto).getResolvedReturnType();
-  analyzer.builder().beginFunctionDeclarationConstruction(
-      context.declarationRegistry().getDeclarationId(ast));
+  const auto declaration = context.declarationRegistry().getDeclarationId(ast);
+  const auto& paramTypes = context.state().getCallableParamTypes(declaration);
+  auto returnType = context.state().getCallableReturnType(declaration);
+  analyzer.builder().beginFunctionDeclarationConstruction(declaration);
   if (proto.isConstMethod()) {
     returnType = analyzer.typeResolver().createConstView(returnType);
   }
@@ -818,7 +817,7 @@ void GenericSpecializer::analyzeCallableBody(
         proto.getArgs()[i].first, paramTypes[i], true, false,
         context.declarationRegistry().getSourceParameters(proto).at(i));
   }
-  for (const auto& capture : context.state().getCallable(proto).getCaptures()) {
+  for (const auto& capture : context.state().getCallableCaptures(declaration)) {
     context.declareVariable(capture.name, capture.type, false, capture.isConst,
                             capture.declarationId);
   }
@@ -846,8 +845,8 @@ void GenericSpecializer::declareVariadicPack(SemanticAnalyzer& analyzer,
   }
 
   const sun::ast::VariadicParam& pack = proto.getVariadicParam();
-  const auto& types =
-      context.state().getCallable(proto).getResolvedVariadicTypes();
+  const auto& types = context.state().getCallableVariadicTypes(
+      context.state().declarationRegistry.getDeclarationId(proto));
 
   // The pack itself, so `args...` in the body can be expanded into concrete
   // typed arguments. Recorded even when empty — an empty pack expands to no
@@ -872,9 +871,9 @@ void GenericSpecializer::applyVariadicParamTypes(
   auto& context = getContext(analyzer);
   // The pack's arity and element types come from the call, which is what lets
   // one `create<Point>` site select init(i32) and another init(i32, i32).
-  context.state()
-      .getCallable(clonedProto)
-      .setResolvedVariadicTypes(variadicArgTypes);
+  context.state().setCallableVariadicTypes(
+      context.state().declarationRegistry.getDeclarationId(clonedProto),
+      variadicArgTypes);
 
   // A bare `args...` takes whatever the call passes. Anything other than
   // `_params_of<T>` is recorded and left unchecked.
@@ -908,9 +907,9 @@ void GenericSpecializer::applyVariadicParamTypes(
                        loc);
     }
     if (constructor) {
-      context.state()
-          .getCallable(clonedProto)
-          .setResolvedVariadicTypes(constructor->paramTypes);
+      context.state().setCallableVariadicTypes(
+          context.state().declarationRegistry.getDeclarationId(clonedProto),
+          constructor->paramTypes);
     }
     return;
   }
@@ -939,7 +938,9 @@ void GenericSpecializer::applyVariadicParamTypes(
                            got,
                        loc);
     }
-    context.state().getCallable(clonedProto).setResolvedVariadicTypes(*params);
+    context.state().setCallableVariadicTypes(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        *params);
   }
 }
 
@@ -1066,7 +1067,8 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
 
     // Substitute capture types (field-by-field rebuild; keep byRef intact)
     std::vector<sun::semantic_analysis::Capture> substitutedCaptures;
-    for (const auto& cap : context.state().getCallable(proto).getCaptures()) {
+    for (const auto& cap : context.state().getCallableCaptures(
+             context.state().declarationRegistry.getDeclarationId(proto))) {
       sun::semantic_analysis::Capture subCap = cap;
       subCap.type = analyzer.typeResolver().substituteTypeParameters(cap.type);
       substitutedCaptures.push_back(subCap);
@@ -1090,9 +1092,15 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
 
     clonedProto.clearTypeParameters();
     context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
-    context.state().getCallable(clonedProto).setResolvedParamTypes(paramTypes);
-    context.state().getCallable(clonedProto).setResolvedReturnType(returnType);
-    context.state().getCallable(clonedProto).setCaptures(substitutedCaptures);
+    context.state().setCallableParamTypes(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        paramTypes);
+    context.state().setCallableReturnType(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        returnType);
+    context.state().setCallableCaptures(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        substitutedCaptures);
 
     if (variadicArgTypes) {
       applyVariadicParamTypes(analyzer, clonedProto, proto, *variadicArgTypes,
@@ -1277,8 +1285,12 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
 
     // Store resolved types on prototype for codegen
     context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
-    context.state().getCallable(clonedProto).setResolvedParamTypes(paramTypes);
-    context.state().getCallable(clonedProto).setResolvedReturnType(returnType);
+    context.state().setCallableParamTypes(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        paramTypes);
+    context.state().setCallableReturnType(
+        context.state().declarationRegistry.getDeclarationId(clonedProto),
+        returnType);
 
     if (proto.hasVariadicParam() && variadicArgTypes) {
       applyVariadicParamTypes(analyzer, clonedProto, proto, *variadicArgTypes,
@@ -1535,9 +1547,11 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           auto& proto = const_cast<PrototypeAST&>(function->getProto());
           context.expressionFacts().setName(
               proto, context.expressionFacts().name(original.getProto()));
-          context.state().getCallable(proto).setResolvedParamTypes(
+          context.state().setCallableParamTypes(
+              context.state().declarationRegistry.getDeclarationId(proto),
               member->paramTypes);
-          context.state().getCallable(proto).setResolvedReturnType(
+          context.state().setCallableReturnType(
+              context.state().declarationRegistry.getDeclarationId(proto),
               member->returnType);
           function->setPrecompiled(false);
           retainSyntax(context.declarationRegistry().getDeclarationId(original),

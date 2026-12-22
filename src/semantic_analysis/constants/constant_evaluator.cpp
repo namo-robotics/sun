@@ -1020,14 +1020,14 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
                   ", which has not been analyzed at this point; declare " +
                   name + " above the first use of the value");
   }
-  for (const auto& paramType :
-       analysis_.getCallable(proto).getResolvedParamTypes()) {
+  const auto paramTypes =
+      analysis_.getCallableParamTypes(declarations_.getDeclarationId(proto));
+  for (const auto& paramType : paramTypes) {
     if (!paramType || paramType->isReference()) {
       return refuse("calls " + name + ", which takes a reference");
     }
   }
-  if (call.getArgs().size() !=
-          analysis_.getCallable(proto).getResolvedParamTypes().size() ||
+  if (call.getArgs().size() != paramTypes.size() ||
       declarations_.getSourceParameters(proto).size() !=
           call.getArgs().size()) {
     return refuse("calls " + name + " in a form the compiler cannot evaluate");
@@ -1054,7 +1054,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
   // Arguments are evaluated in the caller, then become the callee's
   // parameters, converted as a call converts them.
   Frame frame;
-  const auto& paramTypes = analysis_.getCallable(proto).getResolvedParamTypes();
+  const auto& paramTypes = analysis_.getCallableParamTypes(
+      analysis_.declarationRegistry.getDeclarationId(proto));
   const auto& paramIds = declarations_.getSourceParameters(proto);
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
     auto argument = evaluateExpression(*call.getArgs()[i]);

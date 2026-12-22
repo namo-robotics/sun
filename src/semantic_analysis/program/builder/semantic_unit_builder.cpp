@@ -78,7 +78,6 @@
 #include "semantic_analysis/declarations/records/parameter_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
-#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -138,6 +137,7 @@
 #include "semantic_analysis/program/value_properties.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -2753,6 +2753,9 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
   auto& record = selectDeclaration<FunctionDeclarationRecord>(
       construction_.functions, localId);
   record.name = proto.getName();
+  record.qualifiedName = sourceContext().state().getDeclarationName(localId);
+  record.visibility = function.getVisibility();
+  record.isForwardDeclaration = forward;
   record.definition = forward                    ? DefinitionKind::Contract
                       : function.isCExtern()     ? DefinitionKind::Foreign
                       : function.isPrecompiled() ? DefinitionKind::Imported
@@ -2963,6 +2966,7 @@ program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
   auto& record = selectDeclaration<LambdaDeclarationRecord>(
       construction_.functions, local);
   record.name = lambda.getProto().getName();
+  record.qualifiedName = signature.qualifiedName;
   record.type = this->type(type);
   record.definition = DefinitionKind::Executable;
   record.owner = identity.owner
@@ -5102,6 +5106,7 @@ SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
     const auto inputs = context.state().getCallableSignature(id);
     auto& record = mutableDeclaration<FunctionDeclarationRecord>(id);
     record.definition = DefinitionKind::Contract;
+    record.qualifiedName = inputs.qualifiedName;
     TypeRecord signature;
     signature.kind = TypeKind::Function;
     signature.result = type(inputs.returnType);

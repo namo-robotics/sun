@@ -109,8 +109,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_EQ(
       table.getDeclarationRecord(table.getDeclarationId(secondLocal)).owner,
       table.getDeclarationId(second));
-  EXPECT_FALSE(
-      tableState.getCallable(first.getProto()).hasResolvedParamTypes());
+  EXPECT_FALSE(tableState.hasCallableParamTypes(
+      tableState.declarationRegistry.getDeclarationId(first.getProto())));
   EXPECT_EQ(table.getDeclarationId(first),
             table.getDeclarationId(first.getProto()));
   auto size = table.getDeclarationCount();
@@ -819,8 +819,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   visit(*first.ast);
   ASSERT_NE(lambda, nullptr);
   const auto& proto = lambda->getProto();
-  ASSERT_EQ(first.state->getCallable(proto).getCaptures().size(), 1u);
-  const auto capture = first.state->getCallable(proto).getCaptures()[0];
+  ASSERT_EQ(first.state
+                ->getCallableCaptures(
+                    first.state->declarationRegistry.getDeclarationId(proto))
+                .size(),
+            1u);
+  const auto capture = first.state->getCallableCaptures(
+      first.state->declarationRegistry.getDeclarationId(proto))[0];
   const auto id = first.state->declarationRegistry.getDeclarationId(*(lambda));
   EXPECT_EQ(first.state->declarationRegistry
                 .getDeclarationRecord(capture.declarationId)
@@ -830,14 +835,18 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
   auto clone = lambda->clone();
   const auto& cloned = static_cast<const LambdaAST&>(*clone).getProto();
-  EXPECT_FALSE(first.state->getCallable(cloned).hasClosure());
+  EXPECT_FALSE(first.state->hasCallableClosure(
+      first.state->declarationRegistry.getDeclarationId(cloned)));
   EXPECT_EQ(cloned.getRefCaptureNames(), proto.getRefCaptureNames());
   EXPECT_EQ(cloned.getConstRefCaptureNames(), proto.getConstRefCaptureNames());
 
   auto second = driver->analyzeString(source);
   ASSERT_FALSE(second.error);
   driver.reset();
-  EXPECT_EQ(first.state->getCallable(proto).getCaptures()[0].declarationId,
+  EXPECT_EQ(first.state
+                ->getCallableCaptures(
+                    first.state->declarationRegistry.getDeclarationId(proto))[0]
+                .declarationId,
             capture.declarationId);
   EXPECT_EQ(first.state->declarationRegistry
                 .getDeclarationRecord(capture.declarationId)
@@ -848,8 +857,10 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
   first.state->pendingCallables.clear();
   EXPECT_EQ(first.state->declarationRegistry.getDeclarationId(*(lambda)), id);
-  EXPECT_TRUE(first.state->getCallable(proto).hasClosure());
-  EXPECT_TRUE(first.state->getCallable(proto).hasRefCaptures());
+  EXPECT_TRUE(first.state->hasCallableClosure(
+      first.state->declarationRegistry.getDeclarationId(proto)));
+  EXPECT_TRUE(first.state->hasCallableRefCaptures(
+      first.state->declarationRegistry.getDeclarationId(proto)));
   EXPECT_EQ(proto.getConstRefCaptureNames(), std::vector<std::string>{"value"});
   first.state->declarations.clear();
   const auto signature = first.state->getCallableSignature(id);
@@ -860,11 +871,16 @@ TEST(Tooling_Frontend_DeclarationIdentity,
             sun::semantic_analysis::CaptureKind::Borrow);
 
   visit(*second.ast);
-  ASSERT_EQ(second.state->getCallable(lambda->getProto()).getCaptures().size(),
+  ASSERT_EQ(second.state
+                ->getCallableCaptures(
+                    second.state->declarationRegistry.getDeclarationId(
+                        lambda->getProto()))
+                .size(),
             1u);
   second.state->pendingCallables.clear();
   EXPECT_TRUE(second.state->declarationRegistry.getDeclarationId(*(lambda)));
-  EXPECT_TRUE(second.state->getCallable(lambda->getProto()).hasClosure());
+  EXPECT_TRUE(second.state->hasCallableClosure(
+      second.state->declarationRegistry.getDeclarationId(lambda->getProto())));
   EXPECT_EQ(lambda->getProto().getConstRefCaptureNames(),
             std::vector<std::string>{"value"});
 }
@@ -1285,8 +1301,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto& registry = state.declarationRegistry;
   const auto source = registry.getSourceParameters(function);
   ASSERT_EQ(source.size(), 2u);
-  state.getCallable(function.getProto())
-      .setResolvedVariadicTypes({Types::Int32(), Types::Bool()});
+  state.setCallableVariadicTypes(
+      state.declarationRegistry.getDeclarationId(function.getProto()),
+      {Types::Int32(), Types::Bool()});
   pass.run(*syntax);
   const auto& record =
       dynamic_cast<const sun::semantic_analysis::CallableDeclarationRecord&>(

@@ -262,13 +262,15 @@ void ClassAnalyzer::declareClassMethods(
     std::string methodNameForScope = proto.getName();
     std::vector<TypePtr> methodParamTypes;
     methodParamTypes.push_back(classType);  // this parameter
-    for (const auto& pt :
-         ctx_.state().getCallable(proto).getResolvedParamTypes()) {
+    for (const auto& pt : ctx_.state().getCallableParamTypes(
+             ctx_.state().declarationRegistry.getDeclarationId(proto))) {
       methodParamTypes.push_back(pt);
     }
     TypePtr returnType =
-        ctx_.state().getCallable(proto).hasResolvedReturnType()
-            ? ctx_.state().getCallable(proto).getResolvedReturnType()
+        ctx_.state().hasCallableReturnType(
+            ctx_.state().declarationRegistry.getDeclarationId(proto))
+            ? ctx_.state().getCallableReturnType(
+                  ctx_.state().declarationRegistry.getDeclarationId(proto))
             : Types::Void();
     CallableInputs methodInfo{returnType, methodParamTypes, {}};
     methodInfo.declarationId =
@@ -288,7 +290,9 @@ void ClassAnalyzer::analyzeClassMethods(
         ctx_.declarationRegistry().getDeclarationId(*methodDecl.function));
     const auto& proto = methodDecl.function->getProto();
     auto* member = classType->getMethodForArgs(
-        proto.getName(), prototypes.getCallable(proto).getResolvedParamTypes());
+        proto.getName(),
+        prototypes.getCallableParamTypes(
+            prototypes.declarationRegistry.getDeclarationId(proto)));
     if (member && member->defaultImplementation) {
       if (proto.isGeneric()) {
         auto info =

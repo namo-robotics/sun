@@ -122,7 +122,7 @@ Canonical callable types, parameters, lifetime contracts, and captures belong to
 declaration records. Frontend type views decode those types when a checker needs
 `TypePtr`; they do not retain another signature. `CallableInputs` is a temporary
 value used during resolution and individual checks, never a scope or cache entry.
-`CallableConstructionData` retains unfinished parameters, results, packs, and
+`CallableAnalysisState` retains unfinished parameters, results, packs, and
 captures by declaration ID and is erased when the contract is prepared. Repeated
 preparation must preserve a completed signature. Dependent templates retain their
 unfinished inputs until specialization; an unresolved pack is distinct from an
@@ -133,8 +133,10 @@ body emission. Canonical types remain with the analysis session after publicatio
 Output selection separately includes required declarations and excludes unused
 imported dependencies, while the published type table owns an isolated selection.
 Published callable data and captures remain usable after frontend construction
-entries are released. Source syntax and qualified source names remain frontend
-inputs; generated syntax is owned by the instance collections. Intrinsics have
+entries are released. Prepared callable records also retain qualified source names,
+visibility, and forward-declaration status, so signature lookup does not read
+retained syntax or defining scopes. Source syntax remains a frontend input;
+generated syntax is owned by the instance collections. Intrinsics have
 IDs and explicit compiler-owned prototypes because they lack function syntax.
 The old function-info and prototype-facts signature stores have been removed.
 This remains serial preparation; synchronization for parallel workers is separate
@@ -235,7 +237,7 @@ published programs own isolated records.
 | `classConstruction` | `unordered_map<DeclarationId, ClassConstructionData>` | Class shape preparation progress, allocated on demand. |
 | `declarationRegistry` | `DeclarationRegistry` | Declaration identities, records, and definition states. |
 | `expressions` | `ExpressionFacts` | Types and decisions associated with source expressions. |
-| `pendingCallables` | `unordered_map<DeclarationId, CallableConstructionData>` | Unfinished callable contracts; erased when prepared. |
+| `pendingCallables` | `unordered_map<DeclarationId, CallableAnalysisState>` | Unfinished callable contracts; erased when prepared. |
 | `types` | `shared_ptr<TypeRegistry>` | Frontend type views and access to canonical types. |
 | `specializer` | `GenericSpecializer` | Synchronized specialization lookup, construction, generated syntax ownership, and deferred bodies. |
 
@@ -430,11 +432,17 @@ checks or method bodies.
 | --- | --- | --- |
 | `shapeState` | `ClassShapePreparationState` | `Unprepared`, `Preparing`, `Ready`, or `Failed`; absence of the construction entry also means unprepared. |
 
-### CallableConstructionData
+### CallableAnalysisState
 
-[CallableConstructionData](callable_construction.h) holds unfinished callable inputs
+[CallableAnalysisState](callable_analysis_state.h) holds unfinished callable inputs
 until the canonical contract is prepared. Dependent templates retain these inputs until
 specialization; a missing pack differs from a resolved empty pack.
+
+Callable access methods live on `SemanticAnalysisState` and take declaration local
+IDs. For example, `getCallableReturnType(id)` reads pending inputs before
+preparation and the canonical signature afterward. Setters store pending inputs
+or verify agreement with an already prepared signature; there is no separate
+access object.
 
 | Field | Type | Purpose |
 | --- | --- | --- |
@@ -620,6 +628,7 @@ lists its additional fields.
 
 | Field | Type | Purpose |
 | --- | --- | --- |
+| `qualifiedName`, `visibility`, `isForwardDeclaration` | `QualifiedName`, `Visibility`, `bool` | Definition-site lookup facts retained without frontend syntax. |
 | `body` | `SemanticNodeId` | Executable root block, or an absent ID for bodyless code. |
 | `parameters` | `vector<DeclarationId>` | Ordered parameters, including expanded variadic parameters. |
 | `fixedParameterCount`, `hasReceiver` | `size_t`, `bool` | Source parameter boundary and whether the executable list starts with an implicit receiver. |

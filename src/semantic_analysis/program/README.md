@@ -143,7 +143,7 @@ an enum value.
 | `DeclarationRecord` | Common identity, provenance and definition metadata |
 | `TypedDeclarationRecord` | Canonical type and lifetime contract |
 | `GenericDeclarationRecord` | Generic binders, retained template and specialization metadata |
-| `CallableDeclarationRecord` | Body, ordered parameters, closure captures and linker symbol |
+| `CallableDeclarationRecord` | Qualified source name, visibility, forward-declaration status, body, ordered parameters, closure captures and linker symbol |
 | `EnumDeclarationRecord` | Declared integer representation |
 | `VariantDeclarationRecord` | Enum tag and payload types |
 | `ModuleDeclarationRecord`, `LifetimeParameterDeclarationRecord` | Common metadata only |

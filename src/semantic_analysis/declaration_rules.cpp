@@ -80,8 +80,10 @@ void validateExternSignature(const SemanticAnalysisState& prototypes,
     }
   };
 
-  if (prototypes.getCallable(proto).hasResolvedParamTypes()) {
-    const auto& params = prototypes.getCallable(proto).getResolvedParamTypes();
+  const auto declaration =
+      prototypes.declarationRegistry.getDeclarationId(proto);
+  if (prototypes.hasCallableParamTypes(declaration)) {
+    const auto& params = prototypes.getCallableParamTypes(declaration);
     for (size_t i = 0; i < params.size(); ++i) {
       if (params[i] && params[i]->isVoid()) {
         logAndThrowError("Parameter '" + proto.getArgs()[i].first +
@@ -106,12 +108,12 @@ void validateExternSignature(const SemanticAnalysisState& prototypes,
     }
   }
 
-  if (prototypes.getCallable(proto).hasResolvedReturnType() &&
+  if (prototypes.hasCallableReturnType(declaration) &&
       !sun::semantic_analysis::c_abi::isReturn(
-          prototypes.getCallable(proto).getResolvedReturnType())) {
+          prototypes.getCallableReturnType(declaration))) {
     logAndThrowError(
         "Extern function '" + proto.getName() + "' returns '" +
-            describe(prototypes.getCallable(proto).getResolvedReturnType()) +
+            describe(prototypes.getCallableReturnType(declaration)) +
             "', which has no C equivalent. Extern return types must be a "
             "primitive, an enum, raw_ptr<T>, or a class. Note that `ref T` "
             "cannot be returned; use raw_ptr<T>.",

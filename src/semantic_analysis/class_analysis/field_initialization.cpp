@@ -470,8 +470,8 @@ void BodyWalk::walkCallOnThis(const CallExprAST& call,
 
   // A result-returning helper can fail after writing only some fields. Its
   // signature does not expose those partial writes to the caller.
-  auto returned =
-      info_.prototypes.getCallable(body->getProto()).getResolvedReturnType();
+  auto returned = info_.prototypes.getCallableReturnType(
+      info_.prototypes.declarationRegistry.getDeclarationId(body->getProto()));
   if (returned && returned->isEnum()) {
     const auto& variants =
         static_cast<const sun::types::EnumType&>(*returned).getVariants();

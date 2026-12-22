@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "ast/ast_fwd.h"
-#include "semantic_analysis/callable_construction.h"
+#include "semantic_analysis/callable_analysis_state.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
@@ -74,7 +74,7 @@ struct SemanticAnalysisState {
   /** Inferred expression types keyed by stable syntax identity. */
   ExpressionFacts expressions;
   /** Unfinished callable inputs, erased when canonical contracts are ready. */
-  std::unordered_map<DeclarationId, CallableConstructionData> pendingCallables;
+  std::unordered_map<DeclarationId, CallableAnalysisState> pendingCallables;
   // What types exist: declared classes, interfaces and enums, and the
   // specializations of generic ones. Shared, because a nominal type can
   // outlive the code that looked it up.
@@ -172,22 +172,53 @@ struct SemanticAnalysisState {
   /** Retain failure when shape preparation exits without completing. */
   void failClassShapePreparation(DeclarationId id);
 
-  /** Access unresolved inputs or the canonical callable contract. */
-  CallableConstructionAccess getCallable(const ast::PrototypeAST& prototype) {
-    return {*this, prototype};
-  }
-
-  /** Read unresolved inputs or the canonical callable contract. */
-  const CallableConstructionAccess getCallable(
-      const ast::PrototypeAST& prototype) const {
-    return {*this, prototype};
-  }
+  /** Read fixed parameter types, excluding the receiver and variadic pack.
+   * For example, a body checker reads the same types after pending inputs have
+   * been erased. Callable queries read pending inputs before preparation and
+   * decode the canonical declaration afterward.
+   * @param id Callable declaration local ID.
+   * @return Resolved fixed parameter types, or an empty list while unresolved.
+   */
+  std::vector<sun::types::TypePtr> getCallableParamTypes(
+      DeclarationId id) const;
+  /** Whether fixed parameters have been resolved. */
+  bool hasCallableParamTypes(DeclarationId id) const;
+  /** Retain fixed parameters until preparation; afterward, reject differing
+   * types. */
+  void setCallableParamTypes(DeclarationId id,
+                             std::vector<sun::types::TypePtr> types);
+  /** Read the result type, or an absent type while unresolved. */
+  sun::types::TypePtr getCallableReturnType(DeclarationId id) const;
+  /** Whether the result has been resolved. */
+  bool hasCallableReturnType(DeclarationId id) const;
+  /** Retain the result until preparation; afterward, reject differing types. */
+  void setCallableReturnType(DeclarationId id, sun::types::TypePtr type);
+  /** Read resolved pack elements; an empty resolved pack is still distinct. */
+  std::vector<sun::types::TypePtr> getCallableVariadicTypes(
+      DeclarationId id) const;
+  /** Whether concrete pack expansion has completed. */
+  bool hasCallableVariadicTypes(DeclarationId id) const;
+  /** Retain pack types until generated parameter declarations are prepared. */
+  void setCallableVariadicTypes(DeclarationId id,
+                                std::vector<sun::types::TypePtr> types);
+  /** Read capture descriptions through their canonical declaration identities.
+   */
+  std::vector<Capture> getCallableCaptures(DeclarationId id) const;
+  /** Retain capture discovery until preparation; afterward, reject differing
+   * captures. */
+  void setCallableCaptures(DeclarationId id,
+                           const std::vector<Capture>& captures);
+  /** Whether the callable needs a capture environment. */
+  bool hasCallableClosure(DeclarationId id) const;
+  /** Whether a captured environment depends on its creating frame. */
+  bool hasCallableRefCaptures(DeclarationId id) const;
 
   /** Whether a prototype still needs generic or pack specialization. */
   bool isTemplate(const ast::PrototypeAST& prototype) const {
     return prototype.isGeneric() ||
            (prototype.hasVariadicParam() &&
-            !getCallable(prototype).hasResolvedVariadicTypes());
+            !hasCallableVariadicTypes(
+                declarationRegistry.getDeclarationId(prototype)));
   }
 
   /** Start a session with builtin types and no source declarations. */
@@ -196,6 +227,14 @@ struct SemanticAnalysisState {
   SemanticAnalysisState(const SemanticAnalysisState&) = delete;
   /** Keep the registry at a stable address for types and the builder. */
   SemanticAnalysisState& operator=(const SemanticAnalysisState&) = delete;
+
+ private:
+  /** Whether the declaration already has its canonical callable type. */
+  bool isCallablePrepared(DeclarationId id) const;
+  /** Read unresolved inputs without allocating them. */
+  const CallableAnalysisState& getPendingCallableInputs(DeclarationId id) const;
+  /** Get unresolved inputs for a registered declaration. */
+  CallableAnalysisState& getPendingCallableInputs(DeclarationId id);
 };
 
 }  // namespace sun::semantic_analysis

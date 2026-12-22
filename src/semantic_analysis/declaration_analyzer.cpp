@@ -544,10 +544,9 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
 
   const auto& qualifiedName = ctx_.expressionFacts().name(proto);
 
-  auto inputs = ctx_.state().getCallable(proto);
-  inputs.setResolvedParamTypes(std::move(paramTypes));
-  inputs.setResolvedReturnType(returnType);
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
+  ctx_.state().setCallableParamTypes(declaration, std::move(paramTypes));
+  ctx_.state().setCallableReturnType(declaration, returnType);
   sema_.builder().beginFunctionDeclarationConstruction(declaration);
   ctx_.currentScope().declareFunction(qualifiedName.baseName, declaration,
                                       ctx_.currentLocation());
@@ -1354,10 +1353,9 @@ CallableInputs DeclarationAnalyzer::resolveCallableInputs(FunctionAST& func) {
   info.isForwardDeclaration =
       func.isExtern() && !func.isCExtern() && !func.isPrecompiled();
   info.visibility = func.getVisibility();
-  auto inputs = ctx_.state().getCallable(proto);
-  inputs.setCaptures(info.captures);
-  inputs.setResolvedParamTypes(info.paramTypes);
-  inputs.setResolvedReturnType(info.returnType);
+  ctx_.state().setCallableCaptures(declaration, info.captures);
+  ctx_.state().setCallableParamTypes(declaration, info.paramTypes);
+  ctx_.state().setCallableReturnType(declaration, info.returnType);
   return info;
 }
 
@@ -1453,10 +1451,10 @@ CallableInputs DeclarationAnalyzer::resolveLambdaInputs(
     }
   }
 
-  auto inputs = ctx_.state().getCallable(proto);
-  inputs.setCaptures(captures);
-  inputs.setResolvedParamTypes(paramTypes);
-  inputs.setResolvedReturnType(returnType);
+  const auto declaration = ctx_.declarationRegistry().getDeclarationId(proto);
+  ctx_.state().setCallableCaptures(declaration, captures);
+  ctx_.state().setCallableParamTypes(declaration, paramTypes);
+  ctx_.state().setCallableReturnType(declaration, returnType);
   return {returnType, paramTypes, captures};
 }
 

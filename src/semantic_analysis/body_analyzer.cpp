@@ -806,7 +806,8 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
       ctx_.expressionFacts().name(proto).display(),
-      ctx_.state().getCallable(proto).getResolvedParamTypes());
+      ctx_.state().getCallableParamTypes(
+          ctx_.state().declarationRegistry.getDeclarationId(proto)));
 
   const auto scopeReturnType = resolveFunctionBodyReturnType(func);
   ctx_.enterFunctionScope(funcSig, ctx_.expressionFacts().name(proto),
@@ -907,8 +908,8 @@ TypePtr BodyAnalyzer::resolveFunctionBodyReturnType(
   // pass 2) reach here before the proto's resolved return type is applied;
   // resolve the annotation in the current scope (type parameter bindings for
   // specialized classes are active here).
-  TypePtr scopeReturnType =
-      ctx_.state().getCallable(proto).getResolvedReturnType();
+  TypePtr scopeReturnType = ctx_.state().getCallableReturnType(
+      ctx_.state().declarationRegistry.getDeclarationId(proto));
   if (!scopeReturnType && proto.hasReturnType() && !proto.isGeneric()) {
     scopeReturnType =
         sema_.typeResolver().typeAnnotationToType(*proto.getReturnType());
@@ -993,7 +994,8 @@ void BodyAnalyzer::declareCaptures(const PrototypeAST& proto) {
   // Add captured variables to scope (so nested functions can see them),
   // marked as captures so mutation checks and nested capture lists can
   // distinguish them from ordinary locals
-  for (const auto& cap : ctx_.state().getCallable(proto).getCaptures()) {
+  for (const auto& cap : ctx_.state().getCallableCaptures(
+           ctx_.state().declarationRegistry.getDeclarationId(proto))) {
     ctx_.declareVariable(cap.name, cap.type, false, cap.isConst,
                          cap.declarationId);
     if (VariableInfo* vi = ctx_.currentScope().lookupVariable(cap.name)) {
@@ -1029,7 +1031,8 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   // Pass canThrow flag from the lambda's prototype
   ctx_.enterFunctionScope(
       "", sun::semantic_analysis::QualifiedName(), proto.canThrow(),
-      ctx_.state().getCallable(proto).getResolvedReturnType());
+      ctx_.state().getCallableReturnType(
+          ctx_.state().declarationRegistry.getDeclarationId(proto)));
 
   // Lambdas don't have type parameters (no generic lambdas)
 
@@ -1047,9 +1050,11 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   }
 
   // Same rule as named functions: no implicit returns
-  checkAllPathsReturn(ctx_.expressionFacts(), proto, lambda.getBody(),
-                      ctx_.state().getCallable(proto).getResolvedReturnType(),
-                      lambda.getLocation());
+  checkAllPathsReturn(
+      ctx_.expressionFacts(), proto, lambda.getBody(),
+      ctx_.state().getCallableReturnType(
+          ctx_.state().declarationRegistry.getDeclarationId(proto)),
+      lambda.getLocation());
 
   ctx_.exitScope();
 }

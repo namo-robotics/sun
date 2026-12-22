@@ -173,6 +173,28 @@ TEST_F(TypeAnalysis_SpecializationBodies, PreparesContractWithoutBodyEmission) {
       signature.parameters[0]);
 }
 
+/** Prepared lookup facts survive removal of frontend declaration inputs. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReadsContractWithoutRetainedSyntax) {
+  prepare(R"(
+    module api {
+      /** Promises a definition supplied after declaration collection. */
+      public declare function convert(value: i32) i64;
+    }
+  )");
+  const auto id = context.currentScope().lookupQualifiedFunction("api.convert");
+  ASSERT_TRUE(id);
+  results->declarations.erase(id);
+  EXPECT_EQ(results->getCallableReturnType(id), Types::Int64());
+  const auto signature = results->getCallableSignature(id);
+  EXPECT_EQ(signature.qualifiedName, QualifiedName({"api"}, "convert"));
+  EXPECT_EQ(signature.visibility, Visibility::Public);
+  EXPECT_TRUE(signature.isForwardDeclaration);
+  EXPECT_FALSE(signature.isCExtern);
+  ASSERT_EQ(signature.paramTypes.size(), 1u);
+  EXPECT_EQ(signature.paramTypes.front(), Types::Int32());
+  EXPECT_EQ(signature.returnType, Types::Int64());
+}
+
 /** Body checking cannot replace a completed contract with a different type. */
 TEST_F(TypeAnalysis_SpecializationBodies, RejectsChangingPreparedSignature) {
   prepare(R"(
@@ -183,8 +205,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsChangingPreparedSignature) {
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
   const auto id = results->declarationRegistry.getDeclarationId(function);
   EXPECT_FALSE(results->pendingCallables.contains(id));
-  EXPECT_THROW(results->getCallable(function.getProto())
-                   .setResolvedReturnType(Types::Int64()),
+  EXPECT_THROW(results->setCallableReturnType(id, Types::Int64()),
                sun::support::SunError);
   EXPECT_EQ(results->getCallableSignature(id).returnType, Types::Int32());
 }
@@ -203,7 +224,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFailedCallableInputs) {
 }
 
 /** Both signature access paths remain usable while a body is being checked. */
-TEST_F(TypeAnalysis_SpecializationBodies, ReadsSignatureDuringBodyConstruction) {
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ReadsSignatureDuringBodyConstruction) {
   prepare(R"(
     /** Its body is deliberately left unchecked. */
     function identity(value: i32) i32 { return value; }
@@ -211,10 +233,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReadsSignatureDuringBodyConstruction) 
   const auto& function =
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
   const auto id = results->declarationRegistry.getDeclarationId(function);
-  results->declarationRegistry.setDeclarationState(id, DeclarationState::Defining);
+  results->declarationRegistry.setDeclarationState(id,
+                                                   DeclarationState::Defining);
   EXPECT_EQ(results->getCallableSignature(id).returnType, Types::Int32());
-  EXPECT_EQ(results->getCallable(function.getProto()).getResolvedReturnType(),
-            Types::Int32());
+  EXPECT_EQ(
+      results->getCallableReturnType(
+          results->declarationRegistry.getDeclarationId(function.getProto())),
+      Types::Int32());
 }
 
 /** Artifact naming can finish after a source contract is already prepared. */
@@ -1286,13 +1311,9 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_TRUE(methodScope->typeParameters.contains("U"));
   EXPECT_FALSE(methodScope->typeParameters.contains("T"));
   EXPECT_TRUE(
-      results->getCallable(results->getDeclarationPrototype(firstMethod))
-          .getResolvedReturnType()
-          ->equals(*Types::Int32()));
+      results->getCallableReturnType(firstMethod)->equals(*Types::Int32()));
   EXPECT_TRUE(
-      results->getCallable(results->getDeclarationPrototype(secondMethod))
-          .getResolvedReturnType()
-          ->equals(*Types::Int64()));
+      results->getCallableReturnType(secondMethod)->equals(*Types::Int64()));
   EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
 }
 
@@ -1354,9 +1375,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
   auto method = generics.instantiateGenericMethod(
       analyzer, context.lookupClass("Owner"), "bad", {Types::Int32()});
   ASSERT_TRUE(method);
-  EXPECT_EQ(context.state()
-                .getCallable(results->getDeclarationPrototype(method))
-                .getResolvedReturnType(),
+  EXPECT_EQ(context.state().getCallableReturnType(
+                context.state().declarationRegistry.getDeclarationId(
+                    results->getDeclarationPrototype(method))),
             Types::Int32());
   EXPECT_TRUE(generics.hasPendingBodies());
   auto* scope = context.scope();
@@ -1901,9 +1922,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
   EXPECT_FALSE(results->declarationRegistry.isDeclarationDeclared(id));
   ASSERT_TRUE(results->declarationRegistry.getDeclarationRecord(id).getType());
   EXPECT_SUN_ERROR_WITH_MESSAGE(results->getCallableSignature(id),
-                               "previously failed");
+                                "previously failed");
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      results->getCallable(function.getProto()).getResolvedReturnType(),
+      results->getCallableReturnType(
+          results->declarationRegistry.getDeclarationId(function.getProto())),
       "previously failed");
 }
 

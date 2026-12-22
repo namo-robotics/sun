@@ -842,3 +842,19 @@ body records, synchronized publication, and module workers remain outstanding.
 Validation: the full build, five focused checks, and full CTest suite pass,
 with six tests skipped and two disabled. Building and native test execution
 used access outside the sandbox.
+
+Prepared callable records now retain their qualified source name, visibility,
+and forward-declaration status. Completed signature lookup reads these facts
+and receiver presence from the canonical record without consulting callable
+syntax or construction entries. Functions, methods, lambdas, and intrinsics
+populate the name during preparation; dependent templates retain their existing
+frontend input path. A regression removes a module function's construction entry
+and verifies that its public forward contract remains usable.
+
+This completes another part of the serial contract boundary. Callable bodies
+still share declaration records with contracts; separating that mutable storage,
+synchronized publication, and module workers remain outstanding.
+
+Validation: the full build, four focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Building and native test execution
+used access outside the sandbox.

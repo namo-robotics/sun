@@ -727,8 +727,11 @@ void SemanticContext::registerBuiltinFunctions() {
     for (const auto& [name, annotation] : proto->getArgs()) {
       parameters.push_back(sun::intrinsics::intrinsicType(annotation));
     }
-    state().getCallable(*proto).setResolvedParamTypes(std::move(parameters));
-    state().getCallable(*proto).setResolvedReturnType(
+    state().setCallableParamTypes(
+        state().declarationRegistry.getDeclarationId(*proto),
+        std::move(parameters));
+    state().setCallableReturnType(
+        state().declarationRegistry.getDeclarationId(*proto),
         sun::intrinsics::intrinsicType(*proto->getReturnType()));
     currentScope().declareFunction(proto->getName(), declaration);
   }
