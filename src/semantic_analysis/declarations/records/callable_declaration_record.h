@@ -23,12 +23,13 @@ class CallableDeclarationRecord : public GenericDeclarationRecord {
   /** Root block of an executable body, or an absent local ID for bodyless code.
    */
   program::SemanticNodeId body;
-  /** Ordered callable parameters, including resolved variadic parameters. */
+  /** Explicit callable parameters, including resolved variadic parameters. */
   std::vector<DeclarationId> parameters;
   /** Number of fixed source parameters, excluding the receiver and pack. */
   size_t fixedParameterCount = 0;
-  /** Whether the first executable parameter is an implicit receiver. */
-  bool hasReceiver = false;
+  /** Implicit method receiver, separate from explicit parameters and captures.
+   */
+  DeclarationId receiver;
   /** Source pack binder; expanded elements belong to parameters instead. */
   DeclarationId variadicParameter;
   /** Ordered environment slots for callables with a lambda signature. */

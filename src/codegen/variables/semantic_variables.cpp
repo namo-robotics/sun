@@ -141,9 +141,7 @@ void VariableGenerator::createFunctionStorage(
       }
     }
   }
-  if (!declaration.parameters.empty() &&
-      program.declarations().get(declaration.parameters.front()).name ==
-          "this") {
+  if (declaration.receiver) {
     auto* environment =
         ctx.builder->CreateStructGEP(typeResolver.getClosureType(),
                                      function.getArg(0), 1, "this.environment");
@@ -151,18 +149,21 @@ void VariableGenerator::createFunctionStorage(
         *ctx.builder, llvm::PointerType::getUnqual(ctx.getContext()),
         environment, "this.receiver");
   }
-  size_t parameter = 0;
+  size_t explicitParameterIndex = 0;
+  unsigned debugParameterIndex = 0;
   for (auto& argument : function.args()) {
     if (program.types().get(declaration.type).kind == TypeKind::Lambda &&
         argument.getArgNo() == 0) {
       continue;
     }
-    const auto id = declaration.parameters[parameter++];
+    const auto id = declaration.receiver && argument.getArgNo() == 0
+                        ? declaration.receiver
+                        : declaration.parameters[explicitParameterIndex++];
     const auto& record = program.declarations().get(id);
     argument.setName(record.name);
     auto* storage =
         llvm::cast<llvm::AllocaInst>(semanticStorage_.at(id.index()));
-    llvm::Value* incoming = record.name == "this" && semanticReceiver_
+    llvm::Value* incoming = id == declaration.receiver && semanticReceiver_
                                 ? semanticReceiver_
                                 : &argument;
     auto* value = isInterfaceReference(program, record.getType())
@@ -175,7 +176,7 @@ void VariableGenerator::createFunctionStorage(
     scopes().trackSemanticAllocation(storage, record.name, record.getType());
     debugInfo.declareSemanticVariable(
         *ctx.builder, storage, record.name, program, record.getType(),
-        state_.position(record.origins.front()), parameter);
+        state_.position(record.origins.front()), ++debugParameterIndex);
   }
 }
 

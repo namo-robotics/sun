@@ -43,15 +43,6 @@ void requireSameTypes(const std::vector<sun::types::TypePtr>& expected,
     requireSameType(expected[i], actual[i]);
   }
 }
-
-/** Count the implicit receiver preceding a method's explicit parameters. */
-size_t getReceiverCount(const SemanticAnalysisState& state,
-                        const CallableDeclarationRecord& record) {
-  return !record.parameters.empty() &&
-         state.declarationRegistry
-                 .getDeclarationRecord(record.parameters.front())
-                 .name == "this";
-}
 }  // namespace
 
 bool SemanticAnalysisState::isCallablePrepared(DeclarationId id) const {
@@ -91,12 +82,9 @@ std::vector<sun::types::TypePtr> SemanticAnalysisState::getCallableParamTypes(
   }
   const auto& record = getCallableRecord(*this, id);
   const auto& signature = types->getCanonicalType(record.type);
-  const auto receiver = getReceiverCount(*this, record);
   std::vector<sun::types::TypePtr> result;
-  for (size_t i = receiver;
-       i < signature.parameters.size() &&
-       i < receiver + getDeclarationPrototype(id).getArgs().size();
-       ++i) {
+  for (size_t i = 0;
+       i < signature.parameters.size() && i < record.fixedParameterCount; ++i) {
     result.push_back(types->getFrontendType(
         signature.parameters[i], i < record.lifetimes.parameters.size()
                                      ? record.lifetimes.parameters[i]
@@ -150,15 +138,14 @@ SemanticAnalysisState::getCallableVariadicTypes(DeclarationId id) const {
     return getPendingCallableInputs(id).pack.value_or(
         std::vector<sun::types::TypePtr>{});
   }
-  if (!getDeclarationPrototype(id).hasVariadicParam()) {
+  const auto& record = getCallableRecord(*this, id);
+  if (!record.variadicParameter) {
     return {};
   }
-  const auto& record = getCallableRecord(*this, id);
   const auto& signature = types->getCanonicalType(record.type);
   std::vector<sun::types::TypePtr> result;
-  for (size_t i = getReceiverCount(*this, record) +
-                  getDeclarationPrototype(id).getArgs().size();
-       i < signature.parameters.size(); ++i) {
+  for (size_t i = record.fixedParameterCount; i < signature.parameters.size();
+       ++i) {
     result.push_back(types->getFrontendType(
         signature.parameters[i], i < record.lifetimes.parameters.size()
                                      ? record.lifetimes.parameters[i]
@@ -168,9 +155,10 @@ SemanticAnalysisState::getCallableVariadicTypes(DeclarationId id) const {
 }
 
 bool SemanticAnalysisState::hasCallableVariadicTypes(DeclarationId id) const {
-  return (isCallablePrepared(id) &&
-          getDeclarationPrototype(id).hasVariadicParam()) ||
-         getPendingCallableInputs(id).pack.has_value();
+  if (isCallablePrepared(id)) {
+    return bool(getCallableRecord(*this, id).variadicParameter);
+  }
+  return getPendingCallableInputs(id).pack.has_value();
 }
 
 void SemanticAnalysisState::setCallableVariadicTypes(

@@ -440,6 +440,9 @@ DIType* DebugInfoBuilder::resolveSemanticType(
                                   TypeKind::Void
                               ? nullptr
                               : resolveSemanticType(program, type.result));
+      if (type.receiver) {
+        signature.push_back(resolveSemanticType(program, type.receiver));
+      }
       for (auto parameter : type.parameters) {
         signature.push_back(resolveSemanticType(program, parameter));
       }

@@ -178,7 +178,8 @@ llvm::FunctionType* LLVMTypeResolver::resolveDirectFunctionSignature(
         "Unsupported published scalar function signature");
   }
   std::vector<llvm::Type*> parameters;
-  if (signature.kind == semantic_analysis::program::TypeKind::Lambda) {
+  if (signature.receiver ||
+      signature.kind == semantic_analysis::program::TypeKind::Lambda) {
     parameters.push_back(llvm::PointerType::getUnqual(ctx));
   }
   for (auto parameter : signature.parameters) {

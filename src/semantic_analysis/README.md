@@ -59,102 +59,97 @@ flowchart LR
 
 ## Whole-program order
 
-`registerDeclarations()` assigns source identities and names, creates frontend
-type objects, and registers globals, types, and templates in their scopes.
-`bindImports()` and `mergePartialClasses()` then run as separate operations,
-in that order. `collectDeclarations()` only resolves contracts and records
-declarations waiting for constants. Imported bundles follow the same ordering inside
-`prepareImports()`.
+Preparation runs serially, before ordinary body analysis:
 
-[`DeclarationAnalyzer`](declaration_analyzer.h) collects
-class and interface shapes and signatures after registration, import binding,
-and partial-class merging, then checks bodies and initializers. Collection defers
-specialization bodies until signatures are ready. Source and imported variables
-share binding checks; only the same imported declaration ID may be registered
-repeatedly.
+1. `registerDeclarations()` assigns source identities and names, creates frontend
+   type objects, and registers globals, types, and templates in their scopes.
+2. `bindImports()` establishes import bindings, then `mergePartialClasses()` joins
+   methods to their primary class definitions.
+3. `collectDeclarations()` resolves available contracts and records declarations
+   waiting for constants. It queues specialization bodies without checking them.
+4. `evaluateConstants()` resolves those prerequisites and finishes pending
+   contracts. Ordinary bodies follow in `analyzeBodies()`.
 
-Class contract rules belong to `ClassAnalyzer::resolveClassContract()`: field
-layout, method signatures, and interface conformance share one entry point for
-declaration collection and class definition analysis. `DeclarationAnalyzer`
-tracks dependencies and dispatches class contracts to that entry point.
+Imported bundles use the same registration, binding, merging, and collection
+order inside `prepareImports()`. Source and imported variables share binding
+checks; only the same imported declaration local ID may be registered repeatedly.
 
-Constant dependency collection follows concrete enum payloads as well as class
-and interface annotations. `SemanticScope::lookupTypeDeclaration()` finds the
-nearest type binding in one scope traversal and returns its declaration identity,
-kind, retained syntax, and definition scope without resolving its contract.
-It uses the scope's registered names and the analysis state's construction data;
-dependency collection does not look up each nominal type kind separately.
-Aliases and type parameters stop lookup before outer declarations, and import
-bindings retain their source names and file boundaries. A signature using an
-enum waits for payload dimensions resolved in the enum's definition scope.
-When inspecting template syntax, dependency collection enters a type-parameter
-scope with the template's registered binders and uses ordinary lookup. For example,
-the field `value: T` in `Box<T>` does not depend on an outer class named `T`.
-Method parameter scopes inherit their enclosing template's bindings. Following a
-separate type definition switches to that definition's own lookup context.
-The context's scope tree owns parameter scopes so deferred dimensions can retain
-them. The declaration analyzer keeps no separate scope cache.
-`SemanticAnalysisState::declarations` retains borrowed syntax and lexical
-definition scopes in `DeclarationConstructionData`, keyed by declaration ID.
-Functions, classes, interfaces, enums, aliases, and variables use the same lookup.
-A required scope that was never registered is an internal error.
-`DeclarationScopeGuard` enters the registered scope and source file together
-and restores both when preparation finishes or fails.
-Registration records module functions; member preparation records class and
-interface methods before resolving their signatures. Generated-function
-preparation records its active lexical context, and local functions register
-when body traversal reaches their declaration. `resolveCallableInputs()` requires
-this recorded scope and never captures the signature requester's scope.
-For a method on `Box<i32>`, this is the class instance's scope binding `T` to
-`i32`; specializing `convert<f64>` adds a child scope binding only `U` to `f64`.
-Signature checking and deferred specialized bodies use that retained context.
-Cloned interface defaults keep their interface definition scope, including its
-concrete parameters and private names. Lookup entries and deferred declaration tasks do not retain another defining scope. Class and interface preparation use the common
-entry instead of separate context maps. Scope references remain frontend data and
-are not published in the semantic program.
-Ordinary and generic function indexes, module lookup results, and function and
-method specialization results carry declaration IDs. `FunctionLookupIndex`
-retains overload order and exact signature keys without storing signature values.
-Deferred specialization jobs also carry IDs and recover their syntax and defining
-scope from the owning analysis state.
+[`DeclarationAnalyzer`](declaration_analyzer.h) tracks dependencies and dispatches
+class contracts to `ClassAnalyzer::resolveClassContract()`. That entry point
+handles field layout, method signatures, and interface conformance during both
+collection and class definition analysis.
 
-Canonical callable types, parameters, lifetime contracts, and captures belong to
-declaration records. Frontend type views decode those types when a checker needs
-`TypePtr`; they do not retain another signature. `CallableInputs` is a temporary
-value used during resolution and individual checks, never a scope or cache entry.
-`CallableAnalysisState` retains unfinished parameters, results, packs, and
-captures by declaration ID and is erased when the contract is prepared. Repeated
-preparation must preserve a completed signature. Dependent templates retain their
-unfinished inputs until specialization; an unresolved pack is distinct from an
-empty resolved pack.
+Constant dependencies follow class and interface annotations and enum payloads.
+`SemanticScope::lookupTypeDeclaration()` finds the nearest type binding and
+returns its declaration local ID, kind, syntax, and definition scope without
+resolving the contract. Aliases and type parameters stop lookup before outer
+bindings; imports preserve source names and file boundaries. Dependencies through
+another type use that type's definition scope.
 
-Functions, methods, lambdas, and intrinsics prepare contracts independently of
-body emission. Canonical types remain with the analysis session after publication.
-Output selection separately includes required declarations and excludes unused
-imported dependencies, while the published type table owns an isolated selection.
-Published callable data and captures remain usable after frontend construction
-entries are released. Prepared callable records also retain qualified source names,
-visibility, and forward-declaration status, so signature lookup does not read
-retained syntax or defining scopes. Source syntax remains a frontend input;
-generated syntax is owned by the instance collections. Intrinsics have
-IDs and explicit compiler-owned prototypes because they lack function syntax.
-The old function-info and prototype-facts signature stores have been removed.
-This remains serial preparation; synchronization for parallel workers is separate
-work.
+Template lookup uses registered type-parameter scopes. For example, `value: T`
+in `Box<T>` does not depend on an outer class named `T`. Method scopes inherit
+the enclosing template's bindings. The context's scope tree owns these scopes,
+including those retained for deferred array dimensions.
 
-Callable signature lookup and construction access reject failed declarations,
-even when they retain a previously prepared type. Completed signatures require
-Declared, Defining, or Defined state, so they remain usable during body checking.
-Dependent template inputs still use frontend construction data.
+### Definition scopes
 
-Immediate and deferred resolution mark failures and retain their original
-exceptions by declaration identity. Later requests and drains rethrow these
-exceptions without retrying partially completed work.
-The pending-task map retains only unresolved dependencies, keyed by declaration
-ID; syntax and scope come from the common construction entry. Resolution
-removes completed and failed tasks, while failures remain separately available
-for repeated requests. The drain consumes its source-order queue and skips
-declarations already resolved as prerequisites of earlier work.
+`SemanticAnalysisState::declarations` stores borrowed syntax and definition scopes
+in `DeclarationConstructionData`, keyed by declaration local ID. All declaration
+kinds use these entries. `DeclarationScopeGuard` enters the recorded scope and
+source file together and restores both on success or failure.
+
+Module functions register their scopes during registration; class and interface
+methods do so before signature preparation. Generated functions record their
+construction scope, and local functions register when body analysis reaches them.
+`resolveCallableInputs()` requires a registered scope; a missing scope is an
+internal error, never a reason to use the requester's context.
+
+For a method on `Box<i32>`, the definition scope binds `T` to `i32`.
+Specializing `convert<U>` with `f64` adds a child scope binding `U` to `f64`.
+Deferred bodies use the same context. Cloned interface defaults retain the
+interface's concrete bindings and private-name access.
+
+Function indexes, module lookup results, specialization results, and deferred
+jobs carry declaration local IDs. `FunctionLookupIndex` keeps overload order and
+exact signature keys; jobs recover syntax and scopes from the common construction
+entries. These scopes remain frontend data and are not published.
+
+### Callable contracts and publication
+
+Declaration records retain callable type IDs, explicit parameter declarations,
+lifetime contracts, captures, and source lookup facts: qualified names, visibility,
+and forward status.
+Methods retain their receiver declaration and type separately from explicit
+parameters. Fixed and variadic parameter queries read these records without
+retained syntax. An empty resolved pack remains distinct from an unresolved pack
+or a callable without a pack.
+
+`CallableInputs` is a temporary view used during checking. Frontend type views
+decode canonical types into `TypePtr` rather than storing another signature.
+`CallableAnalysisState` holds unfinished inputs by declaration local ID and is
+erased when preparation completes. Dependent templates retain these inputs until
+specialization. Repeated preparation must preserve the completed contract.
+
+Prepared signatures are readable in Declared, Defining, and Defined states.
+Failed declarations are rejected even if they retain a prepared type. Functions,
+methods, lambdas, and intrinsics prepare contracts independently of body emission.
+Intrinsics use compiler-owned prototypes because they have no function syntax;
+generated syntax belongs to the specializer's instance collections.
+
+Canonical types remain owned by the analysis session. Publication selects the
+required declarations and an isolated type table, excluding unused imported
+dependencies. Published records remain usable after frontend construction data
+is released. Concurrent publication and module workers are not yet implemented.
+
+### Pending declarations and failures
+
+Pending tasks retain unresolved dependencies by declaration local ID; syntax and
+scope come from the common construction entry. The drain consumes its source-order
+queue and skips declarations already resolved as prerequisites. Completed and
+failed tasks leave the pending map. Original exceptions are retained separately,
+so later requests rethrow the failure without retrying partially completed work.
+
+### Pipeline diagram
 
 Solid arrows show the normal execution order and data flow. Dashed arrows
 show conditional paths, including requests to register generated declarations
@@ -630,8 +625,9 @@ lists its additional fields.
 | --- | --- | --- |
 | `qualifiedName`, `visibility`, `isForwardDeclaration` | `QualifiedName`, `Visibility`, `bool` | Definition-site lookup facts retained without frontend syntax. |
 | `body` | `SemanticNodeId` | Executable root block, or an absent ID for bodyless code. |
-| `parameters` | `vector<DeclarationId>` | Ordered parameters, including expanded variadic parameters. |
-| `fixedParameterCount`, `hasReceiver` | `size_t`, `bool` | Source parameter boundary and whether the executable list starts with an implicit receiver. |
+| `parameters` | `vector<DeclarationId>` | Explicit parameters, including expanded variadic parameters. |
+| `fixedParameterCount` | `size_t` | Number of fixed explicit parameters before the expanded pack. |
+| `receiver` | `DeclarationId` | Separate implicit receiver declaration for methods. |
 | `variadicParameter` | `DeclarationId` | Source pack binder; its concrete expansion is stored in `parameters`. |
 | `captures` | `vector<CaptureDescription>` | Canonical environment slots for a lambda. |
 
@@ -665,7 +661,8 @@ independently of target-specific representations.
 | `bitWidth`, `isSigned` | `unsigned`, `bool` | Numeric precision and signedness. |
 | `declaration` | `DeclarationId` | Referenced declaration for a nominal or declared type. |
 | `element`, `dimensions` | `TypeId`, `vector<uint64_t>` | Element/referent type and array dimensions; empty dimensions denote an unsized array. |
-| `parameters`, `result` | `vector<TypeId>`, `TypeId` | Callable parameter and result types. |
+| `parameters`, `result` | `vector<TypeId>`, `TypeId` | Explicit callable parameter and result types. |
+| `receiver` | `TypeId` | Separate method receiver type, absent for free functions and lambdas. |
 | `members`, `interfaces` | `vector<DeclarationId>`, `vector<TypeId>` | Member declarations and direct interface parents. |
 | `hasRefEnvironment` | `bool` | Whether a lambda depends on its creating frame. |
 | `isMutable` | `bool` | Reference mutability. |
@@ -723,7 +720,6 @@ discarded with the builder and is not published.
 | `completedInterfaces`, `completedEnums` | `set<DeclarationId>` | Nominal declarations already completed. |
 | `classes`, `interfaces`, `enums`, `declarationTypes` | `map<DeclarationId, TypeId>` | Reserved or resolved canonical types for declarations. |
 | `interfaceTypes` | `set<size_t>` | Interface type positions tracked during construction. |
-| `receivers` | `map<DeclarationId, DeclarationId>` | Receiver declarations for callables. |
 | `activeFunctions` | `vector<DeclarationId>` | Stack of callables being constructed. |
 | `enumPatterns` | `map<const ExprAST*, MatchArm>` | Resolved enum pattern metadata. |
 | `classIndices` | `map<const ExprAST*, ClassIndex>` | Getter, result type, and stored operands for deferred class indexing. |

@@ -343,7 +343,8 @@ uses the existing allocation helper directly. Raw resource-free initialization
 publishes a store, with an exact zero representation when no value is supplied.
 Destruction of a resource-free element evaluates its pointer and performs no drop.
 
-Class methods publish an explicit receiver parameter. Calls retain the selected
+Class methods publish a separate receiver declaration and receiver type.
+Their parameter and lifetime lists contain only explicit parameters. Calls retain the selected
 method declaration and converted receiver; construction retains its selected
 initializer. `MethodResultView` preserves representation while applying a const
 method's receiver-dependent result permissions. Publication checks the method
@@ -378,7 +379,7 @@ Packed and explicitly aligned classes share the existing ABI layout helper.
 Memory accesses use alignment proved for their actual addresses, including
 aggregate transfers and nested cleanup. Generic class and method templates
 retain source syntax; concrete instances retain specialization identities,
-selected constructors and explicit receiver parameters. Class nominal members
+selected constructors and separate receiver declarations. Class nominal members
 describe stored fields; method ownership is recorded on the callable declarations.
 Class records are finalized after extension analysis so their selected destructor
 includes methods added by partial definitions.
@@ -447,7 +448,9 @@ in their existing backend layout. Borrowing selects the embedded two-pointer
 view; upcasting transfers ownership while replacing only the dispatch table.
 The ordinary scope manager invokes the stored cleanup function exactly once.
 
-Method signatures publish an explicit semantic receiver. LLVM entrypoints retain
+Method signatures publish a semantic receiver separately from their explicit
+parameter types. Resolved call operands remain in evaluation order, with the
+receiver first; validation maps these operands to receiver and parameter types. LLVM entrypoints retain
 the established method closure convention: calls package the function and
 receiver, and method bodies extract the receiver once. Constructors, destructors,
 bound methods and interface dispatch share that convention with imported code.

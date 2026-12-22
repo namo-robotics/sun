@@ -437,8 +437,18 @@ class SemanticUnitChecker {
   /** Borrowed storage retained inside an aggregate, including earlier
    * assignments. */
   std::map<size_t, StorageOrigins> aggregateTargets;
+
+  /** Lifetime contract and optional receiver retained by a callable value. */
+  struct CallableLifetimeContract {
+    const LifetimeContract* lifetimes;
+    DeclarationId receiver;
+
+    /** Compare canonical contract references when merging possible targets. */
+    bool operator==(const CallableLifetimeContract&) const = default;
+  };
+
   /** Possible callable contracts retained by local lambda storage. */
-  std::map<size_t, std::vector<const LifetimeContract*>> callableTargets;
+  std::map<size_t, std::vector<CallableLifetimeContract>> callableTargets;
   /** Source declarations whose storage is supplied by this callable's
    * environment. */
   std::set<size_t> capturedStorage;
@@ -620,13 +630,14 @@ class SemanticUnitChecker {
   }
 
   /** Find the published contracts selected by an indirect callable value. */
-  std::vector<const LifetimeContract*> callableContracts(
+  std::vector<CallableLifetimeContract> callableContracts(
       SemanticNodeId id) const {
     const auto& node = program.tree().node(id);
     if (const auto* closure = dynamic_cast<const ClosureNode*>(&node)) {
-      return {&program.declarations()
-                   .get<CallableDeclarationRecord>(closure->function)
-                   .lifetimes};
+      const auto& callable =
+          program.declarations().get<CallableDeclarationRecord>(
+              closure->function);
+      return {{&callable.lifetimes, callable.receiver}};
     }
     if (const auto* evaluation = dynamic_cast<const EvaluateNode*>(&node)) {
       return callableContracts(evaluation->result);
@@ -642,7 +653,8 @@ class SemanticUnitChecker {
           return found->second;
         }
         return {
-            &program.declarations().get(storage->declaration).getLifetimes()};
+            {&program.declarations().get(storage->declaration).getLifetimes(),
+             {}}};
       }
     }
     return {};
@@ -727,23 +739,32 @@ class SemanticUnitChecker {
   /** Enforce relationships between callback and destination positions at a
    * call. */
   void checkEnvironmentArguments(const CallNode& call,
-                                 const LifetimeContract& contract,
+                                 const CallableLifetimeContract& callable,
                                  SemanticNodeId operation) {
+    const auto& contract = *callable.lifetimes;
+    const auto receiver = callable.receiver;
     const auto& signature = program.types().get(call.signature);
-    const size_t offset =
-        call.callable && contract.parameters.size() == call.arguments.size() + 1
-            ? 1
-            : 0;
-    if (contract.parameters.size() != call.arguments.size() + offset) {
+    const size_t receiverArgumentCount = signature.receiver ? 1 : 0;
+    if (contract.parameters.size() + receiverArgumentCount !=
+        call.arguments.size()) {
       return;
     }
+    /** Match lifetime metadata to operands without putting the receiver in the
+     * explicit parameter contract. */
+    const auto getArgumentLifetimes =
+        [&](size_t index) -> const LifetimeContract& {
+      if (receiverArgumentCount && index == 0) {
+        return program.declarations().get(receiver).getLifetimes();
+      }
+      return contract.parameters.at(index - receiverArgumentCount);
+    };
     for (size_t source = 0; source < call.arguments.size(); ++source) {
-      if (program.types().get(signature.parameters[source]).kind !=
+      if (program.types().get(signature.getCallOperandType(source)).kind !=
           TypeKind::Lambda) {
         continue;
       }
-      const auto life = contract.parameters[source + offset].lifetime;
-      if (offset &&
+      const auto life = getArgumentLifetimes(source).lifetime;
+      if (receiver && call.callable &&
           (life.kind == LifetimeKind::Receiver ||
            (life.kind == LifetimeKind::Parameter &&
             program.declarations()
@@ -777,23 +798,22 @@ class SemanticUnitChecker {
         }
       }
       for (size_t target = 0; target < call.arguments.size(); ++target) {
-        if (program.types().get(signature.parameters[target]).kind !=
+        if (program.types().get(signature.getCallOperandType(target)).kind !=
             TypeKind::Reference) {
           continue;
         }
-        const auto destination = contract.parameters[target + offset].lifetime;
-        bool related =
-            life.kind == LifetimeKind::Receiver && target == 0 && call.callee;
+        const auto destination = getArgumentLifetimes(target).lifetime;
+        bool related = life.kind == LifetimeKind::Receiver && target == 0 &&
+                       receiverArgumentCount;
         related |= life.kind == LifetimeKind::Parameter &&
                    destination.kind == LifetimeKind::Parameter &&
                    life.parameter == destination.parameter;
         if (life.kind == LifetimeKind::Parameter) {
           const auto& binder = program.declarations().get(life.parameter);
-          related |= target == 0 && call.callee &&
+          related |= target == 0 && receiverArgumentCount &&
                      program.declarations().get(binder.owner).getKind() ==
                          DeclarationKind::Class;
-          for (const auto& argument :
-               contract.parameters[target + offset].arguments) {
+          for (const auto& argument : getArgumentLifetimes(target).arguments) {
             related |= argument.kind == LifetimeKind::Parameter &&
                        argument.parameter == life.parameter;
           }
@@ -831,16 +851,15 @@ class SemanticUnitChecker {
       }
     }
     for (size_t target = 0; target < call.arguments.size(); ++target) {
-      if (program.types().get(signature.parameters[target]).kind !=
+      if (program.types().get(signature.getCallOperandType(target)).kind !=
           TypeKind::Reference) {
         continue;
       }
-      for (const auto& binding :
-           contract.parameters[target + offset].arguments) {
+      for (const auto& binding : getArgumentLifetimes(target).arguments) {
         for (size_t source = 0; source < call.arguments.size(); ++source) {
-          const auto life = contract.parameters[source + offset].lifetime;
+          const auto life = getArgumentLifetimes(source).lifetime;
           const bool related = (binding.kind == LifetimeKind::Receiver &&
-                                !offset && source == 0 && call.callee) ||
+                                receiverArgumentCount && source == 0) ||
                                (binding.kind == LifetimeKind::Parameter &&
                                 life.kind == LifetimeKind::Parameter &&
                                 binding.parameter == life.parameter);
@@ -881,7 +900,8 @@ class SemanticUnitChecker {
     // Their owners must outlive the destination, including reverse destruction
     // order for declarations in the same scope.
     for (size_t target = 0; target < call.arguments.size(); ++target) {
-      const auto& parameter = program.types().get(signature.parameters[target]);
+      const auto& parameter =
+          program.types().get(signature.getCallOperandType(target));
       if (parameter.kind != TypeKind::Reference || !parameter.isMutable) {
         continue;
       }
@@ -889,9 +909,9 @@ class SemanticUnitChecker {
           borrowedStorage.at(call.arguments[target].index());
       for (size_t source = 0; source < call.arguments.size(); ++source) {
         if (source == target ||
-            program.types().get(signature.parameters[source]).kind ==
+            program.types().get(signature.getCallOperandType(source)).kind ==
                 TypeKind::Reference ||
-            program.types().get(signature.parameters[source]).kind ==
+            program.types().get(signature.getCallOperandType(source)).kind ==
                 TypeKind::Lambda ||
             !carriesReferences(call.arguments[source])) {
           continue;
@@ -1462,7 +1482,8 @@ class SemanticUnitChecker {
               {capture.declaration, capture.declaration, {}, {}, true}};
         }
       }
-      for (auto parameter : record.parameters) {
+      /** Initialize caller-supplied storage and its reference origins. */
+      const auto initializeParameter = [&](DeclarationId parameter) {
         initializeStorage({parameter, {}});
         const auto parameterType =
             program.declarations().get(parameter).getType();
@@ -1480,6 +1501,12 @@ class SemanticUnitChecker {
           referenceTargets[parameter.index()] = {
               {parameter, parameter, {}, {}, false, selected.isMutable}};
         }
+      };
+      if (record.receiver) {
+        initializeParameter(record.receiver);
+      }
+      for (auto parameter : record.parameters) {
+        initializeParameter(parameter);
       }
     }
   }
@@ -2095,7 +2122,7 @@ class SemanticUnitChecker {
             declaration) {
           const auto targets = callableContracts(assign.value);
           auto& retained = callableTargets[declaration.index()];
-          for (const auto* contract : targets) {
+          for (const auto& contract : targets) {
             if (std::find(retained.begin(), retained.end(), contract) ==
                 retained.end()) {
               retained.push_back(contract);
@@ -2342,15 +2369,14 @@ class SemanticUnitChecker {
           checkCallArgument(argument);
         }
         if (call.callee) {
-          checkEnvironmentArguments(
-              call,
-              program.declarations()
-                  .get<CallableDeclarationRecord>(call.callee)
-                  .lifetimes,
-              id);
+          const auto& callee =
+              program.declarations().get<CallableDeclarationRecord>(
+                  call.callee);
+          checkEnvironmentArguments(call, {&callee.lifetimes, callee.receiver},
+                                    id);
         } else if (call.callable) {
-          for (const auto* contract : callableContracts(call.callable)) {
-            checkEnvironmentArguments(call, *contract, id);
+          for (const auto& contract : callableContracts(call.callable)) {
+            checkEnvironmentArguments(call, contract, id);
           }
         }
         const auto previousBorrows = callBorrows;
@@ -2982,7 +3008,9 @@ void BorrowChecker::check(
           signature.parameters.size() != function.parameters.size()) {
         logAndThrowError("Unsupported function in scalar borrow checking");
       }
-      for (auto type : signature.parameters) {
+      for (size_t parameter = 0; parameter < signature.getCallOperandCount();
+           ++parameter) {
+        const auto type = signature.getCallOperandType(parameter);
         if (!scalar(*program, type) && !ownedAggregate(*program, type) &&
             !(program->types().get(type).kind == TypeKind::Reference &&
               borrowable(*program, program->types().get(type).element))) {

@@ -109,16 +109,14 @@ class ExportRecords {
       return;
     }
     const auto& type = program.types().get(function.type);
-    const size_t receiver = function.hasReceiver ? 1 : 0;
-    if (function.parameters.size() !=
-        static_cast<size_t>(output.args_size()) + receiver) {
+    if (function.parameters.size() != static_cast<size_t>(output.args_size())) {
       sun::support::logAndThrowError(
           "Exported signature has incompatible parameter syntax");
     }
     for (int i = 0; i < output.args_size(); ++i) {
       const auto& parameter =
           program.declarations().get<ParameterDeclarationRecord>(
-              function.parameters[i + receiver]);
+              function.parameters[i]);
       *output.mutable_args(i)->mutable_type() =
           exportSemanticType(program, parameter.type, parameter.lifetimes);
     }

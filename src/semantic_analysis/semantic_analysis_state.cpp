@@ -41,8 +41,7 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
         type.result, record.lifetimes.results.empty()
                          ? LifetimeContract{}
                          : record.lifetimes.results.front());
-    const size_t receiver = record.hasReceiver;
-    for (size_t i = receiver; i < type.parameters.size(); ++i) {
+    for (size_t i = 0; i < type.parameters.size(); ++i) {
       result.paramTypes.push_back(types->getFrontendType(
           type.parameters[i], i < record.lifetimes.parameters.size()
                                   ? record.lifetimes.parameters[i]
