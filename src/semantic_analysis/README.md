@@ -140,6 +140,11 @@ The old function-info and prototype-facts signature stores have been removed.
 This remains serial preparation; synchronization for parallel workers is separate
 work.
 
+Callable signature lookup and construction access reject failed declarations,
+even when they retain a previously prepared type. Completed signatures require
+Declared, Defining, or Defined state, so they remain usable during body checking.
+Dependent template inputs still use frontend construction data.
+
 Immediate and deferred resolution mark failures and retain their original
 exceptions by declaration identity. Later requests and drains rethrow these
 exceptions without retrying partially completed work.

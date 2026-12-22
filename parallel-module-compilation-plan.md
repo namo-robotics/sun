@@ -823,8 +823,22 @@ retained failure state also live in module analysis state, outside the registry.
 Generated origins, roles, slots, and source kinds have separate registry identity
 metadata, which remains available in published units after frontend destruction.
 
-The callable record refactor remains in progress. Frontend
-specialization arguments still need to leave the registry; canonical callable
-contracts, ID-only lookup, and removal of the duplicate signature containers
-remain outstanding. These changes do not introduce module workers or synchronized
-publication.
+The callable record refactor is implemented: frontend specialization arguments
+live in the session's specializer, canonical callable records own completed
+signatures and captures, and lookup and deferred bodies carry declaration local
+IDs. Unfinished callable inputs remain in construction data until preparation
+completes. The duplicate signature containers have been removed.
+
+Callable signature lookup and construction access now use the existing
+`isDeclarationDeclared()` predicate before reading a completed signature. Failed
+declarations are rejected even when they retain a previously prepared type.
+Dependent template inputs still use the frontend construction path. The existing
+failed-body regression checks both signature access paths; a separate test
+preserves signature access during body construction.
+
+This remains serial preparation. Separating immutable declarations from mutable
+body records, synchronized publication, and module workers remain outstanding.
+
+Validation: the full build, five focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Building and native test execution
+used access outside the sandbox.
