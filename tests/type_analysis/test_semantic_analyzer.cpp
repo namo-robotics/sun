@@ -371,8 +371,9 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
-  EXPECT_EQ(results->getCallable(importedFunction->getProto())
-                .getResolvedReturnType(),
+  EXPECT_EQ(results->getCallableReturnType(
+                results->declarationRegistry.getDeclarationId(
+                    importedFunction->getProto())),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 11)));

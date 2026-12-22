@@ -41,10 +41,7 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
         type.result, record.lifetimes.results.empty()
                          ? LifetimeContract{}
                          : record.lifetimes.results.front());
-    const size_t receiver =
-        !record.parameters.empty() &&
-        declarationRegistry.getDeclarationRecord(record.parameters.front())
-                .name == "this";
+    const size_t receiver = record.hasReceiver;
     for (size_t i = receiver; i < type.parameters.size(); ++i) {
       result.paramTypes.push_back(types->getFrontendType(
           type.parameters[i], i < record.lifetimes.parameters.size()
@@ -54,57 +51,29 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
     result.canThrow = type.canThrow;
     result.isCVariadic = type.isCVariadic;
     result.isCExtern = record.definition == DefinitionKind::Foreign;
-    for (const auto& capture : record.captures) {
-      using program::CaptureMode;
-      const bool borrowed = capture.mode == CaptureMode::Borrow ||
-                            capture.mode == CaptureMode::BorrowMutable;
-      const auto captureType =
-          borrowed ? types->getCanonicalType(capture.type).element
-                   : capture.type;
-      result.captures.push_back(
-          {declarationRegistry.getDeclarationRecord(capture.declaration).name,
-           types->getFrontendType(captureType),
-           borrowed                            ? CaptureKind::Borrow
-           : capture.mode == CaptureMode::Move ? CaptureKind::Owned
-                                               : CaptureKind::ByValue,
-           capture.isConst, capture.declaration});
-    }
-    if (getDeclarationSyntax(id) ||
-        getDeclarationConstruction(id).intrinsicPrototype) {
-      result.qualifiedName = getDeclarationName(id);
-    } else {
-      result.qualifiedName = QualifiedName({}, record.name);
-    }
-    if (const auto* function = getDeclarationSyntax<ast::FunctionAST>(id)) {
-      result.visibility = function->getVisibility();
-      const bool member =
-          record.owner && (declarationRegistry.getSourceKind(record.owner) ==
-                               DeclarationKind::Class ||
-                           declarationRegistry.getSourceKind(record.owner) ==
-                               DeclarationKind::Interface);
-      result.isForwardDeclaration = !member && function->isExtern() &&
-                                    !function->isCExtern() &&
-                                    !function->isPrecompiled();
-    }
+    result.captures = getCallableCaptures(id);
+    result.qualifiedName = record.qualifiedName.empty()
+                               ? QualifiedName({}, record.name)
+                               : record.qualifiedName;
+    result.visibility = record.visibility;
+    result.isForwardDeclaration = record.isForwardDeclaration;
     return result;
   }
   const auto& prototype = getDeclarationPrototype(id);
-  const auto signature = getCallable(prototype);
-  if (!signature.hasResolvedReturnType() ||
-      !signature.hasResolvedParamTypes()) {
+  if (!hasCallableReturnType(id) || !hasCallableParamTypes(id)) {
     logAndThrowError(
         "Callable signature is not prepared for '" + prototype.getName() + "'",
         prototype.getLocation());
   }
   CallableInputs result;
   result.declarationId = id;
-  result.returnType = signature.getResolvedReturnType();
-  result.paramTypes = signature.getResolvedParamTypes();
-  if (signature.hasResolvedVariadicTypes()) {
-    const auto& pack = signature.getResolvedVariadicTypes();
+  result.returnType = getCallableReturnType(id);
+  result.paramTypes = getCallableParamTypes(id);
+  if (hasCallableVariadicTypes(id)) {
+    const auto& pack = getCallableVariadicTypes(id);
     result.paramTypes.insert(result.paramTypes.end(), pack.begin(), pack.end());
   }
-  result.captures = signature.getCaptures();
+  result.captures = getCallableCaptures(id);
   result.qualifiedName = getDeclarationName(id);
   result.canThrow = prototype.canThrow();
   result.isCVariadic = prototype.isCVariadic();

@@ -710,14 +710,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       TypePtr result;
       std::vector<TypePtr> parameters;
       if (specialized) {
-        result =
-            ctx_.state()
-                .getCallable(ctx_.state().getDeclarationPrototype(specialized))
-                .getResolvedReturnType();
-        parameters =
-            ctx_.state()
-                .getCallable(ctx_.state().getDeclarationPrototype(specialized))
-                .getResolvedParamTypes();
+        result = ctx_.state().getCallableReturnType(specialized);
+        parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
         SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
@@ -755,14 +749,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       if (specialized) {
         ctx_.expressionFacts().setTarget(memberAccess, specialized);
         out.methodDeclaration = specialized;
-        result =
-            ctx_.state()
-                .getCallable(ctx_.state().getDeclarationPrototype(specialized))
-                .getResolvedReturnType();
-        parameters =
-            ctx_.state()
-                .getCallable(ctx_.state().getDeclarationPrototype(specialized))
-                .getResolvedParamTypes();
+        result = ctx_.state().getCallableReturnType(specialized);
+        parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
         SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
@@ -1169,8 +1157,8 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
     // The substituted signature lists the fixed parameters only, so a pack
     // callee's extra arguments must not be counted against it yet.
     target.takesPack = hasPack;
-    target.calleeType =
-        specializer_.genericFunctionSignature(sema_, genericInfo, target.typeArgs);
+    target.calleeType = specializer_.genericFunctionSignature(
+        sema_, genericInfo, target.typeArgs);
     return target;
   }
 

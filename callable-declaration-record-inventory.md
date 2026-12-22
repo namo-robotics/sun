@@ -10,7 +10,7 @@
 | Function and method specialization results | Declaration IDs |
 | Generated syntax | Analysis state's instantiated syntax collections |
 | Syntax and defining scopes | Common declaration construction entries keyed by ID |
-| Unfinished signature and capture resolution | `CallableConstructionData`, erased when the contract is prepared |
+| Unfinished signature and capture resolution | `CallableAnalysisState`, erased when the contract is prepared |
 | Nominal shape preparation | Analysis state's class construction data |
 | Specialization identity recipes and provenance | Declaration registry identity metadata |
 | Deferred body jobs | Declaration IDs and their receiver context |
@@ -18,7 +18,7 @@
 `CallableInputs` is a temporary projection used during resolution or an individual
 check. No scope, specialization cache, or declaration entry retains it. Builder
 entry points take declaration IDs and read registered inputs themselves.
-`CallableConstructionAccess` reads completed records directly and rejects attempts
+Callable access methods on `SemanticAnalysisState` read completed records directly and reject attempts
 to change a prepared signature. Generic signatures that still require substitution
 remain unfinished construction inputs rather than fabricated concrete contracts.
 

@@ -1977,7 +1977,8 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
   auto lambdaType =
       Types::Lambda(lambdaInfo.returnType, lambdaInfo.paramTypes,
                     proto.hasReturnType() && proto.getReturnType()->canError);
-  if (ctx_.state().getCallable(proto).hasRefCaptures() ||
+  if (ctx_.state().hasCallableRefCaptures(
+          ctx_.state().declarationRegistry.getDeclarationId(proto)) ||
       !proto.getRefCaptureNames().empty() ||
       !proto.getOwnedCaptureNames().empty()) {
     static_cast<LambdaType&>(*lambdaType).setHasRefCaptures(true);

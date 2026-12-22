@@ -226,7 +226,10 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
           record.parameters.size() ==
               record.hasReceiver + record.fixedParameterCount) {
         const auto packSize =
-            state_.getCallable(proto).getResolvedVariadicTypes().size();
+            state_
+                .getCallableVariadicTypes(
+                    state_.declarationRegistry.getDeclarationId(proto))
+                .size();
         for (size_t i = 0; i < packSize; ++i) {
           record.parameters.push_back(table_.registerDeclaration(
               DeclarationKind::Parameter,

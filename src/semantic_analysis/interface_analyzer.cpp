@@ -658,9 +658,11 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
             ctx_.expressionFacts().setName(
                 proto,
                 ctx_.expressionFacts().name(classDef).memberNamed(method.name));
-            ctx_.state().getCallable(proto).setResolvedParamTypes(
+            ctx_.state().setCallableParamTypes(
+                ctx_.state().declarationRegistry.getDeclarationId(proto),
                 method.paramTypes);
-            ctx_.state().getCallable(proto).setResolvedReturnType(
+            ctx_.state().setCallableReturnType(
+                ctx_.state().declarationRegistry.getDeclarationId(proto),
                 method.returnType);
             const auto& prototypes = ctx_.state();
             ctx_.state().registerDeclarationDefinitionScope(
