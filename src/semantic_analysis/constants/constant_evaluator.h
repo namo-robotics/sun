@@ -24,21 +24,31 @@
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
 
 /** Evaluates the initializers of a program's file-scope variables. */
 class ConstantEvaluator {
-  // Finds the node that declares a variable an initializer reads.
-  const DeclarationRegistry& declarations_;
-  ExpressionFacts& expressionFacts_;
-  const PrototypeFacts& prototypes_;
-  // The first obstacle met while evaluating the current initializer.
-  std::optional<StartupReason> blocker_;
   /** The parameters and local variables of one function being evaluated. */
   using Frame = std::unordered_map<DeclarationId, ConstantValue>;
+  /** What running a statement asks the code around it to do next. */
+  enum class Flow {
+    Next,      // carry on with the following statement
+    Return,    // leave the function; the value is in returned_
+    Break,     // leave the innermost loop
+    Continue,  // start the innermost loop's next turn
+    Failed,    // could not be evaluated; the obstacle has been recorded
+  };
+  /** A program's file-scope variables, in the order startup runs them. */
+  using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
+  // Finds the node that declares a variable an initializer reads.
+  const SemanticAnalysisState& analysis_;
+  const DeclarationRegistry& declarations_;
+  ExpressionFacts& expressionFacts_;
+  // The first obstacle met while evaluating the current initializer.
+  std::optional<StartupReason> blocker_;
   // One frame per function call in progress, innermost last.
   std::vector<Frame> frames_;
   // The value handed back by the `return` that is ending the current call.
@@ -48,33 +58,22 @@ class ConstantEvaluator {
   /** Optional prerequisite service used only for declaration-time evaluation.
    */
   std::function<void(const sun::ast::FunctionAST&)> prepareBody_;
-
-  /** What running a statement asks the code around it to do next. */
-  enum class Flow {
-    Next,      // carry on with the following statement
-    Return,    // leave the function; the value is in returned_
-    Break,     // leave the innermost loop
-    Continue,  // start the innermost loop's next turn
-    Failed,    // could not be evaluated; the obstacle has been recorded
-  };
-
   // The globals being decided, outermost first: deciding one may mean
   // deciding a global declared further down that it reads.
   std::vector<const sun::ast::VariableCreationAST*> deciding_;
 
  public:
   /**
-   * Decisions are stored in session facts; `declarations` is used to
+   * Decisions are stored in session facts; `analysis` is used to
    * reach the node of a variable that another initializer reads, and must
    * outlive the evaluator.
    */
   ConstantEvaluator(
-      const DeclarationRegistry& declarations, ExpressionFacts& expressionFacts,
-      const PrototypeFacts& prototypes,
+      SemanticAnalysisState& analysis,
       std::function<void(const sun::ast::FunctionAST&)> prepareBody = {})
-      : declarations_(declarations),
-        expressionFacts_(expressionFacts),
-        prototypes_(prototypes),
+      : analysis_(analysis),
+        declarations_(analysis.declarationRegistry),
+        expressionFacts_(analysis.expressions),
         prepareBody_(std::move(prepareBody)) {}
 
   /**
@@ -85,14 +84,12 @@ class ConstantEvaluator {
    */
   void evaluateGlobals(const sun::ast::BlockExprAST& block,
                        const GlobalInitializationObserver& observer = {});
-
   /**
    * Decides one file-scope variable and stores the decision on its node.
    * Returns the stored decision.
    */
   const GlobalInitRecord& evaluateGlobalInitializer(
       const sun::ast::VariableCreationAST& global);
-
   /**
    * The value of an analyzed expression, or nothing when it cannot be
    * computed; the obstacle is then recorded with recordBlocker.
@@ -101,9 +98,6 @@ class ConstantEvaluator {
       const sun::ast::ExprAST& expr);
 
  private:
-  /** A program's file-scope variables, in the order startup runs them. */
-  using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
-
   /**
    * Startup initializers run in the given order, so one that directly reads a
    * variable initialized later would see it still zeroed. Reports that as an
@@ -153,7 +147,6 @@ class ConstantEvaluator {
       const sun::ast::ExprAST& array,
       const std::vector<const sun::ast::ExprAST*>& indices,
       const sun::support::SourceLocation& position);
-
   /**
    * Evaluates a call to a plain function by running its analyzed body. The
    * function must be pure as far as the evaluator can see: it has a body in
@@ -192,7 +185,6 @@ class ConstantEvaluator {
    * the limit the initializer is left to startup.
    */
   bool countStep(const sun::support::SourceLocation& position);
-
   /**
    * Brings two operands to one width the way generated code does, then
    * applies the operator. `leftType` decides the signedness of the operation.
@@ -202,7 +194,6 @@ class ConstantEvaluator {
       const sun::types::TypePtr& leftType,
       const sun::types::TypePtr& resultType,
       const sun::support::SourceLocation& position);
-
   /**
    * Applies an arithmetic, bitwise, shift or comparison operator to two
    * operands of one width, the way generated code does after widening them.
@@ -213,7 +204,6 @@ class ConstantEvaluator {
       const ConstantValue& right, bool unsignedOperation,
       const sun::types::TypePtr& resultType,
       const sun::support::SourceLocation& position);
-
   /**
    * Brings a value to the type it is stored as, the way generated code
    * converts an initializer: a narrower integer widens by its own signedness
@@ -223,7 +213,6 @@ class ConstantEvaluator {
   std::optional<ConstantValue> convertToDeclaredType(
       ConstantValue value, const sun::types::TypePtr& declaredType,
       const sun::support::SourceLocation& position);
-
   /**
    * Notes why the current initializer cannot be evaluated. Only the first
    * obstacle is kept, since that is the one a diagnostic should name.

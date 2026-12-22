@@ -63,7 +63,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -190,11 +190,20 @@ void mergeInto(FieldStates& target, const FieldStates& other) {
 class ClassInitInfo {
  public:
   const ExpressionFacts& expressionFacts;
-  const PrototypeFacts& prototypes;
+  const SemanticAnalysisState& prototypes;
 
+ private:
+  const ClassType& classType_;
+  FieldWriteObserver observer_;
+  const std::vector<ClassMethodDecl>& methods_;
+  std::set<std::string> allFields_;
+  std::set<std::string> owningFields_;
+
+ public:
   /** Collects class fields and methods needed to check constructor
    * initialization. */
-  ClassInitInfo(const ExpressionFacts& types, const PrototypeFacts& signatures,
+  ClassInitInfo(const ExpressionFacts& types,
+                const SemanticAnalysisState& signatures,
                 const ClassType& classType,
                 const std::vector<ClassMethodDecl>& methods,
                 FieldWriteObserver observer)
@@ -254,13 +263,6 @@ class ClassInitInfo {
     }
     return nullptr;
   }
-
- private:
-  const ClassType& classType_;
-  FieldWriteObserver observer_;
-  const std::vector<ClassMethodDecl>& methods_;
-  std::set<std::string> allFields_;
-  std::set<std::string> owningFields_;
 };
 
 /**
@@ -268,6 +270,17 @@ class ClassInitInfo {
  * reporting what the body may not do.
  */
 class BodyWalk {
+  ClassInitInfo& info_;
+  // Where every field stands at the current point
+  FieldStates states_;
+  // Methods being walked further up the call chain, so a cycle is not
+  // followed round again
+  std::set<std::string> inProgress_;
+  // True while the walk is inside the body of a method the constructor
+  // called. Such a body also runs after construction, on whole objects, so
+  // its writes must mean the same thing there as here.
+  bool inMethodBody_ = false;
+
  public:
   /** Starts a control-flow walk using the class initialization information. */
   explicit BodyWalk(ClassInitInfo& info) : info_(info) {
@@ -280,7 +293,6 @@ class BodyWalk {
    * Walks one expression and everything under it.
    */
   void walk(const ExprAST& expr);
-
   /**
    * Reports the fields still without a value where a constructor body ends.
    * Nothing is reported when control cannot get there.
@@ -289,17 +301,6 @@ class BodyWalk {
                               std::optional<SourceLocation> loc);
 
  private:
-  ClassInitInfo& info_;
-  // Where every field stands at the current point
-  FieldStates states_;
-  // Methods being walked further up the call chain, so a cycle is not
-  // followed round again
-  std::set<std::string> inProgress_;
-  // True while the walk is inside the body of a method the constructor
-  // called. Such a body also runs after construction, on whole objects, so
-  // its writes must mean the same thing there as here.
-  bool inMethodBody_ = false;
-
   /** Returns the class name used in field-initialization diagnostics. */
   std::string className() const { return info_.classType().getDisplayName(); }
 
@@ -314,57 +315,48 @@ class BodyWalk {
    * string once every field does.
    */
   std::string firstFieldWithoutValue() const;
-
   /**
    * Records that the body reaches a field's value here, which is an error
    * unless the field certainly has one.
    */
   void noteFieldRead(const std::string& field, const std::string& what,
                      std::optional<SourceLocation> loc);
-
   /**
    * Records that the body reaches the whole object here, which needs every
    * field to hold a value.
    */
   void noteObjectUse(const std::string& what,
                      std::optional<SourceLocation> loc);
-
   /**
    * Tags one write to a field and moves the field to Initialized.
    */
   void walkFieldWrite(const MemberAssignmentAST& assign,
                       const std::string& field);
-
   /**
    * Handles `this.method(...)` by walking the method's own body from here.
    */
   void walkCallOnThis(const CallExprAST& call, const std::string& methodName);
-
   /**
    * Reports a write to a field that only some of the paths reaching it have
    * assigned, so whether it holds a value is not known.
    */
   void rejectUncertainAssignment(const std::string& field,
                                  std::optional<SourceLocation> loc);
-
   /** Checks child expressions for reads and writes affecting field
    * initialization. */
   void walkChildren(const ExprAST& expr);
-
   /**
    * Walks the alternatives of a choice — the arms of an `if`, a ternary or a
    * `match`. Each starts from the state before the choice. A null entry
    * stands for a path that runs nothing, as an `if` without an `else` has.
    */
   void walkBranches(const std::vector<const ExprAST*>& branches);
-
   /**
    * Walks a loop: `once` runs before the first test, `body` and `then` may
    * run any number of times, including none.
    */
   void walkLoop(const std::vector<const ExprAST*>& once, const ExprAST* body,
                 const ExprAST* then);
-
   /**
    * Gives up on every field written anywhere inside, for a `try` block that a
    * `catch` clause may pick up part-way through.
@@ -479,7 +471,7 @@ void BodyWalk::walkCallOnThis(const CallExprAST& call,
   // A result-returning helper can fail after writing only some fields. Its
   // signature does not expose those partial writes to the caller.
   auto returned =
-      info_.prototypes.get(body->getProto()).getResolvedReturnType();
+      info_.prototypes.getCallable(body->getProto()).getResolvedReturnType();
   if (returned && returned->isEnum()) {
     const auto& variants =
         static_cast<const sun::types::EnumType&>(*returned).getVariants();
@@ -755,7 +747,7 @@ void BodyWalk::walk(const ExprAST& expr) {
 
 /** Checks that constructors initialize fields before they are read. */
 void checkFieldInitialization(const ExpressionFacts& expressionFacts,
-                              const PrototypeFacts& prototypes,
+                              const SemanticAnalysisState& prototypes,
                               const FunctionAST& constructor,
                               const ClassType& classType,
                               const std::vector<ClassMethodDecl>& methods,

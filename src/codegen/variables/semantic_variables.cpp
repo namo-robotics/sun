@@ -18,9 +18,9 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/storage_access.h"
 #include "codegen/variables/variable_generator.h"
-#include "semantic_analysis/program/declarations/callable_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
 #include "semantic_analysis/program/nodes/assign_node.h"
 #include "semantic_analysis/program/nodes/dereference_node.h"
 #include "semantic_analysis/program/nodes/field_node.h"
@@ -34,6 +34,9 @@
 /** Generates storage and access operations for Sun variables. */
 namespace sun::codegen::variables {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
 
 void VariableGenerator::declareSemanticGlobals() {
   const auto& program = state_.semanticUnit();
@@ -47,19 +50,19 @@ void VariableGenerator::declareSemanticGlobals() {
       semanticGlobals_.emplace(
           id.index(),
           gen_.externCEmitter().declareGlobal(
-              declaration.externalSymbol,
+              declaration.getExternalSymbol(),
               typeResolver.resolve(program, declaration.getType())));
       continue;
     }
     if (declaration.definition != DefinitionKind::Imported) {
       continue;
     }
-    auto* global = module->getGlobalVariable(declaration.externalSymbol);
+    auto* global = module->getGlobalVariable(declaration.getExternalSymbol());
     if (!global) {
       global = new llvm::GlobalVariable(
           *module, typeResolver.resolve(program, declaration.getType()), false,
           llvm::GlobalValue::ExternalLinkage, nullptr,
-          declaration.externalSymbol);
+          declaration.getExternalSymbol());
     }
     semanticGlobals_.emplace(id.index(), global);
   }
@@ -71,9 +74,9 @@ void VariableGenerator::declareSemanticGlobals() {
     auto* value = initialization.constantEvalResult
                       ? gen_.codegenConstant(*initialization.constantEvalResult)
                       : llvm::Constant::getNullValue(type);
-    auto* global = new llvm::GlobalVariable(*module, type, false,
-                                            llvm::GlobalValue::ExternalLinkage,
-                                            value, declaration.externalSymbol);
+    auto* global = new llvm::GlobalVariable(
+        *module, type, false, llvm::GlobalValue::ExternalLinkage, value,
+        declaration.getExternalSymbol());
     semanticGlobals_.emplace(initialization.declaration.index(), global);
     if (initialization.operation) {
       staticInits.push_back(initialization.operation);
@@ -90,6 +93,10 @@ void VariableGenerator::createFunctionStorage(
   semanticReceiver_ = nullptr;
   for (auto local : program.declarations().ownedBy(id)) {
     const auto& record = program.declarations().get(local);
+    /** The source pack binder has no storage; its expanded parameters do. */
+    if (local == declaration.variadicParameter) {
+      continue;
+    }
     if (record.getKind() == DeclarationKind::Variable ||
         record.getKind() == DeclarationKind::Parameter ||
         record.getKind() == DeclarationKind::Binding) {

@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <unordered_map>
 
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/array_type.h"
@@ -33,7 +33,7 @@ class ClassType : public NominalType {
    */
   sun::semantic_analysis::ClassDeclarationData& getDeclarationData() const {
     return getDeclarationDefinition<
-        sun::semantic_analysis::program::ClassDeclarationRecord>();
+        sun::semantic_analysis::ClassDeclarationRecord>();
   }
 
  public:
@@ -77,8 +77,8 @@ class ClassType : public NominalType {
    * @param declaration Record that directly owns this class definition.
    */
   explicit ClassType(
-      const std::shared_ptr<
-          sun::semantic_analysis::program::ClassDeclarationRecord>& declaration)
+      const std::shared_ptr<sun::semantic_analysis::ClassDeclarationRecord>&
+          declaration)
       : NominalType(declaration) {}
 
   // The kind every value of this class carries; TypeCheck<T> keys off it

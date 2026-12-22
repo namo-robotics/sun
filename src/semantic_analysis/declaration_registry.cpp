@@ -14,22 +14,22 @@
 
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/records/alias_declaration_record.h"
+#include "semantic_analysis/declarations/records/binding_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/field_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/interface_declaration_record.h"
+#include "semantic_analysis/declarations/records/lambda_declaration_record.h"
+#include "semantic_analysis/declarations/records/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/module_declaration_record.h"
+#include "semantic_analysis/declarations/records/parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/reference_declaration_record.h"
+#include "semantic_analysis/declarations/records/type_parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/program/declarations/alias_declaration_record.h"
-#include "semantic_analysis/program/declarations/binding_declaration_record.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include "semantic_analysis/program/declarations/field_declaration_record.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/interface_declaration_record.h"
-#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
-#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/module_declaration_record.h"
-#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/reference_declaration_record.h"
-#include "semantic_analysis/program/declarations/type_parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
@@ -47,7 +47,8 @@ void DeclarationRegistry::setDeclarationState(DeclarationId id,
                                               DeclarationState state) {
   auto& current = entries_[getDeclarationPosition(id)].state;
   if ((state == DeclarationState::Declared && isDeclarationDeclared(id)) ||
-      (state == DeclarationState::Failed && current == DeclarationState::Failed)) {
+      (state == DeclarationState::Failed &&
+       current == DeclarationState::Failed)) {
     return;
   }
   const bool valid = (current == DeclarationState::Registered &&
@@ -156,8 +157,8 @@ void DeclarationRegistry::bindPersistentId(DeclarationId id,
       record->bundleHash != bundleHash) {
     support::logAndThrowError("Declaration already belongs to another bundle");
   }
-  if (auto found = derivations_.find(id); found != derivations_.end()) {
-    auto expected = derivePersistentId(found->second);
+  if (hasPersistentIdentityInputs(id)) {
+    auto expected = derivePersistentId(id);
     if (!expected || *expected != key) {
       support::logAndThrowError(
           "Derived persistent ID must be assigned from its resolved inputs");
@@ -222,39 +223,49 @@ std::optional<PersistentTypeId> DeclarationRegistry::resolveTypeIdentity(
   }
 }
 
-std::optional<PersistentDeclarationId> DeclarationRegistry::derivePersistentId(
-    const Derivation& recipe) const {
-  auto origin = getPersistentId(recipe.origin);
+const std::optional<SpecializationIdentity>&
+DeclarationRegistry::getSpecializationIdentity(DeclarationId id) const {
+  const auto& entry = entries_[getDeclarationPosition(id)];
+  return entry.declaration ? entry.declaration->getSpecializationIdentity()
+                           : entry.pendingSpecializationIdentity;
+}
+
+bool DeclarationRegistry::hasPersistentIdentityInputs(DeclarationId id) const {
+  if (getSpecializationIdentity(id)) {
+    return true;
+  }
+  const auto& record = entries_[getDeclarationPosition(id)].declaration;
+  return record && record->generatedOrigin && record->owner;
+}
+
+std::optional<PersistentDeclarationId>
+DeclarationRegistry::deriveSpecializationId(
+    const SpecializationIdentity& identity) const {
+  auto origin = getPersistentId(identity.source);
   if (!origin) {
     return {};
   }
-  if (recipe.enclosing) {
-    const auto& enclosing = getPersistentId(recipe.enclosing);
+  if (identity.enclosing) {
+    const auto& enclosing = getPersistentId(identity.enclosing);
     if (!enclosing) {
       return {};
     }
     origin = PersistentDeclarationId::inInstance(*origin, *enclosing);
   }
-  if (!recipe.specialization) {
-    return recipe.role.empty()
-               ? origin
-               : std::optional{PersistentDeclarationId::generated(
-                     *origin, recipe.role, recipe.slot)};
-  }
   std::vector<PersistentTypeId> arguments;
   std::optional<std::vector<PersistentTypeId>> variadic;
-  if (recipe.variadic) {
+  if (identity.variadic) {
     variadic.emplace();
   }
-  for (const auto& arg : recipe.arguments) {
+  for (const auto& arg : identity.arguments) {
     auto key = resolveTypeIdentity(arg);
     if (!key) {
       return {};
     }
     arguments.push_back(*key);
   }
-  if (recipe.variadic) {
-    for (const auto& arg : *recipe.variadic) {
+  if (identity.variadic) {
+    for (const auto& arg : *identity.variadic) {
       auto key = resolveTypeIdentity(arg);
       if (!key) {
         return {};
@@ -265,31 +276,27 @@ std::optional<PersistentDeclarationId> DeclarationRegistry::derivePersistentId(
   return PersistentDeclarationId::specialization(*origin, arguments, variadic);
 }
 
-DeclarationId DeclarationRegistry::registerIdentityDerivation(
-    DeclarationId id, Derivation recipe) {
-  reserveDeclarationId(id);
-  auto key = derivePersistentId(recipe);
-  const auto& assignedPersistentId = getPersistentId(id);
-  if (assignedPersistentId && (!key || assignedPersistentId != key)) {
-    support::logAndThrowError(
-        "Registered declaration key disagrees with its derivation");
+std::optional<PersistentDeclarationId> DeclarationRegistry::derivePersistentId(
+    DeclarationId id) const {
+  if (const auto& identity = getSpecializationIdentity(id)) {
+    return deriveSpecializationId(*identity);
   }
-  if (auto previous = derivations_.find(id); previous != derivations_.end()) {
-    if (previous->second != recipe && (!key || assignedPersistentId != key)) {
-      support::logAndThrowError("Declaration identity derivation changed");
-    }
-    return id;
+  const auto& record = getDeclarationRecord(id);
+  auto origin = getPersistentId(record.generatedOrigin);
+  const auto& owner = getPersistentId(record.owner);
+  if (!origin || !owner) {
+    return {};
   }
-  if (key) {
-    if (auto existing = findDeclarationByPersistentId(*key);
-        existing && existing != id) {
-      return registerIdentityDerivation(existing, std::move(recipe));
-    }
-  }
-  std::set<DeclarationId> inputs{recipe.origin};
-  if (recipe.enclosing) {
-    inputs.insert(recipe.enclosing);
-  }
+  origin = PersistentDeclarationId::inInstance(*origin, *owner);
+  return record.generatedRole.empty()
+             ? origin
+             : std::optional{PersistentDeclarationId::generated(
+                   *origin, record.generatedRole, record.generatedSlot)};
+}
+
+void DeclarationRegistry::trackPersistentIdentityDependencies(
+    DeclarationId id) {
+  std::set<DeclarationId> inputs;
   /** Collect nominal dependencies without expanding their declaration bodies.
    */
   const auto collect = [&](const auto& self, const IdentityType& type) -> void {
@@ -300,24 +307,28 @@ DeclarationId DeclarationRegistry::registerIdentityDerivation(
       self(self, child);
     }
   };
-  for (const auto& arg : recipe.arguments) {
-    collect(collect, arg);
-  }
-  if (recipe.variadic) {
-    for (const auto& arg : *recipe.variadic) {
+  if (const auto& identity = getSpecializationIdentity(id)) {
+    inputs.insert(identity->source);
+    if (identity->enclosing) {
+      inputs.insert(identity->enclosing);
+    }
+    for (const auto& arg : identity->arguments) {
       collect(collect, arg);
     }
+    if (identity->variadic) {
+      for (const auto& arg : *identity->variadic) {
+        collect(collect, arg);
+      }
+    }
+  } else {
+    const auto& record = getDeclarationRecord(id);
+    inputs.insert(record.generatedOrigin);
+    inputs.insert(record.owner);
   }
   for (auto input : inputs) {
     getPersistentId(input);
     dependents_[input].insert(id);
   }
-  derivations_.emplace(id, std::move(recipe));
-  if (key) {
-    assignPersistentId(id, *key);
-    propagatePersistentIds(id);
-  }
-  return id;
 }
 
 void DeclarationRegistry::propagatePersistentIds(DeclarationId id) {
@@ -329,7 +340,7 @@ void DeclarationRegistry::propagatePersistentIds(DeclarationId id) {
       if (getPersistentId(dependent)) {
         continue;
       }
-      if (auto key = derivePersistentId(derivations_.at(dependent))) {
+      if (auto key = derivePersistentId(dependent)) {
         assignPersistentId(dependent, *key);
         pending.push_back(dependent);
       }
@@ -341,20 +352,42 @@ DeclarationId DeclarationRegistry::registerSpecialization(
     DeclarationId id, DeclarationId origin, DeclarationId enclosing,
     std::vector<IdentityType> arguments,
     std::optional<std::vector<IdentityType>> variadic) {
-  return registerIdentityDerivation(id, {true,
-                                         origin,
-                                         enclosing,
-                                         std::move(arguments),
-                                         std::move(variadic),
-                                         {},
-                                         0});
-}
-
-DeclarationId DeclarationRegistry::registerGeneratedDeclaration(
-    DeclarationId id, DeclarationId origin, DeclarationId owner,
-    const std::string& role, uint64_t slot) {
-  return registerIdentityDerivation(id,
-                                    {false, origin, owner, {}, {}, role, slot});
+  reserveDeclarationId(id);
+  SpecializationIdentity identity{origin, enclosing, std::move(arguments),
+                                  std::move(variadic)};
+  const auto key = deriveSpecializationId(identity);
+  const auto& assigned = getPersistentId(id);
+  if (assigned && (!key || assigned != key)) {
+    support::logAndThrowError(
+        "Registered declaration key disagrees with its identity inputs");
+  }
+  if (const auto& previous = getSpecializationIdentity(id)) {
+    if (*previous != identity && (!key || assigned != key)) {
+      support::logAndThrowError("Declaration identity inputs changed");
+    }
+    return id;
+  }
+  if (key) {
+    if (auto existing = findDeclarationByPersistentId(*key);
+        existing && existing != id) {
+      return registerSpecialization(existing, origin, enclosing,
+                                    std::move(identity.arguments),
+                                    std::move(identity.variadic));
+    }
+  }
+  auto& entry = entries_[getDeclarationPosition(id)];
+  auto& destination =
+      entry.declaration
+          ? getMutableDeclarationRecord<GenericDeclarationRecord>(id)
+                .specializationIdentity
+          : entry.pendingSpecializationIdentity;
+  destination = std::move(identity);
+  trackPersistentIdentityDependencies(id);
+  if (key) {
+    assignPersistentId(id, *key);
+    propagatePersistentIds(id);
+  }
+  return id;
 }
 
 /** Keeps import indexing and dependency ordering local to this translation
@@ -448,7 +481,8 @@ DeclarationId DeclarationRegistry::importLibraryDeclaration(
   auto importedRecord = createRecord(
       kind == DeclarationKind::Reference ? DeclarationKind::Variable : kind);
   if (kind == DeclarationKind::Reference) {
-    sourceDeclarations_[existingDeclarationId].kind = kind;
+    static_cast<VariableDeclarationRecord&>(*importedRecord)
+        .sourceKindOverride = kind;
   }
   importedRecord->name = name;
   importedRecord->owner = owner;
@@ -460,8 +494,7 @@ DeclarationId DeclarationRegistry::importLibraryDeclaration(
 }
 
 void DeclarationRegistry::restoreImportedDeclarationRecord(
-    DeclarationId declarationId,
-    const program::DeclarationRecord& importedRecord) {
+    DeclarationId declarationId, const DeclarationRecord& importedRecord) {
   const auto declarationPosition = getDeclarationPosition(declarationId);
   auto& storedRecord = entries_[declarationPosition].declaration;
   if (storedRecord) {
@@ -486,12 +519,18 @@ void DeclarationRegistry::restoreImportedDeclarationRecord(
   const auto key = getPersistentId(declarationId);
   storedRecord = importedRecord.clone();
   storedRecord->persistentId = key;
+  if (entries_[declarationPosition].pendingSpecializationIdentity) {
+    getMutableDeclarationRecord<GenericDeclarationRecord>(declarationId)
+        .specializationIdentity =
+        std::move(entries_[declarationPosition].pendingSpecializationIdentity);
+    entries_[declarationPosition].pendingSpecializationIdentity.reset();
+  }
   entries_[declarationPosition].reservedPersistentId.reset();
 }
 
 void DeclarationRegistry::validateImportedDeclarationRecord(
     DeclarationId declarationId,
-    const program::DeclarationRecord& importedRecord) const {
+    const DeclarationRecord& importedRecord) const {
   const auto& storedRecord = getDeclarationRecord(declarationId);
   const bool hasMatchingNameAndKind =
       storedRecord.getKind() == importedRecord.getKind() &&
@@ -501,8 +540,8 @@ void DeclarationRegistry::validateImportedDeclarationRecord(
       storedRecord.module == importedRecord.module &&
       storedRecord.bundleHash == importedRecord.bundleHash;
   const bool isOriginalDeclaration =
-      !getSourceDeclaration(declarationId).specialization &&
-      !getSourceDeclaration(declarationId).origin;
+      !isSpecialization(declarationId) &&
+      !getDeclarationRecord(declarationId).generatedOrigin;
   if (!hasMatchingNameAndKind || !hasMatchingOwnership ||
       !isOriginalDeclaration) {
     logAndThrowError("Conflicting imported declaration identity");
@@ -545,47 +584,46 @@ void DeclarationRegistry::importLibraryDeclarationRecords(
   }
 }
 
-std::unique_ptr<program::DeclarationRecord> DeclarationRegistry::createRecord(
+std::unique_ptr<DeclarationRecord> DeclarationRegistry::createRecord(
     DeclarationKind kind) {
   switch (kind) {
     case DeclarationKind::Module:
-      return std::make_unique<program::ModuleDeclarationRecord>();
+      return std::make_unique<ModuleDeclarationRecord>();
     case DeclarationKind::Function:
-      return std::make_unique<program::FunctionDeclarationRecord>();
+      return std::make_unique<FunctionDeclarationRecord>();
     case DeclarationKind::Lambda:
-      return std::make_unique<program::LambdaDeclarationRecord>();
+      return std::make_unique<LambdaDeclarationRecord>();
     case DeclarationKind::Class:
-      return std::make_unique<program::ClassDeclarationRecord>();
+      return std::make_unique<ClassDeclarationRecord>();
     case DeclarationKind::Interface:
-      return std::make_unique<program::InterfaceDeclarationRecord>();
+      return std::make_unique<InterfaceDeclarationRecord>();
     case DeclarationKind::Enum:
-      return std::make_unique<program::EnumDeclarationRecord>();
+      return std::make_unique<EnumDeclarationRecord>();
     case DeclarationKind::Variable:
-      return std::make_unique<program::VariableDeclarationRecord>();
+      return std::make_unique<VariableDeclarationRecord>();
     case DeclarationKind::Reference:
-      return std::make_unique<program::ReferenceDeclarationRecord>();
+      return std::make_unique<ReferenceDeclarationRecord>();
     case DeclarationKind::Parameter:
-      return std::make_unique<program::ParameterDeclarationRecord>();
+      return std::make_unique<ParameterDeclarationRecord>();
     case DeclarationKind::TypeParameter:
-      return std::make_unique<program::TypeParameterDeclarationRecord>();
+      return std::make_unique<TypeParameterDeclarationRecord>();
     case DeclarationKind::LifetimeParameter:
-      return std::make_unique<program::LifetimeParameterDeclarationRecord>();
+      return std::make_unique<LifetimeParameterDeclarationRecord>();
     case DeclarationKind::Field:
-      return std::make_unique<program::FieldDeclarationRecord>();
+      return std::make_unique<FieldDeclarationRecord>();
     case DeclarationKind::Variant:
-      return std::make_unique<program::VariantDeclarationRecord>();
+      return std::make_unique<VariantDeclarationRecord>();
     case DeclarationKind::Binding:
-      return std::make_unique<program::BindingDeclarationRecord>();
+      return std::make_unique<BindingDeclarationRecord>();
     case DeclarationKind::Alias:
-      return std::make_unique<program::AliasDeclarationRecord>();
+      return std::make_unique<AliasDeclarationRecord>();
   }
   logAndThrowError("Unknown declaration kind");
 }
 
 DeclarationId DeclarationRegistry::registerDeclaration(
     DeclarationKind kind, std::string name, DeclarationId owner,
-    DeclarationId module,
-    std::shared_ptr<const SpecializationKey> specialization,
+    DeclarationId module, std::optional<SpecializationIdentity> specialization,
     DeclarationId origin, std::string generatedRole, uint64_t generatedSlot) {
   for (auto dependency : {owner, module, origin}) {
     if (dependency) {
@@ -611,28 +649,52 @@ DeclarationId DeclarationRegistry::registerDeclaration(
   record->name = std::move(name);
   record->owner = owner;
   record->module = module;
-  if (origin) {
-    auto& source = sourceDeclarations_[id];
-    source.origin = origin;
-    source.generatedRole = std::move(generatedRole);
-    source.generatedSlot = generatedSlot;
+  if (origin && !specialization) {
+    record->generatedOrigin = origin;
+    record->generatedRole = std::move(generatedRole);
+    record->generatedSlot = generatedSlot;
+  }
+  if (kind == DeclarationKind::Reference) {
+    static_cast<VariableDeclarationRecord&>(*record).sourceKindOverride = kind;
   }
   entries_[getDeclarationPosition(id)].declaration = std::move(record);
-  if (kind == DeclarationKind::Reference) {
-    sourceDeclarations_[id].kind = kind;
-  }
-  if (specialization) {
-    sourceDeclarations_[id].specialization = std::move(specialization);
-  }
-  id = initializePersistentId(id);
+  id = initializePersistentId(id, specialization);
   if (generated) {
     generatedDeclarations_.emplace(std::move(*generated), id);
   }
   return id;
 }
 
-void DeclarationRegistry::defineDeclaration(
-    DeclarationId id, const program::DeclarationRecord& record) {
+std::vector<DeclarationId> DeclarationRegistry::getSourceParameters(
+    DeclarationId id) const {
+  if (!id) {
+    return {};
+  }
+  const auto* callable =
+      dynamic_cast<const CallableDeclarationRecord*>(&getDeclarationRecord(id));
+  if (!callable) {
+    return {};
+  }
+  const auto begin = callable->parameters.begin() + callable->hasReceiver;
+  std::vector<DeclarationId> result(begin,
+                                    begin + callable->fixedParameterCount);
+  if (callable->variadicParameter) {
+    result.push_back(callable->variadicParameter);
+  }
+  return result;
+}
+
+std::vector<DeclarationId> DeclarationRegistry::getVariadicParameters(
+    DeclarationId id) const {
+  const auto& callable =
+      dynamic_cast<const CallableDeclarationRecord&>(getDeclarationRecord(id));
+  return {callable.parameters.begin() + callable.hasReceiver +
+              callable.fixedParameterCount,
+          callable.parameters.end()};
+}
+
+void DeclarationRegistry::defineDeclaration(DeclarationId id,
+                                            const DeclarationRecord& record) {
   auto& entry = entries_[getDeclarationPosition(id)];
   const auto key = getPersistentId(id);
   const auto bundleHash =
@@ -646,15 +708,10 @@ void DeclarationRegistry::defineDeclaration(
   if (!entry.declaration) {
     entry.declaration = record.clone();
   } else if (entry.declaration.get() != &record) {
-    if (entry.declaration->getKind() == DeclarationKind::Variable &&
-        record.getKind() == DeclarationKind::Binding &&
-        entry.state == DeclarationState::Registered) {
-      // Catch parameters use variable syntax. Once their semantic role is
-      // known, replace the unfinished storage record with a binding record.
-      // Keep the original role for existing library identity metadata.
-      sourceDeclarations_[id].kind = getSourceKind(id);
-      entry.declaration = createRecord(DeclarationKind::Binding);
-    }
+    const auto generatedOrigin = entry.declaration->generatedOrigin;
+    auto generatedRole = entry.declaration->generatedRole;
+    const auto generatedSlot = entry.declaration->generatedSlot;
+    const auto sourceKind = entry.declaration->getSourceKind();
     if (entry.declaration->getKind() != record.getKind()) {
       logAndThrowError(
           "Definition changed the registered declaration kind for " +
@@ -663,84 +720,119 @@ void DeclarationRegistry::defineDeclaration(
           " to " + std::to_string(static_cast<int>(record.getKind())) + ")");
     }
 
+    auto* generic =
+        dynamic_cast<GenericDeclarationRecord*>(entry.declaration.get());
+    std::optional<SpecializationIdentity> specializationIdentity;
+    std::vector<DeclarationId> typeParameters;
+    std::vector<DeclarationId> lifetimeParameters;
+    if (generic) {
+      specializationIdentity = std::move(generic->specializationIdentity);
+      if (record.getTypeParameters().empty()) {
+        typeParameters = std::move(generic->typeParameters);
+      }
+      if (record.getLifetimeParameters().empty()) {
+        lifetimeParameters = std::move(generic->lifetimeParameters);
+      }
+    }
+
     switch (record.getKind()) {
       case DeclarationKind::Module:
-        static_cast<program::ModuleDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::ModuleDeclarationRecord&>(record);
+        static_cast<ModuleDeclarationRecord&>(*entry.declaration) =
+            static_cast<const ModuleDeclarationRecord&>(record);
         break;
       case DeclarationKind::Function:
-        static_cast<program::FunctionDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::FunctionDeclarationRecord&>(record);
+        static_cast<FunctionDeclarationRecord&>(*entry.declaration) =
+            static_cast<const FunctionDeclarationRecord&>(record);
         break;
       case DeclarationKind::Lambda:
-        static_cast<program::LambdaDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::LambdaDeclarationRecord&>(record);
+        static_cast<LambdaDeclarationRecord&>(*entry.declaration) =
+            static_cast<const LambdaDeclarationRecord&>(record);
         break;
       case DeclarationKind::Class: {
-        auto& target =
-            static_cast<program::ClassDeclarationRecord&>(*entry.declaration);
+        auto& target = static_cast<ClassDeclarationRecord&>(*entry.declaration);
         auto frontend = std::move(target.frontend);
-        target = static_cast<const program::ClassDeclarationRecord&>(record);
+        target = static_cast<const ClassDeclarationRecord&>(record);
         target.frontend = std::move(frontend);
         break;
       }
       case DeclarationKind::Interface: {
-        auto& target = static_cast<program::InterfaceDeclarationRecord&>(
-            *entry.declaration);
+        auto& target =
+            static_cast<InterfaceDeclarationRecord&>(*entry.declaration);
         auto frontend = std::move(target.frontend);
-        target =
-            static_cast<const program::InterfaceDeclarationRecord&>(record);
+        target = static_cast<const InterfaceDeclarationRecord&>(record);
         target.frontend = std::move(frontend);
         break;
       }
       case DeclarationKind::Enum: {
-        auto& target =
-            static_cast<program::EnumDeclarationRecord&>(*entry.declaration);
+        auto& target = static_cast<EnumDeclarationRecord&>(*entry.declaration);
         auto frontend = std::move(target.frontend);
-        target = static_cast<const program::EnumDeclarationRecord&>(record);
+        target = static_cast<const EnumDeclarationRecord&>(record);
         target.frontend = std::move(frontend);
         break;
       }
       case DeclarationKind::Variable:
-        static_cast<program::VariableDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::VariableDeclarationRecord&>(record);
+        static_cast<VariableDeclarationRecord&>(*entry.declaration) =
+            static_cast<const VariableDeclarationRecord&>(record);
         break;
       case DeclarationKind::Reference:
-        static_cast<program::ReferenceDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::ReferenceDeclarationRecord&>(record);
+        static_cast<ReferenceDeclarationRecord&>(*entry.declaration) =
+            static_cast<const ReferenceDeclarationRecord&>(record);
         break;
       case DeclarationKind::Parameter:
-        static_cast<program::ParameterDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::ParameterDeclarationRecord&>(record);
+        static_cast<ParameterDeclarationRecord&>(*entry.declaration) =
+            static_cast<const ParameterDeclarationRecord&>(record);
         break;
       case DeclarationKind::TypeParameter:
-        static_cast<program::TypeParameterDeclarationRecord&>(
-            *entry.declaration) =
-            static_cast<const program::TypeParameterDeclarationRecord&>(record);
+        static_cast<TypeParameterDeclarationRecord&>(*entry.declaration) =
+            static_cast<const TypeParameterDeclarationRecord&>(record);
         break;
       case DeclarationKind::LifetimeParameter:
-        static_cast<program::LifetimeParameterDeclarationRecord&>(
-            *entry.declaration) =
-            static_cast<const program::LifetimeParameterDeclarationRecord&>(
-                record);
+        static_cast<LifetimeParameterDeclarationRecord&>(*entry.declaration) =
+            static_cast<const LifetimeParameterDeclarationRecord&>(record);
         break;
       case DeclarationKind::Field:
-        static_cast<program::FieldDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::FieldDeclarationRecord&>(record);
+        static_cast<FieldDeclarationRecord&>(*entry.declaration) =
+            static_cast<const FieldDeclarationRecord&>(record);
         break;
       case DeclarationKind::Variant:
-        static_cast<program::VariantDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::VariantDeclarationRecord&>(record);
+        static_cast<VariantDeclarationRecord&>(*entry.declaration) =
+            static_cast<const VariantDeclarationRecord&>(record);
         break;
       case DeclarationKind::Binding:
-        static_cast<program::BindingDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::BindingDeclarationRecord&>(record);
+        static_cast<BindingDeclarationRecord&>(*entry.declaration) =
+            static_cast<const BindingDeclarationRecord&>(record);
         break;
       case DeclarationKind::Alias:
-        static_cast<program::AliasDeclarationRecord&>(*entry.declaration) =
-            static_cast<const program::AliasDeclarationRecord&>(record);
+        static_cast<AliasDeclarationRecord&>(*entry.declaration) =
+            static_cast<const AliasDeclarationRecord&>(record);
         break;
     }
+    if (specializationIdentity) {
+      generic->specializationIdentity = std::move(specializationIdentity);
+    }
+    if (generatedOrigin) {
+      entry.declaration->generatedOrigin = generatedOrigin;
+      entry.declaration->generatedRole = std::move(generatedRole);
+      entry.declaration->generatedSlot = generatedSlot;
+    }
+    if (sourceKind != entry.declaration->getKind()) {
+      getMutableDeclarationRecord<VariableDeclarationRecord>(id)
+          .sourceKindOverride = sourceKind;
+    }
+    if (generic) {
+      if (generic->typeParameters.empty()) {
+        generic->typeParameters = std::move(typeParameters);
+      }
+      if (generic->lifetimeParameters.empty()) {
+        generic->lifetimeParameters = std::move(lifetimeParameters);
+      }
+    }
+  }
+  if (entry.pendingSpecializationIdentity) {
+    getMutableDeclarationRecord<GenericDeclarationRecord>(id)
+        .specializationIdentity =
+        std::move(entry.pendingSpecializationIdentity);
+    entry.pendingSpecializationIdentity.reset();
   }
   entry.declaration->persistentId = key;
   if (entry.declaration->bundleHash.empty()) {
@@ -750,53 +842,16 @@ void DeclarationRegistry::defineDeclaration(
   entry.state = DeclarationState::Defined;
 }
 
-ClassShapePreparationState DeclarationRegistry::getClassShapePreparationState(
+DeclarationId DeclarationRegistry::getSpecializationOrigin(
     DeclarationId id) const {
-  const auto& construction = getSourceDeclaration(id).classConstruction;
-  return construction ? construction->shapeState
-                      : ClassShapePreparationState::Unprepared;
-}
-
-bool DeclarationRegistry::isClassShapePrepared(DeclarationId id) const {
-  const auto state = getClassShapePreparationState(id);
-  if (state == ClassShapePreparationState::Preparing) {
-    logAndThrowError("Class shape preparation re-entered before completion");
+  const auto& entry = entries_[getDeclarationPosition(id)];
+  if (const auto& identity = getSpecializationIdentity(id)) {
+    return identity->source;
   }
-  if (state == ClassShapePreparationState::Failed) {
-    logAndThrowError("Class shape preparation previously failed");
+  if (entry.declaration && entry.declaration->getSpecialization()) {
+    return entry.declaration->getSpecialization()->origin;
   }
-  return state == ClassShapePreparationState::Ready;
-}
-
-bool DeclarationRegistry::beginClassShapePreparation(DeclarationId id) {
-  if (getDeclarationRecord(id).getKind() != program::DeclarationKind::Class) {
-    logAndThrowError("Class shape preparation requires a class declaration");
-  }
-  if (isClassShapePrepared(id)) {
-    return false;
-  }
-  auto construction = std::make_unique<ClassConstructionData>();
-  construction->shapeState = ClassShapePreparationState::Preparing;
-  sourceDeclarations_[id].classConstruction = std::move(construction);
-  return true;
-}
-
-void DeclarationRegistry::completeClassShapePreparation(DeclarationId id) {
-  if (getClassShapePreparationState(id) !=
-      ClassShapePreparationState::Preparing) {
-    logAndThrowError("Class shape completed without active preparation");
-  }
-  sourceDeclarations_.at(id).classConstruction->shapeState =
-      ClassShapePreparationState::Ready;
-}
-
-void DeclarationRegistry::failClassShapePreparation(DeclarationId id) {
-  if (getClassShapePreparationState(id) !=
-      ClassShapePreparationState::Preparing) {
-    logAndThrowError("Class shape failed without active preparation");
-  }
-  sourceDeclarations_.at(id).classConstruction->shapeState =
-      ClassShapePreparationState::Failed;
+  return {};
 }
 
 void DeclarationRegistry::buildIndexes() {
@@ -809,6 +864,73 @@ void DeclarationRegistry::buildIndexes() {
     maximumLocalId_ =
         std::max(maximumLocalId_, static_cast<size_t>(id.index()));
   }
+}
+
+DeclarationId DeclarationRegistry::initializePersistentId(
+    DeclarationId id,
+    const std::optional<SpecializationIdentity>& specialization) {
+  const auto& candidate = getDeclarationRecord(id);
+  DeclarationId canonical = id;
+  std::optional<PersistentDeclarationId> generatedKey;
+  if (specialization) {
+    canonical = registerSpecialization(
+        id, specialization->source, specialization->enclosing,
+        specialization->arguments, specialization->variadic);
+  } else if (candidate.generatedOrigin && candidate.owner) {
+    if (candidate.generatedRole.empty() &&
+        getSourceKind(id) != getSourceKind(candidate.generatedOrigin)) {
+      logAndThrowError(
+          "Generated persistent declaration requires an explicit role");
+    }
+    generatedKey = derivePersistentId(id);
+    if (generatedKey) {
+      if (auto existing = findDeclarationByPersistentId(*generatedKey)) {
+        canonical = existing;
+      }
+    }
+  }
+  if (canonical != id) {
+    auto& source = entries_[getDeclarationPosition(canonical)].declaration;
+    if (!source) {
+      const auto key = getPersistentId(canonical);
+      source = candidate.clone();
+      source->persistentId = key;
+      auto& entry = entries_[getDeclarationPosition(canonical)];
+      if (entry.pendingSpecializationIdentity) {
+        getMutableDeclarationRecord<GenericDeclarationRecord>(canonical)
+            .specializationIdentity =
+            std::move(entry.pendingSpecializationIdentity);
+        entry.pendingSpecializationIdentity.reset();
+      }
+      entry.reservedPersistentId.reset();
+    }
+    auto& imported = *source;
+    if (imported.getKind() != candidate.getKind() ||
+        imported.name != candidate.name || imported.owner != candidate.owner ||
+        imported.module != candidate.module) {
+      logAndThrowError(
+          "Generated declaration conflicts with its imported persistent ID");
+    }
+    imported.generatedOrigin = candidate.generatedOrigin;
+    imported.generatedRole = candidate.generatedRole;
+    imported.generatedSlot = candidate.generatedSlot;
+    if (const auto* variable =
+            dynamic_cast<const VariableDeclarationRecord*>(&candidate)) {
+      getMutableDeclarationRecord<VariableDeclarationRecord>(canonical)
+          .sourceKindOverride = variable->sourceKindOverride;
+    }
+    declarationIdToEntryIndex_.erase(id);
+    ids_.pop_back();
+    entries_.pop_back();
+  }
+  if (!specialization && hasPersistentIdentityInputs(canonical)) {
+    trackPersistentIdentityDependencies(canonical);
+    if (generatedKey) {
+      assignPersistentId(canonical, *generatedKey);
+      propagatePersistentIds(canonical);
+    }
+  }
+  return canonical;
 }
 
 }  // namespace sun::semantic_analysis

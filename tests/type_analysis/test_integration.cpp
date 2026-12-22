@@ -9,7 +9,7 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/program/nodes/call_node.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
@@ -119,8 +119,9 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
             program::IntegerConversion::SignExtend);
   EXPECT_EQ(beforeProgram->types().get(before[1]->type).bitWidth, 64u);
   const auto& selected =
-      beforeProgram->declarations().get<program::FunctionDeclarationRecord>(
-          before[1]->callee);
+      beforeProgram->declarations()
+          .get<sun::semantic_analysis::FunctionDeclarationRecord>(
+              before[1]->callee);
   EXPECT_EQ(selected.name, "choose");
   const auto& signature = beforeProgram->types().get(selected.type);
   ASSERT_EQ(signature.parameters.size(), 1u);

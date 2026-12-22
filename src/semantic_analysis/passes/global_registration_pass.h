@@ -12,6 +12,9 @@ namespace passes {
 
 /** Register named source globals before resolving their uses. */
 class GlobalRegistrationPass {
+  DeclarationRegistry& declarations_;
+  const ExpressionFacts& expressionFacts_;
+
  public:
   /** Borrow the analysis session's declaration table. */
   explicit GlobalRegistrationPass(DeclarationRegistry& declarations,
@@ -20,10 +23,6 @@ class GlobalRegistrationPass {
 
   /** Register named source globals before resolving their uses. */
   void run(const sun::ast::BlockExprAST& block) const;
-
- private:
-  DeclarationRegistry& declarations_;
-  const ExpressionFacts& expressionFacts_;
 };
 
 }  // namespace passes

@@ -81,7 +81,7 @@ class ASTSerializer {
    * Export declaration and binder keys only at the artifact boundary.
    */
   pbc::DeclarationIdentity serializeIdentity(
-      const sun::semantic_analysis::DeclarationIdentity& identity) const;
+      sun::semantic_analysis::DeclarationId declaration) const;
 
   /**
    * Type annotation serialization
@@ -131,7 +131,7 @@ class ASTSerializer {
   void serializeFieldInto(const FieldDecl& field, FieldProto* proto) const {
     if (config_.declarations) {
       *proto->mutable_declaration_identity() = serializeIdentity(
-          config_.declarations->getDeclarationIdentity(field.declaration));
+          config_.declarations->getDeclarationId(field.declaration));
     }
     proto->set_name(field.name);
     *proto->mutable_type() = serializeTypeAnnotation(field.type);

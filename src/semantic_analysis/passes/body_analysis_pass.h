@@ -13,6 +13,8 @@ namespace passes {
 
 /** Check source bodies after imported bundles have been prepared. */
 class BodyAnalysisPass {
+  SemanticAnalyzer& analyzer_;
+
  public:
   /** Borrow the analysis session's analyzer. */
   explicit BodyAnalysisPass(SemanticAnalyzer& analyzer) : analyzer_(analyzer) {}
@@ -25,8 +27,6 @@ class BodyAnalysisPass {
    */
   static std::vector<sun::ast::ExprAST*> getSourceRoots(
       const sun::ast::BlockExprAST& block);
-
-  SemanticAnalyzer& analyzer_;
 };
 
 }  // namespace passes

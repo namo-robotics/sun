@@ -6,8 +6,8 @@
 #include <set>
 #include <vector>
 
+#include "semantic_analysis/declaration.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/program/declaration.h"
 #include "semantic_analysis/program/initialization.h"
 #include "semantic_analysis/program/semantic_tree.h"
 #include "semantic_analysis/program/type_table.h"
@@ -24,7 +24,7 @@ class SemanticUnit {
   friend class SemanticSnapshot;
   ProgramId programId_ = createProgramId();
   SemanticTree tree_{programId_};
-  TypeTable types_{programId_};
+  std::shared_ptr<TypeTable> types_{new TypeTable(programId_)};
   DeclarationRegistry declarations_;
   std::vector<sun::support::SourceLocation> syntax_;
   std::vector<SourceValue> sourceValues_;
@@ -39,8 +39,6 @@ class SemanticUnit {
   std::set<size_t> ownershipTransfers_;
   /** Explicit destructor calls that finish the receiver's cleanup. */
   std::set<size_t> cleanupSuppressions_;
-  /** Create storage privately for one builder. */
-  SemanticUnit() = default;
 
  public:
   /** Prevent copying the identity of a published unit. */
@@ -77,7 +75,7 @@ class SemanticUnit {
   const SemanticTree& tree() const { return tree_; }
 
   /** Read the unit's language type table. */
-  const TypeTable& types() const { return types_; }
+  const TypeTable& types() const { return *types_; }
 
   /** Read the unit's resolved declaration table. */
   const DeclarationRegistry& declarations() const { return declarations_; }
@@ -104,7 +102,6 @@ class SemanticUnit {
   /** Return declarations associated with a source node, including generated
    * ones. */
   std::vector<DeclarationId> declarationsFor(SyntaxId id) const;
-
   /** Read the persistent ID assigned during construction; missing IDs are
    * errors. */
   const semantic_analysis::PersistentTypeId& persistentId(TypeId id) const;
@@ -122,6 +119,11 @@ class SemanticUnit {
   const std::vector<Initialization>& initializationOrder() const {
     return initialization_;
   }
+
+ private:
+  /** Create storage privately for one builder. */
+  explicit SemanticUnit(ProgramId identity = createProgramId())
+      : programId_(identity) {}
 };
 
 }  // namespace sun::semantic_analysis::program

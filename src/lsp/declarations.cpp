@@ -31,7 +31,7 @@
 #include "ast/variable_reference_ast.h"
 #include "lsp/name_ranges.h"
 #include "lsp/semantic_queries.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
@@ -331,8 +331,8 @@ std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
   if (!record) {
     return std::nullopt;
   }
-  if (record->getKind() == semantic::DeclarationKind::Field ||
-      record->getKind() == semantic::DeclarationKind::Variant) {
+  if (record->getKind() == sun::semantic_analysis::DeclarationKind::Field ||
+      record->getKind() == sun::semantic_analysis::DeclarationKind::Variant) {
     auto owner = semanticDeclaration(program, queries, record->owner);
     if (owner && owner->node) {
       if (auto member = findMember(*owner->node, record->name)) {
@@ -340,9 +340,9 @@ std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
       }
     }
   }
-  if (record->specialization) {
-    if (auto original = semanticDeclaration(program, queries,
-                                            record->specialization->origin)) {
+  if (record->getSpecialization()) {
+    if (auto original = semanticDeclaration(
+            program, queries, record->getSpecialization()->origin)) {
       return original;
     }
   }

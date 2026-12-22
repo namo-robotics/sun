@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "lsp/declarations.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
@@ -41,7 +41,7 @@ const semantic::TypeRecord* SemanticQueries::type(semantic::TypeId id) const {
   return partial_ ? partial_->type(id) : nullptr;
 }
 
-const semantic::DeclarationRecord* SemanticQueries::declaration(
+const sun::semantic_analysis::DeclarationRecord* SemanticQueries::declaration(
     semantic::DeclarationId id) const {
   if (!id) {
     return nullptr;
@@ -200,12 +200,12 @@ std::string SemanticQueries::renderType(
     }
     case TypeKind::Nominal: {
       const auto* nominal = declaration(record->declaration);
-      if (bindings.empty() || !nominal || !nominal->specialization ||
-          nominal->specialization->arguments.empty()) {
+      if (bindings.empty() || !nominal || !nominal->getSpecialization() ||
+          nominal->getSpecialization()->arguments.empty()) {
         return record->name;
       }
       std::string result = record->name.substr(0, record->name.find('<'));
-      const auto& arguments = nominal->specialization->arguments;
+      const auto& arguments = nominal->getSpecialization()->arguments;
       for (size_t i = 0; i < arguments.size(); ++i) {
         result += i ? ", " : "<";
         result += renderType(arguments[i], bindings);

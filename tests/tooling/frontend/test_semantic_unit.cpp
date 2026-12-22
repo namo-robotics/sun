@@ -14,27 +14,27 @@
 
 #include "ast.pb.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/lifetime_kind.h"
+#include "semantic_analysis/declarations/records/binding_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/field_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/lambda_declaration_record.h"
+#include "semantic_analysis/declarations/records/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/module_declaration_record.h"
+#include "semantic_analysis/declarations/records/parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
+#include "semantic_analysis/declarations/specialization.h"
+#include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/binding_declaration_record.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include "semantic_analysis/program/declarations/field_declaration_record.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/lambda_declaration_record.h"
-#include "semantic_analysis/program/declarations/lifetime_kind.h"
-#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/module_declaration_record.h"
-#include "semantic_analysis/program/declarations/parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/specialization.h"
-#include "semantic_analysis/program/declarations/template_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/initialization.h"
 #include "semantic_analysis/program/nodes/branch_node.h"
@@ -67,6 +67,23 @@ sun::support::SourceLocation sourceRange(const std::string& file, int begin,
 }
 
 using namespace sun::semantic_analysis::program;
+using sun::semantic_analysis::BindingDeclarationRecord;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::ClassDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::EnumDeclarationRecord;
+using sun::semantic_analysis::FieldDeclarationRecord;
+using sun::semantic_analysis::FunctionDeclarationRecord;
+using sun::semantic_analysis::LambdaDeclarationRecord;
+using sun::semantic_analysis::LifetimeKind;
+using sun::semantic_analysis::LifetimeParameterDeclarationRecord;
+using sun::semantic_analysis::ModuleDeclarationRecord;
+using sun::semantic_analysis::ParameterDeclarationRecord;
+using sun::semantic_analysis::Specialization;
+using sun::semantic_analysis::TemplateRecord;
+using sun::semantic_analysis::VariableDeclarationRecord;
+using sun::semantic_analysis::VariantDeclarationRecord;
 using sun::support::SunError;
 
 /** Supplies a source origin and completed primitive types for storage tests. */
@@ -711,8 +728,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   EXPECT_FALSE(builder.findSpecialization(emptyPack));
   auto program = builder.publish();
   EXPECT_EQ(program->tree().node(body).origin.instance, concrete);
-  EXPECT_EQ(program->declarations().get(concrete).specialization->origin,
-            generic);
+  EXPECT_TRUE(program->declarations().isSpecialization(concrete));
+  EXPECT_EQ(program->declarations().getSpecializationOrigin(concrete), generic);
 }
 
 /** Two declarations cannot publish the same concrete specialization. */
@@ -867,10 +884,15 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsSpecializationOfAnotherKind) {
   record.definition = DefinitionKind::Template;
   record.generic = TemplateRecord{templateSyntax(), {}};
   builder.defineDeclaration(generic, record);
-  auto instance = createRecord();
+  auto instanceId = builder.reserveDeclaration();
+  TypeRecord nominal;
+  nominal.kind = TypeKind::Nominal;
+  nominal.declaration = instanceId;
+  auto instance = createRecord<ClassDeclarationRecord>();
+  instance.type = builder.internType(nominal);
   instance.specialization =
       Specialization{generic, {}, {integer}, std::nullopt};
-  builder.defineDeclaration(builder.reserveDeclaration(), instance);
+  builder.defineDeclaration(instanceId, instance);
   EXPECT_THROW(builder.publish(), SunError);
 }
 
@@ -2295,8 +2317,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   const auto* registered = &registry.getDeclarationRecord(id);
   ASSERT_NE(dynamic_cast<const VariableDeclarationRecord*>(registered),
             nullptr);
-  EXPECT_EQ(registry.getDeclarationState(id),
-            DeclarationState::Registered);
+  EXPECT_EQ(registry.getDeclarationState(id), DeclarationState::Registered);
   EXPECT_THROW(registry.get(id), sun::support::SunError);
   EXPECT_FALSE(registry.isDeclarationDeclared(id));
   registry.setDeclarationState(id, DeclarationState::Declared);
@@ -2324,8 +2345,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   EXPECT_TRUE(registry.isDeclarationDeclared(id));
   EXPECT_EQ(registry.getDeclarationRecord(id).bundleHash, artifact);
   EXPECT_EQ(&registry.getDeclarationRecord(id), registered);
-  EXPECT_EQ(registry.getDeclarationState(id),
-            DeclarationState::Defined);
+  EXPECT_EQ(registry.getDeclarationState(id), DeclarationState::Defined);
   EXPECT_EQ(registry.get<VariableDeclarationRecord>(id).type, record.type);
   const auto unused =
       registry.registerDeclaration(DeclarationKind::Function, "unused");
@@ -2366,7 +2386,6 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   }
   EXPECT_EQ(unit->declarations().requirePersistentId(id), key);
   EXPECT_EQ(unit->declarations().get(id).name, "module");
-  EXPECT_EQ(unit->declarations().getSourceDeclaration(id).astNode, nullptr);
 }
 
 /** Reference registration keeps its library role while sharing variable
@@ -2388,16 +2407,21 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   EXPECT_THROW(registry.importLibraryDeclaration(key, DeclarationKind::Variable,
                                                  "reference", {}, {}),
                sun::support::SunError);
+  VariableDeclarationRecord definition;
+  definition.name = "reference";
+  SemanticUnitBuilder builder(registry);
+  builder.reserveDeclaration(id);
+  builder.defineDeclaration(id, definition);
+  EXPECT_EQ(registry.getSourceKind(id), DeclarationKind::Reference);
 }
 
-/** Catch syntax becomes a binding without changing its serialized source role.
- */
+/** Catch definitions preserve the binding kind assigned during registration. */
 TEST(Tooling_Frontend_DeclarationRegistry,
-     CatchDefinitionRefinesVariableSyntax) {
+     CatchDefinitionKeepsRegisteredBinding) {
   using namespace sun::semantic_analysis;
   DeclarationRegistry registry;
   const auto id =
-      registry.registerDeclaration(DeclarationKind::Variable, "error");
+      registry.registerDeclaration(DeclarationKind::Binding, "error");
   SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
   const auto syntax = builder.addSyntax(sourceRange("test.sun", 0, 1));
@@ -2411,12 +2435,14 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   record.type = builder.internType(number);
   record.origins.push_back({syntax, {}, {}});
   builder.defineDeclaration(id, record);
-  EXPECT_EQ(registry.getSourceKind(id), DeclarationKind::Variable);
+  EXPECT_EQ(registry.getSourceKind(id), DeclarationKind::Binding);
   EXPECT_EQ(registry.get<BindingDeclarationRecord>(id).getKind(),
             DeclarationKind::Binding);
   auto snapshot = builder.takeSnapshot();
   ASSERT_NE(snapshot->declaration(id), nullptr);
   EXPECT_EQ(snapshot->declaration(id)->getKind(), DeclarationKind::Binding);
+  EXPECT_EQ(snapshot->declaration(id)->getSourceKind(),
+            DeclarationKind::Binding);
 }
 
 /** Signed byte offsets must still form a valid semantic source range. */
@@ -2425,4 +2451,39 @@ TEST(Tooling_Frontend_SemanticSources, RejectsInvalidOffsets) {
   EXPECT_THROW(builder.addSyntax(sourceRange("file.sun", -1, 2)), SunError);
   EXPECT_THROW(builder.addSyntax(sourceRange("file.sun", 5, 2)), SunError);
   EXPECT_THROW(builder.addSyntax(sourceRange("", 0, 2)), SunError);
+}
+
+/** Published provenance survives destruction of its construction registry. */
+TEST(Tooling_Frontend_DeclarationRegistry,
+     PublishedGeneratedProvenanceSurvivesFrontendDestruction) {
+  using namespace sun::semantic_analysis;
+  std::unique_ptr<const SemanticUnit> unit;
+  DeclarationId generated;
+  DeclarationId origin;
+  {
+    DeclarationRegistry registry;
+    origin = registry.registerDeclaration(DeclarationKind::Module, "original");
+    registry.bindSourceIdentity(origin, std::string(64, 'b'), 1);
+    generated = registry.registerDeclaration(DeclarationKind::Module,
+                                             "generated", origin, origin, {},
+                                             origin, "generated_module", 2);
+    SemanticUnitBuilder builder(registry);
+    for (const auto id : {origin, generated}) {
+      builder.reserveDeclaration(id);
+      ModuleDeclarationRecord record;
+      record.name = registry.getDeclarationRecord(id).name;
+      record.owner = registry.getDeclarationRecord(id).owner;
+      record.module = registry.getDeclarationRecord(id).module;
+      record.definition = DefinitionKind::Imported;
+      builder.defineDeclaration(id, record);
+    }
+    unit = builder.publish();
+  }
+  const auto& metadata = unit->declarations().getDeclarationRecord(generated);
+  EXPECT_EQ(metadata.generatedOrigin, origin);
+  EXPECT_EQ(metadata.generatedRole, "generated_module");
+  EXPECT_EQ(metadata.generatedSlot, 2u);
+  EXPECT_EQ(unit->declarations().getSourceKind(generated),
+            DeclarationKind::Module);
+  EXPECT_TRUE(unit->declarations().getPersistentId(generated));
 }

@@ -21,33 +21,34 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/semantic_unit_headers.c
 # Each public header must compile on its own, without transitive help from a PCH.
 foreach(header IN ITEMS
         ids program_id source initialization constant_eval_result
-        declarations/alias_declaration_record
-        declarations/binding_declaration_record
-        declarations/callable_declaration_record
-        declarations/capture_description
-        declarations/class_declaration_record
-        declarations/declaration_identity
-        declarations/declaration_kind
-        declarations/declaration_record
-        declarations/definition_kind
-        declarations/enum_declaration_record
-        declarations/field_declaration_record
-        declarations/function_declaration_record
-        declarations/interface_declaration_record
-        declarations/lambda_declaration_record
-        declarations/lifetime_contract
-        declarations/lifetime_kind
-        declarations/lifetime_parameter_declaration_record
-        declarations/lifetime_use
-        declarations/module_declaration_record
-        declarations/parameter_declaration_record
-        declarations/reference_declaration_record
-        declarations/specialization
-        declarations/template_record
-        declarations/type_parameter_declaration_record
-        declarations/variable_declaration_record
-        declarations/variant_declaration_record
-        declaration ../declaration_registry ../declaration_kind type type_table
+        ../declarations/records/alias_declaration_record
+        ../declarations/records/binding_declaration_record
+        ../declarations/records/callable_declaration_record
+        ../declarations/capture_description
+        ../declarations/records/class_declaration_record
+        ../declarations/records/declaration_record
+        ../declarations/records/typed_declaration_record
+        ../declarations/records/generic_declaration_record
+        ../declarations/definition_kind
+        ../declarations/records/enum_declaration_record
+        ../declarations/records/field_declaration_record
+        ../declarations/records/function_declaration_record
+        ../declarations/records/interface_declaration_record
+        ../declarations/records/lambda_declaration_record
+        ../declarations/lifetime_contract
+        ../declarations/lifetime_kind
+        ../declarations/records/lifetime_parameter_declaration_record
+        ../declarations/lifetime_use
+        ../declarations/records/module_declaration_record
+        ../declarations/records/parameter_declaration_record
+        ../declarations/records/reference_declaration_record
+        ../declarations/specialization
+        ../declarations/specialization_identity
+        ../declarations/template_record
+        ../declarations/records/type_parameter_declaration_record
+        ../declarations/records/variable_declaration_record
+        ../declarations/records/variant_declaration_record
+        ../declaration ../declaration_registry ../declaration_kind type type_table
         nodes/assign_node
         nodes/block_node
         nodes/branch_node

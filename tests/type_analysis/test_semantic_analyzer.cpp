@@ -311,21 +311,21 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
   EXPECT_EQ(results->declarationRegistry.getDeclarationId(type), expected);
   EXPECT_EQ(
-      results->declarationRegistry
-          .getDeclarationIdentity(type.getFields()[0].declaration)
-          .id,
+      results->declarationRegistry.getDeclarationId(
+          type.getFields()[0].declaration),
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 3)));
-  ASSERT_EQ(results->declarationRegistry.getDeclarationIdentity(type)
-                .typeParameters.size(),
+  ASSERT_EQ(results->declarationRegistry.getSourceDeclaration(type)
+                .getTypeParameters()
+                .size(),
             1u);
   EXPECT_EQ(
-      results->declarationRegistry.getDeclarationIdentity(type)
-          .typeParameters[0],
+      results->declarationRegistry.getSourceDeclaration(type)
+          .getTypeParameters()[0],
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 4)));
   EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
   EXPECT_TRUE(context.expressionFacts().get(type));
   const auto* generic = context.lookupGenericClass(expected);
-  ASSERT_NE(generic, nullptr);
+  ASSERT_TRUE(generic);
   auto specialized = analyzer.generics().instantiateGenericClass(
       *generic, {sun::types::Types::Int32()});
   ASSERT_NE(specialized->getField("value"), nullptr);
@@ -371,7 +371,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
-  EXPECT_EQ(results->prototypes.get(importedFunction->getProto())
+  EXPECT_EQ(results->getCallable(importedFunction->getProto())
                 .getResolvedReturnType(),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
@@ -489,8 +489,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
                                      BlockKind::Module)));
 
   passes::FieldInitializerPreparationPass fields;
-  passes::DeclarationIdentityPass identities(results->declarationRegistry,
-                                             results->prototypes);
+  passes::DeclarationIdentityPass identities(*results);
   fields.run(tree, /*skipImportedMoons=*/true);
   identities.run(tree, /*skipImportedMoons=*/true);
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(sourceClass)));
@@ -618,10 +617,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
   ASSERT_NE(scope, nullptr);
   SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
-  const auto* generic = context.lookupGenericFunction("retained");
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericFunction("retained");
+  ASSERT_TRUE(generic);
   ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(
-      *generic, {sun::types::Types::Int32()}));
+      generic, {sun::types::Types::Int32()}));
   try {
     analyzer.generics().analyzePendingBodies();
     FAIL() << "Expected the concrete body to reject its unresolved name";

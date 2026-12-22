@@ -48,7 +48,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -223,7 +223,7 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
         expr.getType() == ASTNodeType::MEMBER_ACCESS ||
         expr.getType() == ASTNodeType::QUALIFIED_NAME) {
       const auto* read =
-          findVariableNode(declarations_, expressionFacts_.target(expr));
+          findVariableNode(analysis_, expressionFacts_.target(expr));
       auto found = read ? position.find(read) : position.end();
       if (found != position.end() && found->second > readerIndex &&
           initializedAtStartup(*read)) {
@@ -435,7 +435,7 @@ const ConstantValue* ConstantEvaluator::findGlobalValue(
     const SourceLocation& position) {
   // The decision lives on the node that declares the variable being read.
   const GlobalInitRecord* record = nullptr;
-  if (const auto* global = findVariableNode(declarations_, target)) {
+  if (const auto* global = findVariableNode(analysis_, target)) {
     record = expressionFacts_.globalInitializer(*(global));
     // Globals may be read before the line that declares them, so the one
     // read here may not have had its turn yet. Analysis has already refused
@@ -988,7 +988,7 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
 
   DeclarationId target = expressionFacts_.target(call);
   const ExprAST* node =
-      target ? declarations_.getSourceDeclaration(target).astNode : nullptr;
+      target ? analysis_.getDeclarationSyntax(target) : nullptr;
   if (!node || node->getType() != ASTNodeType::FUNCTION ||
       declarations_.getSourceKind(target) != DeclarationKind::Function) {
     return refuse("calls something other than a plain function");
@@ -1004,7 +1004,7 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     return refuse("calls " + name +
                   ", which is defined in a precompiled library");
   }
-  if (proto.isGeneric() || prototypes_.isTemplate(proto) ||
+  if (proto.isGeneric() || analysis_.isTemplate(proto) ||
       proto.hasVariadicParam()) {
     return refuse("calls " + name + ", which is generic");
   }
@@ -1020,14 +1020,15 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
                   ", which has not been analyzed at this point; declare " +
                   name + " above the first use of the value");
   }
-  for (const auto& paramType : prototypes_.get(proto).getResolvedParamTypes()) {
+  for (const auto& paramType :
+       analysis_.getCallable(proto).getResolvedParamTypes()) {
     if (!paramType || paramType->isReference()) {
       return refuse("calls " + name + ", which takes a reference");
     }
   }
   if (call.getArgs().size() !=
-          prototypes_.get(proto).getResolvedParamTypes().size() ||
-      declarations_.getDeclarationIdentity(proto).parameters.size() !=
+          analysis_.getCallable(proto).getResolvedParamTypes().size() ||
+      declarations_.getSourceParameters(proto).size() !=
           call.getArgs().size()) {
     return refuse("calls " + name + " in a form the compiler cannot evaluate");
   }
@@ -1053,8 +1054,8 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
   // Arguments are evaluated in the caller, then become the callee's
   // parameters, converted as a call converts them.
   Frame frame;
-  const auto& paramTypes = prototypes_.get(proto).getResolvedParamTypes();
-  const auto& paramIds = declarations_.getDeclarationIdentity(proto).parameters;
+  const auto& paramTypes = analysis_.getCallable(proto).getResolvedParamTypes();
+  const auto& paramIds = declarations_.getSourceParameters(proto);
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
     auto argument = evaluateExpression(*call.getArgs()[i]);
     if (argument) {

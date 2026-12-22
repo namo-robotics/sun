@@ -7,7 +7,7 @@
 #include "ast/ast_fwd.h"
 #include "ast/class_definition_ast.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -51,7 +51,8 @@ using FieldWriteObserver =
  * @param observer Optional direct producer of semantic field-write decisions.
  */
 void checkFieldInitialization(
-    const ExpressionFacts& expressionFacts, const PrototypeFacts& prototypes,
+    const ExpressionFacts& expressionFacts,
+    const SemanticAnalysisState& prototypes,
     const sun::ast::FunctionAST& constructor,
     const sun::types::ClassType& classType,
     const std::vector<sun::ast::ClassMethodDecl>& methods,

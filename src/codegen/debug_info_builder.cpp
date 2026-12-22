@@ -29,8 +29,8 @@
 
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
@@ -355,6 +355,8 @@ DIType* DebugInfoBuilder::resolveSemanticType(
     }
     case TypeKind::Nominal: {
       using namespace semantic_analysis::program;
+      using sun::semantic_analysis::EnumDeclarationRecord;
+      using sun::semantic_analysis::VariantDeclarationRecord;
       if (isClassValue(program, id)) {
         auto* storage =
             llvm::cast<llvm::StructType>(typeResolver_->resolve(program, id));

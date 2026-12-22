@@ -19,6 +19,17 @@ class RecordId {
   /** One-based table position; zero means absent. */
   size_t index_ = 0;
 
+ public:
+  /** Return the one-based table position, or zero for an absent index. */
+  size_t index() const { return index_; }
+
+  /** Report whether both the program identity and record index are assigned. */
+  explicit operator bool() const { return programId_ != 0 && index_ != 0; }
+
+  /** Reject absent, foreign or out-of-range references and return a zero-based
+   * vector index. */
+  size_t checkedIndex(ProgramId programId, size_t size) const;
+
  protected:
   /** Construct an absent record reference. */
   RecordId() = default;
@@ -31,17 +42,6 @@ class RecordId {
   bool sameRecord(const RecordId& other) const {
     return programId_ == other.programId_ && index_ == other.index_;
   }
-
- public:
-  /** Return the one-based table position, or zero for an absent index. */
-  size_t index() const { return index_; }
-
-  /** Report whether both the program identity and record index are assigned. */
-  explicit operator bool() const { return programId_ != 0 && index_ != 0; }
-
-  /** Reject absent, foreign or out-of-range references and return a zero-based
-   * vector index. */
-  size_t checkedIndex(ProgramId programId, size_t size) const;
 };
 
 /** A local ID for prepared syntax, including templates shared by instances. */

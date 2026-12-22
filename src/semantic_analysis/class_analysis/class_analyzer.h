@@ -12,6 +12,13 @@ class SemanticAnalyzer;
 /** Checks class definitions, partial classes, and packed layout restrictions.
  */
 class ClassAnalyzer {
+  /** Extensions whose methods were moved to their primary source definition. */
+  std::set<const sun::ast::ClassDefinitionAST *> mergedSourceExtensions_;
+  /** Classes whose conformance and inherited method contracts are complete. */
+  std::set<DeclarationId> preparedClassContracts_;
+  SemanticContext &ctx_;
+  SemanticAnalyzer &sema_;
+
  public:
   /** Borrows the session context and the cooperating analysis services. */
   ClassAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
@@ -26,7 +33,6 @@ class ClassAnalyzer {
    * registered.
    */
   void resolveClassContract(sun::ast::ClassDefinitionAST &classDef);
-
   /** Merge a same-module source partial class into its primary definition.
    * For example:
    *
@@ -43,7 +49,6 @@ class ClassAnalyzer {
    * @param extension Partial definition in its declaration scope.
    */
   void mergeSourcePartialClass(sun::ast::ClassDefinitionAST &extension);
-
   /** Checks a class definition, its members, and its method bodies. */
   void analyzeClassDefinition(sun::ast::ClassDefinitionAST &classDef);
 
@@ -56,7 +61,6 @@ class ClassAnalyzer {
   void registerClassShape(
       sun::ast::ClassDefinitionAST &classDef,
       const std::shared_ptr<sun::types::ClassType> &classType);
-
   /** Complete interface conformance and inherited signatures without bodies.
    * For example, an interface default becomes callable before the class's
    * methods are analyzed. Repeated requests reuse the prepared contract.
@@ -66,12 +70,10 @@ class ClassAnalyzer {
   void completeClassContract(
       sun::ast::ClassDefinitionAST &classDef,
       const std::shared_ptr<sun::types::ClassType> &classType);
-
   /** Check unmerged local partial methods, or reuse the module-level merge.
    * @param classDef Partial declaration in its definition scope.
    */
   void analyzePartialClass(sun::ast::ClassDefinitionAST &classDef);
-
   /** Resolve a partial's primary source definition and check its ownership.
    * For example, a nested module cannot extend its parent's class. Unknown,
    * imported and exception targets are rejected.
@@ -80,7 +82,6 @@ class ClassAnalyzer {
    */
   sun::ast::ClassDefinitionAST &resolvePartialClassTarget(
       const sun::ast::ClassDefinitionAST &extension);
-
   /** Retain class templates needed by later class or method specialization.
    * For example, a concrete class with generic methods still registers its
    * source. The caller decides whether concrete class analysis continues.
@@ -95,7 +96,6 @@ class ClassAnalyzer {
    */
   std::shared_ptr<sun::types::ClassType> registerClassType(
       sun::ast::ClassDefinitionAST &classDef);
-
   /** Check class names, duplicate members and declared field lifetimes.
    * For example, duplicate fields are rejected even in an uninstantiated
    * template.
@@ -126,14 +126,5 @@ class ClassAnalyzer {
   void checkClassConstructors(
       const sun::ast::ClassDefinitionAST &classDef,
       const std::shared_ptr<sun::types::ClassType> &classType);
-
-  /** Extensions whose methods were moved to their primary source definition. */
-  std::set<const sun::ast::ClassDefinitionAST *> mergedSourceExtensions_;
-
-  /** Classes whose conformance and inherited method contracts are complete. */
-  std::set<DeclarationId> preparedClassContracts_;
-
-  SemanticContext &ctx_;
-  SemanticAnalyzer &sema_;
 };
 }  // namespace sun::semantic_analysis

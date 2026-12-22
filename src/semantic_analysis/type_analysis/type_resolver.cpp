@@ -19,7 +19,7 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
@@ -349,7 +349,7 @@ size_t TypeResolver::resolveArrayDimension(
 
   using sun::semantic_analysis::constants::GlobalInitKind;
   const auto& declarations = ctx_.declarationRegistry();
-  const auto* declaration = findVariableNode(declarations, info->declarationId);
+  const auto* declaration = findVariableNode(ctx_.state(), info->declarationId);
   if (!declaration) {
     reject(
         "must be known at compile time, but the compiler has no value for '" +
@@ -688,11 +688,8 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
   auto classType = ctx_.lookupClass(lookupName);
   if (classType) {
     if (!ctx_.isCollectingDeclarations()) {
-      const auto found =
-          ctx_.classDefinitions.find(classType->getDeclarationId());
-      if (found != ctx_.classDefinitions.end()) {
-        sema_.declarations().resolvePendingDeclaration(*found->second.node);
-      }
+      sema_.declarations().resolvePendingDeclaration(
+          classType->getDeclarationId());
     }
     return classType;
   }
@@ -705,8 +702,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // Return a type parameter type (this should really be an error in most
     // contexts)
     return Types::TypeParameter(
-        annot.baseName, {},
-        ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
+        annot.baseName, {}, genericInfo->declarationId,
         ctx_.state().declarationRegistry.getSessionIdentity());
   }
 

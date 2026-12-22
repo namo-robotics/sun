@@ -25,7 +25,6 @@
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/prototype_facts.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_scope.h"
@@ -58,6 +57,26 @@ SemanticContext::SemanticContext(
     : state_(std::move(state)) {
   rootScope_->accessContext = this;  // lookups filter by visibility
   registerBuiltinFunctions();
+}
+
+SemanticContext::DeclarationScopeGuard::DeclarationScopeGuard(
+    SemanticContext& context, DeclarationId declaration)
+    : scope_(context,
+             context.state().getDeclarationDefinitionScope(declaration)),
+      file_(context,
+            context.getDeclarationSyntax(declaration)
+                ? context.getDeclarationSyntax(declaration)->getSourceFileId()
+                : 0) {}
+
+void SemanticContext::declareVariable(const std::string& name, TypePtr type,
+                                      bool isParam, bool isConst,
+                                      DeclarationId declarationId) {
+  currentScope().declareVariable(name, std::move(type), isParam, isConst,
+                                 declarationId);
+  if (declarationId &&
+      !state().getDeclarationConstruction(declarationId).definitionScope) {
+    state().registerDeclarationDefinitionScope(declarationId, scope());
+  }
 }
 
 std::optional<SourceLocation> SemanticContext::currentLocation() const {
@@ -492,7 +511,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
     if (matchesFilter(SymbolKind::Function)) {
       if (auto* overloads = scope->functions.getOverloads(name)) {
         if (!overloads->empty()) {
-          const FunctionInfo* info = overloads->front();
+          auto declaration = overloads->front();
           // When the caller knows the argument types, pick the overload that
           // actually matches rather than whichever was registered first.
           if (argTypes) {
@@ -506,27 +525,16 @@ SymbolMatch SemanticContext::findSymbolInModule(
             if (!resolved) {
               return std::nullopt;
             }
-            info = nullptr;
-            for (const auto* candidate : *overloads) {
-              if (candidate->declarationId == resolved->declarationId) {
-                info = candidate;
-                break;
-              }
-            }
-            if (!info) {
-              return std::nullopt;
-            }
-          }
-          if (!argTypes) {
-            // First accessible overload
-            info = nullptr;
-            for (const auto* candidate : *overloads) {
+            declaration = *resolved;
+          } else {
+            declaration = {};
+            for (const auto candidate : *overloads) {
               if (accessFilter.admit(candidate)) {
-                info = candidate;
+                declaration = candidate;
                 break;
               }
             }
-            if (!info) {
+            if (!declaration) {
               return std::nullopt;
             }
           }
@@ -535,7 +543,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
           match.name = name;
           match.modulePath = fullPath;
           match.libraryHash = libHash;
-          match.functionInfo = info;
+          match.function = declaration;
           return match;
         }
       }
@@ -550,8 +558,8 @@ SymbolMatch SemanticContext::findSymbolInModule(
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericFunctionInfo = &genFuncIt->second;
-        if (!accessFilter.admit(&genFuncIt->second)) {
+        match.genericFunction = genFuncIt->second;
+        if (!accessFilter.admit(genFuncIt->second)) {
           return std::nullopt;
         }
         return match;
@@ -672,17 +680,17 @@ TypePtr SemanticContext::getNarrowedType(const std::string& varName,
 // Function registration
 // -------------------------------------------------------------------
 
-const GenericFunctionInfo* SemanticContext::lookupGenericFunction(
+DeclarationId SemanticContext::lookupGenericFunction(
     const std::string& name) const {
   return currentScope_->lookupGenericFunction(name);
 }
 
-std::vector<FunctionInfo> SemanticContext::getAllFunctions(
+std::vector<DeclarationId> SemanticContext::getAllFunctions(
     const std::string& name) const {
   return currentScope_->getAllFunctions(name);
 }
 
-std::optional<FunctionInfo> SemanticContext::lookupFunction(
+std::optional<DeclarationId> SemanticContext::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
     std::optional<SourceLocation> loc) const {
   return currentScope_->lookupFunction(name, argTypes, loc);
@@ -692,21 +700,37 @@ std::optional<FunctionInfo> SemanticContext::lookupFunction(
 // Builtin function registration
 // -------------------------------------------------------------------
 
+CallableInputs SemanticContext::readCallable(DeclarationId id) const {
+  auto signature = state().getCallableSignature(id);
+  const auto owner = declarationRegistry().getDeclarationRecord(id).owner;
+  if (owner &&
+      declarationRegistry().getSourceKind(owner) == DeclarationKind::Class) {
+    signature.paramTypes.insert(signature.paramTypes.begin(),
+                                types()->getClass(owner));
+  }
+  return signature;
+}
+
 void SemanticContext::registerBuiltinFunctions() {
   for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
+    const auto declaration = declarationRegistry().registerDeclaration(
+        DeclarationKind::Function, proto->getName());
+    declarationRegistry().setDeclarationId(*proto, declaration);
+    state().declarations[declaration].intrinsicPrototype = proto;
+    state().registerDeclarationDefinitionScope(declaration, scope());
+    expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
     if (!proto->getTypeParameters().empty()) {
-      currentScope().declareGenericIntrinsic(*proto);
+      currentScope().declareGenericIntrinsic(*proto, declaration);
       continue;
     }
     std::vector<TypePtr> parameters;
     for (const auto& [name, annotation] : proto->getArgs()) {
       parameters.push_back(sun::intrinsics::intrinsicType(annotation));
     }
-    currentScope().declareFunction(
-        proto->getName(),
-        {sun::intrinsics::intrinsicType(*proto->getReturnType()),
-         std::move(parameters),
-         {}});
+    state().getCallable(*proto).setResolvedParamTypes(std::move(parameters));
+    state().getCallable(*proto).setResolvedReturnType(
+        sun::intrinsics::intrinsicType(*proto->getReturnType()));
+    currentScope().declareFunction(proto->getName(), declaration);
   }
 }
 
@@ -729,7 +753,7 @@ std::string SemanticContext::getFullModulePath(
   return visiblePath;
 }
 
-const FunctionInfo* SemanticContext::lookupQualifiedFunction(
+DeclarationId SemanticContext::lookupQualifiedFunction(
     const std::string& qualifiedName) const {
   return currentScope_->lookupQualifiedFunction(qualifiedName);
 }

@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "intrinsics/intrinsic.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
 #include "semantic_analysis/program/value_properties.h"
 // src/codegen/intrinsics/generic.cpp - Generic intrinsic function codegen
 //
@@ -70,6 +70,9 @@ Value* IntrinsicsGenerator::allocateAlignedBytes(Value* bytes,
 void IntrinsicsGenerator::codegenTargetAssertion(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::EnumDeclarationRecord;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   const auto location = state_.position(expr.origin);
   if (expr.operation == sun::intrinsics::Intrinsic::AssertCTarget) {
@@ -129,6 +132,9 @@ void IntrinsicsGenerator::codegenTargetAssertion(
 Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
     const sun::semantic_analysis::program::IntrinsicNode& expr) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::EnumDeclarationRecord;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   const auto& target = program.types().get(expr.typeArgument);
   const auto& enumeration =

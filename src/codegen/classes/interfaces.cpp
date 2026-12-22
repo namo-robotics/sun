@@ -13,7 +13,7 @@
 
 #include "codegen/classes/class_generator.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
@@ -31,7 +31,7 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
   const auto& contract = program.types().get(target);
   const auto& definition =
       program.declarations()
-          .get<semantic_analysis::program::ClassDeclarationRecord>(
+          .get<sun::semantic_analysis::ClassDeclarationRecord>(
               concrete.declaration);
   const auto name = program.instanceSymbol(contract.declaration,
                                            concrete.declaration, "vtable");

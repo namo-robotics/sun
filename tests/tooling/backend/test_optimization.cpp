@@ -27,7 +27,7 @@ TEST(Tooling_Backend_Optimization, buffer_accessor_inlines_after_moon_linking) {
     for (auto id : program.declarations().ids()) {
       const auto& declaration = program.declarations().get(id);
       if (declaration.name == "read_byte") {
-        readerSymbol = declaration.externalSymbol;
+        readerSymbol = declaration.getExternalSymbol();
       }
     }
     ASSERT_FALSE(readerSymbol.empty());

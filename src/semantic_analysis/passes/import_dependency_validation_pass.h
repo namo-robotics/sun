@@ -14,6 +14,8 @@ namespace passes {
 /** Validate exact import requirements after every bundle record is registered.
  */
 class ImportDependencyValidationPass {
+  SemanticContext& context_;
+
  public:
   /** Borrow the analysis session's context. */
   explicit ImportDependencyValidationPass(SemanticContext& context)
@@ -24,9 +26,6 @@ class ImportDependencyValidationPass {
    * loading files.
    */
   void run(const std::vector<sun::ast::MoonScopeAST*>& imports) const;
-
- private:
-  SemanticContext& context_;
 };
 
 }  // namespace passes

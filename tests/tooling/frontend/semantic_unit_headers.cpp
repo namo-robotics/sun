@@ -3,13 +3,13 @@
 #include <utility>
 
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/lifetime_parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/module_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/lifetime_parameter_declaration_record.h"
-#include "semantic_analysis/program/declarations/module_declaration_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/semantic_node.h"
 #include "semantic_analysis/program/semantic_tree.h"
@@ -66,14 +66,16 @@ static_assert(
 static_assert(!ComparableRecordIds<program::SemanticNodeId, program::SyntaxId>);
 static_assert(!ComparableRecordIds<program::DeclarationId, program::SyntaxId>);
 
-static_assert(std::has_virtual_destructor_v<program::DeclarationRecord>);
-static_assert(std::is_abstract_v<program::DeclarationRecord>);
-static_assert(std::is_same_v<
-              decltype(std::declval<
-                           const sun::semantic_analysis::DeclarationRegistry&>()
-                           .get<program::FunctionDeclarationRecord>(
-                               std::declval<program::DeclarationId>())),
-              const program::FunctionDeclarationRecord&>);
+static_assert(
+    std::has_virtual_destructor_v<sun::semantic_analysis::DeclarationRecord>);
+static_assert(std::is_abstract_v<sun::semantic_analysis::DeclarationRecord>);
+static_assert(
+    std::is_same_v<
+        decltype(std::declval<
+                     const sun::semantic_analysis::DeclarationRegistry&>()
+                     .get<sun::semantic_analysis::FunctionDeclarationRecord>(
+                         std::declval<program::DeclarationId>())),
+        const sun::semantic_analysis::FunctionDeclarationRecord&>);
 
 /** Detect whether a declaration stores a type-use lifetime contract. */
 template <typename Record>
@@ -87,13 +89,20 @@ concept HasDeclarationBody = requires(Record record) { record.body; };
 template <typename Record>
 concept HasVariantPayload = requires(Record record) { record.payloadTypes; };
 
-static_assert(!HasLifetimeContract<program::DeclarationRecord>);
-static_assert(!HasLifetimeContract<program::ModuleDeclarationRecord>);
+static_assert(!HasLifetimeContract<sun::semantic_analysis::DeclarationRecord>);
 static_assert(
-    !HasLifetimeContract<program::LifetimeParameterDeclarationRecord>);
-static_assert(HasLifetimeContract<program::VariableDeclarationRecord>);
-static_assert(HasLifetimeContract<program::FunctionDeclarationRecord>);
-static_assert(!HasDeclarationBody<program::VariableDeclarationRecord>);
-static_assert(HasDeclarationBody<program::FunctionDeclarationRecord>);
-static_assert(!HasVariantPayload<program::FunctionDeclarationRecord>);
-static_assert(HasVariantPayload<program::VariantDeclarationRecord>);
+    !HasLifetimeContract<sun::semantic_analysis::ModuleDeclarationRecord>);
+static_assert(!HasLifetimeContract<
+              sun::semantic_analysis::LifetimeParameterDeclarationRecord>);
+static_assert(
+    HasLifetimeContract<sun::semantic_analysis::VariableDeclarationRecord>);
+static_assert(
+    HasLifetimeContract<sun::semantic_analysis::FunctionDeclarationRecord>);
+static_assert(
+    !HasDeclarationBody<sun::semantic_analysis::VariableDeclarationRecord>);
+static_assert(
+    HasDeclarationBody<sun::semantic_analysis::FunctionDeclarationRecord>);
+static_assert(
+    !HasVariantPayload<sun::semantic_analysis::FunctionDeclarationRecord>);
+static_assert(
+    HasVariantPayload<sun::semantic_analysis::VariantDeclarationRecord>);

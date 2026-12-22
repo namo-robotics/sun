@@ -25,11 +25,11 @@
 #include "codegen/support/scalar_ops.h"
 #include "intrinsics/intrinsic.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
 #include "semantic_analysis/program/nodes/array_query_node.h"
 #include "semantic_analysis/program/nodes/assign_node.h"
 #include "semantic_analysis/program/nodes/branch_node.h"
@@ -68,6 +68,10 @@
 /** Translates analyzed Sun programs into LLVM instructions. */
 namespace sun::codegen {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::ClassDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::FunctionDeclarationRecord;
 
 void CodegenVisitor::codegen(
     const semantic_analysis::program::SemanticUnit& program, uint32_t initOrder,
@@ -139,7 +143,7 @@ void CodegenVisitor::codegen(
   for (auto id : program.declarations().ids()) {
     const auto& declaration = program.declarations().get(id);
     if (declaration.getKind() == DeclarationKind::Function &&
-        declaration.externalSymbol == "main" &&
+        declaration.getExternalSymbol() == "main" &&
         program.types().get(declaration.getType()).canThrow) {
       exceptions.wrapMain(functions.lookupFunctionById(id),
                           state_.position(declaration.origins.front()));

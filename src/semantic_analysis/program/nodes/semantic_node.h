@@ -48,29 +48,21 @@ class SemanticNode {
   friend struct TryNode;
   friend struct LoopExitNode;
 
-  /** Concrete type, fixed by the node constructor. */
-  const SemanticNodeKind kind_;
-
-  /** Initialize common metadata for a concrete node. */
-  SemanticNode(SemanticNodeKind kind, TypeId type, ValueCategory category,
-               SourceOrigin origin)
-      : kind_(kind),
-        type(type),
-        category(category),
-        origin(std::move(origin)) {}
-
-  /** Allow concrete nodes to make detached copies without slicing. */
-  SemanticNode(const SemanticNode&) = default;
-
  public:
-  /** Destroy the concrete node and all of its owned fields. */
-  virtual ~SemanticNode() = default;
   /** Resolved result or storage type. */
   TypeId type;
   /** Whether this node denotes storage, a value or a statement. */
   ValueCategory category;
   /** Source syntax and specialization that produced this node. */
   SourceOrigin origin;
+
+ private:
+  /** Concrete type, fixed by the node constructor. */
+  const SemanticNodeKind kind_;
+
+ public:
+  /** Destroy the concrete node and all of its owned fields. */
+  virtual ~SemanticNode() = default;
   /** Copy this concrete node, including its owned strings and vectors. */
   virtual std::unique_ptr<SemanticNode> clone() const = 0;
 
@@ -80,6 +72,18 @@ class SemanticNode {
   /** Return ordered structural children, excluding declaration and loop
    * targets. */
   virtual std::vector<SemanticNodeId> children() const = 0;
+
+ private:
+  /** Initialize common metadata for a concrete node. */
+  SemanticNode(SemanticNodeKind kind, TypeId type, ValueCategory category,
+               SourceOrigin origin)
+      : type(type),
+        category(category),
+        origin(std::move(origin)),
+        kind_(kind) {}
+
+  /** Allow concrete nodes to make detached copies without slicing. */
+  SemanticNode(const SemanticNode&) = default;
 };
 
 }  // namespace sun::semantic_analysis::program

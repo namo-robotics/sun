@@ -26,11 +26,11 @@
 #include "llvm/Support/raw_ostream.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/conversion_kind.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
@@ -55,6 +55,9 @@ sun::support::SourceLocation sourceRange(const std::string& file, int begin,
 }
 
 using namespace sun::semantic_analysis::program;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::FunctionDeclarationRecord;
+using sun::semantic_analysis::VariableDeclarationRecord;
 
 /** Validate a fixture while leaving ownership with its test caller. */
 std::unique_ptr<const SemanticUnit> checkProgram(
@@ -1749,7 +1752,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsUnsafeBoundaries) {
     const auto& declaration = checked->declarations().get(id);
     if (declaration.definition == DefinitionKind::Foreign) {
       ++foreign;
-      EXPECT_EQ(declaration.externalSymbol, "abs");
+      EXPECT_EQ(declaration.getExternalSymbol(), "abs");
       EXPECT_TRUE(checked->types().get(declaration.getType()).requiresUnsafe);
     }
   }
@@ -1902,11 +1905,11 @@ TEST(Tooling_Frontend_ScalarPipeline, PublishesSpecializationsOnce) {
   for (auto id : checked->declarations().ids()) {
     const auto& declaration = checked->declarations().get(id);
     templates += declaration.definition == DefinitionKind::Template;
-    if (declaration.specialization) {
+    if (declaration.getSpecialization()) {
       ++instances;
       instance = id;
       EXPECT_EQ(declaration.origins.front().instance, id);
-      EXPECT_EQ(declaration.specialization->arguments.size(), 1u);
+      EXPECT_EQ(declaration.getSpecialization()->arguments.size(), 1u);
       EXPECT_FALSE(checked->persistentId(id).empty());
     }
   }
@@ -1941,7 +1944,7 @@ TEST(Tooling_Frontend_ScalarPipeline, SharesSpecializationSourceIdentity) {
   std::vector<SourceOrigin> origins;
   for (auto id : checked->declarations().ids()) {
     const auto& declaration = checked->declarations().get(id);
-    if (declaration.specialization) {
+    if (declaration.getSpecialization()) {
       const auto& function =
           checked->declarations().get<FunctionDeclarationRecord>(id);
       origins.push_back(checked->tree().node(function.body).origin);

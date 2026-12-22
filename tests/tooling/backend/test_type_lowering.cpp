@@ -22,6 +22,7 @@
 namespace {
 using sun::codegen::LLVMTypeResolver;
 using namespace sun::semantic_analysis::program;
+using sun::semantic_analysis::ClassDeclarationRecord;
 
 /** Analyze source and release all frontend state before lowering starts.
  * For example, class fields retain only program-owned type identities.

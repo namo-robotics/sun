@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/semantic_node.h"
 #include "semantic_analysis/program/type.h"

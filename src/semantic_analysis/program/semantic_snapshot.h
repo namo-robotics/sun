@@ -23,14 +23,6 @@ class SemanticSnapshot {
   std::unique_ptr<const SemanticUnit> program_;
   std::vector<RecordState> nodes_, types_;
 
-  /** Take ownership of interrupted construction without publishing it. */
-  SemanticSnapshot(std::unique_ptr<const SemanticUnit> program,
-                   std::vector<RecordState> nodes,
-                   std::vector<RecordState> types)
-      : program_(std::move(program)),
-        nodes_(std::move(nodes)),
-        types_(std::move(types)) {}
-
  public:
   /** Read an owned source range using the same identity checks as publication.
    */
@@ -54,6 +46,15 @@ class SemanticSnapshot {
   std::vector<SemanticNodeId> nodes() const;
   /** Enumerate only completed declarations, preserving construction order. */
   std::vector<DeclarationId> declarations() const;
+
+ private:
+  /** Take ownership of interrupted construction without publishing it. */
+  SemanticSnapshot(std::unique_ptr<const SemanticUnit> program,
+                   std::vector<RecordState> nodes,
+                   std::vector<RecordState> types)
+      : program_(std::move(program)),
+        nodes_(std::move(nodes)),
+        types_(std::move(types)) {}
 };
 
 }  // namespace sun::semantic_analysis::program
