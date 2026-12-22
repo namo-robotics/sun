@@ -202,6 +202,21 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFailedCallableInputs) {
   EXPECT_THROW(results->getCallableSignature(id), sun::support::SunError);
 }
 
+/** Both signature access paths remain usable while a body is being checked. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReadsSignatureDuringBodyConstruction) {
+  prepare(R"(
+    /** Its body is deliberately left unchecked. */
+    function identity(value: i32) i32 { return value; }
+  )");
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  results->declarationRegistry.setDeclarationState(id, DeclarationState::Defining);
+  EXPECT_EQ(results->getCallableSignature(id).returnType, Types::Int32());
+  EXPECT_EQ(results->getCallable(function.getProto()).getResolvedReturnType(),
+            Types::Int32());
+}
+
 /** Artifact naming can finish after a source contract is already prepared. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        AddsLinkageWithoutRebuildingContract) {
@@ -1875,7 +1890,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
     function value() i32 { return missing; }
   )",
           true);
-  auto& function = *tree->getBody().front();
+  auto& function =
+      static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
   const auto id = results->declarationRegistry.getDeclarationId(function);
   ASSERT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Declared);
@@ -1883,6 +1899,12 @@ TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Failed);
   EXPECT_FALSE(results->declarationRegistry.isDeclarationDeclared(id));
+  ASSERT_TRUE(results->declarationRegistry.getDeclarationRecord(id).getType());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(results->getCallableSignature(id),
+                               "previously failed");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      results->getCallable(function.getProto()).getResolvedReturnType(),
+      "previously failed");
 }
 
 /** An unnamed instantiation request can wait for a compile-time array size. */

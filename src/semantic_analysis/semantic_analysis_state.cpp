@@ -27,11 +27,13 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
     DeclarationId id) const {
   const auto& record = dynamic_cast<const CallableDeclarationRecord&>(
       declarationRegistry.getDeclarationRecord(id));
-  if (!record.type &&
-      declarationRegistry.getDeclarationState(id) == DeclarationState::Failed) {
-    logAndThrowError("Callable contract preparation previously failed");
+  if (declarationRegistry.getDeclarationState(id) == DeclarationState::Failed) {
+    logAndThrowError("Callable declaration previously failed");
   }
   if (record.type) {
+    if (!declarationRegistry.isDeclarationDeclared(id)) {
+      logAndThrowError("Callable declaration is not ready");
+    }
     const auto& type = types->getCanonicalType(record.type);
     CallableInputs result;
     result.declarationId = id;

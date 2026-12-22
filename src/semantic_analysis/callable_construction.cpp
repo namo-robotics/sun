@@ -1,4 +1,4 @@
-/** @file Reads canonical callable contracts and retains only unfinished inputs.
+/** @file Reads completed callable signatures and retains only unfinished inputs.
  */
 #include "semantic_analysis/callable_construction.h"
 
@@ -55,9 +55,12 @@ bool CallableConstructionAccess::isPrepared() const {
     return false;
   }
   const auto prepared = bool(callableRecord(state_, prototype_).type);
-  if (!prepared && state_.declarationRegistry.getDeclarationState(id) ==
-                       DeclarationState::Failed) {
-    logAndThrowError("Callable contract preparation previously failed");
+  if (state_.declarationRegistry.getDeclarationState(id) ==
+      DeclarationState::Failed) {
+    logAndThrowError("Callable declaration previously failed");
+  }
+  if (prepared && !state_.declarationRegistry.isDeclarationDeclared(id)) {
+    logAndThrowError("Callable declaration is not ready");
   }
   return prepared;
 }
