@@ -15,8 +15,8 @@
 
 #include "ast/source_declaration.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "support/error.h"
 
@@ -36,8 +36,6 @@ class SemanticSnapshot;
 namespace sun::semantic_analysis {
 using sun::support::logAndThrowError;
 
-struct SpecializationKey;
-
 /** Tracks a declaration from registration through complete semantic definition.
  * For example, a function becomes Declared when its signature is usable and
  * Defining while its body is checked, and Defined when that body is attached.
@@ -54,82 +52,10 @@ enum class DeclarationState {
   Failed
 };
 
-/** Frontend progress for a class's fields and explicit method signatures.
- * Ready describes the shape only; conformance and bodies may still be pending.
- * This state belongs to frontend construction data, not a published record. */
-enum class ClassShapePreparationState { Unprepared, Preparing, Ready, Failed };
-
-/** Frontend work retained while constructing a class declaration.
- * For example, Preparing detects an unexpected second preparation request
- * before the first finishes. This data is allocated only when class preparation
- * starts.
- */
-struct ClassConstructionData {
-  /** Progress resolving fields and explicit method signatures. */
-  ClassShapePreparationState shapeState =
-      ClassShapePreparationState::Unprepared;
-};
-
-/** Frontend inputs whose lifetime ends with the analysis session.
- * For example, an instance retains frontend arguments until semantic types
- * have been constructed. These inputs never enter a published record.
- */
-struct SourceDeclarationData {
-  /** Original declaration used to derive a generated declaration's identity. */
-  DeclarationId origin;
-  /** Discriminator for a generated declaration's identity recipe. */
-  std::string generatedRole;
-  /** Slot distinguishing generated declarations with the same role.
-   */
-  uint64_t generatedSlot = 0;
-  /** Original source role when semantic storage uses a different record kind.
-   */
-  std::optional<DeclarationKind> kind;
-  /** Borrowed declaration syntax, when one node represents the declaration. */
-  const ast::ExprAST* astNode = nullptr;
-  /** Frontend generic arguments used while resolving a specialization. */
-  std::shared_ptr<const SpecializationKey> specialization;
-  /** Class-only preparation data, absent until a class shape is requested. */
-  std::unique_ptr<ClassConstructionData> classConstruction;
-};
-
-/** A type identity recipe whose nominal declarations may resolve later.
- * For example, an array of a recursive class refers to the class ID without
- * expanding its fields. Children contain the element, or the callable result
- * followed by its parameters.
- */
-struct IdentityType {
-  /** Structural identity forms accepted by specialization registration. */
-  enum class Kind {
-    Unresolved,
-    Exact,
-    Nominal,
-    Reference,
-    Pointer,
-    StaticPointer,
-    Array,
-    Function
-  };
-  Kind kind = Kind::Unresolved;
-  std::optional<PersistentTypeId> exact;
-  DeclarationId declaration;
-  std::vector<IdentityType> children;
-  std::vector<uint64_t> dimensions;
-  bool isMutable = false;
-  bool canThrow = false;
-  bool isLambda = false;
-  bool hasRefEnvironment = false;
-  bool requiresUnsafe = false;
-  bool isCVariadic = false;
-
-  /** Compare recipes without requiring their declarations to be resolved. */
-  bool operator==(const IdentityType&) const = default;
-};
-
 /** Owns declaration records and their local and persistent identities.
  * For example, registering Box<i32> reserves a concrete class record; the
  * semantic unit builder defines its fields before publishing an isolated copy.
- * Frontend-only associations remain in the analysis session's registry.
+ * Frontend construction inputs belong to the owning analysis state.
  */
 class DeclarationRegistry {
   friend class TypeRegistry;
@@ -137,7 +63,6 @@ class DeclarationRegistry {
   friend class program::SemanticUnitBuilder;
   friend class program::SemanticSnapshot;
 
- private:
   /** A local ID's concrete record, definition state, and pending artifact key.
    * For example, a reservation can receive its persistent ID before its kind
    * and concrete record are known.
@@ -145,58 +70,33 @@ class DeclarationRegistry {
   struct DeclarationEntry {
     /** Owns the concrete record; nominal type views hold only weak references.
      * Absent while only the identity is reserved. */
-    std::shared_ptr<program::DeclarationRecord> declaration;
+    std::shared_ptr<DeclarationRecord> declaration;
     /** Reserved metadata is not a completed semantic definition. */
     DeclarationState state = DeclarationState::Registered;
     /** Artifact identity retained only until a concrete record exists. */
     std::optional<PersistentDeclarationId> reservedPersistentId;
-  };
-
-  /** Inputs for deriving an instance or generated member's artifact key.
-   * For example, Box<i32> records Box's handle and the primitive i32 encoding.
-   */
-  struct Derivation {
-    /** Whether the recipe describes a generic specialization. */
-    bool specialization = false;
-    /** Source declaration whose persistent identity starts the derivation. */
-    DeclarationId origin;
-    /** Enclosing instance, if the identity depends on a containing declaration.
-     */
-    DeclarationId enclosing;
-    /** Ordered type arguments used to identify a specialization. */
-    std::vector<IdentityType> arguments;
-    /** Variadic type arguments; an absent pack differs from an empty pack. */
-    std::optional<std::vector<IdentityType>> variadic;
-    /** Discriminator for a generated declaration's purpose. */
-    std::string role;
-    /** Slot distinguishing generated declarations with the same role.
-     */
-    uint64_t slot = 0;
-    /** Compare registrations before assigning an artifact key. */
-    bool operator==(const Derivation&) const = default;
+    /** Identity inputs retained only until a concrete record is created. */
+    std::optional<SpecializationIdentity> pendingSpecializationIdentity;
   };
 
   /** Identifies generated declarations by origin, owner, role, and slot before
    * their persistent inputs exist. */
   using GeneratedIdentity =
       std::tuple<DeclarationId, DeclarationId, std::string, uint64_t>;
-
   /** Declaration storage; appending entries preserves existing references. */
   std::deque<DeclarationEntry> entries_;
   /** Local declaration handles in allocation order. */
   std::vector<DeclarationId> ids_;
   /** Maps each local handle to its position in entries_. */
   std::unordered_map<DeclarationId, size_t> declarationIdToEntryIndex_;
-  /** Declaration and binder identities associated with source syntax. */
-  std::unordered_map<ast::SyntaxIdentity, DeclarationIdentity> syntaxBindings_;
+  /** Session-local declaration IDs associated with source syntax. */
+  std::unordered_map<ast::SyntaxIdentity, DeclarationId> syntaxBindings_;
   /** Shared token distinguishing this analysis session from other sessions. */
   std::shared_ptr<const int> session_ = std::make_shared<const int>(0);
   /** Module handles by owner and name, reused when a module is reopened. */
   std::map<std::pair<DeclarationId, std::string>, DeclarationId> modules_;
   /** Maps artifact identities to their canonical local declaration handles. */
   std::map<PersistentDeclarationId, DeclarationId> byPersistentId_;
-  /** Recipes for deriving declaration identities from other identities. */
-  std::map<DeclarationId, Derivation> derivations_;
   /** Declarations to revisit when an input declaration receives its identity.
    */
   std::map<DeclarationId, std::set<DeclarationId>> dependents_;
@@ -206,28 +106,6 @@ class DeclarationRegistry {
   std::unordered_map<QualifiedName, DeclarationId> globals_;
   /** Unqualified global names used to quickly reject unsuccessful lookups. */
   std::unordered_set<std::string> globalBaseNames_;
-
-  /** Resolve a declaration identity to this table's private storage position.
-   */
-  size_t getDeclarationPosition(DeclarationId id) const {
-    auto found = declarationIdToEntryIndex_.find(id);
-    if (found == declarationIdToEntryIndex_.end()) {
-      logAndThrowError("Declaration identity does not belong to this analysis");
-    }
-    return found->second;
-  }
-
-  /** Construct the concrete record matching a registered language role. */
-  static std::unique_ptr<program::DeclarationRecord> createRecord(
-      DeclarationKind kind);
-  /** Build ownership and local-ID indexes after publication validation. */
-  void buildIndexes();
-  /** Copy a definition into canonical session storage without retaining
-   * aliases. */
-  void defineDeclaration(DeclarationId id,
-                         const program::DeclarationRecord& record);
-  /** Retain frontend-only syntax and type inputs separately from records. */
-  std::unordered_map<DeclarationId, SourceDeclarationData> sourceDeclarations_;
   /** Direct children in semantic allocation order, built for published units.
    */
   std::unordered_map<DeclarationId, std::vector<DeclarationId>>
@@ -235,108 +113,73 @@ class DeclarationRegistry {
   /** Greatest local ID in the published registry, or zero when empty. */
   size_t maximumLocalId_ = 0;
 
-  /** Evaluate identity inputs without inspecting declaration bodies.
-   * For example, Box<i32> requires Box's key and the primitive i32 encoding.
-   * @param recipe Owned derivation inputs.
-   * @return The derived key, or no key while an input is unresolved.
-   */
-  std::optional<PersistentDeclarationId> derivePersistentId(
-      const Derivation& recipe) const;
-  /** Complete waiting keys when a declaration receives its artifact key.
-   * For example, assigning Box's key can complete Box<i32> and its members.
-   * @param id Declaration whose key has become available.
-   */
-  void propagatePersistentIds(DeclarationId id);
-  /** Store an artifact key once and reject conflicting ownership.
-   * For example, two different declarations cannot own the same artifact key.
-   * @param id Declaration receiving the key.
-   * @param key Nonempty artifact identity.
-   */
-  void assignPersistentId(DeclarationId id, const PersistentDeclarationId& key);
-  /** Register one validated library record after its dependencies are imported.
-   * For example, a method resolves its owner's persistent ID to a local handle.
-   * @param record A record with a valid identity and kind whose nonempty owner
-   * and module references already exist in this registry.
-   */
-  void importLibraryDeclarationRecord(const LibraryDeclarationRecord& record);
-  /** Attach source metadata to a reserved identity if it has no record yet.
-   * For example, an imported module becomes available for later reopening.
-   * @param declarationId Existing local handle receiving source metadata.
-   * @param importedRecord Original declaration with registered ownership links.
-   */
-  void restoreImportedDeclarationRecord(
-      DeclarationId declarationId,
-      const program::DeclarationRecord& importedRecord);
-  /** Reject an import that disagrees with an existing declaration record.
-   * For example, the same persistent identity cannot name two functions.
-   * @param declarationId Existing local handle to validate.
-   * @param importedRecord Expected original declaration and artifact ownership.
-   */
-  void validateImportedDeclarationRecord(
-      DeclarationId declarationId,
-      const program::DeclarationRecord& importedRecord) const;
-  /** Register derivation inputs and reuse an imported identity when possible.
-   * For example, regenerating an imported member returns its original handle.
-   * @param id Provisional declaration handle.
-   * @param recipe Owned inputs used to derive its artifact key.
-   * @return The canonical handle, before the caller exposes the provisional ID.
-   */
-  DeclarationId registerIdentityDerivation(DeclarationId id, Derivation recipe);
-
-  /** Reuse an imported local declaration ID when its persistent ID matches;
-   * otherwise track inputs and assign the new record a persistent ID.
-   */
-  DeclarationId initializePersistentId(DeclarationId id);
-
  public:
-  /** Resolve the local identities assigned to one source declaration. */
-  DeclarationIdentity& getDeclarationIdentity(
-      const ast::SourceDeclaration& source) {
-    auto [found, inserted] =
-        syntaxBindings_.try_emplace(source.syntaxIdentity());
-    if (inserted) {
-      found->second.imported = source.imported;
-    }
-    return found->second;
-  }
-
-  /** Read assigned identities without allocating for untouched syntax. */
-  const DeclarationIdentity& getDeclarationIdentity(
-      const ast::SourceDeclaration& source) const {
-    static const DeclarationIdentity empty;
+  /** Read the declaration selected for source syntax, or an absent ID. */
+  DeclarationId getDeclarationId(const ast::SourceDeclaration& source) const {
     const auto found = syntaxBindings_.find(source.syntaxIdentity());
-    return found == syntaxBindings_.end() ? empty : found->second;
+    return found == syntaxBindings_.end() ? DeclarationId{} : found->second;
   }
 
-  /** Access a node's declaration identities in this analysis session. */
-  template <typename Syntax>
-  DeclarationIdentity& getDeclarationIdentity(const Syntax& syntax) {
-    return getDeclarationIdentity(syntax.sourceDeclaration());
-  }
-
-  /** Read a node's declaration identities in this analysis session. */
-  template <typename Syntax>
-  const DeclarationIdentity& getDeclarationIdentity(
-      const Syntax& syntax) const {
-    return getDeclarationIdentity(syntax.sourceDeclaration());
-  }
-
-  /** Read the local declaration selected for a syntax declaration. */
+  /** Read the declaration selected for a syntax node or prototype. */
   template <typename Syntax>
   DeclarationId getDeclarationId(const Syntax& syntax) const {
-    return getDeclarationIdentity(syntax).id;
+    return getDeclarationId(syntax.sourceDeclaration());
   }
 
-  /** Bind a generated syntax declaration to its allocated local identity. */
+  /** Bind syntax to a declaration owned by this registry; reject foreign IDs.
+   */
+  void setDeclarationId(const ast::SourceDeclaration& source,
+                        DeclarationId id) {
+    getDeclarationRecord(id);
+    syntaxBindings_.insert_or_assign(source.syntaxIdentity(), id);
+  }
+
+  /** Associate a syntax node or prototype with its registered declaration. */
   template <typename Syntax>
   void setDeclarationId(const Syntax& syntax, DeclarationId id) {
-    getDeclarationIdentity(syntax).id = id;
+    setDeclarationId(syntax.sourceDeclaration(), id);
+  }
+
+  /** Read the canonical record selected for source syntax. */
+  template <typename Syntax>
+  const DeclarationRecord& getSourceDeclaration(const Syntax& syntax) const {
+    return getDeclarationRecord(getDeclarationId(syntax));
+  }
+
+  /** Read source parameter IDs in spelling order, including a pack binder.
+   * For example, f(x, args...) exposes x and args even after pack expansion.
+   * @param id Callable declaration, or an absent/noncallable identity.
+   * @return Temporary source projection of the record's parameter
+   * relationships.
+   */
+  std::vector<DeclarationId> getSourceParameters(DeclarationId id) const;
+
+  /** Read source parameter IDs for a syntax node or prototype. */
+  template <typename Syntax>
+  std::vector<DeclarationId> getSourceParameters(const Syntax& syntax) const {
+    return getSourceParameters(getDeclarationId(syntax));
+  }
+
+  /** Read expanded pack IDs, excluding fixed parameters and the receiver. */
+  std::vector<DeclarationId> getVariadicParameters(DeclarationId id) const;
+
+  /** Read expanded pack IDs for a syntax node or prototype. */
+  template <typename Syntax>
+  std::vector<DeclarationId> getVariadicParameters(const Syntax& syntax) const {
+    return getVariadicParameters(getDeclarationId(syntax));
+  }
+
+  /** Access a registered record while preparing its declaration relationships.
+   */
+  template <typename Record = DeclarationRecord>
+  Record& getMutableDeclarationRecord(DeclarationId id) {
+    return const_cast<Record&>(
+        std::as_const(*this).getDeclarationRecord<Record>(id));
   }
 
   /** Start an independent registry whose declaration handles cannot be copied.
    */
   DeclarationRegistry() = default;
-
   /** Disallows copying so the owned state cannot be duplicated. */
   DeclarationRegistry(const DeclarationRegistry&) = delete;
   /** Disallows assignment so ownership and object identity cannot be
@@ -364,12 +207,6 @@ class DeclarationRegistry {
     auto id = registerDeclaration(DeclarationKind::Module, name, owner, owner);
     modules_.emplace(std::move(key), id);
     return id;
-  }
-
-  /** Links a declaration to the syntax node that declares it. */
-  void bindAstNode(DeclarationId id, const sun::ast::ExprAST* astNode) {
-    getDeclarationRecord(id);
-    sourceDeclarations_[id].astNode = astNode;
   }
 
   /**
@@ -401,10 +238,9 @@ class DeclarationRegistry {
   DeclarationId registerDeclaration(
       DeclarationKind kind, std::string name, DeclarationId owner = {},
       DeclarationId module = {},
-      std::shared_ptr<const SpecializationKey> specialization = {},
+      std::optional<SpecializationIdentity> specialization = {},
       DeclarationId origin = {}, std::string generatedRole = {},
       uint64_t generatedSlot = 0);
-
   /** Import an original library declaration, reusing its persistent identity.
    * For example, importing the same function twice returns the same handle.
    * @param key Persistent identity supplied by the library.
@@ -421,7 +257,6 @@ class DeclarationRegistry {
                                          DeclarationId owner,
                                          DeclarationId module,
                                          const std::string& bundleHash = {});
-
   /** Restore an artifact's ownership graph before registering its syntax. */
   void importLibraryDeclarationRecords(
       const std::vector<LibraryDeclarationRecord>& records);
@@ -436,8 +271,8 @@ class DeclarationRegistry {
       logAndThrowError("Imported syntax has no declaration record");
     }
     const auto& record = getDeclarationRecord(id);
-    if (getSourceDeclaration(id).specialization ||
-        getSourceDeclaration(id).origin || getSourceKind(id) != kind ||
+    if (isSpecialization(id) || getDeclarationRecord(id).generatedOrigin ||
+        getSourceKind(id) != kind ||
         (kind != DeclarationKind::Module && record.name != name)) {
       logAndThrowError("Imported syntax does not match its declaration record");
     }
@@ -445,17 +280,19 @@ class DeclarationRegistry {
   }
 
   /** Read registered metadata without requiring a semantic definition.
-   * Appending declarations preserves references. Defining a catch parameter
-   * can refine its variable syntax into a binding record; callers must
-   * reacquire references after that definition.
+   * Appending or defining declarations preserves references and record kinds.
    */
-  const program::DeclarationRecord& getDeclarationRecord(
-      DeclarationId id) const {
+  template <typename Record = DeclarationRecord>
+  const Record& getDeclarationRecord(DeclarationId id) const {
     const auto& record = entries_[getDeclarationPosition(id)].declaration;
     if (!record) {
       logAndThrowError("Declaration source record is not registered");
     }
-    return *record;
+    const auto* typed = dynamic_cast<const Record*>(record.get());
+    if (!typed) {
+      logAndThrowError("Unexpected declaration record type");
+    }
+    return *typed;
   }
 
   /** Read the source role retained by imports and identity serialization.
@@ -463,23 +300,30 @@ class DeclarationRegistry {
    * role in the existing library format.
    */
   DeclarationKind getSourceKind(DeclarationId id) const {
-    const auto& source = getSourceDeclaration(id);
-    return source.kind.value_or(getDeclarationRecord(id).getKind());
+    const auto& record = getDeclarationRecord(id);
+    return record.getSourceKind();
   }
 
-  /** Read frontend-only inputs; published registries have no such inputs. */
-  const SourceDeclarationData& getSourceDeclaration(DeclarationId id) const {
-    getDeclarationPosition(id);
-    static const SourceDeclarationData empty;
-    auto found = sourceDeclarations_.find(id);
-    return found == sourceDeclarations_.end() ? empty : found->second;
+  /** Read a specialization's template identity without frontend arguments.
+   * For example, Box<i32> returns the identity of Box before its body exists.
+   * @param id Reserved or completed declaration identity.
+   * @return Template identity, or an absent identity for an ordinary
+   * declaration.
+   */
+  DeclarationId getSpecializationOrigin(DeclarationId id) const;
+
+  /** Whether identity registration or a published record describes an instance.
+   * @param id Reserved or completed declaration identity.
+   * @return True when the declaration specializes a template.
+   */
+  bool isSpecialization(DeclarationId id) const {
+    return bool(getSpecializationOrigin(id));
   }
 
   /** Read a defined record, rejecting reserved or failed declarations. */
-  const program::DeclarationRecord& get(DeclarationId id) const {
+  const DeclarationRecord& get(DeclarationId id) const {
     const auto& entry = entries_[getDeclarationPosition(id)];
-    if (entry.state != DeclarationState::Defined ||
-        !entry.declaration) {
+    if (entry.state != DeclarationState::Defined || !entry.declaration) {
       logAndThrowError("Semantic declaration is incomplete");
     }
     return *entry.declaration;
@@ -494,27 +338,6 @@ class DeclarationRegistry {
     }
     return *record;
   }
-
-  /** Read class shape preparation progress without exposing mutable state. */
-  ClassShapePreparationState getClassShapePreparationState(
-      DeclarationId id) const;
-
-  /** Whether the class shape is ready for reuse.
-   * Active or failed preparation is diagnosed instead of treated as complete.
-   */
-  bool isClassShapePrepared(DeclarationId id) const;
-
-  /** Begin shape preparation unless it is already complete.
-   * For example, a later body pass reuses a ready shape without preparing it
-   * again. Re-entry during preparation and retries after failure are diagnosed.
-   * @param id Class declaration local ID.
-   * @return Whether this caller must prepare the shape; failures are diagnosed.
-   */
-  bool beginClassShapePreparation(DeclarationId id);
-  /** Mark a preparing class's fields and explicit signatures ready. */
-  void completeClassShapePreparation(DeclarationId id);
-  /** Retain failure when shape preparation exits without completing. */
-  void failClassShapePreparation(DeclarationId id);
 
   /** Advance declaration preparation without downgrading a complete definition.
    * For example, resolving an array return type makes a function Declared.
@@ -610,26 +433,8 @@ class DeclarationRegistry {
       DeclarationId id, DeclarationId origin, DeclarationId enclosing,
       std::vector<IdentityType> arguments,
       std::optional<std::vector<IdentityType>> variadic = {});
-  /** Register a member or generated declaration inside an existing instance.
-   * For example, Box<i32>.value uses the original field and Box<i32>
-   * identities.
-   * @param id Provisional member handle.
-   * @param origin Source member declaration.
-   * @param owner Concrete containing declaration.
-   * @param role Optional discriminator for generated declarations.
-   * @param slot Position within that role.
-   * @return The supplied handle, or a matching imported declaration handle.
-   */
-  DeclarationId registerGeneratedDeclaration(DeclarationId id,
-                                             DeclarationId origin,
-                                             DeclarationId owner,
-                                             const std::string& role = {},
-                                             uint64_t slot = 0);
-
-  /** Report whether derivation inputs have already been registered. */
-  bool hasDerivation(DeclarationId id) const {
-    return derivations_.contains(id);
-  }
+  /** Whether this declaration has inputs for a derived persistent identity. */
+  bool hasPersistentIdentityInputs(DeclarationId id) const;
 
   /** Resolve a structural type recipe without changing declaration identities.
    * For example, a reference to Person combines its key with reference flags.
@@ -644,6 +449,83 @@ class DeclarationRegistry {
 
   /** Read declaration identities in allocation order. */
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
+
+ private:
+  /** Resolve a declaration identity to this table's private storage position.
+   */
+  size_t getDeclarationPosition(DeclarationId id) const {
+    auto found = declarationIdToEntryIndex_.find(id);
+    if (found == declarationIdToEntryIndex_.end()) {
+      logAndThrowError("Declaration identity does not belong to this analysis");
+    }
+    return found->second;
+  }
+
+  /** Construct the concrete record matching a registered language role. */
+  static std::unique_ptr<DeclarationRecord> createRecord(DeclarationKind kind);
+  /** Build ownership and local-ID indexes after publication validation. */
+  void buildIndexes();
+  /** Copy a definition into canonical session storage without retaining
+   * aliases. */
+  void defineDeclaration(DeclarationId id, const DeclarationRecord& record);
+  /** Evaluate identity inputs without inspecting declaration bodies.
+   * For example, Box<i32> requires Box's key and the primitive i32 encoding.
+   * @param id Declaration whose record or reservation owns the identity inputs.
+   * @return The derived key, or no key while an input is unresolved.
+   */
+  std::optional<PersistentDeclarationId> derivePersistentId(
+      DeclarationId id) const;
+  /** Calculate a specialization key when its source and argument keys exist.
+   * @param identity Structural specialization inputs, independent of semantic
+   * types.
+   * @return The derived key, or no key while an input is unresolved.
+   */
+  std::optional<PersistentDeclarationId> deriveSpecializationId(
+      const SpecializationIdentity& identity) const;
+  /** Read identity inputs from a concrete record or its unfinished reservation.
+   */
+  const std::optional<SpecializationIdentity>& getSpecializationIdentity(
+      DeclarationId id) const;
+  /** Index declarations whose persistent identities this declaration needs. */
+  void trackPersistentIdentityDependencies(DeclarationId id);
+  /** Complete waiting keys when a declaration receives its artifact key.
+   * For example, assigning Box's key can complete Box<i32> and its members.
+   * @param id Declaration whose key has become available.
+   */
+  void propagatePersistentIds(DeclarationId id);
+  /** Store an artifact key once and reject conflicting ownership.
+   * For example, two different declarations cannot own the same artifact key.
+   * @param id Declaration receiving the key.
+   * @param key Nonempty artifact identity.
+   */
+  void assignPersistentId(DeclarationId id, const PersistentDeclarationId& key);
+  /** Register one validated library record after its dependencies are imported.
+   * For example, a method resolves its owner's persistent ID to a local handle.
+   * @param record A record with a valid identity and kind whose nonempty owner
+   * and module references already exist in this registry.
+   */
+  void importLibraryDeclarationRecord(const LibraryDeclarationRecord& record);
+  /** Attach source metadata to a reserved identity if it has no record yet.
+   * For example, an imported module becomes available for later reopening.
+   * @param declarationId Existing local handle receiving source metadata.
+   * @param importedRecord Original declaration with registered ownership links.
+   */
+  void restoreImportedDeclarationRecord(
+      DeclarationId declarationId, const DeclarationRecord& importedRecord);
+  /** Reject an import that disagrees with an existing declaration record.
+   * For example, the same persistent identity cannot name two functions.
+   * @param declarationId Existing local handle to validate.
+   * @param importedRecord Expected original declaration and artifact ownership.
+   */
+  void validateImportedDeclarationRecord(
+      DeclarationId declarationId,
+      const DeclarationRecord& importedRecord) const;
+  /** Reuse an imported local declaration ID when its persistent ID matches;
+   * otherwise track inputs and assign the new record a persistent ID.
+   */
+  DeclarationId initializePersistentId(
+      DeclarationId id,
+      const std::optional<SpecializationIdentity>& specialization);
 };
 
 }  // namespace sun::semantic_analysis

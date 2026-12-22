@@ -32,13 +32,6 @@ class ExpressionFacts {
 
   std::unordered_map<ast::SyntaxIdentity, Facts> facts_;
 
-  /** Read recorded facts without allocating for an unanalyzed expression. */
-  const Facts& facts(const ast::ExprAST& expression) const {
-    static const Facts empty;
-    const auto found = facts_.find(expression.syntaxIdentity());
-    return found == facts_.end() ? empty : found->second;
-  }
-
  public:
   /** Read a computed name or the original name retained by an imported stub. */
   template <typename Syntax>
@@ -183,6 +176,14 @@ class ExpressionFacts {
       result.push_back(get(*argument));
     }
     return result;
+  }
+
+ private:
+  /** Read recorded facts without allocating for an unanalyzed expression. */
+  const Facts& facts(const ast::ExprAST& expression) const {
+    static const Facts empty;
+    const auto found = facts_.find(expression.syntaxIdentity());
+    return found == facts_.end() ? empty : found->second;
   }
 };
 

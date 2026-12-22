@@ -13,6 +13,13 @@ namespace sun::semantic_analysis {
 /** Detect duplicate method signatures, comparing generic binders by position.
  */
 class MethodSignatureSet {
+  SemanticContext& context_;
+  type_analysis::TypeResolver& resolver_;
+  std::vector<sun::semantic_analysis::DeclarationId> binders_;
+  std::unordered_set<sun::semantic_analysis::CallableSignature,
+                     sun::semantic_analysis::CallableSignatureHash>
+      signatures_;
+
  public:
   /** Use the declaration's context to substitute generic parameter bindings. */
   MethodSignatureSet(SemanticContext& context,
@@ -30,8 +37,9 @@ class MethodSignatureSet {
     if (!binders.empty()) {
       for (size_t i = binders_.size(); i < binders.size(); ++i) {
         binders_.push_back(context_.declarationRegistry()
-                               .getDeclarationIdentity(prototype)
-                               .typeParameters.at(i));
+                               .getSourceDeclaration(prototype)
+                               .getTypeParameters()
+                               .at(i));
       }
       std::vector<sun::types::TypePtr> bindings;
       for (size_t i = 0; i < binders.size(); ++i) {
@@ -47,14 +55,6 @@ class MethodSignatureSet {
     }
     return signatures_.insert(std::move(signature)).second;
   }
-
- private:
-  SemanticContext& context_;
-  type_analysis::TypeResolver& resolver_;
-  std::vector<sun::semantic_analysis::DeclarationId> binders_;
-  std::unordered_set<sun::semantic_analysis::CallableSignature,
-                     sun::semantic_analysis::CallableSignatureHash>
-      signatures_;
 };
 
 }  // namespace sun::semantic_analysis

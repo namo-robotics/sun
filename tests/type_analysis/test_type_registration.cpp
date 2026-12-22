@@ -7,10 +7,10 @@
 #include <string>
 
 #include "parsing/parser.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_registry.h"
@@ -28,7 +28,7 @@ TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
   item->addField("value", sun::types::Types::Int32());
   item->addMethod("read", sun::types::Types::Int32(), {});
   const auto& declaration =
-      dynamic_cast<const program::ClassDeclarationRecord&>(
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
           declarations.getDeclarationRecord(id));
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(&item->getFields(), &declaration.frontend->fields);
@@ -56,7 +56,7 @@ TEST(TypeAnalysis_TypeRegistration, InterfaceDefinitionSurvivesTypeCacheReset) {
   const auto child = types.getInterface(childId);
   child->setInheritedShape(parent, parent->getFields(), parent->getMethods());
   const auto& declaration =
-      dynamic_cast<const program::InterfaceDeclarationRecord&>(
+      dynamic_cast<const sun::semantic_analysis::InterfaceDeclarationRecord&>(
           declarations.getDeclarationRecord(childId));
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(&child->getFields(), &declaration.frontend->fields);
@@ -83,8 +83,9 @@ TEST(TypeAnalysis_TypeRegistration, EnumDefinitionSurvivesTypeCacheReset) {
   option->setVariantPayloadTypes("Some", {sun::types::Types::Int32()});
   option->setUnderlyingType(sun::types::Types::Int64());
   option->setGenericOrigin("Option", {sun::types::Types::Int32()});
-  const auto& declaration = dynamic_cast<const program::EnumDeclarationRecord&>(
-      declarations.getDeclarationRecord(id));
+  const auto& declaration =
+      dynamic_cast<const sun::semantic_analysis::EnumDeclarationRecord&>(
+          declarations.getDeclarationRecord(id));
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(&option->getVariants(), &declaration.frontend->variants);
 
@@ -107,11 +108,12 @@ TEST(TypeAnalysis_TypeRegistration, ClassRecordCloneDropsFrontendDefinition) {
   const auto item = types.getClass(id);
   item->addField("value", sun::types::Types::Int32());
   const auto& declaration =
-      dynamic_cast<const program::ClassDeclarationRecord&>(
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
           declarations.getDeclarationRecord(id));
   const auto copy = declaration.clone();
   EXPECT_FALSE(
-      dynamic_cast<const program::ClassDeclarationRecord&>(*copy).frontend);
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(*copy)
+          .frontend);
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(declaration.frontend->fields.size(), 1u);
 }
@@ -163,9 +165,7 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   )");
   auto results = std::make_shared<SemanticAnalysisState>();
   SemanticContext context(results);
-  passes::DeclarationIdentityPass(results->declarationRegistry,
-                                  results->prototypes)
-      .run(*tree);
+  passes::DeclarationIdentityPass(*results).run(*tree);
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
@@ -180,7 +180,7 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   EXPECT_NE(context.lookupGenericInterface("Container"), nullptr);
   EXPECT_NE(context.lookupEnum("State"), nullptr);
   EXPECT_NE(context.lookupGenericEnum("Marker"), nullptr);
-  EXPECT_NE(context.lookupGenericFunction("identity"), nullptr);
+  EXPECT_TRUE(context.lookupGenericFunction("identity"));
   EXPECT_TRUE(context.currentScope().functions.empty());
   context.exitScope();
 
@@ -212,8 +212,7 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
     std::istringstream input(source);
     sun::parsing::Parser parser(input);
     tree = parser.parseString(source);
-    passes::DeclarationIdentityPass(results->declarationRegistry,
-                                    results->prototypes).run(*tree);
+    passes::DeclarationIdentityPass(*results).run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     if (registerTypes) {
       passes::TypeRegistrationPass(context).run(*tree);
@@ -225,18 +224,19 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
    * @return The accessible binding, if present.
    */
   std::optional<TypeDeclarationLookup> lookup(const std::string& name) {
-    return context.scope()->lookupTypeDeclaration(name,
-                                                  results->declarationRegistry);
+    return context.scope()->lookupTypeDeclaration(name, *results);
   }
 };
 
 /** A reserved identity is enough to find a class before creating its type. */
-TEST_F(TypeAnalysis_TypeDeclarationLookup, FindsReservedDeclarationWithoutType) {
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       FindsReservedDeclarationWithoutType) {
   prepare("/** Has an unresolved field. */ class Item { var field: Missing; }",
           false);
   const auto* syntax = tree->getBody().front().get();
   const auto id = results->declarationRegistry.getDeclarationId(*syntax);
   context.currentScope().registerTypeDeclaration("Item", id, "class");
+  results->registerDeclarationDefinitionScope(id, context.scope());
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->declaration, id);
@@ -267,7 +267,8 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
 TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
   prepare("/** Outer template. */ class Item<T> { var field: T; }");
   context.enterScope();
-  context.currentScope().typeParameters.emplace("Item", sun::types::Types::Int32());
+  context.currentScope().typeParameters.emplace("Item",
+                                                sun::types::Types::Int32());
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::TypeParameter);
@@ -275,7 +276,8 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
   EXPECT_EQ(found->definitionScope, context.scope());
 }
 
-/** A completed source alias keeps its identity without requesting its syntax. */
+/** A completed source alias keeps its identity without requesting its syntax.
+ */
 TEST_F(TypeAnalysis_TypeDeclarationLookup, ResolvedAliasRetainsIdentity) {
   prepare("declare Number = i32;");
   const auto unresolved = lookup("Number");
@@ -307,7 +309,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   EXPECT_EQ(found->kind, DeclarationKind::Class);
   EXPECT_EQ(found->definitionScope, source);
   const auto* generic = context.lookupGenericClass("LocalItem");
-  ASSERT_NE(generic, nullptr);
+  ASSERT_TRUE(generic);
   EXPECT_EQ(generic->declarationId, found->declaration);
 }
 
@@ -322,3 +324,65 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RejectsPrivateQualifiedDeclaration) {
 }
 
 }  // namespace
+
+/** Different declaration kinds retain the same lexical context and syntax. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       CommonConstructionRetainsDefinitionContext) {
+  prepare(R"(
+    declare Number = i32;
+    var count: i32 = 1;
+    /** A generic class. */ class Box<T> { var value: T; }
+    /** A generic interface. */ interface Shape<T> { var value: T; }
+    /** A generic enum. */ enum Choice<T> { None, Some(T) }
+    /** A generic function. */ function identity<T>(value: T) T { return value; }
+    /** A nested namespace. */ module nested { declare Inner = i64; }
+  )");
+  auto* definingScope = context.scope();
+  const auto& module =
+      static_cast<const sun::ast::ModuleAST&>(*tree->getBody().back());
+  const auto& nested = *module.getBody().getBody().front();
+  auto* nestedScope = context.lookupModuleScope("nested");
+  ASSERT_NE(nestedScope, nullptr);
+  context.enterScope();
+  for (const auto& node : tree->getBody()) {
+    const auto id = results->declarationRegistry.getDeclarationId(*node);
+    EXPECT_EQ(results->getDeclarationDefinitionScope(id), definingScope);
+    if (node.get() != &module) {
+      EXPECT_EQ(results->getDeclarationConstruction(id).syntax, node.get());
+    }
+  }
+  const auto nestedId = results->declarationRegistry.getDeclarationId(nested);
+  EXPECT_EQ(results->getDeclarationDefinitionScope(nestedId), nestedScope);
+  EXPECT_EQ(results->getDeclarationConstruction(nestedId).syntax, &nested);
+}
+
+/** Missing lexical context never falls back to the scope of a lookup request.
+ */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       RejectsMissingDeclarationDefinitionScope) {
+  prepare("/** A source class. */ class Item {}", false);
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front());
+  context.enterScope();
+  EXPECT_THROW(results->getDeclarationDefinitionScope(id),
+               sun::support::SunError);
+  EXPECT_EQ(results->getDeclarationConstruction(id).definitionScope, nullptr);
+}
+
+/** A captured binding keeps its original declaration scope. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       CapturingDoesNotChangeDefinitionScope) {
+  context.enterScope();
+  const auto id = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Variable, "captured");
+  context.declareVariable("captured", sun::types::Types::Int32(), false, false,
+                          id);
+  auto* definingScope = context.scope();
+  context.enterScope();
+  context.declareVariable("captured", sun::types::Types::Int32(), false, false,
+                          id);
+  EXPECT_EQ(results->getDeclarationDefinitionScope(id), definingScope);
+  ASSERT_NE(context.currentScope().lookupVariable("captured"), nullptr);
+  EXPECT_EQ(context.currentScope().lookupVariable("captured")->declarationId,
+            id);
+}

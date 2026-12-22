@@ -48,6 +48,7 @@ ConstantValue comparisonValue(
     const sun::semantic_analysis::program::SemanticUnit& program,
     const sun::semantic_analysis::program::ConstantEvalResult& value) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::EnumDeclarationRecord;
   const auto* type = &program.types().get(value.type);
   if (type->kind == TypeKind::Nominal) {
     type =

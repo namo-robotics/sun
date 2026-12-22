@@ -103,8 +103,8 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
       return;
     }
     const auto& record = table.getDeclarationRecord(id);
-    if (table.getSourceDeclaration(id).specialization ||
-        table.getSourceDeclaration(id).origin) {
+    if (table.isSpecialization(id) ||
+        table.getDeclarationRecord(id).generatedOrigin) {
       derivedSyntax.push_back(id);
       return;
     }
@@ -114,15 +114,19 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
     }
     table.bindSourceIdentity(id, artifactHash, ordinal);
   };
-  auto identity = [&](const DeclarationIdentity& value) {
-    assign(value.id);
-    for (auto id : value.typeParameters) {
+  auto identity = [&](DeclarationId declaration) {
+    if (!declaration) {
+      return;
+    }
+    const auto& value = table.getDeclarationRecord(declaration);
+    assign(declaration);
+    for (auto id : value.getTypeParameters()) {
       assign(id);
     }
-    for (auto id : value.lifetimeParameters) {
+    for (auto id : value.getLifetimeParameters()) {
       assign(id);
     }
-    for (auto id : value.parameters) {
+    for (auto id : table.getSourceParameters(declaration)) {
       assign(id);
     }
   };
@@ -132,29 +136,29 @@ void PersistentDeclarationId::assignOriginals(const ExprAST& root,
         return;
       }
     } else if (table.getDeclarationId(node)) {
-      identity(table.getDeclarationIdentity(node));
+      identity(table.getDeclarationId(node));
     }
     if (auto* cls = dynamic_cast<const sun::ast::ClassDefinitionAST*>(&node)) {
       for (const auto& field : cls->getFields()) {
-        identity(table.getDeclarationIdentity(field.declaration));
+        identity(table.getDeclarationId(field.declaration));
       }
     }
     if (auto* iface =
             dynamic_cast<const sun::ast::InterfaceDefinitionAST*>(&node)) {
       for (const auto& field : iface->getFields()) {
-        identity(table.getDeclarationIdentity(field.declaration));
+        identity(table.getDeclarationId(field.declaration));
       }
     }
     if (auto* enumeration =
             dynamic_cast<const sun::ast::EnumDefinitionAST*>(&node)) {
       for (const auto& variant : enumeration->getVariants()) {
-        identity(table.getDeclarationIdentity(variant.declaration));
+        identity(table.getDeclarationId(variant.declaration));
       }
     }
     if (auto* match = dynamic_cast<const sun::ast::MatchExprAST*>(&node)) {
       for (const auto& arm : match->getArms()) {
         for (const auto& binding : arm.bindings) {
-          identity(table.getDeclarationIdentity(binding.declaration));
+          identity(table.getDeclarationId(binding.declaration));
         }
       }
     }
@@ -258,65 +262,19 @@ IdentityType identityType(const Type* type, const DeclarationRegistry& table) {
 }
 }  // namespace
 
-DeclarationId DeclarationRegistry::initializePersistentId(DeclarationId id) {
-  const auto& candidate = getDeclarationRecord(id);
-  const auto& candidateSource = getSourceDeclaration(id);
-  DeclarationId canonical = id;
-  if (getSourceDeclaration(id).specialization) {
-    const auto& instance = *getSourceDeclaration(id).specialization;
-    std::vector<IdentityType> arguments;
-    std::optional<std::vector<IdentityType>> variadic;
-    for (const auto& type : instance.arguments) {
-      arguments.push_back(identityType(type.get(), *this));
-    }
-    if (instance.variadic) {
-      variadic.emplace();
-      for (const auto& type : *instance.variadic) {
-        variadic->push_back(identityType(type.get(), *this));
-      }
-    }
-    canonical =
-        registerSpecialization(id, instance.source, instance.enclosing,
-                               std::move(arguments), std::move(variadic));
-  } else if (candidateSource.origin && candidate.owner) {
-    if (candidateSource.generatedRole.empty() &&
-        getSourceKind(id) != getSourceKind(candidateSource.origin)) {
-      logAndThrowError(
-          "Generated persistent declaration requires an explicit role");
-    }
-    canonical = registerGeneratedDeclaration(
-        id, candidateSource.origin, candidate.owner,
-        candidateSource.generatedRole, candidateSource.generatedSlot);
+SpecializationIdentity SpecializationKey::getIdentity(
+    const DeclarationRegistry& registry) const {
+  SpecializationIdentity identity{source, enclosing, {}, std::nullopt};
+  for (const auto& argument : arguments) {
+    identity.arguments.push_back(identityType(argument.get(), registry));
   }
-  if (canonical != id) {
-    auto& source = entries_[getDeclarationPosition(canonical)].declaration;
-    if (!source) {
-      const auto key = getPersistentId(canonical);
-      source = candidate.clone();
-      source->persistentId = key;
-      entries_[getDeclarationPosition(canonical)].reservedPersistentId.reset();
+  if (variadic) {
+    identity.variadic.emplace();
+    for (const auto& argument : *variadic) {
+      identity.variadic->push_back(identityType(argument.get(), registry));
     }
-    auto& imported = *source;
-    if (imported.getKind() != candidate.getKind() ||
-        imported.name != candidate.name || imported.owner != candidate.owner ||
-        imported.module != candidate.module) {
-      logAndThrowError(
-          "Generated declaration conflicts with its imported persistent ID");
-    }
-    sourceDeclarations_[canonical].specialization =
-        getSourceDeclaration(id).specialization;
-    sourceDeclarations_[canonical].kind = getSourceDeclaration(id).kind;
-    sourceDeclarations_[canonical].origin = candidateSource.origin;
-    sourceDeclarations_[canonical].generatedRole =
-        candidateSource.generatedRole;
-    sourceDeclarations_[canonical].generatedSlot =
-        candidateSource.generatedSlot;
-    sourceDeclarations_.erase(id);
-    declarationIdToEntryIndex_.erase(id);
-    ids_.pop_back();
-    entries_.pop_back();
   }
-  return canonical;
+  return identity;
 }
 
 PersistentDeclarationId PersistentDeclarationId::fromDeclaration(

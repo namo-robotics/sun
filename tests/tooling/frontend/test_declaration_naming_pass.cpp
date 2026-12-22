@@ -246,10 +246,11 @@ TEST(Tooling_Frontend_DeclarationNames,
                 .display(),
             "Counter.init");
   auto* identity = static_cast<FunctionAST*>(program->getBody()[2].get());
-  const auto* registered = analyzer.context().lookupGenericFunction("identity");
-  ASSERT_NE(registered, nullptr);
-  EXPECT_EQ(registered->AST, identity);
-  EXPECT_EQ(registered->qualifiedName,
+  const auto registered = analyzer.context().lookupGenericFunction("identity");
+  ASSERT_TRUE(registered);
+  EXPECT_EQ(analyzer.context().state().getDeclarationSyntax(registered),
+            identity);
+  EXPECT_EQ(analyzer.context().state().getDeclarationName(registered),
             analyzer.context().expressionFacts().name(identity->getProto()));
   EXPECT_TRUE(analyzer.context().expressionFacts().get(counter));
 }

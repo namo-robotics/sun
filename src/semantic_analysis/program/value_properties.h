@@ -181,18 +181,19 @@ inline bool isReadOnlyView(const SemanticUnit& program, TypeId source,
   const auto& original = program.declarations().get(from.declaration);
   const auto& viewed = program.declarations().get(to.declaration);
   if (original.getKind() != DeclarationKind::Enum ||
-      viewed.getKind() != DeclarationKind::Enum || !original.specialization ||
-      !viewed.specialization ||
-      original.specialization->origin != viewed.specialization->origin ||
-      original.specialization->arguments.size() !=
-          viewed.specialization->arguments.size() ||
+      viewed.getKind() != DeclarationKind::Enum ||
+      !original.getSpecialization() || !viewed.getSpecialization() ||
+      original.getSpecialization()->origin !=
+          viewed.getSpecialization()->origin ||
+      original.getSpecialization()->arguments.size() !=
+          viewed.getSpecialization()->arguments.size() ||
       from.members.size() != to.members.size()) {
     return false;
   }
-  for (size_t index = 0; index < original.specialization->arguments.size();
+  for (size_t index = 0; index < original.getSpecialization()->arguments.size();
        ++index) {
-    if (!isReadOnlyView(program, original.specialization->arguments[index],
-                        viewed.specialization->arguments[index])) {
+    if (!isReadOnlyView(program, original.getSpecialization()->arguments[index],
+                        viewed.getSpecialization()->arguments[index])) {
       return false;
     }
   }

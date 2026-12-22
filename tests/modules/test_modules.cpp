@@ -31,7 +31,6 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "support/content_hash.h"
@@ -2405,19 +2404,20 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   body.parent = &module;
   EXPECT_EQ(body.lookupVariable("consumer"), nullptr);
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
-  DeclarationRegistry declarations;
+  SemanticAnalysisState analysis;
+  auto& declarations = analysis.declarationRegistry;
   sun::ast::VariableCreationAST later("later", nullptr);
   const auto laterId =
       declarations.registerDeclaration(DeclarationKind::Variable, "later");
-  declarations.bindAstNode(laterId, &later);
+  analysis.bindDeclarationSyntax(laterId, &later);
+  analysis.registerDeclarationDefinitionScope(laterId, &program);
   declarations.registerGlobal(QualifiedName({}, "later"), laterId);
   ExpressionFacts expressionFacts;
   EXPECT_EQ(
-      program.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
+      program.findUnanalyzedGlobal("later", analysis, expressionFacts).node,
       &later);
-  EXPECT_EQ(
-      body.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
-      nullptr);
+  EXPECT_EQ(body.findUnanalyzedGlobal("later", analysis, expressionFacts).node,
+            nullptr);
   EXPECT_NO_THROW(body.declareVariable("consumer", nullptr));
   EXPECT_THROW(body.declareVariable("libraryValue", nullptr),
                sun::support::SunError);
@@ -2718,10 +2718,9 @@ TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
     const auto& record = output.semantic->declarations().get(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "unused");
-    specialized |=
-        record.getKind() ==
-            sun::semantic_analysis::program::DeclarationKind::Interface &&
-        record.specialization.has_value();
+    specialized |= record.getKind() ==
+                       sun::semantic_analysis::DeclarationKind::Interface &&
+                   record.getSpecialization().has_value();
   }
   EXPECT_TRUE(specialized);
 }

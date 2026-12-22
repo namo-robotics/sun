@@ -10,7 +10,7 @@
 #include "moon_bundling/semantic_metadata_types.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
@@ -18,6 +18,7 @@
 /** Keeps published-program fixtures local to these serialization checks. */
 namespace {
 using namespace sun::semantic_analysis::program;
+using sun::semantic_analysis::DeclarationKind;
 
 /** Analyze fixture source and destroy syntax before testing metadata consumers.
  */
@@ -48,12 +49,12 @@ TEST(Modules_SemanticMetadata, exports_specialized_nominal_without_syntax) {
     }
     const auto& type = program->types().get(declaration.getType());
     const auto& instance = program->declarations().get(type.declaration);
-    ASSERT_TRUE(instance.specialization);
+    ASSERT_TRUE(instance.getSpecialization());
     const auto metadata =
         sun::moon_bundling::exportSemanticType(*program, declaration.getType());
     EXPECT_EQ(
         metadata.declaration_persistent_id(),
-        program->persistentId(instance.specialization->origin).encoding());
+        program->persistentId(instance.getSpecialization()->origin).encoding());
     ASSERT_EQ(metadata.type_arguments_size(), 1);
     EXPECT_EQ(metadata.type_arguments(0).base_name(), "i32");
     found = true;

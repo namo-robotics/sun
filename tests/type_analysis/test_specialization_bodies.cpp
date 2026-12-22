@@ -17,6 +17,11 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/field_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/interface_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
@@ -24,11 +29,6 @@
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/field_declaration_record.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/interface_declaration_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
@@ -79,9 +79,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   void prepare(const std::string& source, bool constructRecords = false) {
     parse(source);
     passes::FieldInitializerPreparationPass().run(*tree);
-    passes::DeclarationIdentityPass(results->declarationRegistry,
-                                    results->prototypes)
-        .run(*tree);
+    passes::DeclarationIdentityPass(*results).run(*tree);
     passes::DeclarationNamingPass(results->expressions).run(*tree);
     passes::GlobalRegistrationPass(results->declarationRegistry,
                                    results->expressions)
@@ -116,11 +114,11 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
   }
 
   /** Prepare one concrete function specialization without checking its body. */
-  SpecializedFunctionInfo function(const std::string& name) {
-    const auto* generic = context.lookupGenericFunction(name);
-    EXPECT_NE(generic, nullptr);
+  DeclarationId function(const std::string& name) {
+    const auto generic = context.lookupGenericFunction(name);
+    EXPECT_TRUE(generic);
     return analyzer.generics()
-        .instantiateGenericFunction(*generic, {Types::Int32()})
+        .instantiateGenericFunction(generic, {Types::Int32()})
         .value();
   }
 };
@@ -134,9 +132,97 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsUnregisteredFunctionScope) {
   )");
   auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[0]);
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.declarations().getFunctionInfo(function),
+      analyzer.declarations().resolveCallableInputs(function),
       "definition scope was not registered");
-  EXPECT_EQ(results->prototypes.get(function.getProto()).definitionScope, nullptr);
+  EXPECT_EQ(results
+                ->getDeclarationConstruction(
+                    results->declarationRegistry.getDeclarationId(
+                        function.getProto()))
+                .definitionScope,
+            nullptr);
+}
+
+/** Signature preparation writes canonical records even when bodies are
+ * disabled. */
+TEST_F(TypeAnalysis_SpecializationBodies, PreparesContractWithoutBodyEmission) {
+  prepare(R"(
+    /** Leaves an invalid body for the later body-checking phase. */
+    function convert(value: i32) i64 { return missing; }
+  )");
+  EXPECT_FALSE(analyzer.builder().constructionEnabled());
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
+  ASSERT_TRUE(record.type);
+  EXPECT_FALSE(record.body);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Declared);
+  const auto signature = analyzer.builder().type(record.type);
+  ASSERT_EQ(signature.parameters.size(), 1u);
+  ASSERT_EQ(record.parameters.size(), 1u);
+  EXPECT_EQ(analyzer.builder().type(signature.parameters[0]).bitWidth, 32u);
+  EXPECT_EQ(analyzer.builder().type(signature.result).bitWidth, 64u);
+  EXPECT_EQ(
+      results->declarationRegistry.getDeclarationRecord(record.parameters[0])
+          .getType(),
+      signature.parameters[0]);
+}
+
+/** Body checking cannot replace a completed contract with a different type. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsChangingPreparedSignature) {
+  prepare(R"(
+    /** Returns the supplied integer. */
+    function identity(value: i32) i32 { return value; }
+  )");
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  EXPECT_FALSE(results->pendingCallables.contains(id));
+  EXPECT_THROW(results->getCallable(function.getProto())
+                   .setResolvedReturnType(Types::Int64()),
+               sun::support::SunError);
+  EXPECT_EQ(results->getCallableSignature(id).returnType, Types::Int32());
+}
+
+/** Failed preparation cannot expose the inputs left by an interrupted checker.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsFailedCallableInputs) {
+  const auto id = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Function, "interrupted");
+  auto& inputs = results->pendingCallables[id];
+  inputs.parameters = std::vector<sun::types::TypePtr>{Types::Int32()};
+  inputs.result = Types::Int32();
+  results->declarationRegistry.setDeclarationState(id,
+                                                   DeclarationState::Failed);
+  EXPECT_THROW(results->getCallableSignature(id), sun::support::SunError);
+}
+
+/** Artifact naming can finish after a source contract is already prepared. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       AddsLinkageWithoutRebuildingContract) {
+  prepare(R"(
+    /** Returns the supplied value. */
+    function identity(value: i32) i32 { return value; }
+  )");
+  auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  const auto id = results->declarationRegistry.getDeclarationId(function);
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
+  const auto type = record.type;
+  ASSERT_TRUE(type);
+  EXPECT_TRUE(record.externalSymbol.empty());
+  PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
+                                           std::string(64, 'f'));
+  analyzer.builder().setConstructionEnabled(true);
+  analyzer.builder().beginFunctionDeclarationConstruction(id);
+  EXPECT_EQ(record.type, type);
+  EXPECT_EQ(record.externalSymbol,
+            results->declarationRegistry.getLinkerSymbol(id, "function"));
+  EXPECT_FALSE(record.body);
 }
 
 /** Registration fixes lexical lookup before any caller requests a signature. */
@@ -147,24 +233,31 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Uses the alias in its defining scope. */
     function value(argument: Number) Number { return argument; }
   )");
-  passes::DeclarationIdentityPass(results->declarationRegistry,
-                                  results->prototypes).run(*tree);
+  passes::DeclarationIdentityPass(*results).run(*tree);
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass(context).run(*tree);
   auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[1]);
   auto* definitionScope = context.scope();
-  ASSERT_EQ(results->prototypes.get(function.getProto()).definitionScope,
+  ASSERT_EQ(results
+                ->getDeclarationConstruction(
+                    results->declarationRegistry.getDeclarationId(
+                        function.getProto()))
+                .definitionScope,
             definitionScope);
   SemanticContext::ScopeSwitchGuard restore(context, context.scope());
   context.enterScope();
   context.currentScope().typeAliases["Number"] = Types::Int64();
   auto* requestingScope = context.scope();
-  auto signature = analyzer.declarations().getFunctionInfo(function);
+  auto signature = analyzer.declarations().resolveCallableInputs(function);
   ASSERT_EQ(signature.paramTypes.size(), 1u);
   EXPECT_TRUE(signature.paramTypes.front()->equals(*Types::Int32()));
   EXPECT_TRUE(signature.returnType->equals(*Types::Int32()));
   EXPECT_EQ(context.scope(), requestingScope);
-  EXPECT_EQ(results->prototypes.get(function.getProto()).definitionScope,
+  EXPECT_EQ(results
+                ->getDeclarationConstruction(
+                    results->declarationRegistry.getDeclarationId(
+                        function.getProto()))
+                .definitionScope,
             definitionScope);
 }
 
@@ -173,14 +266,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsClassShapePreparationReentry) {
   auto& registry = results->declarationRegistry;
   const auto id = registry.registerDeclaration(
       sun::semantic_analysis::DeclarationKind::Class, "Item");
-  ASSERT_TRUE(registry.beginClassShapePreparation(id));
-  EXPECT_THROW(registry.beginClassShapePreparation(id), sun::support::SunError);
-  EXPECT_EQ(registry.getClassShapePreparationState(id),
+  ASSERT_TRUE(results->beginClassShapePreparation(id));
+  EXPECT_THROW(results->beginClassShapePreparation(id), sun::support::SunError);
+  EXPECT_EQ(results->getClassShapePreparationState(id),
             ClassShapePreparationState::Preparing);
 }
 
 /** Class shape readiness does not imply its method bodies were checked. */
-TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeReadiness) {
+TEST_F(TypeAnalysis_SpecializationBodies,
+       AnalysisStateRetainsClassShapeReadiness) {
   prepare(R"(
     /** Has a valid shape and a deliberately invalid body. */
     class Item { /** Must remain unchecked. */ method value() i32 { return missing; } }
@@ -188,7 +282,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeReadiness) {
           true);
   const auto id =
       results->declarationRegistry.getDeclarationId(*tree->getBody().front());
-  EXPECT_EQ(results->declarationRegistry.getClassShapePreparationState(id),
+  EXPECT_EQ(results->getClassShapePreparationState(id),
             ClassShapePreparationState::Ready);
   const auto methodCount = context.lookupClass("Item")->getMethods().size();
   EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*tree));
@@ -210,18 +304,18 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       results->declarationRegistry.getDeclarationId(*tree->getBody()[0]);
   const auto functionId =
       results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
-  const auto& frontend = results->declarationRegistry;
-  ASSERT_TRUE(frontend.getSourceDeclaration(classId).classConstruction);
+  const auto& frontend = *results;
+  ASSERT_TRUE(frontend.classConstruction.contains(classId));
   EXPECT_EQ(frontend.getClassShapePreparationState(classId),
             ClassShapePreparationState::Ready);
-  EXPECT_FALSE(frontend.getSourceDeclaration(functionId).classConstruction);
-  EXPECT_FALSE(
-      unit->declarations().getSourceDeclaration(classId).classConstruction);
+  EXPECT_FALSE(frontend.classConstruction.contains(functionId));
+  results->classConstruction.clear();
   EXPECT_TRUE(unit->declarations().get(classId).getType());
 }
 
 /** A failed shape cannot masquerade as prepared or be retried partially. */
-TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeFailure) {
+TEST_F(TypeAnalysis_SpecializationBodies,
+       AnalysisStateRetainsClassShapeFailure) {
   EXPECT_THROW(prepare(R"(
     /** Its field type prevents shape completion. */
     class Item { var value: Missing; }
@@ -229,7 +323,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RegistryRetainsClassShapeFailure) {
                sun::support::SunError);
   const auto id =
       results->declarationRegistry.getDeclarationId(*tree->getBody().front());
-  EXPECT_EQ(results->declarationRegistry.getClassShapePreparationState(id),
+  EXPECT_EQ(results->getClassShapePreparationState(id),
             ClassShapePreparationState::Failed);
   EXPECT_THROW(analyzer.declarations().collectDeclarations(*tree),
                sun::support::SunError);
@@ -344,9 +438,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompletesPendingPartialContract) {
   EXPECT_EQ(item->getMethod("values"), nullptr);
   analyzer.declarations().resolvePendingDeclarations();
   const auto* method = item->getMethod("values");
-  ASSERT_NE(method, nullptr);
-  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(method->declarationId));
+  ASSERT_TRUE(method);
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(
+              method->declarationId));
   EXPECT_TRUE(record.type);
   EXPECT_FALSE(record.body);
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
@@ -361,8 +457,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesFunctionRecord) {
           true);
   const auto& syntax = *tree->getBody().front();
   const auto id = results->declarationRegistry.getDeclarationId(syntax);
-  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(id));
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
   ASSERT_EQ(record.parameters.size(), 1u);
   EXPECT_FALSE(record.body);
@@ -378,8 +475,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
   prepare("var value: Scalar = missing(); declare Scalar = i32;", true);
   const auto& syntax = *tree->getBody().front();
   const auto id = results->declarationRegistry.getDeclarationId(syntax);
-  const auto& record = dynamic_cast<const program::VariableDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(id));
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::VariableDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
   EXPECT_FALSE(record.initializer);
   EXPECT_FALSE(context.expressionFacts().get(syntax));
@@ -408,10 +506,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesNominalRecords) {
   const auto interfaceId = context.lookupInterface("Named")->getDeclarationId();
   const auto classId = context.lookupClass("Item")->getDeclarationId();
   const auto& interface =
-      dynamic_cast<const program::InterfaceDeclarationRecord&>(
+      dynamic_cast<const sun::semantic_analysis::InterfaceDeclarationRecord&>(
           registry.getDeclarationRecord(interfaceId));
-  const auto& item = dynamic_cast<const program::ClassDeclarationRecord&>(
-      registry.getDeclarationRecord(classId));
+  const auto& item =
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
+          registry.getDeclarationRecord(classId));
   ASSERT_TRUE(interface.type);
   ASSERT_TRUE(item.type);
   ASSERT_EQ(interface.fields.size(), 1u);
@@ -433,20 +532,21 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectsDefaultMethodContract) {
   const auto item = context.lookupClass("Item");
   ASSERT_NE(item, nullptr);
   const auto* method = item->getMethod("value");
-  ASSERT_NE(method, nullptr);
+  ASSERT_TRUE(method);
   EXPECT_TRUE(method->defaultImplementation);
   const auto& registry = results->declarationRegistry;
-  const auto& contract = dynamic_cast<const program::ClassDeclarationRecord&>(
-      registry.getDeclarationRecord(item->getDeclarationId()));
+  const auto& contract =
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
+          registry.getDeclarationRecord(item->getDeclarationId()));
   ASSERT_EQ(contract.interfaceMethods.size(), 1u);
   EXPECT_EQ(contract.interfaceMethods.front().second, method->declarationId);
   const auto& callable =
-      dynamic_cast<const program::FunctionDeclarationRecord&>(
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
           registry.getDeclarationRecord(method->declarationId));
   EXPECT_TRUE(callable.type);
   EXPECT_FALSE(callable.body);
   EXPECT_FALSE(context.expressionFacts().get(
-      *registry.getSourceDeclaration(method->declarationId).astNode));
+      *results->getDeclarationConstruction(method->declarationId).syntax));
 }
 
 /** Covariant returns use a later class's declared interface claims. */
@@ -466,9 +566,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectsForwardCovariantContract) {
           true);
   const auto maker = context.lookupClass("Maker");
   ASSERT_NE(maker, nullptr);
-  const auto& record = dynamic_cast<const program::ClassDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(
-          maker->getDeclarationId()));
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(
+              maker->getDeclarationId()));
   EXPECT_EQ(record.interfaceMethods.size(), 1u);
 }
 
@@ -488,9 +589,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(item->getMethod("values"), nullptr);
   analyzer.declarations().resolvePendingDeclarations();
   const auto* method = item->getMethod("values");
-  ASSERT_NE(method, nullptr);
-  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(method->declarationId));
+  ASSERT_TRUE(method);
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(
+              method->declarationId));
   EXPECT_TRUE(record.type);
   EXPECT_FALSE(record.body);
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
@@ -513,8 +616,9 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Pending);
   analyzer.declarations().resolvePendingDeclarations();
-  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(id));
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
   EXPECT_FALSE(record.body);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
@@ -630,7 +734,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, PreparesForwardAliasDependencies) {
   const auto function =
       context.lookupFunction("accept", {{Types::Int32(), {}}});
   ASSERT_TRUE(function.has_value());
-  EXPECT_EQ(function->returnType, Types::Int32());
+  EXPECT_EQ(context.readCallable(*function).returnType, Types::Int32());
 }
 
 /** A pending inner alias shadows an already resolved outer alias. */
@@ -846,7 +950,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   }
   const auto& registry = results->declarationRegistry;
   const auto id = registry.getDeclarationId(*tree->getBody()[1]);
-  EXPECT_EQ(registry.getClassShapePreparationState(id),
+  EXPECT_EQ(results->getClassShapePreparationState(id),
             ClassShapePreparationState::Unprepared);
 }
 
@@ -879,7 +983,8 @@ class TypeAnalysis_ParameterShadowing
     : public TypeAnalysis_SpecializationBodies,
       public ::testing::WithParamInterface<ParameterShadowingCase> {};
 
-/** A parameter must not inherit constant dependencies from an outer namesake. */
+/** A parameter must not inherit constant dependencies from an outer namesake.
+ */
 TEST_P(TypeAnalysis_ParameterShadowing, DoesNotInheritOuterConstantDependency) {
   prepare(GetParam().source, true);
   const auto functionId =
@@ -890,8 +995,7 @@ TEST_P(TypeAnalysis_ParameterShadowing, DoesNotInheritOuterConstantDependency) {
 
 INSTANTIATE_TEST_SUITE_P(
     GenericDeclarations, TypeAnalysis_ParameterShadowing,
-    ::testing::Values(
-        ParameterShadowingCase{"ClassField", R"(
+    ::testing::Values(ParameterShadowingCase{"ClassField", R"(
     /** Its layout is unrelated to Box's type parameter. */
     class T { var values: array<i32, count>; }
     /** Uses its own parameter rather than the outer class. */
@@ -900,7 +1004,7 @@ INSTANTIATE_TEST_SUITE_P(
     function consume(value: Box<i32>) i32 { return missing; }
     const count: i64 = 2;
   )"},
-        ParameterShadowingCase{"EnumPayload", R"(
+                      ParameterShadowingCase{"EnumPayload", R"(
     /** Its dimension is unrelated to the enum payload. */
     class T { var values: array<i32, count>; }
     /** Carries the supplied type rather than the outer class. */
@@ -909,7 +1013,7 @@ INSTANTIATE_TEST_SUITE_P(
     function consume(value: Packet<i32>) i32 { return missing; }
     const count: i64 = 2;
   )"},
-        ParameterShadowingCase{"InterfaceMethod", R"(
+                      ParameterShadowingCase{"InterfaceMethod", R"(
     /** Its dimension is unrelated to the interface's parameter. */
     class T { var values: array<i32, count>; }
     /** Describes a method using the supplied type. */
@@ -926,7 +1030,8 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.name;
     });
 
-/** Method parameter scopes inherit class parameters and bind their own names. */
+/** Method parameter scopes inherit class parameters and bind their own names.
+ */
 TEST_F(TypeAnalysis_SpecializationBodies,
        GenericMethodParametersHideOuterConstantDependencies) {
   prepare(R"(
@@ -942,7 +1047,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Needs Box's contract without either outer class's layout. */
     function consume(value: Box<i32>) i32 { return missing; }
     const count: i64 = 2;
-  )", true);
+  )",
+          true);
   const auto functionId =
       results->declarationRegistry.getDeclarationId(*tree->getBody()[3]);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
@@ -962,7 +1068,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Waits for Holder's required dimension. */
     function consume(value: Box<i32>) i32 { return missing; }
     const count: i64 = 2;
-  )", true);
+  )",
+          true);
   const auto functionId =
       results->declarationRegistry.getDeclarationId(*tree->getBody()[3]);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
@@ -981,7 +1088,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Collection must not enter this body. */
     function consume(value: Buffer) i32 { return missing; }
     const count: i64 = 2;
-  )", true);
+  )",
+          true);
   const auto functionId =
       results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
@@ -1003,9 +1111,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Its layout requires a compile-time value. */
     class Buffer { var values: array<i32, count>; }
     const count: i64 = 2;
-  )", true);
+  )",
+          true);
   const auto& function = *tree->getBody()[0];
-  const auto functionId = results->declarationRegistry.getDeclarationId(function);
+  const auto functionId =
+      results->declarationRegistry.getDeclarationId(function);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(functionId),
             DeclarationState::Pending);
   ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
@@ -1030,7 +1140,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       public enum Packet { Data(raw_ptr<array<i32, count>>) }
       const count: i64 = 2;
     }
-  )", true);
+  )",
+          true);
   ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
   const auto enumeration = context.lookupEnum("data.Packet");
   ASSERT_NE(enumeration, nullptr);
@@ -1106,7 +1217,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
 }
 
-/** Methods retain distinct class scopes when their owner has several instances. */
+/** Methods retain distinct class scopes when their owner has several instances.
+ */
 TEST_F(TypeAnalysis_SpecializationBodies,
        GenericMethodsRetainTheirClassInstanceScope) {
   prepare(R"(
@@ -1123,10 +1235,16 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto* secondTemplate = generics.findGenericMethodAST(second.get(), "value");
   ASSERT_NE(firstTemplate, nullptr);
   ASSERT_NE(secondTemplate, nullptr);
-  auto* firstScope =
-      results->prototypes.get(firstTemplate->getProto()).definitionScope;
-  auto* secondScope =
-      results->prototypes.get(secondTemplate->getProto()).definitionScope;
+  auto* firstScope = results
+                         ->getDeclarationConstruction(
+                             results->declarationRegistry.getDeclarationId(
+                                 firstTemplate->getProto()))
+                         .definitionScope;
+  auto* secondScope = results
+                          ->getDeclarationConstruction(
+                              results->declarationRegistry.getDeclarationId(
+                                  secondTemplate->getProto()))
+                          .definitionScope;
   ASSERT_NE(firstScope, nullptr);
   ASSERT_NE(secondScope, nullptr);
   EXPECT_NE(firstScope, secondScope);
@@ -1138,18 +1256,22 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       generics.instantiateGenericMethod(first, "value", {Types::Int64()});
   auto secondMethod =
       generics.instantiateGenericMethod(second, "value", {Types::Int32()});
-  ASSERT_NE(firstMethod, nullptr);
-  ASSERT_NE(secondMethod, nullptr);
+  ASSERT_TRUE(firstMethod);
+  ASSERT_TRUE(secondMethod);
   auto* methodScope =
-      results->prototypes.get(firstMethod->getProto()).definitionScope;
+      results->getDeclarationConstruction(firstMethod).definitionScope;
   ASSERT_NE(methodScope, nullptr);
   EXPECT_EQ(methodScope->parent, firstScope);
   EXPECT_TRUE(methodScope->typeParameters.contains("U"));
   EXPECT_FALSE(methodScope->typeParameters.contains("T"));
-  EXPECT_TRUE(results->prototypes.get(firstMethod->getProto())
-                  .getResolvedReturnType()->equals(*Types::Int32()));
-  EXPECT_TRUE(results->prototypes.get(secondMethod->getProto())
-                  .getResolvedReturnType()->equals(*Types::Int64()));
+  EXPECT_TRUE(
+      results->getCallable(results->getDeclarationPrototype(firstMethod))
+          .getResolvedReturnType()
+          ->equals(*Types::Int32()));
+  EXPECT_TRUE(
+      results->getCallable(results->getDeclarationPrototype(secondMethod))
+          .getResolvedReturnType()
+          ->equals(*Types::Int64()));
   EXPECT_NO_THROW(generics.analyzePendingBodies());
 }
 
@@ -1179,8 +1301,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto& generics = analyzer.generics();
   auto owner =
       generics.instantiateGenericClass("consumers.Box", {Types::Int32()});
-  ASSERT_NE(generics.instantiateGenericMethod(owner, "value", {Types::Int64()}),
-            nullptr);
+  ASSERT_TRUE(
+      generics.instantiateGenericMethod(owner, "value", {Types::Int64()}));
   EXPECT_NO_THROW(generics.analyzePendingBodies());
 }
 
@@ -1206,12 +1328,12 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
   auto type = generics.instantiateGenericClass("Box", {Types::Int32()});
   ASSERT_NE(type->getField("value"), nullptr);
   auto callable = function("bad");
-  EXPECT_EQ(callable.returnType, Types::Int32());
+  EXPECT_EQ(results->getCallableSignature(callable).returnType, Types::Int32());
   auto method = generics.instantiateGenericMethod(context.lookupClass("Owner"),
                                                   "bad", {Types::Int32()});
-  ASSERT_NE(method, nullptr);
+  ASSERT_TRUE(method);
   EXPECT_EQ(context.state()
-                .prototypes.get(method->getProto())
+                .getCallable(results->getDeclarationPrototype(method))
                 .getResolvedReturnType(),
             Types::Int32());
   EXPECT_TRUE(generics.hasPendingBodies());
@@ -1256,13 +1378,20 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   )");
   auto first = function("first");
   auto repeated = function("first");
-  EXPECT_EQ(first.specializedAST, repeated.specializedAST);
+  EXPECT_EQ(results->getDeclarationSyntax<sun::ast::FunctionAST>(first),
+            results->getDeclarationSyntax<sun::ast::FunctionAST>(repeated));
   EXPECT_FALSE(analyzer.context().expressionFacts().get(
-      *first.specializedAST->getBody().getBody().back()));
+      *results->getDeclarationSyntax<sun::ast::FunctionAST>(first)
+           ->getBody()
+           .getBody()
+           .back()));
   ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
   EXPECT_TRUE(analyzer.context().expressionFacts().get(
-      *first.specializedAST->getBody().getBody().back()));
+      *results->getDeclarationSyntax<sun::ast::FunctionAST>(first)
+           ->getBody()
+           .getBody()
+           .back()));
   function("first");
   function("second");
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
@@ -1327,11 +1456,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
     }
   )");
   auto* generic = context.lookupGenericClass("Box");
-  ASSERT_NE(generic, nullptr);
+  ASSERT_TRUE(generic);
   auto parameter = sun::semantic_analysis::makeTypeParameter(
       generic->typeParameters[0], results->declarationRegistry,
-      results->declarationRegistry.getDeclarationIdentity(*(generic->AST))
-          .typeParameters[0]);
+      results->declarationRegistry.getSourceDeclaration(*(generic->AST))
+          .getTypeParameters()[0]);
   ASSERT_NO_THROW(
       analyzer.generics().instantiateGenericClass(*generic, {parameter}));
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
@@ -1378,7 +1507,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsClassFunctionAndMethodChain) {
       analyzer.generics().instantiateGenericClass("Box", {Types::Int32()});
   auto method = analyzer.generics().instantiateGenericMethod(box, "answer",
                                                              {Types::Int32()});
-  ASSERT_NE(method, nullptr);
+  ASSERT_TRUE(method);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
 
@@ -1394,10 +1523,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
   const auto* box = context.lookupGenericClass("Box");
   auto parameter = sun::semantic_analysis::makeTypeParameter(
       box->typeParameters[0], results->declarationRegistry,
-      results->declarationRegistry.getDeclarationIdentity(*(box->AST))
-          .typeParameters[0]);
+      results->declarationRegistry.getSourceDeclaration(*(box->AST))
+          .getTypeParameters()[0]);
   auto callable = analyzer.generics().instantiateGenericFunction(
-      *context.lookupGenericFunction("identity"), {parameter});
+      context.lookupGenericFunction("identity"), {parameter});
   EXPECT_FALSE(callable);
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
 }
@@ -1552,7 +1681,10 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   }
   EXPECT_FALSE(analyzer.generics().hasPendingBodies());
   EXPECT_FALSE(context.expressionFacts().get(
-      *callable.specializedAST->getBody().getBody().front()));
+      *results->getDeclarationSyntax<sun::ast::FunctionAST>(callable)
+           ->getBody()
+           .getBody()
+           .front()));
 }
 
 /** A nested lambda is accepted during the body's normal analysis phase. */
@@ -1621,15 +1753,17 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersGenericEnumPayloadDimensions) {
   }
 }
 
-/** Reading a forward global completes and removes its pending type inference. */
+/** Reading a forward global completes and removes its pending type inference.
+ */
 TEST_F(TypeAnalysis_SpecializationBodies, RemovesForwardGlobalPrerequisite) {
   prepare(R"(
     const earlier = later;
     const later = 42;
-  )", true);
+  )",
+          true);
   ASSERT_EQ(analyzer.declarations().pendingDeclarationCount(), 2u);
   ASSERT_NO_THROW(analyzer.declarations().resolvePendingDeclaration(
-      *tree->getBody().front()));
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front())));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
   EXPECT_NO_THROW(analyzer.declarations().resolvePendingDeclarations());
 }
@@ -1653,7 +1787,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsPendingDeclarationFailure) {
   ASSERT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Failed);
   try {
-    analyzer.declarations().resolvePendingDeclaration(declaration);
+    analyzer.declarations().resolvePendingDeclaration(id);
     FAIL() << "A failed declaration must not be retried";
   } catch (const sun::support::SunError&) {
     EXPECT_EQ(std::current_exception(), originalFailure);
@@ -1674,7 +1808,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsImmediateDeclarationFailure) {
     prepare(R"(
       /** Its signature references an unknown type. */
       function value(input: Missing) i32 { return 7; }
-    )", true);
+    )",
+            true);
     FAIL() << "An unknown parameter type must fail contract collection";
   } catch (const sun::support::SunError&) {
     originalFailure = std::current_exception();
@@ -1698,10 +1833,10 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   prepare(R"(
     /** Its invalid body must remain unchecked during signature preparation. */
     function value<T>() i32 { return missing; }
-  )", true);
+  )",
+          true);
   const auto specialized = function("value");
-  EXPECT_EQ(results->declarationRegistry.getDeclarationState(
-                specialized.declarationId),
+  EXPECT_EQ(results->declarationRegistry.getDeclarationState(specialized),
             DeclarationState::Declared);
 }
 
@@ -1711,7 +1846,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   prepare(R"(
     /** Its body can be checked before any concrete instance is requested. */
     function value<T>() i32 { return 7; }
-  )", true);
+  )",
+          true);
   auto& function =
       static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
   const auto id = results->declarationRegistry.getDeclarationId(function);
@@ -1719,8 +1855,9 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_NO_THROW(analyzer.analyzeTemplateBody(function));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id), state);
   EXPECT_TRUE(analyzer.builder().constructionEnabled());
-  const auto& record = dynamic_cast<const program::FunctionDeclarationRecord&>(
-      results->declarationRegistry.getDeclarationRecord(id));
+  const auto& record =
+      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
+          results->declarationRegistry.getDeclarationRecord(id));
   EXPECT_FALSE(record.body);
 }
 

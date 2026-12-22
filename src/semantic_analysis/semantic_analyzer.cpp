@@ -1,17 +1,25 @@
-/** @file Coordinate whole-program and on-demand semantic analysis. */
+/** @file Coordinates semantic analysis and publishes completed programs. */
 #include "semantic_analysis/semantic_analyzer.h"
 
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
 #include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "moon_bundling/metadata_extractor.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/globals.h"
+#include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/passes/body_analysis_pass.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
@@ -25,11 +33,13 @@
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "support/error.h"
 #include "support/timing/timing_stage.h"
+#include "types/type.h"
 
-/** Resolves declarations and checks the types and meaning of Sun programs. */
+/** Coordinates semantic analysis and publishes completed programs. */
 namespace sun::semantic_analysis {
 
 std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
@@ -119,8 +129,7 @@ void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
   passes::ImportLibraryDeclarationsPass(registry).run(imports);
   passes::ImportDependencyValidationPass(ctx_).run(imports);
   passes::FieldInitializerPreparationPass().run(imports);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
-      .run(imports);
+  passes::DeclarationIdentityPass(ctx_.state()).run(imports);
   for (const auto* moon : imports) {
     builder().addImportedRoot(registry.getDeclarationId(*moon));
   }
@@ -141,7 +150,7 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
   auto& registry = ctx_.state().declarationRegistry;
   passes::FieldInitializerPreparationPass().run(block,
                                                 /*skipImportedMoons=*/true);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
+  passes::DeclarationIdentityPass(ctx_.state())
       .run(block, /*skipImportedMoons=*/true);
   PersistentDeclarationId::assignOriginals(block, registry, artifactHash);
   passes::DeclarationNamingPass(ctx_.expressionFacts())
@@ -181,9 +190,7 @@ void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
 
 void SemanticAnalyzer::evaluateGlobalInitializers(
     sun::ast::BlockExprAST& block) {
-  passes::GlobalInitializerEvaluationPass(ctx_.state().declarationRegistry,
-                                          ctx_.expressionFacts(),
-                                          ctx_.state().prototypes)
+  passes::GlobalInitializerEvaluationPass(ctx_.state())
       .run(block, [this](const ast::VariableCreationAST& variable,
                          const constants::GlobalInitRecord& decision) {
         builder().constructGlobalInitialization(variable, decision);
@@ -194,14 +201,13 @@ void SemanticAnalyzer::prepareGenerated(const ExprAST& expression,
                                         DeclarationId owner,
                                         const ExprAST* origin) {
   auto& registry = ctx_.state().declarationRegistry;
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
+  passes::DeclarationIdentityPass(ctx_.state())
       .run(
           expression, owner,
           owner ? registry.getDeclarationRecord(owner).module : DeclarationId{},
           origin);
-  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(&expression)) {
-    ctx_.state().prototypes.get(function->getProto()).definitionScope =
-        ctx_.scope();
+  if (const auto id = registry.getDeclarationId(expression)) {
+    ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
   }
 }
 
@@ -239,9 +245,7 @@ SemanticAnalyzer::evaluateDeclarationConstant(
       analyzePrerequisiteBody(function);
     };
   }
-  return constants::ConstantEvaluator(
-             ctx_.declarationRegistry(), ctx_.expressionFacts(),
-             ctx_.state().prototypes, std::move(prepareBody))
+  return constants::ConstantEvaluator(ctx_.state(), std::move(prepareBody))
       .evaluateGlobalInitializer(global);
 }
 
@@ -261,17 +265,13 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzePrerequisiteBodies);
   const auto id = ctx_.declarationRegistry().getDeclarationId(function);
-  const auto module =
-      ctx_.declarationRegistry().getDeclarationRecord(id).module;
-  auto* scope = module ? ctx_.lookupModuleScope(module) : &ctx_.rootScope();
-  SemanticContext::ScopeSwitchGuard definitionScope(ctx_, scope);
-  SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
+  SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
   SemanticContext::LifetimeScopeGuard lifetimes(ctx_, false, true);
   const auto currentClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(nullptr);
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(currentClass); });
-  declarationAnalyzer_.resolvePendingDeclaration(function);
+  declarationAnalyzer_.resolvePendingDeclaration(id);
   analyzeExpr(const_cast<ast::FunctionAST&>(function));
   prerequisiteBodies_.insert(&function);
 }
@@ -287,6 +287,89 @@ void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
   auto restore =
       llvm::make_scope_exit([&] { builder().setConstructionEnabled(enabled); });
   bodyAnalyzer_.analyzeFunction(function);
+}
+
+void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
+                                   sun::types::TypePtr expectedType) {
+  SemanticContext::SourceFileGuard sourceFile(ctx_, expr.getSourceFileId());
+  SemanticContext::LocationGuard location(ctx_, expr.getLocation());
+  passes::assignLocalDeclarationName(ctx_.expressionFacts(), expr,
+                                     ctx_.getCurrentScopePath());
+  if (!declarationAnalyzer_.tryAnalyzeDeclaration(expr) &&
+      !bodyAnalyzer_.tryAnalyzeStatement(expr, expectedType)) {
+    expressionAnalyzer_.analyzeExpression(expr, expectedType);
+  }
+}
+
+std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
+    ast::BlockExprAST& block, const std::string& artifactHash,
+    std::unique_ptr<const program::SemanticSnapshot>* partial) {
+  if (builder().constructionEnabled()) {
+    support::logAndThrowError("Cannot nest semantic unit construction");
+  }
+  builder().setConstructionEnabled(true);
+  /** Release partial output after success or a diagnostic; do not retry
+   * analysis. */
+  auto reset = llvm::make_scope_exit([&] {
+    genericSpecializer_.discardPendingBodies();
+    builder_ = std::make_unique<program::SemanticUnitBuilder>(ctx_);
+  });
+  if (partial) {
+    partial->reset();
+  }
+  try {
+    runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::BindImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::MergePartialClasses, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
+             artifactHash);
+    runPhase(SemanticAnalysisPhase::CheckImportedAssertions, block,
+             artifactHash);
+    return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
+  } catch (...) {
+    genericSpecializer_.discardPendingBodies();
+    if (partial) {
+      *partial = builder().takeConstructionSnapshot();
+    }
+    throw;
+  }
+}
+
+LibraryAnalysisOutput SemanticAnalyzer::analyzeLibrary(
+    ast::BlockExprAST& block, const std::string& artifactHash) {
+  LibraryAnalysisOutput output;
+  output.program = analyzeProgram(block, artifactHash);
+  output.syntaxMetadata = moon_bundling::prepareLibraryMetadata(
+      block, ctx_, *output.program, artifactHash);
+  return output;
+}
+
+void SemanticAnalyzer::checkImportedAssertions(const ast::BlockExprAST& block,
+                                               bool imported) {
+  for (const auto& expression : block.getBody()) {
+    if (const auto* moon =
+            dynamic_cast<const ast::MoonScopeAST*>(expression.get())) {
+      auto* scope = ctx_.lookupModuleScope(
+          ctx_.declarationRegistry().getDeclarationId(*moon));
+      SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
+      checkImportedAssertions(moon->getBody(),
+                              imported || !moon->isOwnBundle());
+    } else if (const auto* module =
+                   dynamic_cast<const ast::ModuleAST*>(expression.get())) {
+      auto* scope = ctx_.lookupModuleScope(
+          ctx_.declarationRegistry().getDeclarationId(*module));
+      SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
+      checkImportedAssertions(module->getBody(), imported);
+    } else if (imported &&
+               (expression->getType() == ast::ASTNodeType::CALL ||
+                expression->getType() == ast::ASTNodeType::GENERIC_CALL)) {
+      analyzeExpr(*expression);
+    }
+  }
 }
 
 }  // namespace sun::semantic_analysis

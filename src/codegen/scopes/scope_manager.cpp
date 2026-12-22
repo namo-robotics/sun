@@ -27,9 +27,9 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
 #include "codegen/scopes/scope_manager.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/source_location.h"
@@ -301,6 +301,9 @@ Value* ScopeManager::trackSemanticCapture(
     Value* storage, const std::string& name,
     sun::semantic_analysis::program::TypeId type, Value* flags) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   std::vector<Value*> sharedFlags;
   /** Register one owned storage path and recursively register its class fields.
@@ -414,6 +417,9 @@ void ScopeManager::emitSemanticDrop(
     sun::semantic_analysis::program::TypeId type, Value* storage,
     const std::string& name) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   if (!needsDrop(program, type)) {
     return;

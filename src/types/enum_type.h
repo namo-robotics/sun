@@ -3,7 +3,7 @@
 
 #include <cassert>
 
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
@@ -28,7 +28,7 @@ class EnumType : public NominalType {
   /** Access the definition stored in the defining declaration record. */
   sun::semantic_analysis::EnumDeclarationData& getDeclarationData() const {
     return getDeclarationDefinition<
-        sun::semantic_analysis::program::EnumDeclarationRecord>();
+        sun::semantic_analysis::EnumDeclarationRecord>();
   }
 
  public:
@@ -70,8 +70,8 @@ class EnumType : public NominalType {
    * @param declaration Registered enum declaration record.
    */
   explicit EnumType(
-      const std::shared_ptr<
-          sun::semantic_analysis::program::EnumDeclarationRecord>& declaration)
+      const std::shared_ptr<sun::semantic_analysis::EnumDeclarationRecord>&
+          declaration)
       : NominalType(declaration) {}
 
   /** Return the integer type used to store the enum tag. */

@@ -2,9 +2,10 @@
  */
 #pragma once
 
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/interface_declaration_record.h"
+#include "semantic_analysis/program/type_table.h"
 #include "types/types.h"
 
 /** Registers declarations and their nominal types during semantic analysis. */
@@ -15,6 +16,14 @@ struct SpecializationKey {
   DeclarationId enclosing;
   std::vector<sun::types::TypePtr> arguments;
   std::optional<std::vector<sun::types::TypePtr>> variadic;
+
+  /** Convert frontend arguments to identity recipes without borrowing types.
+   * For example, a recursive class argument becomes its reserved declaration
+   * ID.
+   * @param registry Session registry resolving nominal identities.
+   * @return Canonical identity inputs for registration.
+   */
+  SpecializationIdentity getIdentity(const DeclarationRegistry& registry) const;
 
   /** Compare semantic types, including nominal declaration identities. */
   bool operator==(const SpecializationKey& other) const;
@@ -51,39 +60,15 @@ struct SpecializationKeyHash {
  * DeclarationRegistry whose declarations its types are created for.
  */
 class TypeRegistry {
+  friend class program::SemanticUnitBuilder;
   // The declarations types are created for; owned by the analysis state.
   DeclarationRegistry& declarations_;
   std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
       nominalTypes_;
-
-  /** Looks up the class, interface, or enum type for a declaration identity. */
-  template <typename T, typename Record>
-  std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
-    const auto& record = declarations_.getDeclarationRecord(id);
-    if (declarations_.getSourceKind(id) != kind) {
-      sun::support::logAndThrowError(
-          "Declaration kind does not match nominal type");
-    }
-    auto found = nominalTypes_.find(id);
-    if (found != nominalTypes_.end()) {
-      return std::static_pointer_cast<T>(found->second);
-    }
-    auto& entry =
-        declarations_.entries_[declarations_.getDeclarationPosition(id)];
-    auto declaration = std::static_pointer_cast<Record>(entry.declaration);
-    if (!declaration->frontend) {
-      declaration->frontend.emplace();
-      declaration->frontend->name = record.name;
-    }
-    auto type = std::make_shared<T>(declaration);
-    type->declarationId_ = id;
-    type->declarationSession_ = declarations_.getSessionIdentity();
-    nominalTypes_.emplace(id, type);
-    return type;
-  }
-
   std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
       specializations_;
+  /** Shared canonical types retained independently of body emission. */
+  std::shared_ptr<program::TypeTable> canonicalTypes_;
 
  public:
   /** Creates nominal types tied to declarations, which must outlive this
@@ -91,6 +76,29 @@ class TypeRegistry {
   explicit TypeRegistry(DeclarationRegistry& declarations)
       : declarations_(declarations) {}
 
+  /** Attach the session's canonical table without copying resolved types. */
+  void bindCanonicalTypes(std::shared_ptr<program::TypeTable> types) {
+    canonicalTypes_ = std::move(types);
+  }
+
+  /** Read an interned semantic type; absence is an internal preparation error.
+   */
+  const program::TypeRecord& getCanonicalType(program::TypeId id) const {
+    if (!canonicalTypes_) {
+      sun::support::logAndThrowError(
+          "Canonical type storage is not initialized");
+    }
+    return canonicalTypes_->get(id);
+  }
+
+  /** Create a frontend view of a canonical type without caching a signature.
+   * For example, a borrowed parameter restores its declared lifetime names.
+   * @param id Canonical type identity in this session.
+   * @param lifetimes Metadata for this particular use of the structural type.
+   * @return A structural frontend view, reusing nominal declaration views.
+   */
+  sun::types::TypePtr getFrontendType(program::TypeId id,
+                                      const LifetimeContract& lifetimes = {});
   /**
    * Non-copyable to prevent accidental duplication
    */
@@ -98,7 +106,6 @@ class TypeRegistry {
   /** Disallows assignment so ownership and object identity cannot be
    * duplicated. */
   TypeRegistry& operator=(const TypeRegistry&) = delete;
-
   /**
    * Movable
    */
@@ -109,13 +116,18 @@ class TypeRegistry {
 
   /** Get a source class before its source name has been assigned. */
   std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id) {
-    return nominalType<sun::types::ClassType, program::ClassDeclarationRecord>(
+    return nominalType<sun::types::ClassType, ClassDeclarationRecord>(
         id, DeclarationKind::Class);
   }
 
-  /** Bind the current source name to a source class's existing identity. */
-  std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id,
-                                                  const QualifiedName& name) {
+  /** Bind a source name to a class identity, rejecting conflicting renames.
+   * For example, bind a registered class to its qualified name `module.Box`.
+   * @param id Existing class declaration identity.
+   * @param name Source name to assign, or the name already assigned.
+   * @return Shared class type with the assigned name.
+   */
+  std::shared_ptr<sun::types::ClassType> bindClassName(
+      DeclarationId id, const QualifiedName& name) {
     auto type = getClass(id);
     if (!type->getQualifiedName().baseName.empty() &&
         type->getQualifiedName() != name) {
@@ -130,8 +142,7 @@ class TypeRegistry {
 
   /** Get a source interface before its source name has been assigned. */
   std::shared_ptr<sun::types::InterfaceType> getInterface(DeclarationId id) {
-    return nominalType<sun::types::InterfaceType,
-                       program::InterfaceDeclarationRecord>(
+    return nominalType<sun::types::InterfaceType, InterfaceDeclarationRecord>(
         id, DeclarationKind::Interface);
   }
 
@@ -152,7 +163,7 @@ class TypeRegistry {
 
   /** Get a source enum before its source name has been assigned. */
   std::shared_ptr<sun::types::EnumType> getEnum(DeclarationId id) {
-    return nominalType<sun::types::EnumType, program::EnumDeclarationRecord>(
+    return nominalType<sun::types::EnumType, EnumDeclarationRecord>(
         id, DeclarationKind::Enum);
   }
 
@@ -181,7 +192,7 @@ class TypeRegistry {
     auto id = declarations_.registerDeclaration(
         declarations_.getSourceKind(key.source), source.name,
         key.enclosing ? key.enclosing : source.owner, source.module,
-        std::make_shared<const SpecializationKey>(key), key.source);
+        key.getIdentity(declarations_), key.source);
     specializations_.emplace(key, id);
     return id;
   }
@@ -196,7 +207,7 @@ class TypeRegistry {
   std::shared_ptr<sun::types::ClassType> getSpecializedClass(
       DeclarationId id, const QualifiedName& name, const QualifiedName& source,
       const std::vector<sun::types::TypePtr>& arguments) {
-    auto type = getClass(id, name);
+    auto type = bindClassName(id, name);
     type->getDeclarationData().baseGenericName = source.lookupName();
     type->setBaseName(source.display());
     type->getDeclarationData().typeArguments = arguments;
@@ -231,6 +242,33 @@ class TypeRegistry {
   void clear() {
     nominalTypes_.clear();
     specializations_.clear();
+  }
+
+ private:
+  /** Looks up the class, interface, or enum type for a declaration identity. */
+  template <typename T, typename Record>
+  std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {
+    const auto& record = declarations_.getDeclarationRecord(id);
+    if (declarations_.getSourceKind(id) != kind) {
+      sun::support::logAndThrowError(
+          "Declaration kind does not match nominal type");
+    }
+    auto found = nominalTypes_.find(id);
+    if (found != nominalTypes_.end()) {
+      return std::static_pointer_cast<T>(found->second);
+    }
+    auto& entry =
+        declarations_.entries_[declarations_.getDeclarationPosition(id)];
+    auto declaration = std::static_pointer_cast<Record>(entry.declaration);
+    if (!declaration->frontend) {
+      declaration->frontend.emplace();
+      declaration->frontend->name = record.name;
+    }
+    auto type = std::make_shared<T>(declaration);
+    type->declarationId_ = id;
+    type->declarationSession_ = declarations_.getSessionIdentity();
+    nominalTypes_.emplace(id, type);
+    return type;
   }
 };
 

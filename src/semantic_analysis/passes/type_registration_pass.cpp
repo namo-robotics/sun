@@ -37,6 +37,9 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
 
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
+      ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+    }
     switch (expr->getType()) {
       case ASTNodeType::DECLARE_TYPE: {
         auto& declaration = static_cast<sun::ast::DeclareTypeAST&>(*expr);
@@ -63,10 +66,8 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
             ctx_.currentScope().declareGenericEnum(
                 enumDef.getName(),
-                {&enumDef,
-                 enumDef.getTypeParameters(),
+                {&enumDef, enumDef.getTypeParameters(),
                  ctx_.expressionFacts().name(enumDef),
-                 {},
                  ctx_.declarationRegistry().getDeclarationId(enumDef)});
           }
           break;
@@ -78,10 +79,9 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
             ctx_.declarationRegistry().getDeclarationId(enumDef),
             ctx_.expressionFacts().name(enumDef));
         for (const auto& variant : enumDef.getVariants()) {
-          enumType->addVariant(variant.name, variant.value,
-                               ctx_.declarationRegistry()
-                                   .getDeclarationIdentity(variant.declaration)
-                                   .id);
+          enumType->addVariant(
+              variant.name, variant.value,
+              ctx_.declarationRegistry().getDeclarationId(variant.declaration));
         }
         enumType->setBaseName(enumDef.getName());
         enumType->setUnderlyingType(
@@ -98,9 +98,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
             interfaceDef.getName(),
             ctx_.declarationRegistry().getDeclarationId(interfaceDef),
             "interface", interfaceDef.getLocation());
-        ctx_.interfaceDefinitions.emplace(
-            ctx_.declarationRegistry().getDeclarationId(interfaceDef),
-            SemanticContext::InterfaceDefinition{&interfaceDef, ctx_.scope()});
         if (ctx_.lookupInterface(interfaceDef.getName())) {
           break;
         }
@@ -151,16 +148,12 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
               ctx_.declarationRegistry().getDeclarationId(classDef);
           genericInfo.AST = &classDef;
           genericInfo.typeParameters = classDef.getTypeParameters();
-          genericInfo.definitionScope = ctx_.scope()->shared_from_this();
           genericInfo.qualifiedName = qualifiedClass;
           ctx_.currentScope().declareGenericClass(classDef.getName(),
                                                   genericInfo);
         }
         if (!classDef.isGeneric()) {
-          ctx_.classDefinitions.emplace(
-              ctx_.declarationRegistry().getDeclarationId(classDef),
-              SemanticContext::ClassDefinition{&classDef, ctx_.scope()});
-          auto classType = ctx_.types()->getClass(
+          auto classType = ctx_.types()->bindClassName(
               ctx_.declarationRegistry().getDeclarationId(classDef),
               qualifiedClass);
           classType->setException(classDef.isException());
@@ -174,9 +167,8 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       case ASTNodeType::FUNCTION: {
         auto& function = static_cast<FunctionAST&>(*expr);
         const auto& prototype = function.getProto();
-        ctx_.state().prototypes.get(prototype).definitionScope = ctx_.scope();
         if (!prototype.getName().empty() &&
-            ctx_.state().prototypes.isTemplate(prototype)) {
+            ctx_.state().isTemplate(prototype)) {
           ctx_.currentScope().declareGenericFunction(
               function, ctx_.expressionFacts().name(function.getProto()),
               ctx_.declarationRegistry().getDeclarationId(function));

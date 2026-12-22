@@ -1,12 +1,16 @@
 /** Resolves written types and scoped substitutions during semantic analysis. */
 #pragma once
-#include "semantic_analysis/generic_analysis/generic_specializer.h"
+#include "semantic_analysis/generic_specializer.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Resolves declarations and checks Sun programs. */
 namespace sun::semantic_analysis::type_analysis {
 /** Resolves annotations and may request nominal specializations. */
 class TypeResolver {
+  SemanticContext &ctx_;
+  GenericSpecializer &generics_;
+  SemanticAnalyzer &sema_;
+
  public:
   /**
    * Borrow the semantic session and its specialization service. `sema` is
@@ -20,7 +24,6 @@ class TypeResolver {
   /** Resolve an interface requirement with the current parameter bindings. */
   std::shared_ptr<sun::types::InterfaceType> resolveConstraintInterface(
       const sun::ast::TypeConstraint &constraint);
-
   // ---- Written type annotations ------------------------------------------
 
   /**
@@ -32,7 +35,6 @@ class TypeResolver {
    */
   sun::types::TypePtr typeAnnotationToType(
       const sun::ast::TypeAnnotation &annot);
-
   /**
    * The number of elements an array size stands for. A size written as the
    * name of a constant, such as `N` or `limits.N`, is looked up like any
@@ -41,7 +43,6 @@ class TypeResolver {
    * why. The number is remembered on the annotation.
    */
   size_t resolveArrayDimension(const sun::ast::ArrayDimension &dimension);
-
   /**
    * Resolve a list of written type arguments, reporting `context` in the
    * error when one of them is not a type.
@@ -51,7 +52,6 @@ class TypeResolver {
           &typeAnnotations,
       const std::optional<sun::support::SourceLocation> &location,
       const std::string &context);
-
   /**
    * Replace the type parameters in a type with what they are bound to in
    * scope, recursing through references, arrays, and generic arguments.
@@ -66,7 +66,6 @@ class TypeResolver {
    * capture the `T` of `Vec<T>` and recurse forever (issue #144).
    */
   sun::types::TypePtr substituteTypeParameters(sun::types::TypePtr type);
-
   /**
    * The const view of a type: every `ref T` in it, including inside a payload
    * enum (Option<ref T> -> Option<const ref T>), becomes `const ref T`. It is
@@ -78,8 +77,5 @@ class TypeResolver {
  private:
   /** Resolves an annotation before checking whether it may own a value. */
   sun::types::TypePtr resolveAnnotation(const sun::ast::TypeAnnotation &annot);
-  SemanticContext &ctx_;
-  GenericSpecializer &generics_;
-  SemanticAnalyzer &sema_;
 };
 }  // namespace sun::semantic_analysis::type_analysis

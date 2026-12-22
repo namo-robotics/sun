@@ -1,6 +1,6 @@
 /** Adapts fallible entrypoints to native or JIT return values. */
 #include "driver/driver.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
@@ -12,6 +12,7 @@ namespace sun::driver {
 void Driver::prepareMainEntry(
     const semantic_analysis::program::SemanticUnit& program, bool execute) {
   using namespace semantic_analysis::program;
+  using sun::semantic_analysis::DeclarationKind;
   if (!ownBundleHash_.empty()) {
     return;
   }

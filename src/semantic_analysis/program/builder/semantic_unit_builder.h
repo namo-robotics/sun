@@ -31,248 +31,15 @@ namespace sun::semantic_analysis::program {
 class SemanticUnitBuilder {
   /** Source syntax used only while constructing checked operations. */
   using ExprAST = sun::ast::ExprAST;
+  /** A dependent record: declaration/type discriminator and zero-based index.
+   */
+  using PersistentIdTarget = std::pair<bool, size_t>;
+  /** Contract preparation does not select declarations for output. */
+  bool contractOnly_ = false;
   /** Borrow checked facts; the analysis context must outlive this builder. */
   SemanticContext *context_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
-
-  /** Access the canonical session record while constructing its semantic
-   * fields. For example, a function signature and body update the same
-   * registered function. The caller must not expose this reference after
-   * publication.
-   */
-  template <typename Record>
-  Record &mutableDeclaration(DeclarationId id) {
-    auto &entry = registry_->entries_[registry_->getDeclarationPosition(id)];
-    if (!entry.declaration) {
-      support::logAndThrowError("Declaration source record is not registered");
-    }
-    auto *record = dynamic_cast<Record *>(entry.declaration.get());
-    if (!record) {
-      support::logAndThrowError("Unexpected registered declaration kind");
-    }
-    return *record;
-  }
-
-  /** Select a source declaration and return its canonical construction record.
-   */
-  template <typename Record>
-  Record &selectDeclaration(std::set<DeclarationId> &selected,
-                            DeclarationId id) {
-    selected.insert(id);
-    return mutableDeclaration<Record>(id);
-  }
-
-  /** Read the explicitly supplied context of checked source facts. */
-  SemanticContext &sourceContext() const;
-  /** Associate a completed result with its source expression.
-   * For example, a reference-returning call records addressable referent
-   * storage.
-   * @param expression Analyzed syntax whose output is being retained.
-   * @param result Completed value operation.
-   * @param resultType Resolved result type controlling reference projection.
-   */
-  void constructResult(const ExprAST &expression,
-                       program::SemanticNodeId result,
-                       program::TypeId resultType);
-  /** Determine whether a variable belongs to module or file scope. */
-  bool isGlobalVariable(DeclarationId id) const;
-  /** Resolve variable metadata before constructing its initializer operations.
-   * For example, a global receives its linker symbol and an extern its C link
-   * name.
-   * @param variable Source declaration supplying identity and linkage
-   * decisions.
-   * @param resolvedType Type already selected by declaration analysis.
-   * @return Detached declaration metadata with lifetime and import contracts.
-   */
-  program::VariableDeclarationRecord resolveSemanticVariable(
-      const ast::VariableCreationAST &variable,
-      sun::types::TypePtr resolvedType);
-  /** Report whether a declaration belongs to a loaded library. */
-  bool isImportedDeclaration(DeclarationId id) const;
-  /** Complete an imported declaration and its contract dependencies on first
-   * use. For example, a method returning an imported interface also completes
-   * that interface. Active recursive requests reuse their reserved identities.
-   * @param id Declaration selected by semantic construction.
-   */
-  void ensureImportedDeclaration(DeclarationId id);
-  /** Read a callable record, completing an imported signature when necessary.
-   */
-  program::CallableDeclarationRecord &semanticFunction(DeclarationId id);
-  /** Read a selected declaration from already constructed semantic operations.
-   * For example, a load of a local keeps the local's declaration identity.
-   * @param id Operation selected by an analysis handler.
-   * @return Selected declaration, or an absent ID for computed values.
-   */
-  DeclarationId selectedDeclaration(program::SemanticNodeId id);
-
-  /** Preserve source results from handler output without reading AST
-   * annotations. For example, an unconsumed literal remains queryable after a
-   * later error.
-   */
-  void retainSourceValues();
-
-  /** Copy a source position once without retaining syntax in published data.
-   * For example, a compound expression shares an origin across its operations.
-   * @param expression Syntax supplying the source range.
-   * @return Owned source identity in this program.
-   */
-  program::SourceOrigin origin(const ExprAST &expression);
-
-  /** Copy a source position, optionally sharing it between concrete instances.
-   * For example, identity<i32> and identity<i64> retain one source range.
-   * @param p Source coordinates selected by analysis.
-   * @param shared Whether concrete clones reuse the same syntax identity.
-   * @return Owned origin before its concrete instance is attached.
-   */
-  program::SourceOrigin origin(const sun::support::SourceLocation &p,
-                               bool shared = false);
-
-  /** Intern the description of an already resolved scalar language type.
-   * For example, an i32 becomes a signed integer record with its precision.
-   * @param resolved Language type selected by an existing analysis handler.
-   * @return Program-owned type identity; unsupported types report an error.
-   */
-  program::TypeId type(const sun::types::TypePtr &resolved);
-
-  /** Complete enum declarations after the existing handler resolves every
-   * payload type. */
-  void completeEnum(const sun::types::TypePtr &resolved);
-
-  /** Reserve semantic storage while preserving the declaration identity.
-   * For example, a call can reference a function before its body is complete.
-   * The builder retains the supplied ID; callers complete its record
-   * separately.
-   * @param id Declaration identity in the frontend analysis session.
-   * @return The supplied declaration ID, now reserved in the semantic builder.
-   */
-  DeclarationId reserveSemanticDeclaration(DeclarationId id);
-
-  /** Publish the lifetime names declared by a function signature.
-   * For example, identity<'a> owns a lifetime declaration for 'a.
-   * @param proto Source signature with prepared declaration identities.
-   * @param record Function record receiving its ordered lifetime parameters.
-   * @param owner Program identity of the declaring function.
-   */
-  void lifetimeParameters(const ast::PrototypeAST &proto,
-                          program::CallableDeclarationRecord &record,
-                          DeclarationId owner);
-
-  /** Publish the lifetime binders owned by a class or class template.
-   * For example, Holder<'a> retains a separate declaration for 'a.
-   * @param syntax Class declaration with prepared binder identities.
-   * @param record Class metadata receiving the ordered binders.
-   * @param owner Program identity of the declaring class.
-   */
-  template <typename Syntax, typename Record>
-  void classLifetimes(const Syntax &syntax, Record &record,
-                      DeclarationId owner);
-
-  /** Resolve a lifetime name in a callable or class declaration scope. */
-  program::LifetimeUse lifetimeUse(
-      const std::string &name, const program::DeclarationRecord &owner) const;
-
-  /** Preserve lifetime uses independently of representation identity.
-   * For example, ref 'a Holder<'this> retains both the reference and class
-   * arguments.
-   * @param resolved Type selected by the existing resolver.
-   * @param owner Enclosing callable or class lifetime scope.
-   * @return Owned lifetime contract for this type use.
-   */
-  program::LifetimeContract lifetimeContract(
-      const sun::types::TypePtr &resolved,
-      const program::DeclarationRecord &owner) const;
-
-  /** Copy an evaluated constant into program-owned types and exact values.
-   * For example, a matrix retains one nested value for each row.
-   * @param value Result supplied by the existing constant evaluator.
-   * @return Detached constant description for image initialization.
-   */
-  program::ConstantEvalResult constantResult(
-      const constants::ConstantValue &value);
-
-  /** Build receiver and index-array borrows for a selected indexing method.
-   * For example, `box[i]` lends the box and its retained index buffer.
-   * @param index Resolved receiver and index storage.
-   * @param method Selected getter or setter declaration.
-   * @param source Source operation responsible for the call.
-   * @return Arguments in receiver-then-index order.
-   */
-  std::vector<program::SemanticNodeId> indexArguments(
-      const SourceConstructionState::ClassIndex &index, DeclarationId method,
-      program::SourceOrigin source);
-
-  /** Publish a getter when an index expression needs a value or reference.
-   * For example, plain `box[i] = v` needs only the setter and skips this
-   * getter.
-   * @param expression Analyzed index syntax identifying the retained operands.
-   */
-  void completeClassIndex(const ExprAST &expression);
-
-  /** Read a handler's output; literals wait until contextual coercion finishes.
-   * For example, overload resolution can choose i8 for an unsuffixed argument.
-   * @param expression An expression already checked by the existing handlers.
-   * @return Its semantic operation, with the final selected literal type.
-   */
-  program::SemanticNodeId node(const ExprAST &expression);
-
-  /** Select the exact bit operation for a conversion already allowed by
-   * analysis.
-   * @param value Source operation.
-   * @param target Resolved destination type.
-   * @param source Source location responsible for the conversion.
-   * @param signedReturn Preserve the existing signed return extension rule.
-   * @return Original value or a complete conversion operation.
-   */
-  program::SemanticNodeId convertCheckedValue(program::SemanticNodeId value,
-                                              program::TypeId target,
-                                              program::SourceOrigin source,
-                                              bool signedReturn = false);
-
-  /** Select value passing or a borrow for one resolved call argument.
-   * For example, a call result passed by const reference gets temporary
-   * storage.
-   * @param expression An argument analyzed by the existing call resolver.
-   * @param target Selected parameter type.
-   * @param source Source call responsible for the conversion.
-   * @return Argument value in its selected parameter representation.
-   */
-  program::SemanticNodeId argument(const ExprAST &expression,
-                                   program::TypeId target,
-                                   program::SourceOrigin source);
-
-  /** Encode an integer operator with the signedness selected by its operands.
-   */
-  program::IntegerBinaryOperation operation(parsing::TokenKind token,
-                                            bool isUnsigned);
-
-  /** Store arithmetic selected by an existing analysis handler.
-   * For example, f32 addition records an operation with two converted operands.
-   * @param type Selected common result and operand type.
-   * @param source Source expression selecting the operation.
-   * @param token Selected arithmetic operator.
-   * @param isUnsigned Integer ordering selected from the original left operand.
-   * @param left First converted operand.
-   * @param right Second converted operand.
-   * @return Completed arithmetic operation.
-   */
-  program::SemanticNodeId arithmetic(program::TypeId type,
-                                     program::SourceOrigin source,
-                                     parsing::TokenKind token, bool isUnsigned,
-                                     program::SemanticNodeId left,
-                                     program::SemanticNodeId right);
-
-  /** Read or write an already bound local declaration. */
-  program::SemanticNodeId storage(DeclarationId target,
-                                  program::SourceOrigin source);
-
-  /** Return the value type stored in a variable or its selected referent. */
-  program::TypeId referentType(DeclarationId target);
-
-  /** Select variable storage, following a reference binding when present. */
-  program::SemanticNodeId place(DeclarationId target,
-                                program::SourceOrigin source);
-
   /** Representation facts needed while nominal declarations are incomplete. */
   std::map<size_t, TypeId> enumRepresentations_;
   /** Source signedness retained for logical results used in numeric contexts.
@@ -283,43 +50,10 @@ class SemanticUnitBuilder {
   std::set<DeclarationId> resolvedDeclarations_;
   std::unique_ptr<SemanticUnit> program_{new SemanticUnit};
   std::vector<RecordState> nodes_, types_;
-  /** Identity inputs for reservations that do not yet have concrete records. */
-  std::vector<DeclarationIdentity> reservedDeclarationIdentities_;
-  /** Access identity metadata before or after a concrete record is completed.
-   */
-  const DeclarationIdentity &getDeclarationIdentity(DeclarationId id) const;
-  /** Update identity metadata during construction without exposing mutable
-   * storage. */
-  DeclarationIdentity &getDeclarationIdentity(DeclarationId id);
-  /** A dependent record: declaration/type discriminator and zero-based index.
-   */
-  using PersistentIdTarget = std::pair<bool, size_t>;
+  /** Specializations for reservations that do not yet have concrete records. */
+  std::vector<std::optional<Specialization>> pendingSpecializations_;
   std::vector<std::vector<PersistentIdTarget>> typeIdDependents_,
       declarationIdDependents_;
-  /** Record persistent-ID inputs once a type description becomes available. */
-  void trackPersistentIdDependencies(TypeId id);
-  /** Record specialization inputs before its recursive body is completed. */
-  void trackPersistentIdDependencies(DeclarationId id);
-  /** Assign ready persistent IDs and notify dependents without recursive
-   * encoding. */
-  void resolvePersistentIds(PersistentIdTarget target);
-  /** Derive a persistent type ID when all inputs have persistent IDs. */
-  std::optional<semantic_analysis::PersistentTypeId> readyPersistentId(
-      TypeId id) const;
-  /** Register specialization inputs once their structural argument types
-   * resolve. */
-  void registerIdentity(DeclarationId id);
-  /** Reject access after successful publication. */
-  SemanticUnit &active() const;
-  /** Complete ownership effects from resolved operations before publication.
-   * For example, an aggregate call argument moves into its parameter.
-   */
-  void completeOwnershipEffects();
-  /** Copy assigned keys into completed declaration records before ownership
-   * transfer. */
-  void retainDeclarationIdentities();
-  /** Check every record and edge before transferring ownership. */
-  void validate() const;
 
  public:
   /** Populate a module, class, or template record in its frontend scope.
@@ -331,7 +65,6 @@ class SemanticUnitBuilder {
    */
   void beginDeclarationConstruction(const ExprAST &expression,
                                     bool imported = false);
-
   /** Bind checked source facts without enabling output during import checks.
    * For example, analysis enables construction after preparing declarations.
    * @param context Checked facts and scopes that outlive this builder.
@@ -366,24 +99,20 @@ class SemanticUnitBuilder {
   void completeClassContracts(DeclarationId id);
   /** Report whether a deferred body belongs to source or a used import. */
   bool needsSemanticBody(DeclarationId id) const;
-
   /** Reserve a concrete signature before its queued body or recursive calls.
    * Successful concrete signature construction marks the declaration Declared;
    * beginning its body requires that state instead of establishing it.
-   * @param function Prepared function syntax supplying declaration identities.
-   * @param signature Types and call requirements selected by existing analysis.
+   * @param declaration Reserved identity with registered signature inputs.
    */
-  void beginFunctionDeclarationConstruction(const ast::FunctionAST &function,
-                                            const FunctionInfo &signature);
+  void beginFunctionDeclarationConstruction(DeclarationId declaration);
   /** Resolve lambda construction inputs before its body analyzer runs.
-   * @param lambda Prepared anonymous callable syntax.
-   * @param signature Resolved parameters, result and captures.
+   * @param declaration Reserved lambda identity with prepared construction
+   * inputs.
    * @param type Selected lambda value type.
    * @return Explicit builder state retained until body analysis completes.
    */
-  program::LambdaConstruction beginLambdaConstruction(
-      const ast::LambdaAST &lambda, const FunctionInfo &signature,
-      sun::types::TypePtr type);
+  program::LambdaConstruction beginLambdaConstruction(DeclarationId declaration,
+                                                      sun::types::TypePtr type);
   /** Finish the builder lifecycle and associate its closure with source syntax.
    */
   void finishLambdaConstruction(const ast::LambdaAST &lambda,
@@ -398,7 +127,6 @@ class SemanticUnitBuilder {
   void beginFunctionConstruction(const ast::FunctionAST &function);
   /** Record a generic call after specialization and argument checks finish. */
   void constructValue(const ast::GenericCallAST &call, DeclarationId target);
-
   // These construction hooks do nothing when semantic output is disabled.
   /** Reserve a loop target before analyzing its body and exits. */
   void beginLoopConstruction();
@@ -419,7 +147,6 @@ class SemanticUnitBuilder {
    * @param isContinue Whether this exit repeats rather than leaves the loop.
    */
   void constructLoopExit(const ExprAST &expression, bool isContinue);
-
   /** Record the completed statements of a lexical block.
    * For example, a conditional arm retains its ordered operations.
    * @param block Block whose statements have finished analysis.
@@ -438,12 +165,10 @@ class SemanticUnitBuilder {
    * @param type Element type selected by the existing index analysis.
    */
   void constructIndex(const ast::IndexAST &index, sun::types::TypePtr type);
-
   /** Publish constructor field-write decisions directly from initialization
    * analysis. */
   void constructFieldInitialization(const ast::MemberAssignmentAST &assignment,
                                     bool startsLife);
-
   /** Retain the selected class getter and its already analyzed index operands.
    */
   void constructClassIndex(const ast::IndexAST &index,
@@ -455,13 +180,11 @@ class SemanticUnitBuilder {
    */
   void constructIndexedAssignment(const ast::IndexedAssignmentAST &assignment,
                                   DeclarationId setter = {});
-
   /** Record a checked array rank or dimension query using the selected receiver
    * type. */
   void constructArrayQuery(const ast::CallExprAST &call,
                            const ast::MemberAccessAST &member,
                            sun::types::TypePtr arrayType);
-
   /** Record ordered scalar match tests and their selected result type.
    * @param match Match whose patterns and arm bodies have been checked.
    * @param resultType Result selected by the existing match analysis.
@@ -470,7 +193,6 @@ class SemanticUnitBuilder {
                       sun::types::TypePtr resultType);
   /** Retain a checked unsafe boundary around its completed statement body. */
   void constructUnsafe(const ast::UnsafeBlockAST &block);
-
   /** Record a resolved conditional without repeating condition or type checks.
    * For example, a ternary retains its selected common type and arm
    * conversions.
@@ -483,24 +205,20 @@ class SemanticUnitBuilder {
   void constructBranch(const ExprAST &expression, const ExprAST &condition,
                        const ExprAST &thenArm, const ExprAST *elseArm,
                        sun::types::TypePtr resultType = nullptr);
-
   /** Record a checked boolean literal as exact semantic bits.
    * For example, true becomes a one-bit constant.
    * @param literal Parsed boolean literal supplying its value and source.
    */
   void constructValue(const ast::BoolLiteralAST &literal);
-
   /** Publish literal bytes without discarding embedded zeroes. */
   void constructValue(const ast::StringLiteralAST &literal);
   /** Publish a null pointer without assuming a target address width. */
   void constructValue(const ast::NullLiteralAST &literal);
-
   /** Record a character or byte literal with its fixed language type.
    * For example, 'a' stores a Unicode scalar and b'a' stores a byte.
    * @param literal Parsed literal supplying its value and source.
    */
   void constructValue(const ast::CharLiteralAST &literal);
-
   /** Record an existing evaluator's selected global initialization decision.
    * For example, an image constant needs no startup operation.
    * @param variable Global whose initializer was already constructed.
@@ -510,7 +228,6 @@ class SemanticUnitBuilder {
   void constructGlobalInitialization(
       const ast::VariableCreationAST &variable,
       const constants::GlobalInitRecord &decision);
-
   /** Retain the literal type selected by initial inference or later coercion.
    * For example, overload resolution replaces a pending i32 literal with i8.
    * @param literal Parsed numeric literal supplying its value and source.
@@ -518,7 +235,6 @@ class SemanticUnitBuilder {
    */
   void constructLiteral(const ast::NumberExprAST &literal,
                         sun::types::TypePtr resolvedType);
-
   /** Publish a resolved enum variant as exact bits in its nominal type.
    * @param expression Source expression selecting the variant.
    * @param type Resolved enum description from the existing member resolver.
@@ -526,7 +242,6 @@ class SemanticUnitBuilder {
    */
   void constructEnumValue(const ast::ExprAST &expression,
                           sun::types::TypePtr type, uint64_t bits);
-
   /** Complete enum metadata after the existing declaration handler resolves
    * payload types. */
   void constructEnumDefinition(sun::types::TypePtr type);
@@ -572,7 +287,6 @@ class SemanticUnitBuilder {
       sun::types::TypePtr type, DeclarationId constructor = {});
   /** Return the generated receiver identity for a method being analyzed. */
   DeclarationId semanticReceiver(const sun::ast::FunctionAST &function) const;
-
   /** Publish a selected payload variant with explicit argument conversions. */
   void constructEnum(const ast::CallExprAST &call, sun::types::TypePtr type,
                      const sun::types::EnumVariant &variant);
@@ -585,14 +299,12 @@ class SemanticUnitBuilder {
   void constructTypedPattern(const ast::MatchArm &arm,
                              sun::types::TypePtr discriminant,
                              sun::types::TypePtr bindingType);
-
   /** Record a variable read using the binding selected by its handler.
    * For example, a parameter read becomes a load from its declared storage.
    * @param expression Source reference.
    * @param target Resolved declaration identity.
    */
   void constructRead(const ExprAST &expression, DeclarationId target);
-
   /** Record a numeric operation with its resolved result and signedness.
    * For example, signed division retains the left operand's signedness.
    * @param binary Checked binary expression supplying operands and location.
@@ -601,13 +313,11 @@ class SemanticUnitBuilder {
    */
   void constructValue(const ast::BinaryExprAST &binary,
                       sun::types::TypePtr resultType, bool unsignedOperation);
-
   /** Record a checked unary operation over its semantic operand.
    * For example, negation subtracts the operand from zero.
    * @param unary Checked unary expression.
    */
   void constructValue(const ast::UnaryExprAST &unary);
-
   /** Record an explicit conversion selected by intrinsic analysis.
    * For example, `_convert<i8>(value)` selects truncation before codegen.
    * @param call Checked conversion call.
@@ -615,7 +325,6 @@ class SemanticUnitBuilder {
    */
   void constructValue(const ast::GenericCallAST &call,
                       sun::types::TypePtr resultType);
-
   /** Publish a static pointer accessor after existing method resolution.
    * @param call Source call selecting length() or raw().
    * @param member Source receiver to consume once.
@@ -624,7 +333,6 @@ class SemanticUnitBuilder {
   void constructStaticPointerQuery(const ast::CallExprAST &call,
                                    const ast::MemberAccessAST &member,
                                    sun::types::TypePtr resultType);
-
   /** Publish an address extraction or an unsafe raw pointer to reference
    * conversion.
    * @param call Checked intrinsic and its single operand.
@@ -632,7 +340,6 @@ class SemanticUnitBuilder {
    */
   void constructRawReference(const ast::GenericCallAST &call,
                              sun::types::TypePtr resultType);
-
   /** Publish a resolved raw memory access within its existing unsafe scope.
    * @param call Source call with pointer, index and optional value operands.
    * @param resultType Loaded type or void for a store.
@@ -641,7 +348,6 @@ class SemanticUnitBuilder {
   void constructRawMemory(const ast::GenericCallAST &call,
                           sun::types::TypePtr resultType,
                           sun::types::TypePtr elementType);
-
   /** Retain a resolved size or alignment query for target-specific lowering.
    * @param call Source call supplying its location and selected intrinsic name.
    * @param resultType Integer type returned by the intrinsic.
@@ -651,14 +357,12 @@ class SemanticUnitBuilder {
   void constructTypeQuery(const ast::GenericCallAST &call,
                           sun::types::TypePtr resultType,
                           sun::types::TypePtr queriedType);
-
   /** Publish the existing type predicate's result while retaining its checked
    * operand.
    * @param call Checked type-test call whose operand is not executed.
    * @param matches Result selected by trait and concrete type analysis.
    */
   void constructTypeTest(const ast::GenericCallAST &call, bool matches);
-
   /** Publish initialization or destruction of resource-free raw storage.
    * For example, _init<i32>(address) stores the zero representation.
    * @param call Checked intrinsic call supplying pointer and optional value.
@@ -669,7 +373,6 @@ class SemanticUnitBuilder {
   void constructScalarLifetime(const ast::GenericCallAST &call,
                                sun::types::TypePtr storageType,
                                DeclarationId constructor = {});
-
   /** Publish allocation using a target-dependent storage alignment.
    * For example, allocating for i64 retains its target alignment query.
    * @param call Checked allocation call supplying its byte count.
@@ -679,7 +382,6 @@ class SemanticUnitBuilder {
   void constructAlignedAllocation(const ast::GenericCallAST &call,
                                   sun::types::TypePtr resultType,
                                   sun::types::TypePtr storageType);
-
   /** Publish runtime ownership operations with selected types and operands. */
   void constructRuntimeOperation(const ast::GenericCallAST &call,
                                  sun::types::TypePtr resultType,
@@ -691,7 +393,6 @@ class SemanticUnitBuilder {
    */
   void constructIntrinsic(const ast::ExprAST &call,
                           sun::types::TypePtr signature);
-
   /** Publish the signed division overflow predicate with ordered operands.
    * For example, the signed minimum divided by minus one reports true.
    * @param call Checked intrinsic call supplying both operands.
@@ -699,7 +400,6 @@ class SemanticUnitBuilder {
    */
   void constructDivisionOverflow(const ast::CallExprAST &call,
                                  sun::types::TypePtr operandType);
-
   /** Record a direct call after the existing overload resolver selects it.
    * For example, `f(1i64)` retains the selected overload's identity.
    * @param call Checked call supplying ordered arguments and location.
@@ -711,7 +411,6 @@ class SemanticUnitBuilder {
    */
   void constructIndirectCall(const ast::CallExprAST &call,
                              sun::types::TypePtr signature);
-
   /** Populate a variable's canonical record without analyzing its initializer.
    * For example, collection records an explicit global type before body checks.
    * @param variable Registered source declaration whose type is ready.
@@ -721,7 +420,6 @@ class SemanticUnitBuilder {
   void beginVariableDeclarationConstruction(
       const ast::VariableCreationAST &variable,
       sun::types::TypePtr resolvedType);
-
   /** Record local storage and its checked initializer.
    * For example, a typed local retains its selected integer conversion.
    * @param variable Checked variable declaration.
@@ -729,14 +427,12 @@ class SemanticUnitBuilder {
    */
   void constructVariable(const ast::VariableCreationAST &variable,
                          sun::types::TypePtr resolvedType);
-
   /** Publish a local reference binding to already resolved storage.
    * @param reference Source declaration and target expression.
    * @param type Reference type selected by the declaration analyzer.
    */
   void constructReference(const ast::ReferenceCreationAST &reference,
                           sun::types::TypePtr type);
-
   /** Record replacement of an already resolved variable.
    * For example, `x = y` converts the value before storing it.
    * @param assignment Checked assignment expression.
@@ -744,7 +440,6 @@ class SemanticUnitBuilder {
    */
   void constructAssignment(const ast::VariableAssignmentAST &assignment,
                            DeclarationId target);
-
   /** Store a checked value in the declaration selected by an assignment
    * handler. For example, a module-qualified write uses the same storage
    * operation as a local write.
@@ -754,7 +449,6 @@ class SemanticUnitBuilder {
    */
   void constructStore(const ExprAST &assignment, const ExprAST &value,
                       DeclarationId target);
-
   /** Record a checked compound update of resolved storage.
    * For example, `x += y` produces a load, addition and store.
    * @param compound Checked compound assignment.
@@ -762,7 +456,6 @@ class SemanticUnitBuilder {
    */
   void constructAssignment(const ast::CompoundAssignmentAST &compound,
                            DeclarationId target, DeclarationId setter = {});
-
   /** Publish the resolved payload type and identity of a catch binding. */
   void beginCatchConstruction(const ast::VariableCreationAST &binding,
                               sun::types::TypePtr type);
@@ -777,13 +470,11 @@ class SemanticUnitBuilder {
    */
   void constructReturn(const ast::ReturnExprAST &returned,
                        sun::types::TypePtr resultType);
-
   /** Complete a function from the semantic operations produced by its body.
    * For example, a forward call's reserved declaration gains its checked body.
    * @param function Function whose existing body analyzer has finished.
    */
   void finishFunctionConstruction(const ast::FunctionAST &function);
-
   /** Complete variable storage and build its initialization operation.
    * For example, a global retains an initializer block while a local uses a
    * store.
@@ -796,7 +487,6 @@ class SemanticUnitBuilder {
   SemanticNodeId completeVariable(DeclarationId id,
                                   VariableDeclarationRecord record,
                                   SemanticNodeId initializer, bool global);
-
   /** Assemble an aggregate from its selected fields, constructor or variant. */
   SemanticNodeId buildConstruct(const ResolvedConstruction &input);
   /** Assemble a compiler operation from its resolved types and declarations. */
@@ -1163,6 +853,245 @@ class SemanticUnitBuilder {
    * @return Owned completed records and their source ranges.
    */
   std::unique_ptr<const SemanticSnapshot> takeSnapshot();
+
+ private:
+  /** Select a prepared callable and its canonical parameter/type dependencies.
+   */
+  void selectCallableForOutput(DeclarationId id);
+  /** Drop types whose declarations were not selected, preserving local IDs. */
+  void selectPublishedTypes();
+
+  /** Access the canonical session record while constructing its semantic
+   * fields. For example, a function signature and body update the same
+   * registered function. The caller must not expose this reference after
+   * publication.
+   */
+  template <typename Record>
+  Record &mutableDeclaration(DeclarationId id) {
+    auto &entry = registry_->entries_[registry_->getDeclarationPosition(id)];
+    if (!entry.declaration) {
+      support::logAndThrowError("Declaration source record is not registered");
+    }
+    auto *record = dynamic_cast<Record *>(entry.declaration.get());
+    if (!record) {
+      support::logAndThrowError("Unexpected registered declaration kind");
+    }
+    return *record;
+  }
+
+  /** Select a source declaration and return its canonical construction record.
+   */
+  template <typename Record>
+  Record &selectDeclaration(std::set<DeclarationId> &selected,
+                            DeclarationId id) {
+    selected.insert(id);
+    return mutableDeclaration<Record>(id);
+  }
+
+  /** Read the explicitly supplied context of checked source facts. */
+  SemanticContext &sourceContext() const;
+  /** Associate a completed result with its source expression.
+   * For example, a reference-returning call records addressable referent
+   * storage.
+   * @param expression Analyzed syntax whose output is being retained.
+   * @param result Completed value operation.
+   * @param resultType Resolved result type controlling reference projection.
+   */
+  void constructResult(const ExprAST &expression,
+                       program::SemanticNodeId result,
+                       program::TypeId resultType);
+  /** Determine whether a variable belongs to module or file scope. */
+  bool isGlobalVariable(DeclarationId id) const;
+  /** Resolve variable metadata before constructing its initializer operations.
+   * For example, a global receives its linker symbol and an extern its C link
+   * name.
+   * @param variable Source declaration supplying identity and linkage
+   * decisions.
+   * @param resolvedType Type already selected by declaration analysis.
+   * @return Detached declaration metadata with lifetime and import contracts.
+   */
+  VariableDeclarationRecord resolveSemanticVariable(
+      const ast::VariableCreationAST &variable,
+      sun::types::TypePtr resolvedType);
+  /** Report whether a declaration belongs to a loaded library. */
+  bool isImportedDeclaration(DeclarationId id) const;
+  /** Complete an imported declaration and its contract dependencies on first
+   * use. For example, a method returning an imported interface also completes
+   * that interface. Active recursive requests reuse their reserved identities.
+   * @param id Declaration selected by semantic construction.
+   */
+  void ensureImportedDeclaration(DeclarationId id);
+  /** Read a callable record, completing an imported signature when necessary.
+   */
+  CallableDeclarationRecord &semanticFunction(DeclarationId id);
+  /** Read a selected declaration from already constructed semantic operations.
+   * For example, a load of a local keeps the local's declaration identity.
+   * @param id Operation selected by an analysis handler.
+   * @return Selected declaration, or an absent ID for computed values.
+   */
+  DeclarationId selectedDeclaration(program::SemanticNodeId id);
+  /** Preserve source results from handler output without reading AST
+   * annotations. For example, an unconsumed literal remains queryable after a
+   * later error.
+   */
+  void retainSourceValues();
+  /** Copy a source position once without retaining syntax in published data.
+   * For example, a compound expression shares an origin across its operations.
+   * @param expression Syntax supplying the source range.
+   * @return Owned source identity in this program.
+   */
+  program::SourceOrigin origin(const ExprAST &expression);
+  /** Copy a source position, optionally sharing it between concrete instances.
+   * For example, identity<i32> and identity<i64> retain one source range.
+   * @param p Source coordinates selected by analysis.
+   * @param shared Whether concrete clones reuse the same syntax identity.
+   * @return Owned origin before its concrete instance is attached.
+   */
+  program::SourceOrigin origin(const sun::support::SourceLocation &p,
+                               bool shared = false);
+  /** Intern the description of an already resolved scalar language type.
+   * For example, an i32 becomes a signed integer record with its precision.
+   * @param resolved Language type selected by an existing analysis handler.
+   * @return Program-owned type identity; unsupported types report an error.
+   */
+  program::TypeId type(const sun::types::TypePtr &resolved);
+  /** Complete enum declarations after the existing handler resolves every
+   * payload type. */
+  void completeEnum(const sun::types::TypePtr &resolved);
+  /** Reserve semantic storage while preserving the declaration identity.
+   * For example, a call can reference a function before its body is complete.
+   * The builder retains the supplied ID; callers complete its record
+   * separately.
+   * @param id Declaration identity in the frontend analysis session.
+   * @return The supplied declaration ID, now reserved in the semantic builder.
+   */
+  DeclarationId reserveSemanticDeclaration(DeclarationId id);
+  /** Prepare the lifetime binders already registered on a declaration.
+   * For example, a function or class declaring 'a reuses its registered ID.
+   * @param record Declaration whose lifetime relationships are being completed.
+   * @param owner Identity of the declaring function, class, or interface.
+   */
+  void prepareLifetimeParameters(GenericDeclarationRecord &record,
+                                 DeclarationId owner);
+  /** Resolve a lifetime name in a callable or class declaration scope. */
+  LifetimeUse lifetimeUse(const std::string &name,
+                          const DeclarationRecord &owner) const;
+  /** Preserve lifetime uses independently of representation identity.
+   * For example, ref 'a Holder<'this> retains both the reference and class
+   * arguments.
+   * @param resolved Type selected by the existing resolver.
+   * @param owner Enclosing callable or class lifetime scope.
+   * @return Owned lifetime contract for this type use.
+   */
+  LifetimeContract lifetimeContract(const sun::types::TypePtr &resolved,
+                                    const DeclarationRecord &owner) const;
+  /** Copy an evaluated constant into program-owned types and exact values.
+   * For example, a matrix retains one nested value for each row.
+   * @param value Result supplied by the existing constant evaluator.
+   * @return Detached constant description for image initialization.
+   */
+  program::ConstantEvalResult constantResult(
+      const constants::ConstantValue &value);
+  /** Build receiver and index-array borrows for a selected indexing method.
+   * For example, `box[i]` lends the box and its retained index buffer.
+   * @param index Resolved receiver and index storage.
+   * @param method Selected getter or setter declaration.
+   * @param source Source operation responsible for the call.
+   * @return Arguments in receiver-then-index order.
+   */
+  std::vector<program::SemanticNodeId> indexArguments(
+      const SourceConstructionState::ClassIndex &index, DeclarationId method,
+      program::SourceOrigin source);
+  /** Publish a getter when an index expression needs a value or reference.
+   * For example, plain `box[i] = v` needs only the setter and skips this
+   * getter.
+   * @param expression Analyzed index syntax identifying the retained operands.
+   */
+  void completeClassIndex(const ExprAST &expression);
+  /** Read a handler's output; literals wait until contextual coercion finishes.
+   * For example, overload resolution can choose i8 for an unsuffixed argument.
+   * @param expression An expression already checked by the existing handlers.
+   * @return Its semantic operation, with the final selected literal type.
+   */
+  program::SemanticNodeId node(const ExprAST &expression);
+  /** Select the exact bit operation for a conversion already allowed by
+   * analysis.
+   * @param value Source operation.
+   * @param target Resolved destination type.
+   * @param source Source location responsible for the conversion.
+   * @param signedReturn Preserve the existing signed return extension rule.
+   * @return Original value or a complete conversion operation.
+   */
+  program::SemanticNodeId convertCheckedValue(program::SemanticNodeId value,
+                                              program::TypeId target,
+                                              program::SourceOrigin source,
+                                              bool signedReturn = false);
+  /** Select value passing or a borrow for one resolved call argument.
+   * For example, a call result passed by const reference gets temporary
+   * storage.
+   * @param expression An argument analyzed by the existing call resolver.
+   * @param target Selected parameter type.
+   * @param source Source call responsible for the conversion.
+   * @return Argument value in its selected parameter representation.
+   */
+  program::SemanticNodeId argument(const ExprAST &expression,
+                                   program::TypeId target,
+                                   program::SourceOrigin source);
+  /** Encode an integer operator with the signedness selected by its operands.
+   */
+  program::IntegerBinaryOperation operation(parsing::TokenKind token,
+                                            bool isUnsigned);
+  /** Store arithmetic selected by an existing analysis handler.
+   * For example, f32 addition records an operation with two converted operands.
+   * @param type Selected common result and operand type.
+   * @param source Source expression selecting the operation.
+   * @param token Selected arithmetic operator.
+   * @param isUnsigned Integer ordering selected from the original left operand.
+   * @param left First converted operand.
+   * @param right Second converted operand.
+   * @return Completed arithmetic operation.
+   */
+  program::SemanticNodeId arithmetic(program::TypeId type,
+                                     program::SourceOrigin source,
+                                     parsing::TokenKind token, bool isUnsigned,
+                                     program::SemanticNodeId left,
+                                     program::SemanticNodeId right);
+  /** Read or write an already bound local declaration. */
+  program::SemanticNodeId storage(DeclarationId target,
+                                  program::SourceOrigin source);
+  /** Return the value type stored in a variable or its selected referent. */
+  program::TypeId referentType(DeclarationId target);
+  /** Select variable storage, following a reference binding when present. */
+  program::SemanticNodeId place(DeclarationId target,
+                                program::SourceOrigin source);
+  /** Read specialization inputs before or after a concrete record is completed.
+   */
+  const std::optional<Specialization> &getDeclarationSpecialization(
+      DeclarationId id) const;
+  /** Record persistent-ID inputs once a type description becomes available. */
+  void trackPersistentIdDependencies(TypeId id);
+  /** Record specialization inputs before its recursive body is completed. */
+  void trackPersistentIdDependencies(DeclarationId id);
+  /** Assign ready persistent IDs and notify dependents without recursive
+   * encoding. */
+  void resolvePersistentIds(PersistentIdTarget target);
+  /** Derive a persistent type ID when all inputs have persistent IDs. */
+  std::optional<semantic_analysis::PersistentTypeId> readyPersistentId(
+      TypeId id) const;
+  /** Register specialization inputs once their structural argument types
+   * resolve. */
+  void registerIdentity(DeclarationId id);
+  /** Reject access after successful publication. */
+  SemanticUnit &active() const;
+  /** Complete ownership effects from resolved operations before publication.
+   * For example, an aggregate call argument moves into its parameter.
+   */
+  void completeOwnershipEffects();
+  /** Copy assigned keys into completed declaration records before ownership
+   * transfer. */
+  void retainDeclarationIdentities();
+  /** Check every record and edge before transferring ownership. */
+  void validate() const;
 };
 
 }  // namespace sun::semantic_analysis::program

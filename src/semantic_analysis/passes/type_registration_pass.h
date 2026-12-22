@@ -17,6 +17,8 @@ namespace sun::semantic_analysis::passes {
  * analysis.
  */
 class TypeRegistrationPass {
+  SemanticContext& ctx_;
+
  public:
   /** Run this stage across all borrowed imported bundles before the next stage.
    */
@@ -29,9 +31,6 @@ class TypeRegistrationPass {
    * contents are registered separately by import preparation.
    */
   void run(sun::ast::BlockExprAST& block);
-
- private:
-  SemanticContext& ctx_;
 };
 
 }  // namespace sun::semantic_analysis::passes

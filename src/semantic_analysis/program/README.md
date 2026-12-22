@@ -1,7 +1,9 @@
 # Semantic unit storage
 
 `sun::semantic_analysis::program` holds the resolved data produced by semantic
-analysis and read by later compiler phases. The diagram shows the
+analysis and read by later compiler phases. Declaration records are shared with
+registration and checking in [`sun::semantic_analysis`](../declarations/records/declaration_record.h);
+this namespace owns their published storage rather than another record hierarchy. The diagram shows the
 pipeline: **blue is stored data; orange is work performed by the compiler**.
 Production analysis, borrow checking and the existing code generators use this
 storage for every supported language feature and compilation mode. Editor
@@ -73,19 +75,17 @@ filling its record allows recursive declarations to refer to each other. Publica
 checks that construction is complete, consumes the builder and exposes a
 read-only [program](semantic_unit.h). It does not perform borrow checking.
 
-Builder headers live in `program/builder/`; implementations live in
-`src/semantic_analysis/program/builder/`, grouped by operation:
+All `SemanticUnitBuilder` methods live in
+[`builder/semantic_unit_builder.cpp`](builder/semantic_unit_builder.cpp), including
+source construction, operations, identity derivation, validation, and publication.
+The `builder` folder also contains its supporting types:
 
 | Files | Responsibility |
 | --- | --- |
-| `source_*.cpp` | Checked source inputs, construction lifecycles and source publication |
-| `values.cpp`, `conversions.cpp` | Constants, arithmetic, aggregates and representation conversions |
-| `memory.cpp` | Storage access, projections, loads, stores and raw memory |
-| `calls.cpp`, `control_flow.cpp` | Calls, closures, blocks, branches, loops and exceptions |
-| `declarations.cpp`, `types.cpp` | Declaration and type construction |
-| `storage.cpp`, `sources.cpp` | Node reservations and source mappings |
-| `identities.cpp` | Persistent identity derivation during construction |
-| `validation.cpp`, `ownership.cpp`, `publication.cpp` | Validation, ownership effects and publication |
+| `source_construction_state.h` | Mutable source traversal and construction state |
+| `call_inputs.h`, `expression_inputs.h` | Resolved inputs and construction results |
+| `construction_checks.h` | Shared construction-state checks |
+| `ownership_effects.h`, `ownership_effects.cpp` | The separate ownership-effects helper |
 
 When editor analysis stops at a diagnostic, `takeSnapshot()` consumes the builder
 into a [SemanticSnapshot](semantic_snapshot.h). Its optional lookups expose only
@@ -130,8 +130,9 @@ Node, type and syntax lookups check both program and table position. Declaration
 lookups check table membership. Different ID kinds cannot be passed or compared
 interchangeably.
 
-Declaration records live in [declarations/](declarations/), with each class and
-supporting metadata type in its own header. [DeclarationRecord](declarations/declaration_record.h)
+Declaration record classes live in [declarations/records/](../declarations/records/),
+with supporting metadata in [declarations/](../declarations/). Each type has its
+own header. [DeclarationRecord](../declarations/records/declaration_record.h)
 holds common identity, provenance and definition metadata. Concrete classes fix
 their declaration kind; a variable cannot be changed into a function by assigning
 an enum value.
@@ -139,18 +140,19 @@ an enum value.
 | Record base or concrete type | Additional data |
 | --- | --- |
 | `DeclarationRecord` | Common identity, provenance and definition metadata |
-| `CallableDeclarationRecord` | Body, ordered parameters and closure captures |
+| `TypedDeclarationRecord` | Canonical type and lifetime contract |
+| `GenericDeclarationRecord` | Generic binders, retained template and specialization metadata |
+| `CallableDeclarationRecord` | Body, ordered parameters, closure captures and linker symbol |
 | `EnumDeclarationRecord` | Declared integer representation |
 | `VariantDeclarationRecord` | Enum tag and payload types |
 | `ModuleDeclarationRecord`, `LifetimeParameterDeclarationRecord` | Common metadata only |
 
-For example, `FunctionDeclarationRecord` inherits callable data, while
-`FieldDeclarationRecord` inherits directly from `DeclarationRecord`. Each typed
-record declares its own type and lifetime contract fields. Callable, class, enum
-and interface records also declare their lifetime parameter fields. Shared
-consumers read this data through the base accessors, which return empty values
-when the fields do not apply. Template and specialization metadata remain shared
-because they cross declaration categories.
+For example, `FunctionDeclarationRecord` inherits callable data through
+`GenericDeclarationRecord` and `TypedDeclarationRecord`, while
+`FieldDeclarationRecord` inherits from `TypedDeclarationRecord`. Class, enum and
+interface records also inherit from `GenericDeclarationRecord`. Shared consumers
+read optional data through base accessors, which return empty values when the
+fields do not apply. Mutations use the corresponding concrete or shared base type.
 `declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
 type and returns a read-only reference. The builder's `getDeclaration(id)` returns
 an owned clone, preserving the concrete type and excluding aliases to stored data.
@@ -207,7 +209,7 @@ The producer representation API includes:
 
 - Numeric precision, unsized arrays, lambda environment requirements and nominal
   interface membership in [type records](type.h). Display names are diagnostic
-  metadata. Lifetime names and resolved uses live on [declarations](declaration.h)
+  metadata. Lifetime names and resolved uses live on [declarations](../declaration.h)
   so they do not split type or specialization identity.
 - `reserveSpecialization(key)` to reuse an instance before its body is complete.
   Lookup also returns failed instances, whose state can be inspected but cannot

@@ -15,13 +15,13 @@
 #include "borrow_checker/borrow_state.h"
 #include "borrow_checker/loan.h"
 #include "intrinsics/intrinsic.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/lifetime_contract.h"
+#include "semantic_analysis/declarations/lifetime_kind.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/callable_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/lifetime_contract.h"
-#include "semantic_analysis/program/declarations/lifetime_kind.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/array_query_node.h"
 #include "semantic_analysis/program/nodes/assign_node.h"
@@ -69,6 +69,15 @@ namespace sun::borrow_checker {
 /** Internal storage and loan validation for the public borrow checker. */
 namespace {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::ClassDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::FunctionDeclarationRecord;
+using sun::semantic_analysis::LifetimeContract;
+using sun::semantic_analysis::LifetimeKind;
+using sun::semantic_analysis::VariableDeclarationRecord;
+using sun::semantic_analysis::VariantDeclarationRecord;
 using support::logAndThrowError;
 
 /** Recognize the resource-free integer types in this increment. */
@@ -174,8 +183,8 @@ bool containsReferences(const SemanticUnit& program, TypeId id) {
     }
     if (isClassValue(program, current)) {
       const auto& declaration = program.declarations().get(type.declaration);
-      if (declaration.specialization) {
-        const auto& arguments = declaration.specialization->arguments;
+      if (declaration.getSpecialization()) {
+        const auto& arguments = declaration.getSpecialization()->arguments;
         pending.insert(pending.end(), arguments.begin(), arguments.end());
       }
       for (auto member : nominalMembers(program, type)) {
@@ -258,7 +267,15 @@ struct BorrowStorageSelection {
     /** Add storage declarations while excluding nested callables and type
      * declarations. */
     const auto addStorage = [&](DeclarationId id) {
-      const auto kind = declarations.get(id).getKind();
+      const auto& declaration = declarations.get(id);
+      const auto kind = declaration.getKind();
+      if (kind == DeclarationKind::Parameter && declaration.owner) {
+        const auto* owner = dynamic_cast<const CallableDeclarationRecord*>(
+            &declarations.get(declaration.owner));
+        if (owner && owner->variadicParameter == id) {
+          return;
+        }
+      }
       if (kind == DeclarationKind::Variable ||
           kind == DeclarationKind::Parameter ||
           kind == DeclarationKind::Binding) {
@@ -2923,6 +2940,19 @@ void BorrowChecker::check(
   }
   for (auto id : program->declarations().ids()) {
     const auto& declaration = program->declarations().get(id);
+    /** Source binders describe generic syntax without runtime storage. */
+    if (declaration.getKind() == DeclarationKind::TypeParameter) {
+      continue;
+    }
+    if (declaration.getKind() == DeclarationKind::Parameter &&
+        declaration.owner) {
+      const auto* owner = dynamic_cast<const CallableDeclarationRecord*>(
+          &program->declarations().get(declaration.owner));
+      if (owner && (owner->definition == DefinitionKind::Template ||
+                    owner->variadicParameter == id)) {
+        continue;
+      }
+    }
     if (declaration.getKind() == DeclarationKind::Function ||
         declaration.getKind() == DeclarationKind::Lambda) {
       const auto& function =

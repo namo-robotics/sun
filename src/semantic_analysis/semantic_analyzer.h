@@ -23,16 +23,16 @@ struct SourceLocation;
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/body_analysis/body_analyzer.h"
+#include "semantic_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
 #include "semantic_analysis/constants/global_init.h"
-#include "semantic_analysis/declaration_analysis/declaration_analyzer.h"
-#include "semantic_analysis/enum_analysis/enum_analyzer.h"
+#include "semantic_analysis/declaration_analyzer.h"
+#include "semantic_analysis/enum_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
-#include "semantic_analysis/generic_analysis/generic_specializer.h"
+#include "semantic_analysis/generic_specializer.h"
 #include "semantic_analysis/inference_result.h"
-#include "semantic_analysis/interface_analysis/interface_analyzer.h"
+#include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
@@ -83,89 +83,26 @@ class SemanticAnalyzer {
   /** Active prerequisite bodies, used to reject value/layout dependency cycles.
    */
   std::set<const ast::FunctionAST *> prerequisiteBodiesInProgress_;
-
-  /** Check one evaluator-requested source body in its definition scope.
-   * @param function Non-generic source callable selected by constant
-   * evaluation.
-   */
-  void analyzePrerequisiteBody(const ast::FunctionAST &function);
-
-  /** Dispatches and times one frontend phase, restoring the phase on exit.
-   * For example, CollectDeclarations resolves signatures using registered
-   * types.
-   * @param phase Operation to execute; OutsideProgramAnalysis is not
-   * executable.
-   * @param block Prepared source and imported declaration syntax.
-   * @param artifactHash Identity assigned to this compilation's declarations.
-   * @return Published semantic output for PublishProgram; null for other
-   * phases.
-   */
-  std::unique_ptr<const program::SemanticUnit> runPhase(
-      SemanticAnalysisPhase phase, sun::ast::BlockExprAST &block,
-      const std::string &artifactHash);
-
   /** Own construction independently of the checking helpers. */
   std::unique_ptr<program::SemanticUnitBuilder> builder_ =
       std::make_unique<program::SemanticUnitBuilder>(ctx_);
-  /** Check imported ABI assertions after bodies and global initialization.
-   * For example, validate a library's target layout before publishing output.
-   * @param block Registered source and imported module tree.
-   * @param imported Whether this subtree belongs to an imported bundle.
-   */
-  void checkImportedAssertions(const ast::BlockExprAST &block,
-                               bool imported = false);
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodyAnalyzer_{ctx_, *this};
-
   // Builds and caches every specialization the program asks for.
   GenericSpecializer genericSpecializer_{ctx_, *this};
-
   // Resolve written types and scoped substitutions, requesting specializations
   // as needed.
   type_analysis::TypeResolver typeResolver_{ctx_, genericSpecializer_, *this};
-
   // Checks enum definitions, variant construction, and match patterns.
   EnumAnalyzer enumAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
-
   // Resolves interface contracts and checks their implementations.
   InterfaceAnalyzer interfaceAnalyzer_{ctx_, *this, genericSpecializer_,
                                        typeResolver_};
-
   DeclarationAnalyzer declarationAnalyzer_{ctx_, *this};
   ClassAnalyzer classAnalyzer_{ctx_, *this};
   ExpressionAnalyzer expressionAnalyzer_{ctx_, *this};
-
   // Resolves and checks every form of call.
   CallAnalyzer callAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
-
-  /** Register and check loaded bundles before visiting source declarations. */
-  void prepareImports(sun::ast::BlockExprAST &block);
-  /** Assign identities and names and register globals, types, and templates. */
-  void registerDeclarations(sun::ast::BlockExprAST &block,
-                            const std::string &artifactHash);
-  /** Bind imports in registered module scopes before resolving class targets.
-   * @param block Registered source or imported module declarations.
-   */
-  void bindImports(sun::ast::BlockExprAST &block);
-  /** Merge partial-class methods after imports are bound, before contracts
-   * resolve.
-   * @param block Registered source or imported module declarations.
-   */
-  void mergePartialClasses(sun::ast::BlockExprAST &block);
-  /** Resolve fields, signatures, and conformance using registered declarations.
-   */
-  void collectDeclarations(sun::ast::BlockExprAST &block);
-  /** Resolve the pending declaration work list through constant evaluation.
-   * For example, an array contract can request a function body, evaluate its
-   * dimension, and unblock another declaration. Finish only when every pending
-   * declaration is ready; report dependency cycles and evaluation failures.
-   */
-  void evaluateConstants();
-  /** Check specializations requested by signatures, then bodies and their
-   * requests. */
-  void analyzeBodies(sun::ast::BlockExprAST &block);
-  /** Determine constant values and startup work after bodies are available. */
-  void evaluateGlobalInitializers(sun::ast::BlockExprAST &block);
 
  public:
   /** Create the shared context and checking helpers for a program. */
@@ -202,7 +139,6 @@ class SemanticAnalyzer {
    * @param expression Function or lambda supplying the diagnostic location.
    */
   void requireBodyAnalysisAllowed(const sun::ast::ExprAST &expression) const;
-
   /** Keep pass and helper references tied to this session. */
   SemanticAnalyzer(const SemanticAnalyzer &) = delete;
   /** Disallows assignment so ownership and object identity cannot be
@@ -223,7 +159,6 @@ class SemanticAnalyzer {
   std::unique_ptr<const program::SemanticUnit> analyzeProgram(
       sun::ast::BlockExprAST &block, const std::string &artifactHash,
       std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
-
   /** Analyze a library and finish retained syntax bindings in its definition
    * scopes. For example, an exported template keeps exact imported module
    * identities.
@@ -233,7 +168,6 @@ class SemanticAnalyzer {
    */
   LibraryAnalysisOutput analyzeLibrary(sun::ast::BlockExprAST &block,
                                        const std::string &artifactHash);
-
   /** Check a source template without publishing abstract operations.
    * Imported templates are not rechecked during import preparation; concrete
    * specializations still undergo body analysis when requested.
@@ -249,7 +183,6 @@ class SemanticAnalyzer {
    */
   void prepareGenerated(const ExprAST &expression, DeclarationId owner = {},
                         const ExprAST *origin = nullptr);
-
   /** Prepare generated method identities and names in their enclosing scope. */
   void prepareGenerated(ExprAST &expression,
                         const std::vector<std::string> &scope,
@@ -294,5 +227,60 @@ class SemanticAnalyzer {
    */
   void analyzeExpr(sun::ast::ExprAST &expr,
                    sun::types::TypePtr expectedType = nullptr);
+
+ private:
+  /** Check one evaluator-requested source body in its definition scope.
+   * @param function Non-generic source callable selected by constant
+   * evaluation.
+   */
+  void analyzePrerequisiteBody(const ast::FunctionAST &function);
+  /** Dispatches and times one frontend phase, restoring the phase on exit.
+   * For example, CollectDeclarations resolves signatures using registered
+   * types.
+   * @param phase Operation to execute; OutsideProgramAnalysis is not
+   * executable.
+   * @param block Prepared source and imported declaration syntax.
+   * @param artifactHash Identity assigned to this compilation's declarations.
+   * @return Published semantic output for PublishProgram; null for other
+   * phases.
+   */
+  std::unique_ptr<const program::SemanticUnit> runPhase(
+      SemanticAnalysisPhase phase, sun::ast::BlockExprAST &block,
+      const std::string &artifactHash);
+  /** Check imported ABI assertions after bodies and global initialization.
+   * For example, validate a library's target layout before publishing output.
+   * @param block Registered source and imported module tree.
+   * @param imported Whether this subtree belongs to an imported bundle.
+   */
+  void checkImportedAssertions(const ast::BlockExprAST &block,
+                               bool imported = false);
+  /** Register and check loaded bundles before visiting source declarations. */
+  void prepareImports(sun::ast::BlockExprAST &block);
+  /** Assign identities and names and register globals, types, and templates. */
+  void registerDeclarations(sun::ast::BlockExprAST &block,
+                            const std::string &artifactHash);
+  /** Bind imports in registered module scopes before resolving class targets.
+   * @param block Registered source or imported module declarations.
+   */
+  void bindImports(sun::ast::BlockExprAST &block);
+  /** Merge partial-class methods after imports are bound, before contracts
+   * resolve.
+   * @param block Registered source or imported module declarations.
+   */
+  void mergePartialClasses(sun::ast::BlockExprAST &block);
+  /** Resolve fields, signatures, and conformance using registered declarations.
+   */
+  void collectDeclarations(sun::ast::BlockExprAST &block);
+  /** Resolve the pending declaration work list through constant evaluation.
+   * For example, an array contract can request a function body, evaluate its
+   * dimension, and unblock another declaration. Finish only when every pending
+   * declaration is ready; report dependency cycles and evaluation failures.
+   */
+  void evaluateConstants();
+  /** Check specializations requested by signatures, then bodies and their
+   * requests. */
+  void analyzeBodies(sun::ast::BlockExprAST &block);
+  /** Determine constant values and startup work after bodies are available. */
+  void evaluateGlobalInitializers(sun::ast::BlockExprAST &block);
 };
 }  // namespace sun::semantic_analysis

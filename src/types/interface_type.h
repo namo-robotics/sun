@@ -1,7 +1,7 @@
 /** Describes interface requirements, generic arguments, and vtable layout. */
 #pragma once
 
-#include "semantic_analysis/program/declarations/interface_declaration_record.h"
+#include "semantic_analysis/declarations/records/interface_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
 #include "types/nominal_type.h"
@@ -25,7 +25,7 @@ class InterfaceType : public NominalType {
   /** Access the definition stored in the defining declaration record. */
   sun::semantic_analysis::InterfaceDeclarationData& getDeclarationData() const {
     return getDeclarationDefinition<
-        sun::semantic_analysis::program::InterfaceDeclarationRecord>();
+        sun::semantic_analysis::InterfaceDeclarationRecord>();
   }
 
  public:
@@ -77,8 +77,7 @@ class InterfaceType : public NominalType {
    * @param declaration Registered interface declaration record.
    */
   explicit InterfaceType(
-      const std::shared_ptr<
-          sun::semantic_analysis::program::InterfaceDeclarationRecord>&
+      const std::shared_ptr<sun::semantic_analysis::InterfaceDeclarationRecord>&
           declaration)
       : NominalType(declaration) {}
 

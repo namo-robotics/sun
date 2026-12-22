@@ -29,7 +29,7 @@
 #include "intrinsics/intrinsic.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/intrinsic_node.h"
 #include "semantic_analysis/program/nodes/throw_node.h"
@@ -80,6 +80,7 @@ AllocaInst* ExceptionGenerator::exceptionStorage(Type* type,
 Constant* ExceptionGenerator::exceptionDescriptor(
     sun::semantic_analysis::program::TypeId type) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
   const auto& program = state_.semanticUnit();
   const auto& nominal = program.types().get(type);
   const auto& declaration =

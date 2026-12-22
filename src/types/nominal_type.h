@@ -22,15 +22,14 @@ class NominalType : public Type {
   DeclarationId declarationId_;
   std::shared_ptr<const int> declarationSession_;
   /** Type views never keep their defining declarations alive. */
-  std::weak_ptr<sun::semantic_analysis::program::DeclarationRecord>
-      declaration_;
+  std::weak_ptr<sun::semantic_analysis::DeclarationRecord> declaration_;
 
  protected:
   /** Borrow a declaration whose definition is owned by its registry.
    * @param declaration Registered class, interface, or enum record.
    */
   explicit NominalType(
-      const std::shared_ptr<sun::semantic_analysis::program::DeclarationRecord>&
+      const std::shared_ptr<sun::semantic_analysis::DeclarationRecord>&
           declaration)
       : declaration_(declaration) {}
 

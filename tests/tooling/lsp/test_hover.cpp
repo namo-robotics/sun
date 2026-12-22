@@ -851,18 +851,20 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeRegistration) {
   SemanticContext context(std::make_shared<SemanticAnalysisState>());
   auto overloads = context.getAllFunctions("_println_str");
   ASSERT_EQ(overloads.size(), 2u);
-  for (const auto& overload : overloads) {
+  for (const auto declaration : overloads) {
+    const auto overload = context.readCallable(declaration);
     EXPECT_FALSE(overload.isForwardDeclaration);
     EXPECT_EQ(overload.returnType->toString(), "void");
     ASSERT_EQ(overload.paramTypes.size(), 1u);
   }
   auto atomic = context.getAllFunctions("_atomic_cmpxchg_u64");
   ASSERT_EQ(atomic.size(), 1u);
-  EXPECT_EQ(atomic[0].returnType->toString(), "u64");
-  ASSERT_EQ(atomic[0].paramTypes.size(), 3u);
-  EXPECT_EQ(atomic[0].paramTypes[0]->toString(), "raw_ptr(u64)");
-  EXPECT_EQ(atomic[0].paramTypes[1]->toString(), "u64");
-  EXPECT_EQ(atomic[0].paramTypes[2]->toString(), "u64");
+  EXPECT_EQ(context.readCallable(atomic[0]).returnType->toString(), "u64");
+  ASSERT_EQ(context.readCallable(atomic[0]).paramTypes.size(), 3u);
+  EXPECT_EQ(context.readCallable(atomic[0]).paramTypes[0]->toString(),
+            "raw_ptr(u64)");
+  EXPECT_EQ(context.readCallable(atomic[0]).paramTypes[1]->toString(), "u64");
+  EXPECT_EQ(context.readCallable(atomic[0]).paramTypes[2]->toString(), "u64");
   EXPECT_TRUE(context.getAllFunctions("_spawn").empty());
 
   auto valid =

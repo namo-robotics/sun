@@ -18,7 +18,7 @@ namespace sun::moon_bundling {
 sun::proto::ast::TypeAnnotation exportSemanticType(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId type,
-    const semantic_analysis::program::LifetimeContract& lifetimes = {});
+    const sun::semantic_analysis::LifetimeContract& lifetimes = {});
 
 /** Export an exact compile-time value to the existing Moon constant format.
  * @param program Published types supplying scalar precision.

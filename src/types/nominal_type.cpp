@@ -11,11 +11,8 @@ sun::semantic_analysis::DeclarationId NominalType::sourceDeclaration(
   if (!belongsTo(table)) {
     logAndThrowError("Nominal type belongs to another analysis session");
   }
-  const auto& record = table.getDeclarationRecord(getDeclarationId());
-  return table.getSourceDeclaration(getDeclarationId()).specialization
-             ? table.getSourceDeclaration(getDeclarationId())
-                   .specialization->source
-             : getDeclarationId();
+  const auto origin = table.getSpecializationOrigin(getDeclarationId());
+  return origin ? origin : getDeclarationId();
 }
 
 }  // namespace sun::types

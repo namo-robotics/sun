@@ -364,7 +364,7 @@ Validation: the compiler build, focused regressions, and the full CTest
 suite passed; six tests were skipped and two disabled.
 
 Class shape preparation lives in lazily allocated frontend construction data
-owned by the declaration registry, with explicit unprepared, preparing, ready,
+owned by semantic analysis state, with explicit unprepared, preparing, ready,
 and failed states. General publication state remains on registry entries;
 class-specific preparation data is excluded from published programs. Scope registration owns nominal
 name collisions and permits repeated registration only for the same declaration
@@ -478,6 +478,16 @@ Generic methods inherit their class instance's bindings and bind their own
 parameters; cloned interface defaults retain the interface's lexical context.
 Missing registration is rejected instead of capturing the requester's scope.
 The semantic-analysis README describes scope ownership and deferred use.
+
+Ordinary and generic function lookup and function and method specialization
+results now return declaration IDs. Deferred body jobs use the same identities.
+Frontend specialization arguments and declaration construction inputs belong to
+analysis state; identity recipes remain registry-owned. Callable records own
+completed signatures and captures, with only unfinished work retained in
+construction data. Contract preparation is independent of body emission and
+published-declaration selection. Canonical type storage survives the output
+builder, and publication retains an isolated selection of types and declarations.
+These ownership changes do not add synchronized interning or parallel publication.
 
 Regression coverage checks parameter shadowing across declaration kinds,
 dependencies through separate definitions, distinct class instance bindings,
@@ -801,3 +811,20 @@ Revisit priorities after the first semantic substage profile: a large serial
 import/contract cost needs its own reduction and cannot be fixed merely by
 adding body workers. The final deliverable is faster measured module compilation,
 not a larger thread count or an unverified claim of eightfold scaling.
+
+### Callable construction ownership migration
+
+Borrowed syntax and defining scopes now live in
+`SemanticAnalysisState::declarations`, keyed by reserved declaration ID, for all
+declaration kinds. Prototype facts, generic lookup entries, and deferred
+declaration tasks no longer retain separate defining scopes. Class and interface
+preparation use those common entries. Class shape preparation and its
+retained failure state also live in module analysis state, outside the registry.
+Generated origins, roles, slots, and source kinds have separate registry identity
+metadata, which remains available in published units after frontend destruction.
+
+The callable record refactor remains in progress. Frontend
+specialization arguments still need to leave the registry; canonical callable
+contracts, ID-only lookup, and removal of the duplicate signature containers
+remain outstanding. These changes do not introduce module workers or synchronized
+publication.

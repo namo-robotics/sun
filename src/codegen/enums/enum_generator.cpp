@@ -13,7 +13,7 @@
 #include "codegen/codegen.h"
 #include "codegen/codegen_visitor.h"
 #include "codegen/enums/enum_generator.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/nodes/construct_node.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
@@ -38,8 +38,7 @@ Value* EnumGenerator::codegenVariantConstruction(
   const auto& program = state_.semanticUnit();
   const auto& variant =
       program.declarations()
-          .get<semantic_analysis::program::VariantDeclarationRecord>(
-              node.variant);
+          .get<sun::semantic_analysis::VariantDeclarationRecord>(node.variant);
   auto* layout =
       llvm::cast<llvm::StructType>(typeResolver.resolve(program, node.type));
   auto* view = typeResolver.getEnumVariantStruct(program, node.variant);

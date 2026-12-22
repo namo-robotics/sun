@@ -28,6 +28,7 @@ namespace sun::codegen {
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::MatchNode& match) {
   using namespace semantic_analysis::program;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   auto* resultType = isAggregateValue(program, match.type)
                          ? llvm::PointerType::get(ctx.getContext(), 0)

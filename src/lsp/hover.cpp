@@ -33,9 +33,9 @@
 #include "lsp/name_ranges.h"
 #include "lsp/semantic_queries.h"
 #include "parsing/doc_comments.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
-#include "semantic_analysis/program/declarations/lifetime_kind.h"
+#include "semantic_analysis/declarations/lifetime_kind.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/visibility.h"
 #include "support/source_location.h"
@@ -181,8 +181,9 @@ std::optional<Hover> hoverClass(const ClassDefinitionAST& cls, int offset,
                                 const SemanticBindings& bindings,
                                 const SemanticQueries& queries) {
   const auto* classRecord =
-      dynamic_cast<const semantic::ClassDeclarationRecord*>(queries.declaration(
-          queries.declarationAt(cls.getLocation(), cls.getName())));
+      dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord*>(
+          queries.declaration(
+              queries.declarationAt(cls.getLocation(), cls.getName())));
   for (const auto& field : cls.getFields()) {
     SourceLocation span = field.location;
     if (field.type.span.endOffset) {
@@ -300,10 +301,10 @@ SemanticBindings queryBindings(const Target& target,
     }
     const auto* instance = queries.declaration(
         queries.declarationAt(node->getLocation(), declarationName(*node)));
-    if (!instance || !instance->specialization) {
+    if (!instance || !instance->getSpecialization()) {
       continue;
     }
-    const auto& arguments = instance->specialization->arguments;
+    const auto& arguments = instance->getSpecialization()->arguments;
     for (size_t i = 0; i < parameters->size() && i < arguments.size(); ++i) {
       result.emplace_back((*parameters)[i].name, arguments[i]);
     }
@@ -356,9 +357,9 @@ std::string renderSourceType(const SemanticQueries& queries,
     return result;
   }
   const auto& lifetime = selected->getLifetimes().lifetime;
-  if (lifetime.kind == semantic::LifetimeKind::Receiver) {
+  if (lifetime.kind == sun::semantic_analysis::LifetimeKind::Receiver) {
     result.replace(0, 4, "<'this>");
-  } else if (lifetime.kind == semantic::LifetimeKind::Parameter) {
+  } else if (lifetime.kind == sun::semantic_analysis::LifetimeKind::Parameter) {
     if (const auto* parameter = queries.declaration(lifetime.parameter)) {
       result.replace(0, 4, "<'" + parameter->name + ">");
     }
@@ -501,8 +502,8 @@ std::optional<Hover> hoverNode(const Target& target, int offset,
       const auto* selected = queries.valueAt(range);
       const auto* declaration =
           selected ? queries.declaration(selected->target) : nullptr;
-      if (declaration && declaration->specialization) {
-        const auto& arguments = declaration->specialization->arguments;
+      if (declaration && declaration->getSpecialization()) {
+        const auto& arguments = declaration->getSpecialization()->arguments;
         for (size_t i = 0; i < arguments.size(); ++i) {
           callee += i == 0 ? "<" : ", ";
           callee += queries.renderType(arguments[i], bindings);

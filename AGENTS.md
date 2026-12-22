@@ -28,6 +28,10 @@ A file for guiding coding agents.
 - Use names that describe their purpose or contents, including private helpers and variables. Method names should typically start with a verb; prefer `getDeclarationRecord()` over `get()`. Avoid unnecessary abbreviations; preserve names required by external interfaces.
 - Boolean methods should start with `is`, `has`, `can`, or a similar predicate.
 
+## Class Member Order
+
+- In semantic analysis, order class members: public fields, private fields, public methods, then private methods.
+
 ## Code Comments (all code, including .sun files)
 
 - All code comments should be written in clear, unambiguous plain English, describing how the code works and its purpose.

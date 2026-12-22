@@ -9,6 +9,7 @@
 #include "ast/class_definition_ast.h"
 #include "ast/declare_type_ast.h"
 #include "ast/enum_definition_ast.h"
+#include "ast/exception_ast.h"
 #include "ast/expr_ast.h"
 #include "ast/interface_definition_ast.h"
 #include "ast/match_expr_ast.h"
@@ -16,6 +17,7 @@
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
 #include "semantic_analysis/module_path.h"
 #include "support/error.h"
 
@@ -35,11 +37,12 @@ namespace sun::semantic_analysis::passes {
 namespace {
 
 /** Register one imported binder or allocate a new source binder. */
-DeclarationId parameter(DeclarationRegistry& table, DeclarationKind kind,
-                        const std::string& name, DeclarationId owner,
-                        DeclarationId module, DeclarationId origin,
-                        const std::vector<std::string>* imported,
-                        size_t index) {
+DeclarationId registerParameter(DeclarationRegistry& table,
+                                DeclarationKind kind, const std::string& name,
+                                DeclarationId owner, DeclarationId module,
+                                DeclarationId origin,
+                                const std::vector<std::string>* imported,
+                                size_t index) {
   return imported
              ? table.resolveImportedSyntaxDeclaration(imported->at(index), kind,
                                                       name)
@@ -48,65 +51,64 @@ DeclarationId parameter(DeclarationRegistry& table, DeclarationKind kind,
 
 /** Allocate identities for the parameters attached to one declaration. */
 template <typename Declaration>
-void parameters(const Declaration& node, DeclarationIdentity& identity,
-                DeclarationRegistry& table, DeclarationId module,
-                const DeclarationIdentity* origin) {
-  if (identity.imported && identity.imported->typeParameters.size() !=
-                               node.getTypeParameters().size()) {
+void registerTypeParameters(const Declaration& node,
+                            GenericDeclarationRecord& record,
+                            DeclarationRegistry& table, DeclarationId module,
+                            const DeclarationRecord* origin) {
+  const auto& imported = node.sourceDeclaration().imported;
+  if (imported &&
+      imported->typeParameters.size() != node.getTypeParameters().size()) {
     logAndThrowError(
         "Imported type parameter identities do not match the declaration");
   }
-  if (identity.typeParameters.empty()) {
+  if (record.typeParameters.empty()) {
     for (size_t i = 0; i < node.getTypeParameters().size(); ++i) {
-      identity.typeParameters.push_back(parameter(
+      record.typeParameters.push_back(registerParameter(
           table, DeclarationKind::TypeParameter,
-          node.getTypeParameters()[i].name, identity.id, module,
-          origin ? origin->typeParameters.at(i) : DeclarationId{},
-          identity.imported ? &identity.imported->typeParameters : nullptr, i));
+          node.getTypeParameters()[i].name, table.getDeclarationId(node),
+          module, origin ? origin->getTypeParameters().at(i) : DeclarationId{},
+          imported ? &imported->typeParameters : nullptr, i));
     }
   }
 }
 
 /** Allocate identities for lifetime parameters without resolving lifetimes. */
 template <typename Declaration>
-void lifetimes(const Declaration& node, DeclarationIdentity& identity,
-               DeclarationRegistry& table, DeclarationId module,
-               const DeclarationIdentity* origin) {
-  if (identity.imported && identity.imported->lifetimeParameters.size() !=
-                               node.getLifetimeParameters().size()) {
+void registerLifetimeParameters(const Declaration& node,
+                                GenericDeclarationRecord& record,
+                                DeclarationRegistry& table,
+                                DeclarationId module,
+                                const DeclarationRecord* origin) {
+  const auto& imported = node.sourceDeclaration().imported;
+  if (imported && imported->lifetimeParameters.size() !=
+                      node.getLifetimeParameters().size()) {
     logAndThrowError(
         "Imported lifetime identities do not match the declaration");
   }
-  if (identity.lifetimeParameters.empty()) {
+  if (record.lifetimeParameters.empty()) {
     for (size_t i = 0; i < node.getLifetimeParameters().size(); ++i) {
-      identity.lifetimeParameters.push_back(parameter(
+      record.lifetimeParameters.push_back(registerParameter(
           table, DeclarationKind::LifetimeParameter,
-          node.getLifetimeParameters()[i].name, identity.id, module,
-          origin ? origin->lifetimeParameters.at(i) : DeclarationId{},
-          identity.imported ? &identity.imported->lifetimeParameters : nullptr,
-          i));
+          node.getLifetimeParameters()[i].name, table.getDeclarationId(node),
+          module,
+          origin ? origin->getLifetimeParameters().at(i) : DeclarationId{},
+          imported ? &imported->lifetimeParameters : nullptr, i));
     }
   }
 }
 
 /** Register struct-backed declarations while preserving their existing IDs. */
-void binding(DeclarationIdentity& identity, DeclarationKind kind,
-             const std::string& name, DeclarationRegistry& table,
-             DeclarationId owner, DeclarationId module,
-             DeclarationId origin = {}) {
-  if (!identity.id) {
-    identity.id =
-        identity.imported
+void registerBinding(const ast::SourceDeclaration& source, DeclarationKind kind,
+                     const std::string& name, DeclarationRegistry& table,
+                     DeclarationId owner, DeclarationId module,
+                     DeclarationId origin = {}) {
+  if (!table.getDeclarationId(source)) {
+    const auto id =
+        source.imported
             ? table.resolveImportedSyntaxDeclaration(
-                  identity.imported->persistentId, kind, name)
+                  source.imported->persistentId, kind, name)
             : table.registerDeclaration(kind, name, owner, module, {}, origin);
-    identity.session = table.getSessionIdentity();
-  } else {
-    if (identity.session.lock() != table.getSessionIdentity()) {
-      logAndThrowError(
-          "Declaration binding belongs to another analysis session");
-    }
-    table.getDeclarationRecord(identity.id);
+    table.setDeclarationId(source, id);
   }
 }
 
@@ -132,20 +134,16 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
   if (origin && origin->getType() != root.getType()) {
     logAndThrowError("Generated declaration does not match its source syntax");
   }
-  const auto* sourceIdentity = origin && table_.getDeclarationId(*(origin))
-                                   ? &table_.getDeclarationIdentity(*(origin))
-                                   : nullptr;
-  if (sourceIdentity && sourceIdentity->id &&
-      sourceIdentity->session.lock() != table_.getSessionIdentity()) {
-    logAndThrowError(
-        "Generated declaration origin belongs to another analysis session");
-  }
+  const auto sourceId =
+      origin ? table_.getDeclarationId(*origin) : DeclarationId{};
+  const auto* sourceRecord =
+      sourceId ? &table_.getDeclarationRecord(sourceId) : nullptr;
   auto declare = [&](DeclarationKind kind, const std::string& name) {
     auto id = table_.getDeclarationId(root);
     if (!id) {
-      auto& identity = table_.getDeclarationIdentity(root);
-      id = identity.imported ? table_.resolveImportedSyntaxDeclaration(
-                                   identity.imported->persistentId, kind, name)
+      const auto& imported = root.sourceDeclaration().imported;
+      id = imported ? table_.resolveImportedSyntaxDeclaration(
+                          imported->persistentId, kind, name)
            : kind == DeclarationKind::Module
                ? table_.getOrCreateModule(name, module)
                : table_.registerDeclaration(
@@ -153,18 +151,13 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
                      origin ? table_.getDeclarationId(*(origin))
                             : DeclarationId{});
       table_.setDeclarationId(root, id);
-      table_.getDeclarationIdentity(root).session = table_.getSessionIdentity();
-      // A module may be opened in several places, so no one node declares it.
-      if (kind != DeclarationKind::Module) {
-        table_.bindAstNode(id, &root);
-      }
     } else {
-      if (table_.getDeclarationIdentity(root).session.lock() !=
-          table_.getSessionIdentity()) {
-        logAndThrowError(
-            "Declaration binding belongs to another analysis session");
-      }
       module = table_.getDeclarationRecord(id).module;
+    }
+    /** Reopened modules have no unique node; generated syntax may already have
+     * a reserved record before this traversal reaches it. */
+    if (kind != DeclarationKind::Module && !state_.getDeclarationSyntax(id)) {
+      state_.bindDeclarationSyntax(id, &root);
     }
     return id;
   };
@@ -174,8 +167,6 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
       if (!moon.getContentHash().empty()) {
         owner = table_.getOrCreateModule(moon.getContentHash(), module);
         table_.setDeclarationId(root, owner);
-        table_.getDeclarationIdentity(root).session =
-            table_.getSessionIdentity();
         auto hash = moon.getContentHash();
         if (isLibraryHashSegment(hash)) {
           hash = libraryHashOf(hash);
@@ -202,39 +193,47 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
                           ? DeclarationKind::Function
                           : DeclarationKind::Lambda,
                       proto.getName());
-      auto& identity = table_.getDeclarationIdentity(proto);
-      parameters(proto, identity, table_, module, sourceIdentity);
-      if (proto.hasVariadicParam() && identity.variadicParameters.empty()) {
-        for (size_t i = 0;
-             i < prototypes_.get(proto).getResolvedVariadicTypes().size();
-             ++i) {
-          identity.variadicParameters.push_back(table_.registerDeclaration(
-              DeclarationKind::Parameter,
-              proto.getVariadicParam().elementName(i), owner, module, {},
-              sourceIdentity
-                  ? sourceIdentity->parameters.at(proto.getArgs().size())
-                  : DeclarationId{},
-              "variadic-element", i));
-        }
-      }
-      lifetimes(proto, identity, table_, module, sourceIdentity);
+      auto& record = static_cast<CallableDeclarationRecord&>(
+          table_.getMutableDeclarationRecord(owner));
+      const auto& imported = proto.sourceDeclaration().imported;
+      const auto sourceParameters = table_.getSourceParameters(sourceId);
+      registerTypeParameters(proto, record, table_, module, sourceRecord);
+      registerLifetimeParameters(proto, record, table_, module, sourceRecord);
       const size_t parameterCount =
           proto.getArgs().size() + proto.hasVariadicParam();
-      if (identity.imported &&
-          identity.imported->parameters.size() != parameterCount) {
+      if (imported && imported->parameters.size() != parameterCount) {
         logAndThrowError(
             "Imported parameter identities do not match the signature");
       }
-      if (identity.parameters.empty()) {
+      if (record.parameters.empty() && !record.variadicParameter) {
+        record.fixedParameterCount = proto.getArgs().size();
         for (size_t i = 0; i < parameterCount; ++i) {
           const auto& name = i < proto.getArgs().size()
                                  ? proto.getArgs()[i].first
                                  : proto.getVariadicParamName();
-          identity.parameters.push_back(parameter(
+          const auto id = registerParameter(
               table_, DeclarationKind::Parameter, name, owner, module,
-              sourceIdentity ? sourceIdentity->parameters.at(i)
-                             : DeclarationId{},
-              identity.imported ? &identity.imported->parameters : nullptr, i));
+              sourceRecord ? sourceParameters.at(i) : DeclarationId{},
+              imported ? &imported->parameters : nullptr, i);
+          if (i < record.fixedParameterCount) {
+            record.parameters.push_back(id);
+          } else {
+            record.variadicParameter = id;
+          }
+        }
+      }
+      if (proto.hasVariadicParam() &&
+          record.parameters.size() ==
+              record.hasReceiver + record.fixedParameterCount) {
+        const auto packSize =
+            state_.getCallable(proto).getResolvedVariadicTypes().size();
+        for (size_t i = 0; i < packSize; ++i) {
+          record.parameters.push_back(table_.registerDeclaration(
+              DeclarationKind::Parameter,
+              proto.getVariadicParam().elementName(i), owner, module, {},
+              sourceRecord ? sourceParameters.at(proto.getArgs().size())
+                           : DeclarationId{},
+              "variadic-element", i));
         }
       }
       break;
@@ -242,71 +241,98 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
     case ASTNodeType::CLASS_DEFINITION: {
       const auto& node = static_cast<const ClassDefinitionAST&>(root);
       owner = declare(DeclarationKind::Class, node.getName());
-      parameters(node, table_.getDeclarationIdentity(node), table_, module,
-                 sourceIdentity);
-      lifetimes(node, table_.getDeclarationIdentity(node), table_, module,
-                sourceIdentity);
+      registerTypeParameters(
+          node,
+          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+              table_.getDeclarationId(node)),
+          table_, module, sourceRecord);
+      registerLifetimeParameters(
+          node,
+          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+              table_.getDeclarationId(node)),
+          table_, module, sourceRecord);
       for (size_t i = 0; i < node.getFields().size(); ++i) {
         const auto& field = node.getFields()[i];
-        auto source =
-            origin ? table_
-                         .getDeclarationIdentity(
-                             static_cast<const ClassDefinitionAST&>(*origin)
-                                 .getFields()[i]
-                                 .declaration)
-                         .id
-                   : DeclarationId{};
-        binding(table_.getDeclarationIdentity(field.declaration),
-                DeclarationKind::Field, field.name, table_, owner, module,
-                source);
+        auto source = origin
+                          ? table_.getDeclarationId(
+                                static_cast<const ClassDefinitionAST&>(*origin)
+                                    .getFields()[i]
+                                    .declaration)
+                          : DeclarationId{};
+        registerBinding(field.declaration, DeclarationKind::Field, field.name,
+                        table_, owner, module, source);
       }
       break;
     }
     case ASTNodeType::INTERFACE_DEFINITION: {
       const auto& node = static_cast<const InterfaceDefinitionAST&>(root);
       owner = declare(DeclarationKind::Interface, node.getName());
-      parameters(node, table_.getDeclarationIdentity(node), table_, module,
-                 sourceIdentity);
-      lifetimes(node, table_.getDeclarationIdentity(node), table_, module,
-                sourceIdentity);
+      registerTypeParameters(
+          node,
+          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+              table_.getDeclarationId(node)),
+          table_, module, sourceRecord);
+      registerLifetimeParameters(
+          node,
+          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+              table_.getDeclarationId(node)),
+          table_, module, sourceRecord);
       for (size_t i = 0; i < node.getFields().size(); ++i) {
         const auto& field = node.getFields()[i];
         auto source =
-            origin ? table_
-                         .getDeclarationIdentity(
-                             static_cast<const InterfaceDefinitionAST&>(*origin)
-                                 .getFields()[i]
-                                 .declaration)
-                         .id
+            origin ? table_.getDeclarationId(
+                         static_cast<const InterfaceDefinitionAST&>(*origin)
+                             .getFields()[i]
+                             .declaration)
                    : DeclarationId{};
-        binding(table_.getDeclarationIdentity(field.declaration),
-                DeclarationKind::Field, field.name, table_, owner, module,
-                source);
+        registerBinding(field.declaration, DeclarationKind::Field, field.name,
+                        table_, owner, module, source);
       }
       break;
     }
     case ASTNodeType::ENUM_DEFINITION: {
       const auto& node = static_cast<const EnumDefinitionAST&>(root);
       owner = declare(DeclarationKind::Enum, node.getName());
-      parameters(node, table_.getDeclarationIdentity(node), table_, module,
-                 sourceIdentity);
+      registerTypeParameters(
+          node,
+          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+              table_.getDeclarationId(node)),
+          table_, module, sourceRecord);
       for (size_t i = 0; i < node.getVariants().size(); ++i) {
         const auto& variant = node.getVariants()[i];
-        auto source =
-            origin ? table_
-                         .getDeclarationIdentity(
-                             static_cast<const EnumDefinitionAST&>(*origin)
-                                 .getVariants()[i]
-                                 .declaration)
-                         .id
-                   : DeclarationId{};
-        binding(table_.getDeclarationIdentity(variant.declaration),
-                DeclarationKind::Variant, variant.name, table_, owner, module,
-                source);
+        auto source = origin
+                          ? table_.getDeclarationId(
+                                static_cast<const EnumDefinitionAST&>(*origin)
+                                    .getVariants()[i]
+                                    .declaration)
+                          : DeclarationId{};
+        registerBinding(variant.declaration, DeclarationKind::Variant,
+                        variant.name, table_, owner, module, source);
+      }
+      break;
+    }
+    case ASTNodeType::TRY_CATCH: {
+      const auto& statement = static_cast<const ast::TryCatchAST&>(root);
+      const auto* source =
+          origin ? static_cast<const ast::TryCatchAST*>(origin) : nullptr;
+      for (size_t i = 0; i < statement.handlers.size(); ++i) {
+        const auto& handler = statement.handlers[i];
+        if (!handler.binding) {
+          continue;
+        }
+        const auto& binding =
+            static_cast<const ast::VariableCreationAST&>(*handler.binding);
+        registerBinding(
+            binding.sourceDeclaration(), DeclarationKind::Binding,
+            binding.getName(), table_, owner, module,
+            source ? table_.getDeclarationId(*source->handlers.at(i).binding)
+                   : DeclarationId{});
       }
       break;
     }
     case ASTNodeType::VARIABLE_CREATION:
+      // Catch parameters reuse the Binding IDs registered by their try
+      // statement.
       declare(
           DeclarationKind::Variable,
           static_cast<const sun::ast::VariableCreationAST&>(root).getName());
@@ -322,9 +348,10 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
       break;
     case ASTNodeType::DECLARE_TYPE: {
       const auto& node = static_cast<const sun::ast::DeclareTypeAST&>(root);
-      // Unnamed instantiation requests also need an identity for deferred work.
+      // Unnamed instantiation requests also need an record for deferred work.
       // They do not publish an alias or introduce a source-visible name.
-      declare(DeclarationKind::Alias, node.hasAlias() ? node.getAliasName() : "");
+      declare(DeclarationKind::Alias,
+              node.hasAlias() ? node.getAliasName() : "");
       break;
     }
     case ASTNodeType::MATCH: {
@@ -332,19 +359,15 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
       for (size_t i = 0; i < arms.size(); ++i) {
         for (size_t j = 0; j < arms[i].bindings.size(); ++j) {
           const auto& value = arms[i].bindings[j];
-          auto source = origin
-                            ? table_
-                                  .getDeclarationIdentity(
-                                      static_cast<const MatchExprAST&>(*origin)
-                                          .getArms()[i]
-                                          .bindings[j]
-                                          .declaration)
-                                  .id
-                            : DeclarationId{};
+          auto source = origin ? table_.getDeclarationId(
+                                     static_cast<const MatchExprAST&>(*origin)
+                                         .getArms()[i]
+                                         .bindings[j]
+                                         .declaration)
+                               : DeclarationId{};
           if (!value.isWildcard) {
-            binding(table_.getDeclarationIdentity(value.declaration),
-                    DeclarationKind::Binding, value.name, table_, owner, module,
-                    source);
+            registerBinding(value.declaration, DeclarationKind::Binding,
+                            value.name, table_, owner, module, source);
           }
         }
       }

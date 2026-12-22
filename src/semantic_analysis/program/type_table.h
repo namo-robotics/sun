@@ -5,6 +5,7 @@
 
 #include "semantic_analysis/program/program_id.h"
 #include "semantic_analysis/program/type.h"
+#include "support/error.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -15,9 +16,9 @@ class TypeTable {
   friend class SemanticUnitBuilder;
   ProgramId programId_;
   std::vector<TypeRecord> records_;
-
-  /** Bind this storage to its containing program. */
-  explicit TypeTable(ProgramId programId) : programId_(programId) {}
+  /** Empty during preparation; publication may exclude unused contract types.
+   */
+  std::vector<bool> retained_;
 
  public:
   /** Prevent duplicating program-owned storage. */
@@ -29,11 +30,25 @@ class TypeTable {
    * bounds.
    */
   const TypeRecord& get(TypeId id) const {
-    return records_[id.checkedIndex(programId_, records_.size())];
+    const auto index = id.checkedIndex(programId_, records_.size());
+    if (!retained_.empty() && !retained_[index]) {
+      sun::support::logAndThrowError("Type is not part of this semantic unit");
+    }
+    return records_[index];
+  }
+
+  /** Whether a local slot belongs to this published selection. */
+  bool contains(TypeId id) const {
+    const auto index = id.checkedIndex(programId_, records_.size());
+    return retained_.empty() || retained_[index];
   }
 
   /** Report how many records this storage contains. */
   size_t size() const { return records_.size(); }
+
+ private:
+  /** Bind this storage to its containing program. */
+  explicit TypeTable(ProgramId programId) : programId_(programId) {}
 };
 
 }  // namespace sun::semantic_analysis::program

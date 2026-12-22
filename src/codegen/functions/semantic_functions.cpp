@@ -12,9 +12,9 @@
 #include "codegen/functions/function_generator.h"
 #include "codegen/storage_access.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/program/declarations/callable_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/return_node.h"
 #include "semantic_analysis/program/type.h"
@@ -24,6 +24,11 @@
 /** Emits functions, closures and returns using shared backend state. */
 namespace sun::codegen::functions {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::ClassDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::EnumDeclarationRecord;
 
 void FunctionGenerator::forwardDeclareFunction(
     semantic_analysis::program::DeclarationId id) {
