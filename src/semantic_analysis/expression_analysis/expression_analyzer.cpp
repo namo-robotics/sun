@@ -1275,8 +1275,8 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
           // Instantiate the generic class with module-qualified name
           // (modPath.memberName so lookupGenericClass can find it)
           std::string qualifiedName = modPath + "." + memberName;
-          auto specializedClass =
-              sema_.generics().instantiateGenericClass(qualifiedName, typeArgs);
+          auto specializedClass = sema_.generics().instantiateGenericClass(
+              sema_, qualifiedName, typeArgs);
           if (specializedClass) {
             return specializedClass;
           }
@@ -1300,7 +1300,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
           // Instantiate the generic interface with module-qualified name
           std::string qualifiedName = modPath + "." + memberName;
           auto specializedInterface =
-              sema_.generics().instantiateGenericInterface(qualifiedName,
+              sema_.generics().instantiateGenericInterface(sema_, qualifiedName,
                                                            typeArgs);
           if (specializedInterface) {
             return specializedInterface;
@@ -1350,7 +1350,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
                       "generic function instantiation");
         ctx_.expressionFacts().setTypeArguments(memberAccess, typeArgs);
         const auto specialized = sema_.generics().requireGenericSpecialization(
-            match.genericFunction, typeArgs, memberName,
+            sema_, match.genericFunction, typeArgs, memberName,
             memberAccess.getLocation());
         ctx_.expressionFacts().setName(
             memberAccess, ctx_.state().getDeclarationName(specialized));
@@ -1425,7 +1425,7 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
         auto mutableClassType = std::static_pointer_cast<ClassType>(objectType);
         // Retain the selected specialization independently of its symbol.
         if (auto specialized = sema_.generics().instantiateGenericMethod(
-                mutableClassType, memberName, typeArgPtrs)) {
+                sema_, mutableClassType, memberName, typeArgPtrs)) {
           ctx_.expressionFacts().setTarget(memberAccess, specialized);
         }
 

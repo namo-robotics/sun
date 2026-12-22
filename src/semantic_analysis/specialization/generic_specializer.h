@@ -1,34 +1,25 @@
-// generic_specializer.h — Monomorphization: turning a template plus type
-// arguments into a real class, function, method, interface or enum.
-//
-// Sun has no runtime generics. Every `Vec<i32>`, every `spawn<T>(...)` call and
-// every `Option<ref T>` payload is a distinct specialization, built the first
-// time it is asked for and interned by its semantic arguments. This class owns
-// the prepared callable cache and the queue of bodies awaiting explicit
-// analysis.
-//
-// Checking queued bodies requires a reference back to the
-// analyzer. The direction that matters is the other one: nothing else needs to
-// know how a specialization is built or when it is cached.
-
+/** @file Session-owned specialization creation and syntax storage. */
 #pragma once
 
 #include <deque>
+#include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
-#include <set>
 #include <string>
-#include <variant>
+#include <unordered_map>
 #include <vector>
 
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/specialization/specialization_key.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::ast::PrototypeAST;
 
 class SemanticAnalyzer;
+class SemanticContext;
 
 /**
  * Builds and caches the specializations a program asks for. Bodies are
@@ -36,6 +27,11 @@ class SemanticAnalyzer;
  * template resolve as written at the definition site rather than at the call
  * site that triggered the instantiation. Instantiation returns prepared
  * signatures immediately; bodies are always queued until analyzePendingBodies.
+ * For example, concurrent requests for Box<i32> share one reserved declaration
+ * and AST. All service calls are serialized; recursive requests on the same
+ * thread can use unfinished signatures. Direct mutation of shared analysis
+ * state or returned syntax must not run concurrently with these calls.
+ * Worker contexts and defining scopes must outlive their deferred body work.
  */
 class GenericSpecializer {
   /** A deferred body identified in this context's construction storage.
@@ -47,14 +43,81 @@ class GenericSpecializer {
     bool isMethod = false;
   };
 
-  SemanticContext &ctx_;
-  SemanticAnalyzer &sema_;
+  /** Progress of a specialization's signature, independent of body checking. */
+  enum class PreparationState { Reserved, Preparing, Ready };
+
+  /** One reserved instance or generated member retained by the service. */
+  struct Entry {
+    DeclarationId source;
+    std::optional<SpecializationKey> key;
+    std::shared_ptr<sun::ast::ExprAST> syntax;
+    PreparationState preparation = PreparationState::Reserved;
+    std::exception_ptr failure;
+  };
+
+  /** Restore recursive preparation state and publish successful signatures.
+   * For example, a recursive lookup must leave its caller marked Preparing.
+   */
+  class SignaturePreparation {
+    Entry &entry_;
+    PreparationState previous_;
+    int exceptionCount_;
+
+   public:
+    /** Mark an entry Preparing while remembering the enclosing request. */
+    explicit SignaturePreparation(Entry &entry);
+    /** Publish success, or restore the enclosing state during unwinding. */
+    ~SignaturePreparation();
+    /** Keep one guard responsible for completing its entry. */
+    SignaturePreparation(const SignaturePreparation &) = delete;
+    /** Prevent transferring responsibility for an active preparation. */
+    SignaturePreparation &operator=(const SignaturePreparation &) = delete;
+    /** Expose a finished signature before constructing its semantic contract.
+     */
+    void finish();
+  };
+
+  DeclarationRegistry &declarations_;
+  /** Serializes requests, including their changes to shared frontend state.
+   * Recursive calls on the constructing thread may use reserved declarations.
+   */
+  mutable std::recursive_mutex mutex_;
+  std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
+      specializations_;
+  std::map<DeclarationId, Entry> entries_;
   std::deque<PendingBody> pendingBodies_;
 
  public:
-  /** Share scope state and checking helpers. */
-  GenericSpecializer(SemanticContext &ctx, SemanticAnalyzer &sema)
-      : ctx_(ctx), sema_(sema) {}
+  /** Use session declarations, which must outlive the specializer. */
+  explicit GenericSpecializer(DeclarationRegistry &declarations)
+      : declarations_(declarations) {}
+
+  /** Atomically find or reserve an instance before resolving recursive types.
+   * For example, simultaneous requests for Box<i32> receive the same ID.
+   * @param key Template and semantic arguments belonging to this session.
+   * @return Existing or newly allocated declaration ID; rethrows saved
+   * failures.
+   */
+  DeclarationId reserveSpecialization(const SpecializationKey &key);
+  /** Find a reserved instance, or an absent ID; rethrow a saved failure. */
+  DeclarationId findSpecialization(const SpecializationKey &key) const;
+  /** Copy an instance's frontend arguments, absent for ordinary declarations.
+   */
+  std::optional<SpecializationKey> getSpecialization(DeclarationId id) const;
+  /** Whether a recursive request has reached an unfinished signature. */
+  bool isPreparing(DeclarationId id) const;
+  /** Read retained class syntax; mutation requires serialized analysis. */
+  std::shared_ptr<sun::ast::ClassDefinitionAST> getClassSyntax(
+      DeclarationId id) const;
+  /** Read retained function syntax; mutation requires serialized analysis. */
+  std::shared_ptr<sun::ast::FunctionAST> getFunctionSyntax(
+      DeclarationId id) const;
+  /** Snapshot the class instances owned for a source template. */
+  std::map<DeclarationId, std::shared_ptr<sun::ast::ClassDefinitionAST>>
+  getClassInstances(DeclarationId source) const;
+  /** Snapshot the function instances owned for a source template. */
+  std::map<DeclarationId, std::shared_ptr<sun::ast::FunctionAST>>
+  getFunctionInstances(DeclarationId source) const;
 
   // ---- Classes -----------------------------------------------------------
 
@@ -63,26 +126,27 @@ class GenericSpecializer {
    * specialization if it already exists.
    */
   std::shared_ptr<sun::types::ClassType> instantiateGenericClass(
-      const std::string &baseName,
+      SemanticAnalyzer &analyzer, const std::string &baseName,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** The same when the template has already been looked up. */
   std::shared_ptr<sun::types::ClassType> instantiateGenericClass(
-      const GenericClassInfo &genericClassInfo,
+      SemanticAnalyzer &analyzer, const GenericClassInfo &genericClassInfo,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Retrieve the template or generic-method definition by declaration ID. */
   const GenericClassInfo *lookupGenericClassOf(
+      SemanticAnalyzer &analyzer,
       const sun::types::ClassType &specialized) const;
   /** Drain prepared specialization bodies in FIFO order, including new jobs.
    * Direct instantiation callers must drain before consuming analyzed bodies.
    * On failure, discard remaining work and preserve the original diagnostic.
    */
-  void analyzePendingBodies();
+  void analyzePendingBodies(SemanticAnalyzer &analyzer);
 
   /** Discard pending work without analyzing it after a failed compilation. */
-  void discardPendingBodies() { pendingBodies_.clear(); }
+  void discardPendingBodies();
 
   /** Whether prepared specializations still require body checking. */
-  bool hasPendingBodies() const { return !pendingBodies_.empty(); }
+  bool hasPendingBodies() const;
 
   // ---- Functions ---------------------------------------------------------
 
@@ -95,7 +159,7 @@ class GenericSpecializer {
    * a call site supplies them.
    */
   std::optional<DeclarationId> instantiateGenericFunction(
-      DeclarationId genericInfo,
+      SemanticAnalyzer &analyzer, DeclarationId genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs,
       const std::optional<std::vector<sun::types::TypePtr>> &variadicArgTypes =
           std::nullopt);
@@ -104,7 +168,7 @@ class GenericSpecializer {
    * failure is the call's error rather than an empty optional to unpack.
    */
   DeclarationId requireGenericSpecialization(
-      DeclarationId genericInfo,
+      SemanticAnalyzer &analyzer, DeclarationId genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs,
       const std::string &displayName,
       std::optional<sun::support::SourceLocation> loc,
@@ -117,7 +181,7 @@ class GenericSpecializer {
    * template body resolves to until the enclosing generic is specialized.
    */
   sun::types::TypePtr genericFunctionSignature(
-      DeclarationId genericInfo,
+      SemanticAnalyzer &analyzer, DeclarationId genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /**
    * True when a call cannot be specialized yet because the template's type
@@ -125,7 +189,8 @@ class GenericSpecializer {
    * a pack-only template has none of its own and may still borrow a type
    * parameter from an enclosing generic through `args...: _params_of<T>`.
    */
-  bool templateStillAbstract(DeclarationId genericInfo,
+  bool templateStillAbstract(SemanticAnalyzer &analyzer,
+                             DeclarationId genericInfo,
                              const std::vector<sun::types::TypePtr> &typeArgs);
   // ---- Methods -----------------------------------------------------------
 
@@ -141,6 +206,7 @@ class GenericSpecializer {
    * (possibly an empty vector for a zero-arg call), does the real work.
    */
   DeclarationId instantiateGenericMethod(
+      SemanticAnalyzer &analyzer,
       std::shared_ptr<sun::types::ClassType> classType,
       const std::string &methodName,
       const std::vector<sun::types::TypePtr> &methodTypeArgs,
@@ -150,7 +216,8 @@ class GenericSpecializer {
    * Find a generic method's FunctionAST on a class by name (nullptr if none).
    */
   sun::ast::FunctionAST *findGenericMethodAST(
-      const sun::types::ClassType *classType, const std::string &methodName);
+      SemanticAnalyzer &analyzer, const sun::types::ClassType *classType,
+      const std::string &methodName);
   // ---- Interfaces and enums ----------------------------------------------
 
   /**
@@ -158,20 +225,20 @@ class GenericSpecializer {
    * the specialization if it already exists.
    */
   std::shared_ptr<sun::types::InterfaceType> instantiateGenericInterface(
-      const std::string &baseName,
+      SemanticAnalyzer &analyzer, const std::string &baseName,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate an already selected template without repeating name lookup. */
   std::shared_ptr<sun::types::InterfaceType> instantiateGenericInterface(
-      const GenericInterfaceInfo &genericInfo,
+      SemanticAnalyzer &analyzer, const GenericInterfaceInfo &genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate Option<i32> from a generic enum template (monomorphization).
    */
   std::shared_ptr<sun::types::EnumType> instantiateGenericEnum(
-      const std::string &baseName,
+      SemanticAnalyzer &analyzer, const std::string &baseName,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate an already selected template without repeating name lookup. */
   std::shared_ptr<sun::types::EnumType> instantiateGenericEnum(
-      const GenericEnumInfo &genericInfo,
+      SemanticAnalyzer &analyzer, const GenericEnumInfo &genericInfo,
       const std::vector<sun::types::TypePtr> &typeArgs);
   // ---- Constraints and variadic packs ------------------------------------
 
@@ -188,6 +255,7 @@ class GenericSpecializer {
    * ("generic function", "spawn").
    */
   void checkTypeParameterConstraints(
+      SemanticAnalyzer &analyzer,
       const std::vector<sun::ast::TypeParameter> &typeParams,
       const std::vector<sun::types::TypePtr> &typeArgs, const std::string &what,
       const std::string &name,
@@ -197,7 +265,8 @@ class GenericSpecializer {
    * pack itself, so `args...` can be expanded, and one variable per element
    * under the name codegen gives that parameter.
    */
-  void declareVariadicPack(const PrototypeAST &proto);
+  void declareVariadicPack(SemanticAnalyzer &analyzer,
+                           const PrototypeAST &proto);
   /**
    * Record a specialization's pack element types on its cloned prototype and
    * check them against the pack's declared type annotation. `_params_of<C>`
@@ -207,17 +276,29 @@ class GenericSpecializer {
    * `_params_of<T>` resolves.
    */
   void applyVariadicParamTypes(
-      PrototypeAST &clonedProto, const PrototypeAST &proto,
+      SemanticAnalyzer &analyzer, PrototypeAST &clonedProto,
+      const PrototypeAST &proto,
       const std::vector<sun::types::TypePtr> &variadicArgTypes,
       std::optional<sun::support::SourceLocation> loc);
 
  private:
+  /** Return the worker context, rejecting a worker from another session.
+   * Call while holding mutex_ before using shared frontend state.
+   * @param analyzer Worker requesting specialization in this session.
+   * @return The worker's mutable analysis context.
+   */
+  SemanticContext &getContext(SemanticAnalyzer &analyzer) const;
+  /** Retain generated syntax before recursive requests can reuse its body. */
+  void retainSyntax(DeclarationId source, DeclarationId instance,
+                    std::shared_ptr<sun::ast::ExprAST> syntax);
   /** Check ordinary specialized methods, then constructor initialization. */
-  void analyzeClassBody(sun::ast::ClassDefinitionAST &ast,
+  void analyzeClassBody(SemanticAnalyzer &analyzer,
+                        sun::ast::ClassDefinitionAST &ast,
                         std::shared_ptr<sun::types::ClassType> classType);
   /** Bind prepared parameters, captures and packs before checking a callable.
    */
-  void analyzeCallableBody(sun::ast::FunctionAST &ast,
+  void analyzeCallableBody(SemanticAnalyzer &analyzer,
+                           sun::ast::FunctionAST &ast,
                            std::shared_ptr<sun::types::ClassType> classType,
                            bool isMethod);
 };

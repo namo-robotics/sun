@@ -42,8 +42,8 @@ foreach(header IN ITEMS
         ../declarations/records/module_declaration_record
         ../declarations/records/parameter_declaration_record
         ../declarations/records/reference_declaration_record
-        ../declarations/specialization
-        ../declarations/specialization_identity
+        ../specialization/specialization
+        ../specialization/specialization_identity
         ../declarations/template_record
         ../declarations/records/type_parameter_declaration_record
         ../declarations/records/variable_declaration_record

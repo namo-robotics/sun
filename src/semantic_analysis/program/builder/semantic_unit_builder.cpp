@@ -78,7 +78,7 @@
 #include "semantic_analysis/declarations/records/parameter_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
-#include "semantic_analysis/declarations/specialization.h"
+#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -2440,13 +2440,13 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
   if (inserted) {
     const auto& identity =
         sourceContext().declarationRegistry().getDeclarationRecord(id);
-    const auto& identitySource =
-        sourceContext().state().getDeclarationConstruction(id);
+    const auto specialization =
+        sourceContext().state().specializer.getSpecialization(id);
     // Recursive type arguments may refer to this declaration while its
     // specialization metadata is still being constructed.
     this->reserveDeclaration(id);
-    if (identitySource.specialization) {
-      const auto& selected = *identitySource.specialization;
+    if (specialization) {
+      const auto& selected = *specialization;
       Specialization key;
       ensureImportedDeclaration(selected.source);
       key.origin = reserveSemanticDeclaration(selected.source);
@@ -2631,7 +2631,7 @@ void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
       }
       if (!imported) {
         for (const auto& [instance, syntax] :
-             sourceContext().state().classes.instances(
+             sourceContext().state().specializer.getClassInstances(
                  sourceContext().declarationRegistry().getDeclarationId(
                      *(definition)))) {
           if (syntax->isPrecompiled()) {
@@ -2758,17 +2758,14 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
                       : function.isPrecompiled() ? DefinitionKind::Imported
                                                  : DefinitionKind::Executable;
   record.origins = {this->origin(function)};
-  if (sourceContext()
-          .state()
-          .getDeclarationConstruction(localId)
-          .specialization) {
+  if (sourceContext().state().specializer.getSpecialization(localId)) {
     record.origins.front() = this->origin(function.getLocation(), true);
     record.origins.front().instance = id;
   }
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(localId);
-  const auto& identitySource =
-      sourceContext().state().getDeclarationConstruction(localId);
+  const auto specialization =
+      sourceContext().state().specializer.getSpecialization(localId);
   record.bundleHash = identity.bundleHash;
   const auto* ownerSyntax =
       identity.owner
@@ -2776,11 +2773,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
                 sourceContext().state().getDeclarationSyntax(identity.owner))
           : nullptr;
   if (ownerSyntax && ownerSyntax->isPrecompiled() && !function.isCExtern() &&
-      !identitySource.specialization &&
-      !sourceContext()
-           .state()
-           .getDeclarationConstruction(identity.owner)
-           .specialization) {
+      !specialization &&
+      !sourceContext().state().specializer.getSpecialization(identity.owner)) {
     record.definition = DefinitionKind::Imported;
   }
   const auto methodOwner =
@@ -2921,8 +2915,8 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     signature.parameters.push_back(parameter.type);
   }
   record.type = this->internType(signature);
-  if (identitySource.specialization) {
-    const auto& selected = *identitySource.specialization;
+  if (specialization) {
+    const auto& selected = *specialization;
     Specialization key;
     key.origin = this->reserveSemanticDeclaration(selected.source);
     key.enclosing = selected.enclosing
@@ -3116,12 +3110,8 @@ void SemanticUnitBuilder::beginFunctionConstruction(
     construction_.activeFunctions.push_back(
         sourceContext().declarationRegistry().getDeclarationId(function));
     construction_.currentInstance =
-        sourceContext()
-                .state()
-                .getDeclarationConstruction(
-                    sourceContext().declarationRegistry().getDeclarationId(
-                        function))
-                .specialization
+        sourceContext().state().specializer.getSpecialization(
+            sourceContext().declarationRegistry().getDeclarationId(function))
             ? reserveSemanticDeclaration(
                   sourceContext().declarationRegistry().getDeclarationId(
                       function))
@@ -3142,8 +3132,8 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
   }
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(local);
-  const auto& identitySource =
-      sourceContext().state().getDeclarationConstruction(local);
+  const auto specialization =
+      sourceContext().state().specializer.getSpecialization(local);
   const auto owner = this->reserveSemanticDeclaration(local);
   InterfaceDeclarationRecord record;
   record.name = definition.getName();
@@ -3156,8 +3146,8 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
                       : DeclarationId{};
   record.bundleHash = identity.bundleHash;
   record.origins = {this->origin(definition)};
-  if (identitySource.specialization) {
-    const auto& instance = *identitySource.specialization;
+  if (specialization) {
+    const auto& instance = *specialization;
     Specialization key;
     key.origin = this->reserveSemanticDeclaration(instance.source);
     key.enclosing = instance.enclosing
@@ -3235,15 +3225,15 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
 
 void SemanticUnitBuilder::constructClassDefinition(
     sun::types::TypePtr type, const ast::ClassDefinitionAST* definition) {
-  if (!constructionEnabled()) {
+  if (!constructionEnabled() || type_analysis::mentionsTypeParameter(type)) {
     return;
   }
   const auto& selected = static_cast<const sun::types::ClassType&>(*type);
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(
           selected.getDeclarationId());
-  const auto& identitySource =
-      sourceContext().state().getDeclarationConstruction(
+  const auto specialization =
+      sourceContext().state().specializer.getSpecialization(
           selected.getDeclarationId());
   const auto local = selected.getDeclarationId();
   const bool entered = construction_.completingImports.insert(local).second;
@@ -3302,8 +3292,8 @@ void SemanticUnitBuilder::constructClassDefinition(
                       ? this->reserveSemanticDeclaration(identity.module)
                       : DeclarationId{};
   const auto* syntax = sourceContext().state().getDeclarationSyntax(local);
-  if (identitySource.specialization) {
-    const auto& instance = *identitySource.specialization;
+  if (specialization) {
+    const auto& instance = *specialization;
     syntax = sourceContext().state().getDeclarationSyntax(instance.source);
     Specialization key;
     key.origin = this->reserveSemanticDeclaration(instance.source);
@@ -3319,7 +3309,7 @@ void SemanticUnitBuilder::constructClassDefinition(
   record.bundleHash = identity.bundleHash;
   const auto owner =
       this->reserveSemanticDeclaration(selected.getDeclarationId());
-  if (identitySource.specialization) {
+  if (specialization) {
     record.origins.front().instance = owner;
   }
   this->prepareLifetimeParameters(record, owner);
@@ -4735,7 +4725,7 @@ CallableDeclarationRecord& SemanticUnitBuilder::semanticFunction(
 void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   if (contractOnly_ || !constructionEnabled() || !id ||
       !isImportedDeclaration(id) ||
-      sourceContext().state().resolvingSpecializations.contains(id) ||
+      sourceContext().state().specializer.isPreparing(id) ||
       construction_.completedImports.contains(id) ||
       !construction_.completingImports.insert(id).second) {
     return;
@@ -4744,18 +4734,17 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
       llvm::make_scope_exit([&] { construction_.completingImports.erase(id); });
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(id);
-  const auto& identitySource =
-      sourceContext().state().getDeclarationConstruction(id);
+  const auto specialization =
+      sourceContext().state().specializer.getSpecialization(id);
   const auto* syntax = sourceContext().state().getDeclarationSyntax(id);
-  if (!syntax && identitySource.specialization) {
-    syntax = sourceContext().state().getDeclarationSyntax(
-        identitySource.specialization->source);
+  if (!syntax && specialization) {
+    syntax =
+        sourceContext().state().getDeclarationSyntax(specialization->source);
   }
-  if (identitySource.specialization &&
-      sourceContext().declarationRegistry().getSourceKind(id) ==
-          DeclarationKind::Class) {
-    if (auto instance = sourceContext().state().classes.find(
-            identitySource.specialization->source, id)) {
+  if (specialization && sourceContext().declarationRegistry().getSourceKind(
+                            id) == DeclarationKind::Class) {
+    if (auto instance =
+            sourceContext().state().specializer.getClassSyntax(id)) {
       syntax = instance.get();
     }
   }
@@ -4770,8 +4759,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
              DeclarationKind::Class) {
     const auto* definition =
         dynamic_cast<const ast::ClassDefinitionAST*>(syntax);
-    if (definition && definition->isGeneric() &&
-        !identitySource.specialization) {
+    if (definition && definition->isGeneric() && !specialization) {
       auto* scope = sourceContext().lookupModuleScope(identity.module);
       SemanticContext::ScopeSwitchGuard restore(
           sourceContext(), scope ? scope : sourceContext().scope());
@@ -4795,7 +4783,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
     if (!definition) {
       support::logAndThrowError("Imported interface has no source contract");
     }
-    if (definition->isGeneric() && !identitySource.specialization) {
+    if (definition->isGeneric() && !specialization) {
       beginDeclarationConstruction(*definition, true);
     } else {
       const auto selected = sourceContext().types()->getInterface(id);
@@ -4808,8 +4796,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
              DeclarationKind::Enum) {
     const auto* definition =
         dynamic_cast<const ast::EnumDefinitionAST*>(syntax);
-    if (definition && definition->isGeneric() &&
-        !identitySource.specialization) {
+    if (definition && definition->isGeneric() && !specialization) {
       beginDeclarationConstruction(*definition, true);
     } else {
       completeEnum(sourceContext().types()->getEnum(id));
@@ -4858,7 +4845,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
 
 void SemanticUnitBuilder::completeClassContracts(DeclarationId id) {
   if (!constructionEnabled() || !construction_.classDefinitions.contains(id) ||
-      sourceContext().state().resolvingSpecializations.contains(id)) {
+      sourceContext().state().specializer.isPreparing(id)) {
     return;
   }
   const auto selected = sourceContext().types()->getClass(id);
@@ -5332,8 +5319,8 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   const auto id = reserveSemanticDeclaration(localId);
   const auto& identity =
       sourceContext().declarationRegistry().getDeclarationRecord(localId);
-  const auto& identitySource =
-      sourceContext().state().getDeclarationConstruction(localId);
+  const auto specialization =
+      sourceContext().state().specializer.getSpecialization(localId);
   this->setEnumRepresentation(selected, {});
   EnumDeclarationRecord definition;
   definition.name = identity.name;
@@ -5349,8 +5336,8 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
                           : DeclarationId{};
   definition.bundleHash = identity.bundleHash;
   const auto* syntax = sourceContext().state().getDeclarationSyntax(localId);
-  if (identitySource.specialization) {
-    const auto& instance = *identitySource.specialization;
+  if (specialization) {
+    const auto& instance = *specialization;
     syntax = sourceContext().state().getDeclarationSyntax(instance.source);
     Specialization key;
     key.origin = reserveSemanticDeclaration(instance.source);
@@ -5363,7 +5350,7 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
     definition.specialization = key;
   }
   definition.origins = {origin(*syntax)};
-  if (identitySource.specialization) {
+  if (specialization) {
     definition.origins.front().instance = id;
   }
   this->defineDeclaration(id, definition);

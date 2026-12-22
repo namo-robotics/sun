@@ -515,14 +515,14 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
   ASSERT_EQ(
       analyzer.context()
           .state()
-          .functions
-          .instances(
+          .specializer
+          .getFunctionInstances(
               analyzer.context().declarationRegistry().getDeclarationId(source))
           .size(),
       2u);
   sun::semantic_analysis::DeclarationId previous;
   for (const auto& [id, instance] :
-       analyzer.context().state().functions.instances(
+       analyzer.context().state().specializer.getFunctionInstances(
            analyzer.context().declarationRegistry().getDeclarationId(source))) {
     ASSERT_TRUE(instance);
     EXPECT_EQ(analyzer.context().expressionFacts().name(instance->getProto()),

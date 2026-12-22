@@ -15,7 +15,7 @@
 #include "semantic_analysis/callable_construction.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/instantiated_syntax.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_registry.h"
 
 /** Source syntax referenced only while analysis is active. */
@@ -53,8 +53,6 @@ struct DeclarationConstructionData {
   const ast::ExprAST* syntax = nullptr;
   /** Compiler-owned prototype for an intrinsic without an expression node. */
   const ast::PrototypeAST* intrinsicPrototype = nullptr;
-  /** Frontend arguments retained until the instance contract is constructed. */
-  std::optional<SpecializationKey> specialization;
   /** Lexical context registered before declaration resolution begins. */
   SemanticScopeBase* definitionScope = nullptr;
 };
@@ -82,27 +80,8 @@ struct SemanticAnalysisState {
   // outlive the code that looked it up.
   std::shared_ptr<TypeRegistry> types =
       std::make_shared<TypeRegistry>(declarationRegistry);
-  /** Specializations whose frontend signatures are still being resolved. */
-  std::set<DeclarationId> resolvingSpecializations;
-  /** Concrete function bodies retained only while this analysis session lives.
-   */
-  InstantiatedSyntax<sun::ast::FunctionAST> functions;
-  /** Concrete class shapes and methods retained for frontend analysis. */
-  InstantiatedSyntax<sun::ast::ClassDefinitionAST> classes;
-
-  /** Reserve an instance and retain its resolution inputs in this context.
-   * For example, Box<i32> reuses its identity on repeated requests.
-   * @param key Template identity and frontend arguments selected by the caller.
-   * @return The existing or newly reserved specialization identity.
-   */
-  DeclarationId specialize(const SpecializationKey& key) {
-    const auto id = types->specialize(key);
-    auto& inputs = declarations[id];
-    if (!inputs.specialization) {
-      inputs.specialization = key;
-    }
-    return id;
-  }
+  /** Owns specialization identities, generated syntax, and deferred bodies. */
+  GenericSpecializer specializer{declarationRegistry};
 
   /** Associate borrowed syntax with an already reserved declaration.
    * @param id Declaration identity belonging to this analysis.

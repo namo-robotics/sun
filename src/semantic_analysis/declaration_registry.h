@@ -8,7 +8,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -79,10 +78,6 @@ class DeclarationRegistry {
     std::optional<SpecializationIdentity> pendingSpecializationIdentity;
   };
 
-  /** Identifies generated declarations by origin, owner, role, and slot before
-   * their persistent inputs exist. */
-  using GeneratedIdentity =
-      std::tuple<DeclarationId, DeclarationId, std::string, uint64_t>;
   /** Declaration storage; appending entries preserves existing references. */
   std::deque<DeclarationEntry> entries_;
   /** Local declaration handles in allocation order. */
@@ -100,8 +95,6 @@ class DeclarationRegistry {
   /** Declarations to revisit when an input declaration receives its identity.
    */
   std::map<DeclarationId, std::set<DeclarationId>> dependents_;
-  /** Reuses generated handles with matching origin, owner, role, and slot. */
-  std::map<GeneratedIdentity, DeclarationId> generatedDeclarations_;
   /** Source globals by qualified name; the first declaration of a name wins. */
   std::unordered_map<QualifiedName, DeclarationId> globals_;
   /** Unqualified global names used to quickly reject unsuccessful lookups. */

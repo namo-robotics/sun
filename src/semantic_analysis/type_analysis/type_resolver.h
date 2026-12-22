@@ -1,6 +1,6 @@
 /** Resolves written types and scoped substitutions during semantic analysis. */
 #pragma once
-#include "semantic_analysis/generic_specializer.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/semantic_context.h"
 
 /** Resolves declarations and checks Sun programs. */
@@ -8,7 +8,7 @@ namespace sun::semantic_analysis::type_analysis {
 /** Resolves annotations and may request nominal specializations. */
 class TypeResolver {
   SemanticContext &ctx_;
-  GenericSpecializer &generics_;
+  GenericSpecializer &specializer_;
   SemanticAnalyzer &sema_;
 
  public:
@@ -17,9 +17,9 @@ class TypeResolver {
    * used to analyze a constant on its first use, when an array size names one
    * that is declared further down.
    */
-  TypeResolver(SemanticContext &ctx, GenericSpecializer &generics,
+  TypeResolver(SemanticContext &ctx, GenericSpecializer &specializer,
                SemanticAnalyzer &sema)
-      : ctx_(ctx), generics_(generics), sema_(sema) {}
+      : ctx_(ctx), specializer_(specializer), sema_(sema) {}
 
   /** Resolve an interface requirement with the current parameter bindings. */
   std::shared_ptr<sun::types::InterfaceType> resolveConstraintInterface(
