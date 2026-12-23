@@ -14,6 +14,12 @@
  * data. */
 namespace sun::semantic_analysis::program {
 
+SemanticNodeId SemanticUnit::getCallableBody(DeclarationId id) const {
+  declarations().get<CallableDeclarationRecord>(id);
+  const auto found = callableBodies_.find(id);
+  return found == callableBodies_.end() ? SemanticNodeId{} : found->second;
+}
+
 std::vector<SemanticNodeId> SemanticUnit::instances(SyntaxId id) const {
   source(id);
   std::vector<SemanticNodeId> result;

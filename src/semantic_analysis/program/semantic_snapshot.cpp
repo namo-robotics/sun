@@ -41,6 +41,14 @@ const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {
              : nullptr;
 }
 
+SemanticNodeId SemanticSnapshot::getCallableBody(DeclarationId id) const {
+  if (!declaration(id)) {
+    return {};
+  }
+  const auto body = program_->getCallableBody(id);
+  return node(body) ? body : SemanticNodeId{};
+}
+
 std::vector<SemanticNodeId> SemanticSnapshot::nodes() const {
   std::vector<SemanticNodeId> result;
   for (size_t i = 0; i < nodes_.size(); ++i) {

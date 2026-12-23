@@ -159,7 +159,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, PreparesContractWithoutBodyEmission) {
       dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
           results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Declared);
   const auto signature = analyzer.builder().type(record.type);
@@ -350,7 +350,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(record.type, type);
   EXPECT_EQ(record.externalSymbol,
             results->declarationRegistry.getLinkerSymbol(id, "function"));
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
 }
 
 /** Registration fixes lexical lookup before any caller requests a signature. */
@@ -572,7 +572,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompletesPendingPartialContract) {
           results->declarationRegistry.getDeclarationRecord(
               method->declarationId));
   EXPECT_TRUE(record.type);
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(method->declarationId));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
 
@@ -590,7 +590,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesFunctionRecord) {
           results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
   ASSERT_EQ(record.parameters.size(), 1u);
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
   EXPECT_FALSE(context.expressionFacts().get(syntax));
   const auto signature = analyzer.builder().type(record.type);
   EXPECT_EQ(analyzer.builder().type(signature.result).kind,
@@ -672,7 +672,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectsDefaultMethodContract) {
       dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
           registry.getDeclarationRecord(method->declarationId));
   EXPECT_TRUE(callable.type);
-  EXPECT_FALSE(callable.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(method->declarationId));
   EXPECT_FALSE(context.expressionFacts().get(
       *results->getDeclarationConstruction(method->declarationId).syntax));
 }
@@ -723,7 +723,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
           results->declarationRegistry.getDeclarationRecord(
               method->declarationId));
   EXPECT_TRUE(record.type);
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(method->declarationId));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
 
@@ -748,7 +748,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
           results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Declared);
   EXPECT_FALSE(context.expressionFacts().get(syntax));
@@ -1984,10 +1984,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_NO_THROW(analyzer.analyzeTemplateBody(function));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id), state);
   EXPECT_TRUE(analyzer.builder().constructionEnabled());
-  const auto& record =
-      dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
-          results->declarationRegistry.getDeclarationRecord(id));
-  EXPECT_FALSE(record.body);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
 }
 
 /** A failed body leaves its declaration failed rather than still defining. */

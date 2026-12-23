@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -26,6 +27,8 @@ class SemanticUnit {
   SemanticTree tree_{programId_};
   std::shared_ptr<TypeTable> types_{new TypeTable(programId_)};
   DeclarationRegistry declarations_;
+  /** Executable roots owned separately from prepared callable contracts. */
+  std::map<DeclarationId, SemanticNodeId> callableBodies_;
   std::vector<sun::support::SourceLocation> syntax_;
   std::vector<SourceValue> sourceValues_;
   std::vector<Initialization> initialization_;
@@ -71,7 +74,7 @@ class SemanticUnit {
     return cleanupSuppressions_.contains(id.index());
   }
 
-  /** Read the operation tree; function declarations retain its body roots. */
+  /** Read the operation tree containing callable bodies and initializers. */
   const SemanticTree& tree() const { return tree_; }
 
   /** Read the unit's language type table. */
@@ -79,6 +82,13 @@ class SemanticUnit {
 
   /** Read the unit's resolved declaration table. */
   const DeclarationRegistry& declarations() const { return declarations_; }
+
+  /** Read a callable body root, or an absent local ID for bodyless code.
+   * For example, an imported function has a contract but no local body.
+   * @param id Callable declaration local ID belonging to this unit.
+   * @return Executable root; unknown or non-callable declarations are errors.
+   */
+  SemanticNodeId getCallableBody(DeclarationId id) const;
 
   /** Read a declaration's immutable artifact identity for ABI metadata. */
   const std::string& artifactIdentity(DeclarationId id) const;

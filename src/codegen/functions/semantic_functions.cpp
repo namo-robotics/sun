@@ -155,7 +155,7 @@ void FunctionGenerator::codegenFunc(
   /** Restore the existing scope stack on success or an emission error. */
   auto restoreScope = llvm::make_scope_exit([&] { scopes().pop(); });
   gen_.variableGenerator().createFunctionStorage(id, *function);
-  gen_.codegen(declaration.body);
+  gen_.codegen(program.getCallableBody(id));
   if (!ctx.builder->GetInsertBlock()->getTerminator()) {
     state_.debugInfo.attachExpressionLocation(
         *ctx.builder, state_.position(declaration.origins.front()));

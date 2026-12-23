@@ -101,7 +101,9 @@ static_assert(
 static_assert(
     !HasDeclarationBody<sun::semantic_analysis::VariableDeclarationRecord>);
 static_assert(
-    HasDeclarationBody<sun::semantic_analysis::FunctionDeclarationRecord>);
+    !HasDeclarationBody<sun::semantic_analysis::FunctionDeclarationRecord>);
+static_assert(
+    !HasDeclarationBody<sun::semantic_analysis::LambdaDeclarationRecord>);
 static_assert(
     !HasVariantPayload<sun::semantic_analysis::FunctionDeclarationRecord>);
 static_assert(

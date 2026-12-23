@@ -878,6 +878,28 @@ Regression coverage checks syntax-independent queries, receiver separation,
 constructor and iterator publication, and empty and nonempty variadic packs.
 Synchronized publication and module workers remain outstanding.
 
-Validation: the full build, focused checks, and full CTest suite passed before
-this cleanup, with six tests skipped and two disabled. Cleanup validation is
-pending. Native builds and tests require access outside the sandbox.
+Validation: the full build, focused regressions, and full CTest suite pass after
+cleanup, with six tests skipped and two disabled. Native builds and tests used
+access outside the sandbox.
+
+### Separate callable bodies from declaration contracts
+
+Function and lambda records no longer retain executable body roots. The semantic
+unit owns a separate table keyed by declaration local ID; body construction
+stores roots there after completing the declaration. Borrow checking, ownership
+effects, publication validation, and LLVM emission read this table. Interrupted
+analysis snapshots expose completed callable roots while hiding unfinished work.
+Cloning a declaration contract no longer carries an executable root with it.
+
+Regression coverage checks body lookup, imported bodyless contracts, invalid
+lookup identities, and retained snapshot bodies. Existing prerequisite and
+specialization tests query the separate storage before ordinary body analysis.
+Executable declarations still require valid bodies at publication.
+
+This advances the serial contract boundary. Global initializer storage, mutable
+contract completion, synchronized publication, and module workers remain
+outstanding.
+
+Validation: the full build, eight focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. The build and native tests used access
+outside the sandbox.

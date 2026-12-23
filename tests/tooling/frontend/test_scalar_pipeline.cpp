@@ -622,9 +622,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignLoopTarget) {
   function.name = "main";
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -684,9 +684,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsLoopValueBeforeCodegen) {
   function.name = "main";
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -892,10 +892,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
   FunctionDeclarationRecord record;
   record.name = "main";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   auto program = builder.publish();
   EXPECT_THROW(checkProgram(std::move(program)), SunError);
 }
@@ -949,11 +948,10 @@ std::unique_ptr<const SemanticUnit> conversionFixture(
   FunctionDeclarationRecord record;
   record.name = "main";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
   auto function = builder.reserveDeclaration();
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   return builder.publish();
 }
 
@@ -1315,10 +1313,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
   FunctionDeclarationRecord record;
   record.name = "f";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -1816,9 +1813,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
   FunctionDeclarationRecord function;
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -1916,9 +1913,8 @@ TEST(Tooling_Frontend_ScalarPipeline, PublishesSpecializationsOnce) {
   EXPECT_EQ(templates, 1u);
   EXPECT_EQ(instances, 1u);
   ASSERT_TRUE(instance);
-  const auto& function =
-      checked->declarations().get<FunctionDeclarationRecord>(instance);
-  EXPECT_EQ(checked->tree().node(function.body).origin.instance, instance);
+  EXPECT_EQ(checked->tree().node(checked->getCallableBody(instance)).origin.instance,
+            instance);
 }
 
 /** Module lookup keeps explicit and inferred generic bindings distinct. */
@@ -1945,9 +1941,7 @@ TEST(Tooling_Frontend_ScalarPipeline, SharesSpecializationSourceIdentity) {
   for (auto id : checked->declarations().ids()) {
     const auto& declaration = checked->declarations().get(id);
     if (declaration.getSpecialization()) {
-      const auto& function =
-          checked->declarations().get<FunctionDeclarationRecord>(id);
-      origins.push_back(checked->tree().node(function.body).origin);
+      origins.push_back(checked->tree().node(checked->getCallableBody(id)).origin);
     }
   }
   ASSERT_EQ(origins.size(), 2u);

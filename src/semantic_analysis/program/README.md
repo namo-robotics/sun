@@ -61,8 +61,9 @@ Declaration collection calls the builder as each contract becomes ready, so the
 canonical declaration record receives its signature, fields, or storage type in
 that phase. Constant evaluation fills the same records for pending declarations.
 There is no later traversal that transfers all signatures from scope tables.
-Body analysis attaches executable bodies and initializers. Template records
-retain their syntax during collection and their environment at publication.
+Body analysis stores callable roots separately from declaration records and
+completes global initializers. Template records retain their syntax during
+collection and their environment at publication.
 
 Lambda construction has an explicit lifecycle. `beginLambdaConstruction` receives resolved
 captures and returns a `LambdaConstruction` containing their operations and the
@@ -143,7 +144,7 @@ an enum value.
 | `DeclarationRecord` | Common identity, provenance and definition metadata |
 | `TypedDeclarationRecord` | Canonical type and lifetime contract |
 | `GenericDeclarationRecord` | Generic binders, retained template and specialization metadata |
-| `CallableDeclarationRecord` | Qualified source name, visibility, forward-declaration status, body, ordered parameters, closure captures and linker symbol |
+| `CallableDeclarationRecord` | Qualified source name, visibility, forward-declaration status, ordered parameters, closure captures and linker symbol |
 | `EnumDeclarationRecord` | Declared integer representation |
 | `VariantDeclarationRecord` | Enum tag and payload types |
 | `ModuleDeclarationRecord`, `LifetimeParameterDeclarationRecord` | Common metadata only |
@@ -162,6 +163,17 @@ implementation. Registration creates `Reserved` metadata; only
 `SemanticUnitBuilder` defines a record. `getDeclarationRecord` accepts registered
 metadata, while `get` requires a `Defined` record. Reference and catch bindings
 retain their original source kind for library compatibility.
+
+Callable body roots belong to the semantic unit's `callableBodies_` table, keyed
+by declaration local ID. `finishFunctionConstruction` and
+`finishLambdaConstruction` complete declarations and store their roots there.
+Cloning a callable contract does not copy an executable root. The builder and
+published unit expose `getCallableBody`; a prepared or imported callable without
+a local body returns an absent local ID. Unknown and non-callable declarations
+are rejected. Snapshots expose only completed callable roots. Publication still
+requires bodies for executable declarations and validates every retained root.
+Global initializer roots remain on variable records; this separation does not yet
+make declaration publication or body construction safe for concurrent workers.
 
 The builder copies selected definitions into the unit's own registry. Unused
 source registrations stay outside it; imported contracts and templates need no

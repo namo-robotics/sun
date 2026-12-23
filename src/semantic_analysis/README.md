@@ -618,13 +618,12 @@ A nongeneric declaration of one of these kinds leaves the generic metadata empty
 
 [CallableDeclarationRecord](declarations/records/callable_declaration_record.h) extends
 `GenericDeclarationRecord` with the authoritative contract for functions and lambdas. Signature
-preparation fills the contract before body analysis attaches executable nodes. The table
-lists its additional fields.
+preparation fills the contract before body analysis stores executable roots separately
+in the semantic unit. The table lists its additional fields.
 
 | Field | Type | Purpose |
 | --- | --- | --- |
 | `qualifiedName`, `visibility`, `isForwardDeclaration` | `QualifiedName`, `Visibility`, `bool` | Definition-site lookup facts retained without frontend syntax. |
-| `body` | `SemanticNodeId` | Executable root block, or an absent ID for bodyless code. |
 | `parameters` | `vector<DeclarationId>` | Explicit parameters, including expanded variadic parameters. |
 | `fixedParameterCount` | `size_t` | Number of fixed explicit parameters before the expanded pack. |
 | `receiver` | `DeclarationId` | Separate implicit receiver declaration for methods. |
@@ -742,6 +741,7 @@ declarations, types, and operations rather than mutable frontend aliases; see th
 | --- | --- | --- |
 | `programId_` | `ProgramId` | Identity of the published program. |
 | `tree_`, `types_`, `declarations_` | `SemanticTree`, `shared_ptr<TypeTable>`, `DeclarationRegistry` | Resolved operations, selected types, and declaration records. |
+| `callableBodies_` | `map<DeclarationId, SemanticNodeId>` | Executable callable roots, separate from declaration contracts. |
 | `syntax_` | `vector<SourceLocation>` | Source locations indexed by syntax ID. |
 | `sourceValues_` | `vector<SourceValue>` | Source-to-semantic value mappings. |
 | `initialization_` | `vector<Initialization>` | Global initialization order and operations. |

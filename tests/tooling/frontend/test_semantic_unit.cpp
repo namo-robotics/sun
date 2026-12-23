@@ -396,23 +396,50 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesMutuallyRecursiveFunctions) {
   auto record = createRecord<FunctionDeclarationRecord>();
   record.definition = DefinitionKind::Executable;
   record.type = signature;
-  record.body = block({firstCall});
-  builder.defineDeclaration(first, record);
+  const auto firstBody = block({firstCall});
+  builder.finishFunctionConstruction(first, record, firstBody);
   record.name = "second";
-  record.body = block({secondCall});
-  builder.defineDeclaration(second, record);
+  builder.finishFunctionConstruction(second, record, block({secondCall}));
+  EXPECT_EQ(builder.getCallableBody(first), firstBody);
+  EXPECT_EQ(builder.getDeclaration(first)->getType(), signature);
   auto program = builder.publish();
+  EXPECT_EQ(program->declarations().get(first).getType(), signature);
   const auto& tree = program->tree();
-  EXPECT_EQ(
-      tree.children(
-          program->declarations().get<CallableDeclarationRecord>(first).body),
-      std::vector<SemanticNodeId>{firstCall});
-  EXPECT_EQ(
-      tree.children(
-          program->declarations().get<CallableDeclarationRecord>(second).body),
-      std::vector<SemanticNodeId>{secondCall});
+  EXPECT_EQ(tree.children(program->getCallableBody(first)),
+            std::vector<SemanticNodeId>{firstCall});
+  EXPECT_EQ(tree.children(program->getCallableBody(second)),
+            std::vector<SemanticNodeId>{secondCall});
   EXPECT_TRUE(tree.children(firstCall).empty());
   EXPECT_TRUE(tree.children(secondCall).empty());
+}
+
+/** Body queries reject declarations outside the callable storage domain. */
+TEST_F(Tooling_Frontend_SemanticStorage, RejectsInvalidCallableBodyLookup) {
+  const auto variable = builder.reserveDeclaration();
+  builder.defineDeclaration(variable, createRecord());
+  SemanticUnitBuilder other;
+  const auto foreign = other.reserveDeclaration();
+  EXPECT_THROW(builder.getCallableBody(variable), SunError);
+  EXPECT_THROW(builder.getCallableBody(foreign), SunError);
+  auto program = builder.publish();
+  EXPECT_THROW(program->getCallableBody(variable), SunError);
+  EXPECT_THROW(program->getCallableBody(foreign), SunError);
+}
+
+/** Interrupted analysis preserves completed bodies and hides unfinished ones. */
+TEST_F(Tooling_Frontend_SemanticStorage, SnapshotRetainsCompletedCallableBody) {
+  auto record = createFunction(voidType);
+  record.definition = DefinitionKind::Executable;
+  const auto ready = builder.reserveDeclaration();
+  const auto body = block();
+  builder.finishFunctionConstruction(ready, record, body);
+  const auto pending = builder.reserveDeclaration();
+  const auto snapshot = builder.takeSnapshot();
+  EXPECT_EQ(snapshot->getCallableBody(ready), body);
+  EXPECT_FALSE(snapshot->getCallableBody(pending));
+  EXPECT_FALSE(snapshot->getCallableBody({}));
+  SemanticUnitBuilder other;
+  EXPECT_THROW(snapshot->getCallableBody(other.reserveDeclaration()), SunError);
 }
 
 /** Multiple file fragments contribute to one logical module. */
@@ -479,7 +506,9 @@ TEST_F(Tooling_Frontend_SemanticStorage, ImportedFunctionMayOmitBody) {
   record.definition = DefinitionKind::Imported;
   record.origins.clear();
   builder.defineDeclaration(id, record);
-  EXPECT_NO_THROW(builder.publish());
+  EXPECT_FALSE(builder.getCallableBody(id));
+  const auto program = builder.publish();
+  EXPECT_FALSE(program->getCallableBody(id));
 }
 
 /** Loads explicitly bridge storage and value categories. */
@@ -719,9 +748,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   record.generic.reset();
   record.type = signature;
   record.definition = DefinitionKind::Executable;
-  record.body = body;
   record.specialization = Specialization{generic, {}, {integer}, std::nullopt};
-  builder.defineDeclaration(concrete, record);
+  builder.finishFunctionConstruction(concrete, record, body);
   EXPECT_EQ(builder.findSpecialization(*record.specialization), concrete);
   auto emptyPack = *record.specialization;
   emptyPack.variadic = std::vector<TypeId>{};
