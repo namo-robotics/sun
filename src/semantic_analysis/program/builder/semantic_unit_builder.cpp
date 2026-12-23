@@ -259,10 +259,9 @@ LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
 }
 
 SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
-    const LambdaConstruction& construction, LambdaDeclarationRecord& record,
-    SemanticNodeId body) {
-  record.body = body;
-  defineDeclaration(construction.declaration, record);
+    const LambdaConstruction& construction,
+    const LambdaDeclarationRecord& record, SemanticNodeId body) {
+  finishFunctionConstruction(construction.declaration, record, body);
   const auto source = record.origins.front();
   const auto closure = buildClosure(
       record.type, ValueCategory::Value, source, construction.declaration,
@@ -274,9 +273,12 @@ SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
 }
 
 void SemanticUnitBuilder::finishFunctionConstruction(
-    DeclarationId id, CallableDeclarationRecord& record, SemanticNodeId body) {
-  record.body = body;
+    DeclarationId id, const CallableDeclarationRecord& record,
+    SemanticNodeId body) {
+  builder_detail::require(
+      !contractOnly_, "Cannot construct a body during contract preparation");
   defineDeclaration(id, record);
+  active().callableBodies_.emplace(id, body);
 }
 
 SemanticNodeId SemanticUnitBuilder::buildBlock(
@@ -621,6 +623,15 @@ DeclarationId SemanticUnitBuilder::reserveDeclaration(
     bindPersistentId(id, *persistentId);
   }
   return id;
+}
+
+SemanticNodeId SemanticUnitBuilder::getCallableBody(DeclarationId id) const {
+  require(dynamic_cast<const CallableDeclarationRecord*>(
+              &registry_->getDeclarationRecord(id)) != nullptr,
+          "Body lookup requires a callable declaration");
+  const auto& bodies = active().callableBodies_;
+  const auto found = bodies.find(id);
+  return found == bodies.end() ? SemanticNodeId{} : found->second;
 }
 
 void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
@@ -6194,6 +6205,9 @@ void SemanticUnitBuilder::validate() const {
     const auto& d = *p.declarations_.entries_[i].declaration;
     const auto* callableRecord =
         dynamic_cast<const CallableDeclarationRecord*>(&d);
+    const auto body = callableRecord
+                          ? p.getCallableBody(p.declarations_.ids_[i])
+                          : SemanticNodeId{};
     if (d.owner) {
       p.declarations().get(d.owner);
     }
@@ -6205,8 +6219,8 @@ void SemanticUnitBuilder::validate() const {
     if (d.getType()) {
       p.types().get(d.getType());
     }
-    if (callableRecord && callableRecord->body) {
-      block(callableRecord->body);
+    if (body) {
+      block(body);
     }
     if (const auto* variable =
             dynamic_cast<const VariableDeclarationRecord*>(&d);
@@ -6248,10 +6262,9 @@ void SemanticUnitBuilder::validate() const {
       p.types().get(d.getType());
     }
     if (d.definition == DefinitionKind::Executable) {
-      require(callable(d.getKind()), "Executable declaration is not callable");
       require(callableRecord != nullptr,
               "Executable declaration has no callable record");
-      block(callableRecord->body);
+      require(bool(body), "Executable declaration has no body");
     }
     if (const auto* klass = dynamic_cast<const ClassDeclarationRecord*>(&d)) {
       require(!klass->frontend,
@@ -6274,7 +6287,7 @@ void SemanticUnitBuilder::validate() const {
     }
     if (d.definition == DefinitionKind::Contract) {
       require(d.getKind() == DeclarationKind::Function && callableRecord &&
-                  !callableRecord->body && d.owner &&
+                  !body && d.owner &&
                   p.declarations().get(d.owner).getKind() ==
                       DeclarationKind::Interface,
               "An interface method contract requires an interface owner and no "
@@ -6371,7 +6384,7 @@ void SemanticUnitBuilder::validate() const {
               "or initializer");
     } else if (d.definition == DefinitionKind::Foreign) {
       require(d.getKind() == DeclarationKind::Function && callableRecord &&
-                  !callableRecord->body && !d.getExternalSymbol().empty() &&
+                  !body && !d.getExternalSymbol().empty() &&
                   p.types().get(d.getType()).requiresUnsafe,
               "Foreign function requires an unsafe signature and external "
               "symbol without a body");
@@ -6489,7 +6502,7 @@ void SemanticUnitBuilder::validate() const {
       for (auto binding : d.getTemplate()->environment) {
         p.declarations().get(binding);
       }
-      require(!callableRecord || !callableRecord->body,
+      require(!body,
               "Generic template cannot contain an executable body");
     }
     if (d.getSpecialization()) {

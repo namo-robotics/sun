@@ -42,6 +42,12 @@ class SemanticSnapshot {
   /** Read a completed declaration, or null for an absent or unfinished record.
    */
   const DeclarationRecord* declaration(DeclarationId id) const;
+  /** Read a completed callable body, or an absent local ID while unfinished.
+   * For example, an error in a later function preserves earlier bodies.
+   * @param id Callable declaration local ID, or an absent local ID.
+   * @return Completed root; foreign or completed non-callable IDs are errors.
+   */
+  SemanticNodeId getCallableBody(DeclarationId id) const;
   /** Enumerate only completed operations, preserving construction order. */
   std::vector<SemanticNodeId> nodes() const;
   /** Enumerate only completed declarations, preserving construction order. */

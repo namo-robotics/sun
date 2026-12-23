@@ -2920,9 +2920,7 @@ class SemanticUnitChecker {
         }
         reachable = wasReachable;
         if (!returns && function &&
-            program.declarations()
-                    .get<CallableDeclarationRecord>(function)
-                    .body == id) {
+            program.getCallableBody(function) == id) {
           requireRestoredCaptures(id);
         }
         leaveScope();
@@ -3022,7 +3020,7 @@ void BorrowChecker::check(
       }
       const bool returns =
           SemanticUnitChecker(*program, storageSelection, id, visited)
-              .check(function.body);
+              .check(program->getCallableBody(id));
       if (!returns &&
           program->types().get(signature.result).kind != TypeKind::Void) {
         logAndThrowError(

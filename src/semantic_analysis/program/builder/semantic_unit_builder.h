@@ -508,16 +508,21 @@ class SemanticUnitBuilder {
    * For example, a captured lambda evaluates its environment initialization
    * first.
    * @param construction State returned by beginLambdaConstruction.
-   * @param record Callable metadata receiving the analyzed body.
+   * @param record Prepared callable metadata to complete alongside the body.
    * @param body Completed body operation.
    * @return Closure value, including any required environment initialization.
    */
   SemanticNodeId finishLambdaConstruction(
-      const LambdaConstruction &construction, LambdaDeclarationRecord &record,
-      SemanticNodeId body);
-  /** Complete a resolved function after its body has been analyzed. */
+      const LambdaConstruction &construction,
+      const LambdaDeclarationRecord &record, SemanticNodeId body);
+  /** Store a completed callable contract and its separate body root.
+   * For example, finishing a lambda uses the same storage as a function.
+   * @param id Reserved callable declaration local ID.
+   * @param record Prepared contract to copy into declaration storage.
+   * @param body Completed body root.
+   */
   void finishFunctionConstruction(DeclarationId id,
-                                  CallableDeclarationRecord &record,
+                                  const CallableDeclarationRecord &record,
                                   SemanticNodeId body);
   /** Complete a reserved loop with its resolved condition, body and optional
    * step. */
@@ -777,6 +782,12 @@ class SemanticUnitBuilder {
   TypeRecord type(TypeId id) const;
   /** Return a detached completed declaration for further analysis. */
   std::unique_ptr<DeclarationRecord> getDeclaration(DeclarationId id) const;
+  /** Read the body prepared for a registered callable, or an absent local ID.
+   * For example, signature collection leaves the callable without a body.
+   * @param id Registered callable declaration local ID in this session.
+   * @return Executable root; unknown or non-callable declarations are errors.
+   */
+  SemanticNodeId getCallableBody(DeclarationId id) const;
   /** Find an instance by its local declaration ID without allocating another
    * record.
    */

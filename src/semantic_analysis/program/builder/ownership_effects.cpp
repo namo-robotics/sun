@@ -68,7 +68,11 @@ class OwnershipEffects {
     for (auto id : program_.declarations().ids()) {
       const auto* callable = dynamic_cast<const CallableDeclarationRecord*>(
           &program_.declarations().get(id));
-      if (!callable || !callable->body) {
+      if (!callable) {
+        continue;
+      }
+      const auto body = program_.getCallableBody(id);
+      if (!body) {
         continue;
       }
       std::set<size_t> captures;
@@ -84,7 +88,7 @@ class OwnershipEffects {
       }
       if (!captures.empty()) {
         std::set<size_t> visited;
-        retainBorrowedCaptures(callable->body, captures, visited);
+        retainBorrowedCaptures(body, captures, visited);
       }
     }
     for (auto id : program_.tree().ids()) {

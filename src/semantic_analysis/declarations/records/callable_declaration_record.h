@@ -9,7 +9,7 @@
 /** Shares declaration data between registration, checking, and publication. */
 namespace sun::semantic_analysis {
 
-/** Shared signature, body and environment data for functions and lambdas. */
+/** Shared signature and environment data for functions and lambdas. */
 class CallableDeclarationRecord : public GenericDeclarationRecord {
  public:
   /** Definition-site name used for lookup and diagnostics without source syntax. */
@@ -20,9 +20,6 @@ class CallableDeclarationRecord : public GenericDeclarationRecord {
   bool isForwardDeclaration = false;
   /** Linker symbol spelling, when this declaration has an external symbol. */
   std::string externalSymbol;
-  /** Root block of an executable body, or an absent local ID for bodyless code.
-   */
-  program::SemanticNodeId body;
   /** Explicit callable parameters, including resolved variadic parameters. */
   std::vector<DeclarationId> parameters;
   /** Number of fixed source parameters, excluding the receiver and pack. */
