@@ -107,7 +107,7 @@ void IntrinsicsGenerator::codegenTargetAssertion(
                                layout.getABITypeAlign(storage).value()};
   std::vector<std::string> labels{"size", "alignment"};
   for (auto member : nominalMembers(program, type)) {
-    const auto& field = program.declarations().get(member);
+    const auto& field = program.declarations().getDefinedRecord(member);
     if (field.getKind() != DeclarationKind::Field) {
       continue;
     }
@@ -138,7 +138,8 @@ Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
   const auto& program = state_.semanticUnit();
   const auto& target = program.types().get(expr.typeArgument);
   const auto& enumeration =
-      program.declarations().get<EnumDeclarationRecord>(target.declaration);
+      program.declarations().getDefinedRecord<EnumDeclarationRecord>(
+          target.declaration);
   const auto& underlying = program.types().get(enumeration.underlyingType);
   const auto operand = expr.operands.front();
   const auto& source = program.types().get(program.tree().node(operand).type);
@@ -148,7 +149,7 @@ Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
   Value* valid = ConstantInt::getFalse(ctx.getContext());
   for (auto member : target.members) {
     const auto tag = *program.declarations()
-                          .get<VariantDeclarationRecord>(member)
+                          .getDefinedRecord<VariantDeclarationRecord>(member)
                           .variantTag;
     const auto bits = APInt(64, static_cast<uint64_t>(tag));
     auto* matches = ctx.builder->CreateICmpEQ(
@@ -164,12 +165,14 @@ Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
       gen_.createEntryBlockAlloca(function, "enum.option", storageType);
   ctx.builder->CreateStore(Constant::getNullValue(storageType), storage);
   auto* tagType = llvm::Type::getInt32Ty(ctx.getContext());
-  const auto some = *program.declarations()
-                         .get<VariantDeclarationRecord>(expr.successVariant)
-                         .variantTag;
-  const auto none = *program.declarations()
-                         .get<VariantDeclarationRecord>(expr.failureVariant)
-                         .variantTag;
+  const auto some =
+      *program.declarations()
+           .getDefinedRecord<VariantDeclarationRecord>(expr.successVariant)
+           .variantTag;
+  const auto none =
+      *program.declarations()
+           .getDefinedRecord<VariantDeclarationRecord>(expr.failureVariant)
+           .variantTag;
   auto* tag = ctx.builder->CreateSelect(valid, ConstantInt::get(tagType, some),
                                         ConstantInt::get(tagType, none));
   ctx.builder->CreateStore(

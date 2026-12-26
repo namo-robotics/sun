@@ -67,7 +67,7 @@ class OwnershipEffects {
   void complete() {
     for (auto id : program_.declarations().ids()) {
       const auto* callable = dynamic_cast<const CallableDeclarationRecord*>(
-          &program_.declarations().get(id));
+          &program_.declarations().getDefinedRecord(id));
       if (!callable) {
         continue;
       }
@@ -80,7 +80,7 @@ class OwnershipEffects {
         if (program_.types().get(capture.type).kind == TypeKind::Reference &&
             program_.types()
                     .get(program_.declarations()
-                             .get(capture.declaration)
+                             .getDefinedRecord(capture.declaration)
                              .getType())
                     .kind != TypeKind::Reference) {
           captures.insert(capture.declaration.index());
@@ -161,12 +161,14 @@ class OwnershipEffects {
             consume(argument);
           }
           if (call.callee) {
-            const auto& callee = program_.declarations().get(call.callee);
+            const auto& callee =
+                program_.declarations().getDefinedRecord(call.callee);
             if (callee.owner &&
-                program_.declarations().get(callee.owner).getKind() ==
-                    DeclarationKind::Class &&
                 program_.declarations()
-                        .get<ClassDeclarationRecord>(callee.owner)
+                        .getDefinedRecord(callee.owner)
+                        .getKind() == DeclarationKind::Class &&
+                program_.declarations()
+                        .getDefinedRecord<ClassDeclarationRecord>(callee.owner)
                         .destructor == call.callee) {
               cleanup_.insert(id.index());
             }

@@ -84,7 +84,8 @@ Constant* ExceptionGenerator::exceptionDescriptor(
   const auto& program = state_.semanticUnit();
   const auto& nominal = program.types().get(type);
   const auto& declaration =
-      program.declarations().get<ClassDeclarationRecord>(nominal.declaration);
+      program.declarations().getDefinedRecord<ClassDeclarationRecord>(
+          nominal.declaration);
   const Triple target(Triple::normalize(module->getTargetTriple()));
   if ((target.getArch() != Triple::x86_64 &&
        target.getArch() != Triple::aarch64) ||
@@ -414,7 +415,9 @@ Value* ExceptionGenerator::codegen(
     state_.debugInfo.attachExpressionLocation(builder, location);
     recordThrowSource(
         *module, location,
-        program.declarations().get(program.types().get(type).declaration).name);
+        program.declarations()
+            .getDefinedRecord(program.types().get(type).declaration)
+            .name);
     auto raise =
         module->getOrInsertFunction("sun_eh_throw", builder.getVoidTy(),
                                     builder.getPtrTy(), builder.getPtrTy());
@@ -439,8 +442,9 @@ Value* ExceptionGenerator::codegen(
   for (const auto& source : statement.handlers) {
     Constant* type =
         source.binding
-            ? exceptionDescriptor(
-                  program.declarations().get(source.binding).getType())
+            ? exceptionDescriptor(program.declarations()
+                                      .getDefinedRecord(source.binding)
+                                      .getType())
             : ConstantPointerNull::get(builder.getPtrTy());
     auto* block = BasicBlock::Create(ctx.getContext(), "catch.body", function);
     auto* exception =

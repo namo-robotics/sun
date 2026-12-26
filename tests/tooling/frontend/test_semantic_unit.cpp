@@ -289,8 +289,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, RecordsDoNotRetainMutableAliases) {
   record.name = "changed";
   record.origins.clear();
   auto program = builder.publish();
-  EXPECT_EQ(program->declarations().get(id).name, "x");
-  EXPECT_EQ(program->declarations().get(id).origins.size(), 1u);
+  EXPECT_EQ(program->declarations().getDefinedRecord(id).name, "x");
+  EXPECT_EQ(program->declarations().getDefinedRecord(id).origins.size(), 1u);
 }
 
 /** Cloned builder queries retain concrete fields without aliasing stored data.
@@ -320,7 +320,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, ClonesConcreteDeclarationRecords) {
   lambda->lifetimes = {};
 
   auto program = builder.publish();
-  const auto& stored = program->declarations().get<LambdaDeclarationRecord>(id);
+  const auto& stored =
+      program->declarations().getDefinedRecord<LambdaDeclarationRecord>(id);
   EXPECT_EQ(stored.getKind(), DeclarationKind::Lambda);
   ASSERT_EQ(stored.captures.size(), 1u);
   EXPECT_TRUE(stored.captures.front().isConst);
@@ -334,9 +335,10 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   auto id = builder.reserveDeclaration();
   builder.defineDeclaration(id, createRecord());
   auto program = builder.publish();
-  EXPECT_THROW(program->declarations().get<FieldDeclarationRecord>(id),
-               SunError);
-  EXPECT_EQ(program->declarations().get(id).getType(), integer);
+  EXPECT_THROW(
+      program->declarations().getDefinedRecord<FieldDeclarationRecord>(id),
+      SunError);
+  EXPECT_EQ(program->declarations().getDefinedRecord(id).getType(), integer);
 }
 
 /** Nominal declarations and reference types can be mutually recursive. */
@@ -363,7 +365,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesRecursiveNominalTypes) {
   builder.defineDeclaration(declaration, record);
   auto program = builder.publish();
   EXPECT_EQ(program->types()
-                .get(program->declarations().get(field).getType())
+                .get(program->declarations().getDefinedRecord(field).getType())
                 .element,
             nominal);
 }
@@ -403,7 +405,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesMutuallyRecursiveFunctions) {
   EXPECT_EQ(builder.getCallableBody(first), firstBody);
   EXPECT_EQ(builder.getDeclaration(first)->getType(), signature);
   auto program = builder.publish();
-  EXPECT_EQ(program->declarations().get(first).getType(), signature);
+  EXPECT_EQ(program->declarations().getDefinedRecord(first).getType(),
+            signature);
   const auto& tree = program->tree();
   EXPECT_EQ(tree.children(program->getCallableBody(first)),
             std::vector<SemanticNodeId>{firstCall});
@@ -453,7 +456,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReopenedModulesShareDeclaration) {
   EXPECT_EQ(program->declarations().size(), 1u);
   EXPECT_EQ(program->declarationsFor(another),
             std::vector<DeclarationId>{first});
-  EXPECT_EQ(program->declarations().get(first).origins.size(), 2u);
+  EXPECT_EQ(program->declarations().getDefinedRecord(first).origins.size(), 2u);
 }
 
 /** Source queries retain each operation instance and its reverse source
@@ -1231,9 +1234,11 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   record.lifetimes.lifetime = {LifetimeKind::Parameter, lifetime};
   builder.defineDeclaration(callable, record);
   auto program = builder.publish();
-  EXPECT_EQ(
-      program->declarations().get(callable).getLifetimes().lifetime.parameter,
-      lifetime);
+  EXPECT_EQ(program->declarations()
+                .getDefinedRecord(callable)
+                .getLifetimes()
+                .lifetime.parameter,
+            lifetime);
 }
 
 /** Ordinary variables cannot be used as lifetime parameters. */
@@ -1496,9 +1501,10 @@ TEST_F(Tooling_Frontend_SemanticRepresentation, RetainsResolvedVariantPattern) {
                                  value,
                                  {arm, wildcard}});
   auto program = builder.publish();
-  EXPECT_EQ(
-      program->declarations().get<VariantDeclarationRecord>(some).variantTag,
-      -7);
+  EXPECT_EQ(program->declarations()
+                .getDefinedRecord<VariantDeclarationRecord>(some)
+                .variantTag,
+            -7);
   EXPECT_EQ(program->tree().children(id),
             (std::vector<SemanticNodeId>{value, body, wildcard.body}));
 }
@@ -1608,7 +1614,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RetainsBorrowedClosureEnvironment) {
   EXPECT_EQ(program->tree().children(id),
             (std::vector<SemanticNodeId>{storage}));
   EXPECT_EQ(program->declarations()
-                .get<CallableDeclarationRecord>(function)
+                .getDefinedRecord<CallableDeclarationRecord>(function)
                 .captures.front()
                 .type,
             borrowed);
@@ -1830,7 +1836,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, RetainsCopiedCaptureConstness) {
                                {{local, value, CaptureMode::Copy}}});
   auto program = builder.publish();
   EXPECT_TRUE(program->declarations()
-                  .get<CallableDeclarationRecord>(callable)
+                  .getDefinedRecord<CallableDeclarationRecord>(callable)
                   .captures.front()
                   .isConst);
 }
@@ -2003,9 +2009,9 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   record.specialization = key;
   builder.defineDeclaration(instance, record);
   auto program = builder.publish();
-  EXPECT_FALSE(program->declarations().get(instance).persistentId);
+  EXPECT_FALSE(program->declarations().getDefinedRecord(instance).persistentId);
   EXPECT_THROW(program->persistentId(instance), SunError);
-  EXPECT_FALSE(program->declarations().get(instance).persistentId);
+  EXPECT_FALSE(program->declarations().getDefinedRecord(instance).persistentId);
 }
 
 /** Cyclic enclosing identities cannot be published as merely missing IDs. */
@@ -2234,7 +2240,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   EXPECT_EQ(closure.captures.front().value, storage);
   EXPECT_EQ(closure.captures.front().mode, CaptureMode::Borrow);
   const auto& declaration =
-      program->declarations().get<LambdaDeclarationRecord>(outerId);
+      program->declarations().getDefinedRecord<LambdaDeclarationRecord>(
+          outerId);
   ASSERT_EQ(declaration.captures.size(), 1u);
   const auto captureType = declaration.captures.front().type;
   EXPECT_EQ(program->types().get(captureType).kind, TypeKind::Reference);
@@ -2393,11 +2400,16 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   ASSERT_NE(dynamic_cast<const VariableDeclarationRecord*>(registered),
             nullptr);
   EXPECT_EQ(registry.getDeclarationState(id), DeclarationState::Registered);
-  EXPECT_THROW(registry.get(id), sun::support::SunError);
+  EXPECT_THROW(registry.getDefinedRecord(id), sun::support::SunError);
   EXPECT_FALSE(registry.isDeclarationDeclared(id));
+  EXPECT_THROW(registry.getDeclarationRecord(id, DeclarationState::Declared),
+               sun::support::SunError);
   registry.setDeclarationState(id, DeclarationState::Declared);
   EXPECT_TRUE(registry.isDeclarationDeclared(id));
-  EXPECT_THROW(registry.get(id), sun::support::SunError);
+  EXPECT_EQ(&registry.getDeclaredRecord(id), registered);
+  EXPECT_EQ(&registry.getDeclarationRecord(id, DeclarationState::Declared),
+            registered);
+  EXPECT_THROW(registry.getDefinedRecord(id), sun::support::SunError);
   SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
   EXPECT_THROW(builder.publish(), sun::support::SunError);
@@ -2415,21 +2427,77 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   registry.bindSourceIdentity(id, artifact, 1);
   registry.setDeclarationState(id, DeclarationState::Defining);
   EXPECT_TRUE(registry.isDeclarationDeclared(id));
-  EXPECT_THROW(registry.get(id), sun::support::SunError);
+  EXPECT_EQ(&registry.getDeclaredRecord(id), registered);
+  EXPECT_THROW(registry.getDefinedRecord(id), sun::support::SunError);
   builder.defineDeclaration(id, record);
   EXPECT_TRUE(registry.isDeclarationDeclared(id));
+  EXPECT_EQ(&registry.getDeclaredRecord(id), registered);
   EXPECT_EQ(registry.getDeclarationRecord(id).bundleHash, artifact);
   EXPECT_EQ(&registry.getDeclarationRecord(id), registered);
   EXPECT_EQ(registry.getDeclarationState(id), DeclarationState::Defined);
-  EXPECT_EQ(registry.get<VariableDeclarationRecord>(id).type, record.type);
+  EXPECT_EQ(&registry.getDefinedRecord<VariableDeclarationRecord>(id),
+            registered);
+  EXPECT_EQ(registry.getDefinedRecord<VariableDeclarationRecord>(id).type,
+            record.type);
   const auto unused =
       registry.registerDeclaration(DeclarationKind::Function, "unused");
   auto unit = builder.publish();
   EXPECT_FALSE(unit->declarations().contains(unused));
-  EXPECT_EQ(unit->declarations().get(id).bundleHash, artifact);
-  EXPECT_NE(&unit->declarations().get(id), registered);
-  EXPECT_EQ(unit->declarations().get<VariableDeclarationRecord>(id).type,
-            record.type);
+  EXPECT_EQ(unit->declarations().getDefinedRecord(id).bundleHash, artifact);
+  EXPECT_NE(&unit->declarations().getDefinedRecord(id), registered);
+  EXPECT_EQ(
+      unit->declarations().getDefinedRecord<VariableDeclarationRecord>(id).type,
+      record.type);
+}
+
+/** Metadata remains inspectable while usable declaration reads reject
+ * unfinished work. */
+TEST(Tooling_Frontend_DeclarationRegistry, RejectsUnreadyContracts) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry registry;
+  const auto id =
+      registry.registerDeclaration(DeclarationKind::Function, "value");
+  for (const auto state :
+       {DeclarationState::Registered, DeclarationState::Pending,
+        DeclarationState::Resolving, DeclarationState::Failed}) {
+    SCOPED_TRACE(static_cast<int>(state));
+    if (state != DeclarationState::Registered) {
+      registry.setDeclarationState(id, state);
+    }
+    EXPECT_EQ(registry.getDeclarationRecord(id).name, "value");
+    EXPECT_EQ(&registry.getDeclarationRecord(id),
+              &registry.getDeclarationRecord(id, DeclarationState::Registered));
+    EXPECT_THROW(registry.getDeclaredRecord(id), sun::support::SunError);
+    EXPECT_THROW(registry.getDefinedRecord(id), sun::support::SunError);
+  }
+}
+
+/** Transient and failed states cannot be requested as readiness requirements.
+ */
+TEST(Tooling_Frontend_DeclarationRegistry, RejectsInvalidReadRequirements) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry registry;
+  const auto id =
+      registry.registerDeclaration(DeclarationKind::Function, "value");
+  registry.setDeclarationState(id, DeclarationState::Declared);
+  for (const auto state :
+       {DeclarationState::Pending, DeclarationState::Resolving,
+        DeclarationState::Defining, DeclarationState::Failed}) {
+    SCOPED_TRACE(static_cast<int>(state));
+    EXPECT_THROW(registry.getDeclarationRecord(id, state),
+                 sun::support::SunError);
+  }
+}
+
+/** Declaration reads reject absent local IDs and IDs from another registry. */
+TEST(Tooling_Frontend_DeclarationRegistry, RejectsUnknownDeclarationReads) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry registry;
+  DeclarationRegistry other;
+  const auto foreign =
+      other.registerDeclaration(DeclarationKind::Variable, "other");
+  EXPECT_THROW(registry.getDeclaredRecord(foreign), sun::support::SunError);
+  EXPECT_THROW(registry.getDeclaredRecord({}), sun::support::SunError);
 }
 
 /** Published definitions and keys survive both their builder and session. */
@@ -2457,10 +2525,10 @@ TEST(Tooling_Frontend_DeclarationRegistry,
     later.reserveDeclaration(id);
     later.defineDeclaration(id, record);
     EXPECT_EQ(registry.getDeclarationRecord(id).name, "changed");
-    EXPECT_EQ(unit->declarations().get(id).name, "module");
+    EXPECT_EQ(unit->declarations().getDefinedRecord(id).name, "module");
   }
   EXPECT_EQ(unit->declarations().requirePersistentId(id), key);
-  EXPECT_EQ(unit->declarations().get(id).name, "module");
+  EXPECT_EQ(unit->declarations().getDefinedRecord(id).name, "module");
 }
 
 /** Reference registration keeps its library role while sharing variable
@@ -2511,7 +2579,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   record.origins.push_back({syntax, {}, {}});
   builder.defineDeclaration(id, record);
   EXPECT_EQ(registry.getSourceKind(id), DeclarationKind::Binding);
-  EXPECT_EQ(registry.get<BindingDeclarationRecord>(id).getKind(),
+  EXPECT_EQ(registry.getDefinedRecord<BindingDeclarationRecord>(id).getKind(),
             DeclarationKind::Binding);
   auto snapshot = builder.takeSnapshot();
   ASSERT_NE(snapshot->declaration(id), nullptr);

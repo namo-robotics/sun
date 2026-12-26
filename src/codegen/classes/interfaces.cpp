@@ -31,7 +31,7 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
   const auto& contract = program.types().get(target);
   const auto& definition =
       program.declarations()
-          .get<sun::semantic_analysis::ClassDeclarationRecord>(
+          .getDefinedRecord<sun::semantic_analysis::ClassDeclarationRecord>(
               concrete.declaration);
   const auto name = program.instanceSymbol(contract.declaration,
                                            concrete.declaration, "vtable");
@@ -49,7 +49,8 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
       }
       auto* method = functions().lookupFunctionById(implementation->second);
       auto* signature = typeResolver.resolveDirectFunctionSignature(
-          program, program.declarations().get(requirement).getType());
+          program,
+          program.declarations().getDefinedRecord(requirement).getType());
       if (method->getFunctionType() != signature) {
         sun::support::logAndThrowError(
             "Interface conversion requires a compatible dispatch result "

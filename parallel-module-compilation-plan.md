@@ -934,3 +934,26 @@ and return values.
 Validation: the full build, nine focused initializer and publication checks,
 and full CTest suite pass after cleanup, with six tests skipped and two disabled.
 Builds and native tests used access outside the sandbox.
+
+### Select readiness for declaration reads
+
+The registry exposes one `getDeclarationRecord` API with a
+`DeclarationState` argument defaulting to `Registered`. This permits metadata
+inspection, including unfinished or failed records. `Declared` accepts declared,
+defining, or defined records; `Defined` requires a completed definition. Both
+reject failures, and other state requirements are invalid. `getDeclaredRecord` and `getDefinedRecord`
+provide shorthand access through the same check. Callers preserve their previous
+readiness requirements: callable signature queries use declared records, while
+downstream consumers require defined records. The old `getDeclarationContract`
+and `get` entry points have been removed.
+Dependent template inputs still use their frontend construction data.
+
+Regression coverage exercises readiness transitions, metadata access after
+failure, invalid requirements, identity and kind checks, and rejection after a
+prepared callable's body fails. This remains a serial access boundary. Mutable
+contract completion, synchronized publication, and module workers remain
+outstanding.
+
+Validation after review cleanup: the full build, nine focused readiness and
+signature tests, and full CTest suite pass, with six tests skipped and two disabled. The build and
+native tests used access outside the sandbox.

@@ -25,15 +25,9 @@ const ast::PrototypeAST& SemanticAnalysisState::getDeclarationPrototype(
 
 CallableInputs SemanticAnalysisState::getCallableSignature(
     DeclarationId id) const {
-  const auto& record = dynamic_cast<const CallableDeclarationRecord&>(
-      declarationRegistry.getDeclarationRecord(id));
-  if (declarationRegistry.getDeclarationState(id) == DeclarationState::Failed) {
-    logAndThrowError("Callable declaration previously failed");
-  }
-  if (record.type) {
-    if (!declarationRegistry.isDeclarationDeclared(id)) {
-      logAndThrowError("Callable declaration is not ready");
-    }
+  if (isCallablePrepared(id)) {
+    const auto& record =
+        declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
     const auto& type = types->getCanonicalType(record.type);
     CallableInputs result;
     result.declarationId = id;

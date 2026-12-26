@@ -472,8 +472,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
             id);
   EXPECT_EQ(result.state->types->getClass(id)->getDeclarationId(), id);
   ASSERT_TRUE(result.semantic);
-  ASSERT_TRUE(result.semantic->declarations().get(id).getSpecialization());
-  EXPECT_EQ(result.semantic->declarations().get(id).getSpecialization()->origin,
+  ASSERT_TRUE(
+      result.semantic->declarations().getDefinedRecord(id).getSpecialization());
+  EXPECT_EQ(result.semantic->declarations()
+                .getDefinedRecord(id)
+                .getSpecialization()
+                ->origin,
             result.state->declarationRegistry.getDeclarationId(generic));
   EXPECT_EQ(result.state->specializer.getSpecialization(id)->source,
             result.state->declarationRegistry.getDeclarationId(generic));
@@ -906,7 +910,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   TypeId cls;
   std::vector<TypeId> interfaces;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     if (declaration.name == "Box") {
       cls = declaration.getType();
     }
@@ -930,7 +934,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(foreign.error);
   TypeId foreignClass, foreignInterface;
   for (auto id : foreign.semantic->declarations().ids()) {
-    const auto& declaration = foreign.semantic->declarations().get(id);
+    const auto& declaration =
+        foreign.semantic->declarations().getDefinedRecord(id);
     if (declaration.name == "Box") {
       foreignClass = declaration.getType();
     }
@@ -1203,7 +1208,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& variable = *function.getBody().getBody()[0];
   const auto id =
       analyzed.state->declarationRegistry.getDeclarationId(variable);
-  EXPECT_EQ(analyzed.semantic->declarations().get(id).name, "x");
+  EXPECT_EQ(analyzed.semantic->declarations().getDefinedRecord(id).name, "x");
   bool found = false;
   for (auto nodeId : analyzed.semantic->tree().ids()) {
     if (const auto* storage =

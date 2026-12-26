@@ -120,7 +120,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   EXPECT_EQ(beforeProgram->types().get(before[1]->type).bitWidth, 64u);
   const auto& selected =
       beforeProgram->declarations()
-          .get<sun::semantic_analysis::FunctionDeclarationRecord>(
+          .getDefinedRecord<sun::semantic_analysis::FunctionDeclarationRecord>(
               before[1]->callee);
   EXPECT_EQ(selected.name, "choose");
   const auto& signature = beforeProgram->types().get(selected.type);

@@ -17,7 +17,7 @@ void Driver::prepareMainEntry(
     return;
   }
   for (auto id : program.declarations().ids()) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.getKind() != DeclarationKind::Function ||
         declaration.owner || declaration.name != "main") {
       continue;
@@ -50,7 +50,7 @@ void Driver::prepareMainEntry(
       }
     }
     if (result.kind == TypeKind::Nominal &&
-        program.declarations().get(result.declaration).getKind() ==
+        program.declarations().getDefinedRecord(result.declaration).getKind() ==
             DeclarationKind::Enum &&
         !hasEnumPayload(program, signature.result) && !signature.canThrow) {
       return;

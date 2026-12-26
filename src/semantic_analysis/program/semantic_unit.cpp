@@ -15,13 +15,13 @@
 namespace sun::semantic_analysis::program {
 
 SemanticNodeId SemanticUnit::getCallableBody(DeclarationId id) const {
-  declarations().get<CallableDeclarationRecord>(id);
+  declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   const auto found = callableBodies_.find(id);
   return found == callableBodies_.end() ? SemanticNodeId{} : found->second;
 }
 
 SemanticNodeId SemanticUnit::getGlobalInitializer(DeclarationId id) const {
-  declarations().get<VariableDeclarationRecord>(id);
+  declarations().getDefinedRecord<VariableDeclarationRecord>(id);
   const auto found = globalInitializers_.find(id);
   return found == globalInitializers_.end() ? SemanticNodeId{} : found->second;
 }
@@ -70,7 +70,7 @@ const semantic_analysis::PersistentTypeId& SemanticUnit::persistentId(
 
 const semantic_analysis::PersistentDeclarationId& SemanticUnit::persistentId(
     DeclarationId id) const {
-  return assigned(declarations().get(id).persistentId);
+  return assigned(declarations().getDefinedRecord(id).persistentId);
 }
 
 const std::string& SemanticUnit::artifactIdentity(DeclarationId id) const {

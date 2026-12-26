@@ -368,7 +368,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
         llvm::SmallVector<llvm::Metadata*, 8> fields;
         unsigned index = 0;
         for (auto member : nominalMembers(program, type)) {
-          const auto& field = program.declarations().get(member);
+          const auto& field = program.declarations().getDefinedRecord(member);
           auto* fieldStorage = storage->getElementType(index);
           fields.push_back(di_->createMemberType(
               forward, field.name, cu_->getFile(), 0,
@@ -399,12 +399,14 @@ DIType* DebugInfoBuilder::resolveSemanticType(
         break;
       }
       const auto& enumeration =
-          program.declarations().get<EnumDeclarationRecord>(type.declaration);
+          program.declarations().getDefinedRecord<EnumDeclarationRecord>(
+              type.declaration);
       const auto& integer = program.types().get(enumeration.underlyingType);
       llvm::SmallVector<llvm::Metadata*, 8> variants;
       for (auto member : nominalMembers(program, type)) {
         const auto& variant =
-            program.declarations().get<VariantDeclarationRecord>(member);
+            program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+                member);
         variants.push_back(di_->createEnumerator(
             variant.name, *variant.variantTag, !integer.isSigned));
       }

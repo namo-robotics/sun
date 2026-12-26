@@ -155,14 +155,17 @@ For example, `FunctionDeclarationRecord` inherits callable data through
 interface records also inherit from `GenericDeclarationRecord`. Shared consumers
 read optional data through base accessors, which return empty values when the
 fields do not apply. Mutations use the corresponding concrete or shared base type.
-`declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
-type and returns a read-only reference. The builder's `getDeclaration(id)` returns
-an owned clone, preserving the concrete type and excluding aliases to stored data.
-The session and published unit use the same [declaration registry](../README.md#declarationrecord)
-implementation. Registration creates `Reserved` metadata; only
-`SemanticUnitBuilder` defines a record. `getDeclarationRecord` accepts registered
-metadata, while `get` requires a `Defined` record. Reference and catch bindings
-retain their original source kind for library compatibility.
+`declarations().getDefinedRecord<FunctionDeclarationRecord>(id)` checks the
+concrete kind and returns a read-only reference. The builder's `getDeclaration(id)`
+returns an owned clone without aliases to stored data.
+
+The session and published unit use the same [declaration registry](../README.md#declarationrecord).
+`getDeclarationRecord(id, requiredState)` defaults to `Registered`, allowing
+unfinished or failed metadata. `getDeclaredRecord` accepts `Declared`, `Defining`,
+or `Defined`; `getDefinedRecord` requires `Defined`. Both helpers reject failures
+and delegate to the common getter, which rejects other requested states. These
+checks remain serial. Reference and catch bindings retain their source kind for
+library compatibility.
 
 Callable body roots belong to the semantic unit's `callableBodies_` table, keyed
 by declaration local ID. `finishFunctionConstruction` and

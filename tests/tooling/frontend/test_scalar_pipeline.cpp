@@ -767,7 +767,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesSymbolsAndScalarABI) {
   ASSERT_NE(analysis.semanticUnit, nullptr);
   const auto& program = *analysis.semanticUnit;
   for (auto id : program.declarations().ids()) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.name == "first") {
       artifactHash = declaration.bundleHash;
     }
@@ -994,7 +994,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignIds) {
   llvm::LLVMContext context;
   sun::codegen::LLVMTypeResolver resolver(context);
   auto foreignType = second->declarations()
-                         .get(second->declarations().ids().front())
+                         .getDefinedRecord(second->declarations().ids().front())
                          .getType();
   EXPECT_THROW(resolver.resolveDirectFunctionSignature(*first, foreignType),
                SunError);
@@ -1746,7 +1746,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsUnsafeBoundaries) {
     boundaries += checked->tree().node(id).kind() == SemanticNodeKind::Unsafe;
   }
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     if (declaration.definition == DefinitionKind::Foreign) {
       ++foreign;
       EXPECT_EQ(declaration.getExternalSymbol(), "abs");
@@ -1900,7 +1900,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PublishesSpecializationsOnce) {
   size_t templates = 0, instances = 0;
   DeclarationId instance;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     templates += declaration.definition == DefinitionKind::Template;
     if (declaration.getSpecialization()) {
       ++instances;
@@ -1940,7 +1940,7 @@ TEST(Tooling_Frontend_ScalarPipeline, SharesSpecializationSourceIdentity) {
       *syntax, sun::support::blake3Hex("generic-origins")));
   std::vector<SourceOrigin> origins;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     if (declaration.getSpecialization()) {
       origins.push_back(
           checked->tree().node(checked->getCallableBody(id)).origin);
@@ -3002,12 +3002,12 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsNamedReferenceLifetimes) {
       *syntax, sun::support::blake3Hex("named-reference-contract"));
   bool found = false;
   for (auto id : program->declarations().ids()) {
-    const auto& declaration = program->declarations().get(id);
+    const auto& declaration = program->declarations().getDefinedRecord(id);
     if (declaration.name != "pick") {
       continue;
     }
     const auto& function =
-        program->declarations().get<FunctionDeclarationRecord>(id);
+        program->declarations().getDefinedRecord<FunctionDeclarationRecord>(id);
     ASSERT_EQ(function.lifetimeParameters.size(), 2u);
     const auto& signature = program->types().get(function.type);
     EXPECT_EQ(signature.parameters[0], signature.parameters[1]);

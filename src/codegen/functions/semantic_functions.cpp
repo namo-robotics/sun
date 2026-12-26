@@ -34,7 +34,7 @@ void FunctionGenerator::forwardDeclareFunction(
     semantic_analysis::program::DeclarationId id) {
   const auto& program = state_.semanticUnit();
   const auto& declaration =
-      program.declarations().get<CallableDeclarationRecord>(id);
+      program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   const auto& symbol = declaration.externalSymbol;
   if (declaration.definition == DefinitionKind::Foreign) {
     const auto& signature = program.types().get(declaration.type);
@@ -44,11 +44,12 @@ void FunctionGenerator::forwardDeclareFunction(
     const auto signedInteger = [&](TypeId id) {
       const auto* type = &program.types().get(id);
       if (type->kind == TypeKind::Nominal &&
-          program.declarations().get(type->declaration).getKind() ==
-              DeclarationKind::Enum) {
+          program.declarations()
+                  .getDefinedRecord(type->declaration)
+                  .getKind() == DeclarationKind::Enum) {
         type = &program.types().get(
             program.declarations()
-                .get<EnumDeclarationRecord>(type->declaration)
+                .getDefinedRecord<EnumDeclarationRecord>(type->declaration)
                 .underlyingType);
       }
       return type->kind == TypeKind::Integer && type->isSigned;
@@ -140,7 +141,7 @@ void FunctionGenerator::codegenFunc(
     semantic_analysis::program::DeclarationId id) {
   const auto& program = state_.semanticUnit();
   const auto& declaration =
-      program.declarations().get<CallableDeclarationRecord>(id);
+      program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   auto* function = functions().lookupFunctionById(id);
   CodegenState::ReturnGuard restoreReturn(state_);
   state_.frame.canError = program.types().get(declaration.type).canThrow;
@@ -163,10 +164,10 @@ void FunctionGenerator::codegenFunc(
     ctx.builder->CreateRetVoid();
   }
   if (declaration.owner &&
-      program.declarations().get(declaration.owner).getKind() ==
+      program.declarations().getDefinedRecord(declaration.owner).getKind() ==
           DeclarationKind::Class &&
       program.declarations()
-              .get<ClassDeclarationRecord>(declaration.owner)
+              .getDefinedRecord<ClassDeclarationRecord>(declaration.owner)
               .destructor == id) {
     gen_.exceptionGenerator().protectDestructor(function);
   }

@@ -37,7 +37,7 @@ const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {
   }
   return program_->declarations_.getDeclarationState(id) ==
                  DeclarationState::Defined
-             ? &program_->declarations().get(id)
+             ? &program_->declarations().getDefinedRecord(id)
              : nullptr;
 }
 

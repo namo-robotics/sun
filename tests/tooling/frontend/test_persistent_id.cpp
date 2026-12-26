@@ -572,7 +572,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   builder.defineDeclaration(id, record);
   auto published = builder.publish();
   registry.bindSourceIdentity(id, bundle, 2);
-  EXPECT_FALSE(published->declarations().get(id).persistentId);
+  EXPECT_FALSE(published->declarations().getDefinedRecord(id).persistentId);
   EXPECT_TRUE(registry.getPersistentId(id));
 }
 
@@ -647,7 +647,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
   }
   EXPECT_EQ(published->persistentId(id),
             PersistentDeclarationId::original(bundle, 2));
-  EXPECT_EQ(published->declarations().get(id).name, "example");
+  EXPECT_EQ(published->declarations().getDefinedRecord(id).name, "example");
   EXPECT_EQ(published->linkerSymbol(id, "module"),
             PersistentDeclarationId::original(bundle, 2).symbol("module"));
 }

@@ -88,10 +88,10 @@ llvm::Value* CodegenVisitor::codegen(
         test = ctx.builder->getFalse();
         for (auto variant : arm.variants) {
           auto* matches = ctx.builder->CreateICmpEQ(
-              tag,
-              ctx.builder->getInt32(*program.declarations()
-                                         .get<VariantDeclarationRecord>(variant)
-                                         .variantTag));
+              tag, ctx.builder->getInt32(
+                       *program.declarations()
+                            .getDefinedRecord<VariantDeclarationRecord>(variant)
+                            .variantTag));
           test = ctx.builder->CreateOr(test, matches);
         }
       }
@@ -108,7 +108,8 @@ llvm::Value* CodegenVisitor::codegen(
     if (consuming && !arm.variants.empty()) {
       const auto variant = arm.variants.front();
       const auto& description =
-          program.declarations().get<VariantDeclarationRecord>(variant);
+          program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+              variant);
       auto* view = typeResolver.getEnumVariantStruct(program, variant);
       for (size_t index = 0; index < description.payloadTypes.size(); ++index) {
         auto* field = ctx.builder->CreateStructGEP(
@@ -164,7 +165,8 @@ llvm::Value* CodegenVisitor::codegen(
           for (size_t index = 0; index < arm.variants.size(); ++index) {
             const auto variant = arm.variants[index];
             const auto& description =
-                program.declarations().get<VariantDeclarationRecord>(variant);
+                program.declarations()
+                    .getDefinedRecord<VariantDeclarationRecord>(variant);
             llvm::BasicBlock* remaining = nullptr;
             if (index + 1 < arm.variants.size()) {
               auto* selected = llvm::BasicBlock::Create(

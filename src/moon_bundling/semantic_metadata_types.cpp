@@ -41,7 +41,7 @@ std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
     case LifetimeKind::Receiver:
       return "this";
     case LifetimeKind::Parameter:
-      return program.declarations().get(lifetime.parameter).name;
+      return program.declarations().getDefinedRecord(lifetime.parameter).name;
   }
   support::logAndThrowError("Unknown exported lifetime kind");
 }
@@ -69,11 +69,13 @@ pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
       output.set_base_name("f" + std::to_string(type.bitWidth));
       break;
     case TypeKind::Nominal: {
-      const auto& declaration = program.declarations().get(type.declaration);
+      const auto& declaration =
+          program.declarations().getDefinedRecord(type.declaration);
       const auto origin = declaration.getSpecialization()
                               ? declaration.getSpecialization()->origin
                               : type.declaration;
-      output.set_base_name(program.declarations().get(origin).name);
+      output.set_base_name(
+          program.declarations().getDefinedRecord(origin).name);
       output.set_declaration_persistent_id(
           program.persistentId(origin).encoding());
       if (declaration.getSpecialization()) {
@@ -137,11 +139,12 @@ void exportSemanticConstant(const SemanticUnit& program,
   const auto& type = program.types().get(value.type);
   const auto& representation =
       type.kind == TypeKind::Nominal &&
-              program.declarations().get(type.declaration).getKind() ==
-                  DeclarationKind::Enum
+              program.declarations()
+                      .getDefinedRecord(type.declaration)
+                      .getKind() == DeclarationKind::Enum
           ? program.types().get(
                 program.declarations()
-                    .get<EnumDeclarationRecord>(type.declaration)
+                    .getDefinedRecord<EnumDeclarationRecord>(type.declaration)
                     .underlyingType)
           : type;
   switch (value.kind) {

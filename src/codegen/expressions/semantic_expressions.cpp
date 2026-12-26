@@ -89,7 +89,7 @@ void CodegenVisitor::codegen(
   }
   const auto declarations = program.declarations().ids();
   for (auto id : declarations) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.getKind() == DeclarationKind::Class &&
         declaration.getType()) {
       sun::abi::recordClassLayout(
@@ -100,15 +100,15 @@ void CodegenVisitor::codegen(
   }
   const bool usesExceptions =
       std::any_of(declarations.begin(), declarations.end(), [&](auto id) {
-        const auto& declaration = program.declarations().get(id);
+        const auto& declaration = program.declarations().getDefinedRecord(id);
         if (declaration.getKind() == DeclarationKind::Class) {
           return program.declarations()
-              .get<ClassDeclarationRecord>(id)
+              .getDefinedRecord<ClassDeclarationRecord>(id)
               .isException;
         }
         if (declaration.getKind() == DeclarationKind::Function &&
             program.declarations()
-                .get<FunctionDeclarationRecord>(id)
+                .getDefinedRecord<FunctionDeclarationRecord>(id)
                 .templateCanThrow) {
           return true;
         }
@@ -121,27 +121,31 @@ void CodegenVisitor::codegen(
     module->addModuleFlag(llvm::Module::Max, "sun.exceptions.bounded", 1);
   }
   for (auto id : program.declarations().ids()) {
-    if ((program.declarations().get(id).getKind() ==
+    if ((program.declarations().getDefinedRecord(id).getKind() ==
              DeclarationKind::Function ||
-         program.declarations().get(id).getKind() == DeclarationKind::Lambda) &&
-        program.declarations().get(id).definition != DefinitionKind::Template &&
-        program.declarations().get(id).definition != DefinitionKind::Contract) {
+         program.declarations().getDefinedRecord(id).getKind() ==
+             DeclarationKind::Lambda) &&
+        program.declarations().getDefinedRecord(id).definition !=
+            DefinitionKind::Template &&
+        program.declarations().getDefinedRecord(id).definition !=
+            DefinitionKind::Contract) {
       functions_.forwardDeclareFunction(id);
     }
   }
   variables.declareSemanticGlobals();
   for (auto id : program.declarations().ids()) {
-    if ((program.declarations().get(id).getKind() ==
+    if ((program.declarations().getDefinedRecord(id).getKind() ==
              DeclarationKind::Function ||
-         program.declarations().get(id).getKind() == DeclarationKind::Lambda)) {
-      if (program.declarations().get(id).definition ==
+         program.declarations().getDefinedRecord(id).getKind() ==
+             DeclarationKind::Lambda)) {
+      if (program.declarations().getDefinedRecord(id).definition ==
           DefinitionKind::Executable) {
         functions_.codegenFunc(id);
       }
     }
   }
   for (auto id : program.declarations().ids()) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.getKind() == DeclarationKind::Function &&
         declaration.getExternalSymbol() == "main" &&
         program.types().get(declaration.getType()).canThrow) {
@@ -994,7 +998,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
       const auto selected =
           static_cast<const FunctionValueNode&>(node).function;
       auto* target = functions.lookupFunctionById(selected);
-      if (program.declarations().get(selected).definition !=
+      if (program.declarations().getDefinedRecord(selected).definition !=
           DefinitionKind::Foreign) {
         return target;
       }
@@ -1113,8 +1117,10 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         return value;
       }
       auto* target = functions.lookupFunctionById(call.callee);
-      if (state_.semanticUnit().declarations().get(call.callee).definition ==
-          DefinitionKind::Foreign) {
+      if (state_.semanticUnit()
+              .declarations()
+              .getDefinedRecord(call.callee)
+              .definition == DefinitionKind::Foreign) {
         std::vector<abi::PreparedArg> prepared;
         for (auto* argument : arguments) {
           prepared.push_back({argument});
@@ -1137,10 +1143,11 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         return result;
       }
       auto* receiver = arguments.empty() ? nullptr : arguments.front();
-      const auto owner = program.declarations().get(call.callee).owner;
-      if (owner && (program.declarations().get(owner).getKind() ==
+      const auto owner =
+          program.declarations().getDefinedRecord(call.callee).owner;
+      if (owner && (program.declarations().getDefinedRecord(owner).getKind() ==
                         DeclarationKind::Class ||
-                    program.declarations().get(owner).getKind() ==
+                    program.declarations().getDefinedRecord(owner).getKind() ==
                         DeclarationKind::Interface)) {
         arguments.front() =
             materializeMethodClosure(target, receiver, "method.closure");

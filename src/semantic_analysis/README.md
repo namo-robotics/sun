@@ -1,3 +1,14 @@
+<!--
+Agents: Maintain this README using the following structure:
+- Overview (concise)
+- Architecture at a glance
+- High-level flow of operations
+- Core Data Structures
+
+Keep the content concise. Update existing sections instead of appending new ones.
+Do not add implementation details or change history unless explicitly requested.
+-->
+
 # Semantic analysis
 
 `SemanticAnalyzer` resolves declarations and types, checks expressions and

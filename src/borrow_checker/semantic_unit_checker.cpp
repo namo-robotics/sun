@@ -100,12 +100,12 @@ bool floating(const SemanticUnit& program, TypeId id) {
 bool scalar(const SemanticUnit& program, TypeId id) {
   const auto& type = program.types().get(id);
   if (type.kind == TypeKind::Nominal &&
-      program.declarations().get(type.declaration).getKind() ==
+      program.declarations().getDefinedRecord(type.declaration).getKind() ==
           DeclarationKind::Enum) {
     return std::all_of(nominalMembers(program, type).begin(),
                        nominalMembers(program, type).end(), [&](auto member) {
                          return program.declarations()
-                             .get<VariantDeclarationRecord>(member)
+                             .getDefinedRecord<VariantDeclarationRecord>(member)
                              .payloadTypes.empty();
                        });
   }
@@ -128,7 +128,8 @@ bool ownedAggregate(const SemanticUnit& program, TypeId id) {
   if (isClassValue(program, id)) {
     return std::all_of(nominalMembers(program, type).begin(),
                        nominalMembers(program, type).end(), [&](auto member) {
-                         const auto& field = program.declarations().get(member);
+                         const auto& field =
+                             program.declarations().getDefinedRecord(member);
                          return field.getKind() == DeclarationKind::Function ||
                                 (field.getKind() == DeclarationKind::Field &&
                                  (scalar(program, field.getType()) ||
@@ -142,7 +143,8 @@ bool ownedAggregate(const SemanticUnit& program, TypeId id) {
         nominalMembers(program, type).begin(),
         nominalMembers(program, type).end(), [&](auto member) {
           const auto& variant =
-              program.declarations().get<VariantDeclarationRecord>(member);
+              program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+                  member);
           return std::all_of(variant.payloadTypes.begin(),
                              variant.payloadTypes.end(), [&](auto payload) {
                                return scalar(program, payload) ||
@@ -182,13 +184,14 @@ bool containsReferences(const SemanticUnit& program, TypeId id) {
       pending.push_back(type.element);
     }
     if (isClassValue(program, current)) {
-      const auto& declaration = program.declarations().get(type.declaration);
+      const auto& declaration =
+          program.declarations().getDefinedRecord(type.declaration);
       if (declaration.getSpecialization()) {
         const auto& arguments = declaration.getSpecialization()->arguments;
         pending.insert(pending.end(), arguments.begin(), arguments.end());
       }
       for (auto member : nominalMembers(program, type)) {
-        const auto& field = program.declarations().get(member);
+        const auto& field = program.declarations().getDefinedRecord(member);
         if (field.getKind() == DeclarationKind::Field) {
           pending.push_back(field.getType());
         }
@@ -196,9 +199,10 @@ bool containsReferences(const SemanticUnit& program, TypeId id) {
     }
     if (hasEnumPayload(program, current)) {
       for (auto member : nominalMembers(program, type)) {
-        const auto& payloads = program.declarations()
-                                   .get<VariantDeclarationRecord>(member)
-                                   .payloadTypes;
+        const auto& payloads =
+            program.declarations()
+                .getDefinedRecord<VariantDeclarationRecord>(member)
+                .payloadTypes;
         pending.insert(pending.end(), payloads.begin(), payloads.end());
       }
     }
@@ -228,11 +232,11 @@ unsigned scalarWidth(const SemanticUnit& program, TypeId id) {
 /** Recognize storage whose lifetime spans the program rather than a function.
  */
 bool globalVariable(const SemanticUnit& program, DeclarationId id) {
-  const auto& declaration = program.declarations().get(id);
+  const auto& declaration = program.declarations().getDefinedRecord(id);
   return declaration.getKind() == DeclarationKind::Variable &&
-         (!declaration.owner ||
-          program.declarations().get(declaration.owner).getKind() ==
-              DeclarationKind::Module);
+         (!declaration.owner || program.declarations()
+                                        .getDefinedRecord(declaration.owner)
+                                        .getKind() == DeclarationKind::Module);
 }
 
 /** Select borrow-checker storage using the published declaration ownership
@@ -267,11 +271,11 @@ struct BorrowStorageSelection {
     /** Add storage declarations while excluding nested callables and type
      * declarations. */
     const auto addStorage = [&](DeclarationId id) {
-      const auto& declaration = declarations.get(id);
+      const auto& declaration = declarations.getDefinedRecord(id);
       const auto kind = declaration.getKind();
       if (kind == DeclarationKind::Parameter && declaration.owner) {
         const auto* owner = dynamic_cast<const CallableDeclarationRecord*>(
-            &declarations.get(declaration.owner));
+            &declarations.getDefinedRecord(declaration.owner));
         if (owner && owner->variadicParameter == id) {
           return;
         }
@@ -287,7 +291,8 @@ struct BorrowStorageSelection {
     }
     if (function) {
       for (const auto& capture :
-           declarations.get<CallableDeclarationRecord>(function).captures) {
+           declarations.getDefinedRecord<CallableDeclarationRecord>(function)
+               .captures) {
         addStorage(capture.declaration);
       }
     }
@@ -373,7 +378,7 @@ class SemanticUnitChecker {
       return;
     }
     for (auto member : nominalMembers(program, program.types().get(type))) {
-      const auto& field = program.declarations().get(member);
+      const auto& field = program.declarations().getDefinedRecord(member);
       if (field.getKind() != DeclarationKind::Field) {
         continue;
       }
@@ -535,7 +540,7 @@ class SemanticUnitChecker {
   void refreshLoans(StorageOrigins& origins) const {
     for (auto& origin : origins) {
       if (origin.loan &&
-          program.declarations().get(origin.loan).getKind() !=
+          program.declarations().getDefinedRecord(origin.loan).getKind() !=
               DeclarationKind::Parameter &&
           !loans.isActiveRef(loanKey(origin.loan))) {
         origin.loan = {};
@@ -567,7 +572,7 @@ class SemanticUnitChecker {
     for (auto declaration : program.declarations().ids()) {
       const auto key = "'" + loanKey(declaration) + "'";
       const auto name =
-          "'" + program.declarations().get(declaration).name + "'";
+          "'" + program.declarations().getDefinedRecord(declaration).name + "'";
       size_t offset = 0;
       while ((offset = message.find(key, offset)) != std::string::npos) {
         message.replace(offset, key.size(), name);
@@ -620,7 +625,8 @@ class SemanticUnitChecker {
       return;
     }
     const auto& callable =
-        program.declarations().get<CallableDeclarationRecord>(function);
+        program.declarations().getDefinedRecord<CallableDeclarationRecord>(
+            function);
     for (const auto& capture : callable.captures) {
       if (ownedAggregate(program, capture.type)) {
         requireInitialized(StorageOrigins{{capture.declaration, {}}},
@@ -635,7 +641,7 @@ class SemanticUnitChecker {
     const auto& node = program.tree().node(id);
     if (const auto* closure = dynamic_cast<const ClosureNode*>(&node)) {
       const auto& callable =
-          program.declarations().get<CallableDeclarationRecord>(
+          program.declarations().getDefinedRecord<CallableDeclarationRecord>(
               closure->function);
       return {{&callable.lifetimes, callable.receiver}};
     }
@@ -652,9 +658,10 @@ class SemanticUnitChecker {
             found != callableTargets.end()) {
           return found->second;
         }
-        return {
-            {&program.declarations().get(storage->declaration).getLifetimes(),
-             {}}};
+        return {{&program.declarations()
+                      .getDefinedRecord(storage->declaration)
+                      .getLifetimes(),
+                 {}}};
       }
     }
     return {};
@@ -665,7 +672,8 @@ class SemanticUnitChecker {
     if (!origin.declaration) {
       return false;
     }
-    const auto& declaration = program.declarations().get(origin.declaration);
+    const auto& declaration =
+        program.declarations().getDefinedRecord(origin.declaration);
     return declaration.getKind() == DeclarationKind::Parameter &&
            (origin.carried || program.types().get(declaration.getType()).kind ==
                                   TypeKind::Reference);
@@ -691,8 +699,10 @@ class SemanticUnitChecker {
     if (allowed && externalTarget) {
       allowed = externalSource;
       if (allowed) {
-        const auto& from = program.declarations().get(source.declaration);
-        const auto& to = program.declarations().get(target.declaration);
+        const auto& from =
+            program.declarations().getDefinedRecord(source.declaration);
+        const auto& to =
+            program.declarations().getDefinedRecord(target.declaration);
         const auto first = from.getLifetimes().lifetime;
         const auto second = to.getLifetimes().lifetime;
         allowed = initializing || source.declaration == target.declaration ||
@@ -712,10 +722,13 @@ class SemanticUnitChecker {
         }
         if (!allowed && to.name == "this" &&
             first.kind == LifetimeKind::Parameter) {
-          const auto& binder = program.declarations().get(first.parameter);
-          allowed = program.declarations().get(binder.owner).getKind() ==
-                        DeclarationKind::Class &&
-                    program.declarations().get(to.owner).owner == binder.owner;
+          const auto& binder =
+              program.declarations().getDefinedRecord(first.parameter);
+          allowed =
+              program.declarations().getDefinedRecord(binder.owner).getKind() ==
+                  DeclarationKind::Class &&
+              program.declarations().getDefinedRecord(to.owner).owner ==
+                  binder.owner;
         }
       }
     } else if (allowed && !externalSource && target.declaration) {
@@ -754,7 +767,7 @@ class SemanticUnitChecker {
     const auto getArgumentLifetimes =
         [&](size_t index) -> const LifetimeContract& {
       if (receiverArgumentCount && index == 0) {
-        return program.declarations().get(receiver).getLifetimes();
+        return program.declarations().getDefinedRecord(receiver).getLifetimes();
       }
       return contract.parameters.at(index - receiverArgumentCount);
     };
@@ -768,7 +781,9 @@ class SemanticUnitChecker {
           (life.kind == LifetimeKind::Receiver ||
            (life.kind == LifetimeKind::Parameter &&
             program.declarations()
-                    .get(program.declarations().get(life.parameter).owner)
+                    .getDefinedRecord(program.declarations()
+                                          .getDefinedRecord(life.parameter)
+                                          .owner)
                     .getKind() == DeclarationKind::Class))) {
         const auto& origins =
             borrowedStorage.at(call.arguments[source].index());
@@ -809,10 +824,12 @@ class SemanticUnitChecker {
                    destination.kind == LifetimeKind::Parameter &&
                    life.parameter == destination.parameter;
         if (life.kind == LifetimeKind::Parameter) {
-          const auto& binder = program.declarations().get(life.parameter);
-          related |= target == 0 && receiverArgumentCount &&
-                     program.declarations().get(binder.owner).getKind() ==
-                         DeclarationKind::Class;
+          const auto& binder =
+              program.declarations().getDefinedRecord(life.parameter);
+          related |=
+              target == 0 && receiverArgumentCount &&
+              program.declarations().getDefinedRecord(binder.owner).getKind() ==
+                  DeclarationKind::Class;
           for (const auto& argument : getArgumentLifetimes(target).arguments) {
             related |= argument.kind == LifetimeKind::Parameter &&
                        argument.parameter == life.parameter;
@@ -965,11 +982,12 @@ class SemanticUnitChecker {
   void requireUnmatchedStorage(DeclarationId declaration,
                                SemanticNodeId operation) const {
     if (declaration && matchedStorage.contains(declaration.index())) {
-      logAndThrowError("cannot move '" +
-                           program.declarations().get(declaration).name +
-                           "' while it is being matched — its payloads are "
-                           "borrowed by the match arms",
-                       position(operation));
+      logAndThrowError(
+          "cannot move '" +
+              program.declarations().getDefinedRecord(declaration).name +
+              "' while it is being matched — its payloads are "
+              "borrowed by the match arms",
+          position(operation));
     }
   }
 
@@ -1025,7 +1043,9 @@ class SemanticUnitChecker {
         if (below(field, origin) && !initialized.contains(fieldKey)) {
           throw buildBorrowCheckError(
               {{"cannot use '" +
-                    program.declarations().get(origin.declaration).name +
+                    program.declarations()
+                        .getDefinedRecord(origin.declaration)
+                        .name +
                     "' as a whole: its field '" + field.name +
                     "' was moved out",
                 position(operation),
@@ -1093,7 +1113,7 @@ class SemanticUnitChecker {
     if (!declaration || initialized.contains(declaration.index())) {
       return;
     }
-    const auto& record = program.declarations().get(declaration);
+    const auto& record = program.declarations().getDefinedRecord(declaration);
     const auto& span =
         program.source(program.tree().node(operation).origin.syntax);
     const auto& location = span;
@@ -1266,13 +1286,14 @@ class SemanticUnitChecker {
     if (!node ||
         (!globalVariable(program, node->declaration) &&
          (!function ||
-          (program.declarations().get(node->declaration).owner != function &&
+          (program.declarations().getDefinedRecord(node->declaration).owner !=
+               function &&
            !capturedStorage.contains(node->declaration.index()))))) {
       logAndThrowError(
           "Scalar checking requires a global or storage owned by the current "
           "function");
     }
-    if (program.declarations().get(node->declaration).definition ==
+    if (program.declarations().getDefinedRecord(node->declaration).definition ==
             DefinitionKind::Foreign &&
         !unsafeDepth) {
       logAndThrowError(
@@ -1317,10 +1338,11 @@ class SemanticUnitChecker {
         const auto root = origin.declaration;
         requireUnmatchedStorage(root, id);
         if (callBorrows.contains(root.index())) {
-          logAndThrowError("cannot move '" +
-                               program.declarations().get(root).name +
-                               "' while the same call borrows it",
-                           position(id));
+          logAndThrowError(
+              "cannot move '" +
+                  program.declarations().getDefinedRecord(root).name +
+                  "' while the same call borrows it",
+              position(id));
         }
         const auto active = loans.getActiveLoans(loanKey(root));
         if (program.tree().node(source).kind() == SemanticNodeKind::Field &&
@@ -1330,7 +1352,8 @@ class SemanticUnitChecker {
         }
         if (!active.empty() || origin.loan) {
           throw buildBorrowCheckError(
-              {{"cannot move out of '" + program.declarations().get(root).name +
+              {{"cannot move out of '" +
+                    program.declarations().getDefinedRecord(root).name +
                     "' because it is borrowed",
                 position(id),
                 {}}});
@@ -1445,7 +1468,7 @@ class SemanticUnitChecker {
     nextFieldKey = program.declarations().maximumLocalId();
     for (auto position : storageSelection.selectStoragePositions(function)) {
       const auto id = program.declarations().ids()[position];
-      const auto& declaration = program.declarations().get(id);
+      const auto& declaration = program.declarations().getDefinedRecord(id);
       auto type = declaration.getType();
       if (program.types().get(type).kind == TypeKind::Reference) {
         type = program.types().get(type).element;
@@ -1460,14 +1483,15 @@ class SemanticUnitChecker {
     }
     if (function) {
       const auto& record =
-          program.declarations().get<CallableDeclarationRecord>(function);
+          program.declarations().getDefinedRecord<CallableDeclarationRecord>(
+              function);
       result = program.types().get(record.type).result;
       for (const auto& capture : record.captures) {
         capturedStorage.insert(capture.declaration.index());
         if (program.types().get(capture.type).kind == TypeKind::Reference &&
             program.types()
                     .get(program.declarations()
-                             .get(capture.declaration)
+                             .getDefinedRecord(capture.declaration)
                              .getType())
                     .kind != TypeKind::Reference) {
           capturedBorrows[capture.declaration.index()] =
@@ -1486,7 +1510,7 @@ class SemanticUnitChecker {
       const auto initializeParameter = [&](DeclarationId parameter) {
         initializeStorage({parameter, {}});
         const auto parameterType =
-            program.declarations().get(parameter).getType();
+            program.declarations().getDefinedRecord(parameter).getType();
         const auto& selected = program.types().get(parameterType);
         if ((selected.kind != TypeKind::Reference &&
              containsReferences(program, parameterType)) ||
@@ -1496,7 +1520,9 @@ class SemanticUnitChecker {
               {parameter, parameter, {}, {}, true}};
         }
         if (program.types()
-                .get(program.declarations().get(parameter).getType())
+                .get(program.declarations()
+                         .getDefinedRecord(parameter)
+                         .getType())
                 .kind == TypeKind::Reference) {
           referenceTargets[parameter.index()] = {
               {parameter, parameter, {}, {}, false, selected.isMutable}};
@@ -1740,8 +1766,9 @@ class SemanticUnitChecker {
               continue;
             }
             if (program.types().get(node.type).isMutable &&
-                program.declarations().get(origin.declaration).getKind() !=
-                    DeclarationKind::Parameter) {
+                program.declarations()
+                        .getDefinedRecord(origin.declaration)
+                        .getKind() != DeclarationKind::Parameter) {
               for (const auto& [owner, retained] : aggregateTargets) {
                 if (owner == origin.declaration.index() ||
                     (origin.accessOwner &&
@@ -1759,7 +1786,7 @@ class SemanticUnitChecker {
                   throw buildBorrowCheckError(
                       {{"cannot modify '" +
                             program.declarations()
-                                .get(origin.declaration)
+                                .getDefinedRecord(origin.declaration)
                                 .name +
                             "' while an owner retains its storage through a "
                             "borrow",
@@ -1770,11 +1797,12 @@ class SemanticUnitChecker {
             }
             if (!origin.loan &&
                 !loans.isActiveRef(loanKey(origin.declaration)) &&
-                !containsReferences(
-                    program,
-                    program.declarations().get(origin.declaration).getType()) &&
+                !containsReferences(program,
+                                    program.declarations()
+                                        .getDefinedRecord(origin.declaration)
+                                        .getType()) &&
                 (scalar(program, program.declarations()
-                                     .get(origin.declaration)
+                                     .getDefinedRecord(origin.declaration)
                                      .getType()) ||
                  !origin.fieldPath.empty())) {
               continue;
@@ -1796,7 +1824,7 @@ class SemanticUnitChecker {
                 continue;
               }
               const auto& declaration =
-                  program.declarations().get(origin.declaration);
+                  program.declarations().getDefinedRecord(origin.declaration);
               if (declaration.getKind() == DeclarationKind::Variable &&
                   static_cast<const VariableDeclarationRecord&>(declaration)
                       .isConst) {
@@ -1946,8 +1974,9 @@ class SemanticUnitChecker {
         }
         if (construct.constructor &&
             program.types()
-                .get(
-                    program.declarations().get(construct.constructor).getType())
+                .get(program.declarations()
+                         .getDefinedRecord(construct.constructor)
+                         .getType())
                 .canThrow) {
           recordExceptionalEdge();
         }
@@ -2006,14 +2035,15 @@ class SemanticUnitChecker {
                                      : DeclarationId{};
         if (assign.initializes && program.tree().node(assign.storage).kind() ==
                                       SemanticNodeKind::Field) {
-          if (!function || !program.declarations()
-                                .get<FunctionDeclarationRecord>(function)
-                                .isConstructor) {
+          if (!function ||
+              !program.declarations()
+                   .getDefinedRecord<FunctionDeclarationRecord>(function)
+                   .isConstructor) {
             logAndThrowError("Only a constructor may start a field's lifetime");
           }
         } else if (assign.initializes) {
           if (!declaration || initialized.contains(declaration.index()) ||
-              program.declarations().get(declaration).getKind() !=
+              program.declarations().getDefinedRecord(declaration).getKind() !=
                   DeclarationKind::Variable ||
               program.tree().node(assign.storage).kind() !=
                   SemanticNodeKind::Storage) {
@@ -2031,8 +2061,8 @@ class SemanticUnitChecker {
             if (!destination.declaration) {
               continue;
             }
-            const auto& record =
-                program.declarations().get(destination.declaration);
+            const auto& record = program.declarations().getDefinedRecord(
+                destination.declaration);
             if (!initialized.contains(destination.declaration.index()) &&
                 !ownedAggregate(program, record.getType())) {
               logAndThrowError(
@@ -2130,12 +2160,13 @@ class SemanticUnitChecker {
           }
           if (program.tree().node(assign.storage).kind() ==
               SemanticNodeKind::Field) {
-            bool constructor = function &&
-                               program.declarations().get(function).getKind() ==
-                                   DeclarationKind::Function &&
-                               program.declarations()
-                                   .get<FunctionDeclarationRecord>(function)
-                                   .isConstructor;
+            bool constructor =
+                function &&
+                program.declarations().getDefinedRecord(function).getKind() ==
+                    DeclarationKind::Function &&
+                program.declarations()
+                    .getDefinedRecord<FunctionDeclarationRecord>(function)
+                    .isConstructor;
             for (const auto& origin :
                  borrowedStorage.at(assign.value.index())) {
               for (const auto& destination : destinations) {
@@ -2198,7 +2229,7 @@ class SemanticUnitChecker {
                   throw buildBorrowCheckError(
                       {{"cannot store this value in '" +
                             program.declarations()
-                                .get(destination.declaration)
+                                .getDefinedRecord(destination.declaration)
                                 .name +
                             "' beyond the lifetime of borrowed storage",
                         position(id),
@@ -2293,8 +2324,9 @@ class SemanticUnitChecker {
               origin.mutableBorrow = capture.mode == CaptureMode::BorrowMutable;
               if (closure.boundMethod && origin.declaration &&
                   !origin.carried &&
-                  program.declarations().get(origin.declaration).getKind() !=
-                      DeclarationKind::Parameter) {
+                  program.declarations()
+                          .getDefinedRecord(origin.declaration)
+                          .getKind() != DeclarationKind::Parameter) {
                 origin.lifetimeAnchor = origin.declaration;
               }
             }
@@ -2339,12 +2371,15 @@ class SemanticUnitChecker {
       }
       case SemanticNodeKind::FunctionValue: {
         const auto& value = static_cast<const FunctionValueNode&>(node);
-        if (program.declarations().get(value.function).definition !=
-                DefinitionKind::Executable &&
-            program.declarations().get(value.function).definition !=
-                DefinitionKind::Foreign &&
-            program.declarations().get(value.function).definition !=
-                DefinitionKind::Imported) {
+        if (program.declarations()
+                    .getDefinedRecord(value.function)
+                    .definition != DefinitionKind::Executable &&
+            program.declarations()
+                    .getDefinedRecord(value.function)
+                    .definition != DefinitionKind::Foreign &&
+            program.declarations()
+                    .getDefinedRecord(value.function)
+                    .definition != DefinitionKind::Imported) {
           logAndThrowError(
               "Function values require a migrated callable target");
         }
@@ -2370,8 +2405,8 @@ class SemanticUnitChecker {
         }
         if (call.callee) {
           const auto& callee =
-              program.declarations().get<CallableDeclarationRecord>(
-                  call.callee);
+              program.declarations()
+                  .getDefinedRecord<CallableDeclarationRecord>(call.callee);
           checkEnvironmentArguments(call, {&callee.lifetimes, callee.receiver},
                                     id);
         } else if (call.callable) {
@@ -2417,13 +2452,13 @@ class SemanticUnitChecker {
         }
         if (call.callee) {
           const auto& callee =
-              program.declarations().get<FunctionDeclarationRecord>(
-                  call.callee);
+              program.declarations()
+                  .getDefinedRecord<FunctionDeclarationRecord>(call.callee);
           if (callee.owner &&
-              program.declarations().get(callee.owner).getKind() ==
+              program.declarations().getDefinedRecord(callee.owner).getKind() ==
                   DeclarationKind::Class &&
               program.declarations()
-                      .get<ClassDeclarationRecord>(callee.owner)
+                      .getDefinedRecord<ClassDeclarationRecord>(callee.owner)
                       .destructor == call.callee) {
             for (const auto& origin :
                  borrowedStorage.at(call.arguments.front().index())) {
@@ -2529,7 +2564,7 @@ class SemanticUnitChecker {
               view->conversionKind == ConversionKind::MethodResultView &&
               view->method == function &&
               program.declarations()
-                  .get<FunctionDeclarationRecord>(function)
+                  .getDefinedRecord<FunctionDeclarationRecord>(function)
                   .isConstMethod &&
               isReadOnlyView(program, result,
                              program.tree().node(view->value).type)) {
@@ -2543,16 +2578,17 @@ class SemanticUnitChecker {
                   (origin.lifetimeAnchor &&
                    !globalVariable(program, origin.lifetimeAnchor) &&
                    program.declarations()
-                           .get(origin.lifetimeAnchor)
+                           .getDefinedRecord(origin.lifetimeAnchor)
                            .getKind() != DeclarationKind::Parameter) ||
                   (origin.declaration &&
                    !globalVariable(program, origin.declaration) &&
-                   (program.declarations().get(origin.declaration).getKind() !=
-                        DeclarationKind::Parameter ||
+                   (program.declarations()
+                            .getDefinedRecord(origin.declaration)
+                            .getKind() != DeclarationKind::Parameter ||
                     (!origin.carried &&
                      program.types()
                              .get(program.declarations()
-                                      .get(origin.declaration)
+                                      .getDefinedRecord(origin.declaration)
                                       .getType())
                              .kind != TypeKind::Reference)))) {
                 throw buildBorrowCheckError(
@@ -2611,16 +2647,18 @@ class SemanticUnitChecker {
             const auto declaration = field == fieldStorage.end()
                                          ? DeclarationId(key)
                                          : field->second.root;
-            const auto type =
-                field == fieldStorage.end()
-                    ? program.declarations().get(declaration).getType()
-                    : field->second.type;
+            const auto type = field == fieldStorage.end()
+                                  ? program.declarations()
+                                        .getDefinedRecord(declaration)
+                                        .getType()
+                                  : field->second.type;
             if (!ownedAggregate(program, type)) {
               continue;
             }
-            const auto name = field == fieldStorage.end()
-                                  ? program.declarations().get(declaration).name
-                                  : field->second.name;
+            const auto name =
+                field == fieldStorage.end()
+                    ? program.declarations().getDefinedRecord(declaration).name
+                    : field->second.name;
             throw buildBorrowCheckError(
                 {{"'" + name +
                       "' is moved inside a loop, so the next iteration would "
@@ -2947,8 +2985,9 @@ void BorrowChecker::check(
         .check(assertion);
   }
   for (const auto& initialization : program->initializationOrder()) {
-    const auto& record = program->declarations().get<VariableDeclarationRecord>(
-        initialization.declaration);
+    const auto& record =
+        program->declarations().getDefinedRecord<VariableDeclarationRecord>(
+            initialization.declaration);
     const auto initializer =
         program->getGlobalInitializer(initialization.declaration);
     if (!initializer ||
@@ -2963,7 +3002,7 @@ void BorrowChecker::check(
         .check(initializer);
   }
   for (auto id : program->declarations().ids()) {
-    const auto& declaration = program->declarations().get(id);
+    const auto& declaration = program->declarations().getDefinedRecord(id);
     /** Source binders describe generic syntax without runtime storage. */
     if (declaration.getKind() == DeclarationKind::TypeParameter) {
       continue;
@@ -2971,7 +3010,7 @@ void BorrowChecker::check(
     if (declaration.getKind() == DeclarationKind::Parameter &&
         declaration.owner) {
       const auto* owner = dynamic_cast<const CallableDeclarationRecord*>(
-          &program->declarations().get(declaration.owner));
+          &program->declarations().getDefinedRecord(declaration.owner));
       if (owner && (owner->definition == DefinitionKind::Template ||
                     owner->variadicParameter == id)) {
         continue;
@@ -2980,7 +3019,8 @@ void BorrowChecker::check(
     if (declaration.getKind() == DeclarationKind::Function ||
         declaration.getKind() == DeclarationKind::Lambda) {
       const auto& function =
-          program->declarations().get<CallableDeclarationRecord>(id);
+          program->declarations().getDefinedRecord<CallableDeclarationRecord>(
+              id);
       if (function.definition == DefinitionKind::Template) {
         continue;
       }
@@ -3046,10 +3086,12 @@ void BorrowChecker::check(
                  *program,
                  program->types().get(declaration.getType()).element))) ||
           !declaration.owner ||
-          (program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Class &&
-           program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Interface)) {
+          (program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Class &&
+           program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Interface)) {
         logAndThrowError("Unsupported class field ownership contract");
       }
     } else if (declaration.getKind() == DeclarationKind::Enum ||
@@ -3064,14 +3106,18 @@ void BorrowChecker::check(
       }
     } else if (declaration.getKind() == DeclarationKind::LifetimeParameter) {
       if (!declaration.owner ||
-          (program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Function &&
-           program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Lambda &&
-           program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Class &&
-           program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Interface)) {
+          (program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Function &&
+           program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Lambda &&
+           program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Class &&
+           program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Interface)) {
         logAndThrowError(
             "A lifetime parameter must belong to a callable or class");
       }
@@ -3079,8 +3125,9 @@ void BorrowChecker::check(
       if ((declaration.definition != DefinitionKind::Data &&
            declaration.definition != DefinitionKind::Imported) ||
           (declaration.owner &&
-           program->declarations().get(declaration.owner).getKind() !=
-               DeclarationKind::Module)) {
+           program->declarations()
+                   .getDefinedRecord(declaration.owner)
+                   .getKind() != DeclarationKind::Module)) {
         logAndThrowError("Unsupported module in scalar borrow checking");
       }
     } else if (globalVariable(*program, id)) {
@@ -3102,10 +3149,12 @@ void BorrowChecker::check(
                       *program,
                       program->types().get(declaration.getType()).element))) ||
                !declaration.owner ||
-               (program->declarations().get(declaration.owner).getKind() !=
-                    DeclarationKind::Function &&
-                program->declarations().get(declaration.owner).getKind() !=
-                    DeclarationKind::Lambda)) {
+               (program->declarations()
+                        .getDefinedRecord(declaration.owner)
+                        .getKind() != DeclarationKind::Function &&
+                program->declarations()
+                        .getDefinedRecord(declaration.owner)
+                        .getKind() != DeclarationKind::Lambda)) {
       logAndThrowError("Unsupported declaration in scalar borrow checking");
     }
   }

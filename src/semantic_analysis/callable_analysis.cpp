@@ -10,17 +10,6 @@
 namespace sun::semantic_analysis {
 /** Implementation details for canonical callable reads. */
 namespace {
-/** Read a registered callable, or report a mismatched declaration kind. */
-const CallableDeclarationRecord& getCallableRecord(
-    const SemanticAnalysisState& state, DeclarationId id) {
-  const auto* record = dynamic_cast<const CallableDeclarationRecord*>(
-      &state.declarationRegistry.getDeclarationRecord(id));
-  if (!record) {
-    logAndThrowError("Declaration is not callable");
-  }
-  return *record;
-}
-
 /** Reject a changed or missing type when checking a prepared signature. */
 void requireSameType(const sun::types::TypePtr& expected,
                      const sun::types::TypePtr& actual) {
@@ -49,14 +38,15 @@ bool SemanticAnalysisState::isCallablePrepared(DeclarationId id) const {
   if (!id) {
     return false;
   }
-  const auto prepared = bool(getCallableRecord(*this, id).type);
+  const auto& record =
+      declarationRegistry.getDeclarationRecord<CallableDeclarationRecord>(id);
   if (declarationRegistry.getDeclarationState(id) == DeclarationState::Failed) {
     logAndThrowError("Callable declaration previously failed");
   }
-  if (prepared && !declarationRegistry.isDeclarationDeclared(id)) {
-    logAndThrowError("Callable declaration is not ready");
+  if (record.type) {
+    declarationRegistry.getDeclaredRecord(id);
   }
-  return prepared;
+  return bool(record.type);
 }
 
 const CallableAnalysisState& SemanticAnalysisState::getPendingCallableInputs(
@@ -80,7 +70,8 @@ std::vector<sun::types::TypePtr> SemanticAnalysisState::getCallableParamTypes(
     return getPendingCallableInputs(id).parameters.value_or(
         std::vector<sun::types::TypePtr>{});
   }
-  const auto& record = getCallableRecord(*this, id);
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
   const auto& signature = types->getCanonicalType(record.type);
   std::vector<sun::types::TypePtr> result;
   for (size_t i = 0;
@@ -112,7 +103,8 @@ sun::types::TypePtr SemanticAnalysisState::getCallableReturnType(
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).result;
   }
-  const auto& record = getCallableRecord(*this, id);
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
   return types->getFrontendType(types->getCanonicalType(record.type).result,
                                 record.lifetimes.results.empty()
                                     ? LifetimeContract{}
@@ -138,7 +130,8 @@ SemanticAnalysisState::getCallableVariadicTypes(DeclarationId id) const {
     return getPendingCallableInputs(id).pack.value_or(
         std::vector<sun::types::TypePtr>{});
   }
-  const auto& record = getCallableRecord(*this, id);
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
   if (!record.variadicParameter) {
     return {};
   }
@@ -156,7 +149,9 @@ SemanticAnalysisState::getCallableVariadicTypes(DeclarationId id) const {
 
 bool SemanticAnalysisState::hasCallableVariadicTypes(DeclarationId id) const {
   if (isCallablePrepared(id)) {
-    return bool(getCallableRecord(*this, id).variadicParameter);
+    const auto& record =
+        declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+    return bool(record.variadicParameter);
   }
   return getPendingCallableInputs(id).pack.has_value();
 }
@@ -175,8 +170,10 @@ std::vector<Capture> SemanticAnalysisState::getCallableCaptures(
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).captures;
   }
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
   std::vector<Capture> result;
-  for (const auto& capture : getCallableRecord(*this, id).captures) {
+  for (const auto& capture : record.captures) {
     using program::CaptureMode;
     const bool borrowed = capture.mode == CaptureMode::Borrow ||
                           capture.mode == CaptureMode::BorrowMutable;

@@ -336,7 +336,7 @@ Value* ScopeManager::trackSemanticCapture(
       auto* layout = state_.typeResolver.resolve(program, selected);
       for (auto member :
            nominalMembers(program, program.types().get(selected))) {
-        const auto& record = program.declarations().get(member);
+        const auto& record = program.declarations().getDefinedRecord(member);
         if (record.getKind() != DeclarationKind::Field ||
             !needsDrop(program, record.getType())) {
           continue;
@@ -431,7 +431,8 @@ void ScopeManager::emitSemanticDrop(
   }
   if (isClassValue(program, type)) {
     const auto& declaration =
-        program.declarations().get<ClassDeclarationRecord>(record.declaration);
+        program.declarations().getDefinedRecord<ClassDeclarationRecord>(
+            record.declaration);
     if (declaration.destructor) {
       auto* destructor =
           gen_.functionRegistry().lookupFunctionById(declaration.destructor);
@@ -441,7 +442,7 @@ void ScopeManager::emitSemanticDrop(
     }
     auto* layout = state_.typeResolver.resolve(program, type);
     for (auto member : nominalMembers(program, record)) {
-      const auto& field = program.declarations().get(member);
+      const auto& field = program.declarations().getDefinedRecord(member);
       if (field.getKind() != DeclarationKind::Field ||
           !needsDrop(program, field.getType())) {
         continue;
@@ -493,7 +494,8 @@ void ScopeManager::emitSemanticDrop(
         tag, invalid, nominalMembers(program, record).size());
     for (auto member : nominalMembers(program, record)) {
       const auto& variant =
-          program.declarations().get<VariantDeclarationRecord>(member);
+          program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+              member);
       auto* body =
           BasicBlock::Create(ctx.getContext(), name + ".drop.variant", parent);
       selected->addCase(ctx.builder->getInt32(*variant.variantTag), body);

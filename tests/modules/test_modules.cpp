@@ -2627,7 +2627,7 @@ TEST(Modules, imported_interface_contract_is_completed_on_first_use) {
   ASSERT_NE(output.semantic, nullptr);
   bool named = false, method = false;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "count");
     named |= record.name == "Named";
@@ -2655,7 +2655,7 @@ TEST(Modules, imported_interface_contracts_resolve_recursive_references) {
   ASSERT_NE(output.semantic, nullptr);
   size_t left = 0, right = 0;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     left += record.name == "Left";
     right += record.name == "Right";
   }
@@ -2687,7 +2687,7 @@ TEST(Modules, imported_class_completes_inherited_contract_dependencies) {
   ASSERT_NE(output.semantic, nullptr);
   std::set<std::string> names;
   for (auto id : output.semantic->declarations().ids()) {
-    names.insert(output.semantic->declarations().get(id).name);
+    names.insert(output.semantic->declarations().getDefinedRecord(id).name);
   }
   EXPECT_TRUE(names.contains("Base"));
   EXPECT_TRUE(names.contains("Child"));
@@ -2715,7 +2715,7 @@ TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
   ASSERT_NE(output.semantic, nullptr);
   bool specialized = false;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "unused");
     specialized |= record.getKind() ==

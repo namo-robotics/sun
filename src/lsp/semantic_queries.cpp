@@ -47,7 +47,7 @@ const sun::semantic_analysis::DeclarationRecord* SemanticQueries::declaration(
     return nullptr;
   }
   if (program_) {
-    return &program_->declarations().get(id);
+    return &program_->declarations().getDefinedRecord(id);
   }
   return partial_ ? partial_->declaration(id) : nullptr;
 }

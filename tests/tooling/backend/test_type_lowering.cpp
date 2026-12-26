@@ -42,7 +42,7 @@ std::unique_ptr<const SemanticUnit> analyzeTypes(const std::string& source) {
  */
 DeclarationId named(const SemanticUnit& program, const std::string& name) {
   for (auto id : program.declarations().ids()) {
-    if (program.declarations().get(id).name == name) {
+    if (program.declarations().getDefinedRecord(id).name == name) {
       return id;
     }
   }
@@ -65,10 +65,18 @@ struct SharedTypes {
     /** Publishes a multidimensional inline array type. */
     function accept(values: array<Record, 2, 3>) void {}
   )")) {
-    choice = program->declarations().get(named(*program, "Choice")).getType();
-    record = program->declarations().get(named(*program, "Record")).getType();
-    array = program->declarations().get(named(*program, "values")).getType();
-    text = program->declarations().get(named(*program, "text")).getType();
+    choice = program->declarations()
+                 .getDefinedRecord(named(*program, "Choice"))
+                 .getType();
+    record = program->declarations()
+                 .getDefinedRecord(named(*program, "Record"))
+                 .getType();
+    array = program->declarations()
+                .getDefinedRecord(named(*program, "values"))
+                .getType();
+    text = program->declarations()
+               .getDefinedRecord(named(*program, "text"))
+               .getType();
     pointerVariant = named(*program, "Pointer");
   }
 };
@@ -157,18 +165,22 @@ TEST(Tooling_Backend_TypeLowering, class_storage_constraints) {
   const llvm::DataLayout layout("e-p:64:64-i64:64");
   LLVMTypeResolver resolver(context, &layout);
   EXPECT_EQ(layout.getTypeAllocSize(resolver.resolve(
-                *program, program->declarations().get(packed).getType())),
+                *program,
+                program->declarations().getDefinedRecord(packed).getType())),
             9u);
-  EXPECT_EQ(layout
-                .getABITypeAlign(resolver.resolve(
-                    *program, program->declarations().get(aligned).getType()))
-                .value(),
-            16u);
-  EXPECT_TRUE(program->types()
-                  .get(program->declarations().get(packed).getType())
-                  .packed);
+  EXPECT_EQ(
+      layout
+          .getABITypeAlign(resolver.resolve(
+              *program,
+              program->declarations().getDefinedRecord(aligned).getType()))
+          .value(),
+      16u);
+  EXPECT_TRUE(
+      program->types()
+          .get(program->declarations().getDefinedRecord(packed).getType())
+          .packed);
   EXPECT_EQ(program->declarations()
-                .get<ClassDeclarationRecord>(aligned)
+                .getDefinedRecord<ClassDeclarationRecord>(aligned)
                 .fields.size(),
             1u);
 }
@@ -179,10 +191,12 @@ TEST(Tooling_Backend_TypeLowering, builtin_layouts_are_context_owned) {
     /** Publishes closure and array-view parameter types. */
     function accept(callback: (i32) => i32, values: ref array<i32>) void {}
   )");
-  const auto lambda =
-      program->declarations().get(named(*program, "callback")).getType();
-  const auto reference =
-      program->declarations().get(named(*program, "values")).getType();
+  const auto lambda = program->declarations()
+                          .getDefinedRecord(named(*program, "callback"))
+                          .getType();
+  const auto reference = program->declarations()
+                             .getDefinedRecord(named(*program, "values"))
+                             .getType();
   llvm::LLVMContext context;
   const llvm::DataLayout layout("e-p:64:64-i64:64");
   LLVMTypeResolver first(context, &layout), second(context, &layout);

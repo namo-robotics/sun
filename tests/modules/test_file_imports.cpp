@@ -1637,7 +1637,7 @@ TEST_F(MoonExactTypes, unused_imported_specialization_stays_unconstructed) {
   ASSERT_FALSE(output.error) << output.error->what();
   ASSERT_NE(output.semantic, nullptr);
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     EXPECT_NE(record.name, "Box");
     EXPECT_NE(record.name, "answer");
   }

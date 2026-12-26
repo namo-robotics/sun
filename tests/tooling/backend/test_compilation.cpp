@@ -145,7 +145,7 @@ TEST(Tooling_Backend_Compilation, function_ids_survive_symbol_renaming) {
   sun::codegen::functions::FunctionRegistry functions(state);
   sun::semantic_analysis::program::DeclarationId first, second;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     if (declaration.name == "f") {
       first = id;
     }
@@ -202,7 +202,8 @@ TEST(Tooling_Backend_Compilation,
     if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
       target = call->callee;
     }
-    if (target && program.declarations().get(target).name == "identity") {
+    if (target &&
+        program.declarations().getDefinedRecord(target).name == "identity") {
       ++checked;
     }
   }
@@ -241,7 +242,8 @@ TEST(Tooling_Backend_Compilation,
     if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
       target = call->callee;
     }
-    if (target && program.declarations().get(target).name == "create") {
+    if (target &&
+        program.declarations().getDefinedRecord(target).name == "create") {
       ++checked;
     }
   }
@@ -284,7 +286,8 @@ TEST(Tooling_Backend_Compilation,
         closure && closure->boundMethod) {
       target = closure->function;
     }
-    if (target && program.declarations().get(target).name == "value") {
+    if (target &&
+        program.declarations().getDefinedRecord(target).name == "value") {
       ++checked;
     }
   }
@@ -318,7 +321,8 @@ TEST(Tooling_Backend_Compilation, default_wrappers_have_distinct_targets) {
     if (const auto* call = dynamic_cast<const CallNode*>(&node)) {
       target = call->callee;
     }
-    if (target && program.declarations().get(target).name == "value") {
+    if (target &&
+        program.declarations().getDefinedRecord(target).name == "value") {
       targets.insert(target.index());
     }
   }
@@ -351,8 +355,9 @@ TEST(Tooling_Backend_Compilation, storage_operations_publish_selected_targets) {
     if (const auto* storage = dynamic_cast<const StorageNode*>(&node)) {
       target = storage->declaration;
     }
-    if (target && (program.declarations().get(target).name == "value" ||
-                   program.declarations().get(target).name == "counter")) {
+    if (target &&
+        (program.declarations().getDefinedRecord(target).name == "value" ||
+         program.declarations().getDefinedRecord(target).name == "counter")) {
       ++checked;
     }
   }
@@ -383,8 +388,9 @@ TEST(Tooling_Backend_Compilation, field_operations_publish_selected_targets) {
     if (const auto* field = dynamic_cast<const FieldNode*>(&node)) {
       target = field->field;
     }
-    if (target && (program.declarations().get(target).name == "left" ||
-                   program.declarations().get(target).name == "right")) {
+    if (target &&
+        (program.declarations().getDefinedRecord(target).name == "left" ||
+         program.declarations().getDefinedRecord(target).name == "right")) {
       ++checked;
     }
   }
@@ -416,7 +422,8 @@ TEST(Tooling_Backend_Compilation, callable_field_uses_selected_storage) {
     if (const auto* field = dynamic_cast<const FieldNode*>(&node)) {
       target = field->field;
     }
-    if (target && program.declarations().get(target).name == "callback") {
+    if (target &&
+        program.declarations().getDefinedRecord(target).name == "callback") {
       ++checked;
     }
   }

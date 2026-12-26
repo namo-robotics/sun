@@ -47,6 +47,8 @@
 #include "types/pointer_types.h"
 #include "types/type_factory.h"
 
+using sun::semantic_analysis::DeclarationState;
+
 /** Keeps the preparation-only fixture local to these tests. */
 namespace {
 using namespace sun::semantic_analysis;
@@ -438,7 +440,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
             ClassShapePreparationState::Ready);
   EXPECT_FALSE(frontend.classConstruction.contains(functionId));
   results->classConstruction.clear();
-  EXPECT_TRUE(unit->declarations().get(classId).getType());
+  EXPECT_TRUE(unit->declarations().getDefinedRecord(classId).getType());
 }
 
 /** A failed shape cannot masquerade as prepared or be retried partially. */
@@ -2004,6 +2006,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RecordsFailedFunctionDefinition) {
             DeclarationState::Failed);
   EXPECT_FALSE(results->declarationRegistry.isDeclarationDeclared(id));
   ASSERT_TRUE(results->declarationRegistry.getDeclarationRecord(id).getType());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      results->declarationRegistry.getDeclaredRecord(id), "previously failed");
   EXPECT_SUN_ERROR_WITH_MESSAGE(results->getCallableSignature(id),
                                 "previously failed");
   EXPECT_SUN_ERROR_WITH_MESSAGE(

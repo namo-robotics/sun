@@ -95,7 +95,7 @@ class ExportRecords {
   template <typename Syntax>
   DeclarationId getPublishedDeclarationId(const Syntax& source) const {
     const auto id = syntaxDeclarations.getDeclarationId(source);
-    program.declarations().get(id);
+    program.declarations().getDefinedRecord(id);
     return id;
   }
 
@@ -103,7 +103,7 @@ class ExportRecords {
   void exportSignature(const FunctionAST& source,
                        pbc::Prototype& output) const {
     const auto& function =
-        program.declarations().get<FunctionDeclarationRecord>(
+        program.declarations().getDefinedRecord<FunctionDeclarationRecord>(
             getPublishedDeclarationId(source));
     if (function.definition == DefinitionKind::Template) {
       return;
@@ -115,7 +115,7 @@ class ExportRecords {
     }
     for (int i = 0; i < output.args_size(); ++i) {
       const auto& parameter =
-          program.declarations().get<ParameterDeclarationRecord>(
+          program.declarations().getDefinedRecord<ParameterDeclarationRecord>(
               function.parameters[i]);
       *output.mutable_args(i)->mutable_type() =
           exportSemanticType(program, parameter.type, parameter.lifetimes);
@@ -206,7 +206,8 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
   const auto sourceId = records.getPublishedDeclarationId(cls);
   // The writer verifies these selected instances against the emitted code.
   for (auto instanceId : records.program.declarations().ids()) {
-    const auto& instance = records.program.declarations().get(instanceId);
+    const auto& instance =
+        records.program.declarations().getDefinedRecord(instanceId);
     if (instance.getKind() != DeclarationKind::Class ||
         !instance.getSpecialization() ||
         instance.getSpecialization()->origin != sourceId) {
@@ -216,7 +217,8 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
     candidate->set_declaration_persistent_id(
         records.program.persistentId(instanceId).encoding());
     for (auto methodId : records.program.declarations().ids()) {
-      const auto& method = records.program.declarations().get(methodId);
+      const auto& method =
+          records.program.declarations().getDefinedRecord(methodId);
       if (method.owner == instanceId &&
           method.getKind() == DeclarationKind::Function &&
           method.definition != DefinitionKind::Template) {
@@ -226,10 +228,10 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
   }
   if (!cls.isGeneric()) {
     for (size_t i = 0; i < cls.getFields().size(); ++i) {
-      const auto& field =
-          records.program.declarations().get<FieldDeclarationRecord>(
-              records.getPublishedDeclarationId(
-                  cls.getFields()[i].declaration));
+      const auto& field = records.program.declarations()
+                              .getDefinedRecord<FieldDeclarationRecord>(
+                                  records.getPublishedDeclarationId(
+                                      cls.getFields()[i].declaration));
       *classDef->mutable_fields(i)->mutable_type() =
           exportSemanticType(records.program, field.type, field.lifetimes);
     }
@@ -247,10 +249,10 @@ void extractClass(const ClassDefinitionAST& cls, moon::ModuleMetadata& metadata,
   // Consumers regenerate inherited generic defaults in their own class context.
   if (!cls.isGeneric()) {
     for (size_t i = cls.getMethods().size(); i > 0; --i) {
-      const auto& method =
-          records.program.declarations().get<FunctionDeclarationRecord>(
-              records.getPublishedDeclarationId(
-                  *(cls.getMethods()[i - 1].function)));
+      const auto& method = records.program.declarations()
+                               .getDefinedRecord<FunctionDeclarationRecord>(
+                                   records.getPublishedDeclarationId(
+                                       *(cls.getMethods()[i - 1].function)));
       if (method.definition == DefinitionKind::Template &&
           method.isInheritedDefault) {
         classDef->mutable_methods()->DeleteSubrange(static_cast<int>(i - 1), 1);
@@ -278,10 +280,10 @@ void extractInterface(const InterfaceDefinitionAST& iface,
 
   if (!iface.isGeneric()) {
     for (size_t i = 0; i < iface.getFields().size(); ++i) {
-      const auto& field =
-          records.program.declarations().get<FieldDeclarationRecord>(
-              records.getPublishedDeclarationId(
-                  iface.getFields()[i].declaration));
+      const auto& field = records.program.declarations()
+                              .getDefinedRecord<FieldDeclarationRecord>(
+                                  records.getPublishedDeclarationId(
+                                      iface.getFields()[i].declaration));
       *ifaceDef->mutable_fields(i)->mutable_type() =
           exportSemanticType(records.program, field.type, field.lifetimes);
     }
@@ -314,7 +316,8 @@ void extractGlobal(const VariableCreationAST& var,
   *global = std::move(*node.mutable_variable_creation());
   const auto id = records.getPublishedDeclarationId(var);
   const auto& declaration =
-      records.program.declarations().get<VariableDeclarationRecord>(id);
+      records.program.declarations()
+          .getDefinedRecord<VariableDeclarationRecord>(id);
   *global->mutable_type_annotation() = exportSemanticType(
       records.program, declaration.type, declaration.lifetimes);
   global->clear_value();
@@ -347,10 +350,10 @@ void extractEnum(const EnumDefinitionAST& enumDef,
   }
   if (!enumDef.isGeneric()) {
     for (size_t i = 0; i < enumDef.getVariants().size(); ++i) {
-      const auto& variant =
-          records.program.declarations().get<VariantDeclarationRecord>(
-              records.getPublishedDeclarationId(
-                  enumDef.getVariants()[i].declaration));
+      const auto& variant = records.program.declarations()
+                                .getDefinedRecord<VariantDeclarationRecord>(
+                                    records.getPublishedDeclarationId(
+                                        enumDef.getVariants()[i].declaration));
       auto* output = enumProto->mutable_variants(i);
       output->clear_payload_types();
       for (auto type : variant.payloadTypes) {

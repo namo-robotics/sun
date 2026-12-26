@@ -272,20 +272,71 @@ class DeclarationRegistry {
     return id;
   }
 
-  /** Read registered metadata without requiring a semantic definition.
-   * Appending or defining declarations preserves references and record kinds.
+  /** Read a record with a declaration readiness requirement.
+   * For example, Declared permits reading a signature while its body is
+   * checked. Appending or defining declarations preserves references and record
+   * kinds. This serial read does not synchronize publication or freeze mutable
+   * records.
+   * @param id Declaration local ID owned by this registry.
+   * @param requiredState Defaults to Registered, permitting unfinished or
+   * failed metadata; Declared requires Declared, Defining, or Defined; Defined
+   * requires Defined. Other requirements are rejected. Declared and Defined
+   * reject failures.
+   * @return Read-only record of the requested kind, valid while the registry
+   * lives.
    */
   template <typename Record = DeclarationRecord>
-  const Record& getDeclarationRecord(DeclarationId id) const {
-    const auto& record = entries_[getDeclarationPosition(id)].declaration;
-    if (!record) {
+  const Record& getDeclarationRecord(
+      DeclarationId id,
+      DeclarationState requiredState = DeclarationState::Registered) const {
+    const auto& entry = entries_[getDeclarationPosition(id)];
+    bool isReady;
+    switch (requiredState) {
+      case DeclarationState::Registered:
+        isReady = true;
+        break;
+      case DeclarationState::Declared:
+        isReady = isDeclarationDeclared(id);
+        break;
+      case DeclarationState::Defined:
+        isReady = entry.state == DeclarationState::Defined;
+        break;
+      default:
+        logAndThrowError("Invalid declaration read state requirement");
+    }
+    if (!isReady) {
+      if (entry.state == DeclarationState::Failed) {
+        logAndThrowError("Declaration previously failed");
+      }
+      logAndThrowError("Declaration does not satisfy the required state");
+    }
+    if (!entry.declaration) {
       logAndThrowError("Declaration source record is not registered");
     }
-    const auto* typed = dynamic_cast<const Record*>(record.get());
+    const auto* typed = dynamic_cast<const Record*>(entry.declaration.get());
     if (!typed) {
       logAndThrowError("Unexpected declaration record type");
     }
     return *typed;
+  }
+
+  /** Read a prepared declaration, including one whose body is being checked.
+   * For example, recursive calls can read their declared signature.
+   * @param id Declaration local ID owned by this registry.
+   * @return Read-only record; rejects unfinished preparation and failures.
+   */
+  template <typename Record = DeclarationRecord>
+  const Record& getDeclaredRecord(DeclarationId id) const {
+    return getDeclarationRecord<Record>(id, DeclarationState::Declared);
+  }
+
+  /** Read a completed definition, such as a function ready for code generation.
+   * @param id Declaration local ID owned by this registry.
+   * @return Read-only record; rejects unfinished definitions and failures.
+   */
+  template <typename Record = DeclarationRecord>
+  const Record& getDefinedRecord(DeclarationId id) const {
+    return getDeclarationRecord<Record>(id, DeclarationState::Defined);
   }
 
   /** Read the source role retained by imports and identity serialization.
@@ -311,25 +362,6 @@ class DeclarationRegistry {
    */
   bool isSpecialization(DeclarationId id) const {
     return bool(getSpecializationOrigin(id));
-  }
-
-  /** Read a defined record, rejecting reserved or failed declarations. */
-  const DeclarationRecord& get(DeclarationId id) const {
-    const auto& entry = entries_[getDeclarationPosition(id)];
-    if (entry.state != DeclarationState::Defined || !entry.declaration) {
-      logAndThrowError("Semantic declaration is incomplete");
-    }
-    return *entry.declaration;
-  }
-
-  /** Read a defined record of the expected concrete kind. */
-  template <typename Record>
-  const Record& get(DeclarationId id) const {
-    const auto* record = dynamic_cast<const Record*>(&get(id));
-    if (!record) {
-      logAndThrowError("Unexpected semantic declaration record type");
-    }
-    return *record;
   }
 
   /** Advance declaration preparation without downgrading a complete definition.
@@ -367,7 +399,7 @@ class DeclarationRegistry {
    */
   std::span<const DeclarationId> ownedBy(DeclarationId owner) const {
     if (owner) {
-      get(owner);
+      getDefinedRecord(owner);
     }
     auto found = ownedDeclarations_.find(owner);
     return found == ownedDeclarations_.end()

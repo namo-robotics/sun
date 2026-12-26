@@ -38,7 +38,8 @@ Value* EnumGenerator::codegenVariantConstruction(
   const auto& program = state_.semanticUnit();
   const auto& variant =
       program.declarations()
-          .get<sun::semantic_analysis::VariantDeclarationRecord>(node.variant);
+          .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
+              node.variant);
   auto* layout =
       llvm::cast<llvm::StructType>(typeResolver.resolve(program, node.type));
   auto* view = typeResolver.getEnumVariantStruct(program, node.variant);

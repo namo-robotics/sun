@@ -44,7 +44,7 @@ llvm::Type* LLVMTypeResolver::resolve(
     if (semantic_analysis::program::isClassValue(program, id)) {
       std::vector<llvm::Type*> fields;
       for (auto member : nominalMembers(program, type)) {
-        const auto& field = program.declarations().get(member);
+        const auto& field = program.declarations().getDefinedRecord(member);
         if (field.getKind() == sun::semantic_analysis::DeclarationKind::Field) {
           fields.push_back(resolveStorage(program, field.getType()));
         }
@@ -61,7 +61,7 @@ llvm::Type* LLVMTypeResolver::resolve(
     }
     const auto& enumeration =
         program.declarations()
-            .get<sun::semantic_analysis::EnumDeclarationRecord>(
+            .getDefinedRecord<sun::semantic_analysis::EnumDeclarationRecord>(
                 type.declaration);
     if (semantic_analysis::program::hasEnumPayload(program, id)) {
       if (!dataLayout) {
@@ -73,7 +73,8 @@ llvm::Type* LLVMTypeResolver::resolve(
         std::vector<llvm::Type*> fields;
         for (auto payload :
              program.declarations()
-                 .get<sun::semantic_analysis::VariantDeclarationRecord>(member)
+                 .getDefinedRecord<
+                     sun::semantic_analysis::VariantDeclarationRecord>(member)
                  .payloadTypes) {
           fields.push_back(resolveStorage(program, payload));
         }
@@ -130,8 +131,9 @@ llvm::Type* LLVMTypeResolver::resolve(
 unsigned LLVMTypeResolver::semanticFieldIndex(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::DeclarationId field) {
-  const auto& declaration = program.declarations().get(field);
-  const auto& owner = program.declarations().get(declaration.owner);
+  const auto& declaration = program.declarations().getDefinedRecord(field);
+  const auto& owner =
+      program.declarations().getDefinedRecord(declaration.owner);
   const auto& members =
       nominalMembers(program, program.types().get(owner.getType()));
   const auto found = std::find(members.begin(), members.end(), field);
@@ -147,7 +149,8 @@ llvm::StructType* LLVMTypeResolver::getEnumVariantStruct(
     semantic_analysis::program::DeclarationId variant) {
   const auto& declaration =
       program.declarations()
-          .get<sun::semantic_analysis::VariantDeclarationRecord>(variant);
+          .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
+              variant);
   resolve(program, declaration.type);
   const auto& members = program.types().get(declaration.type).members;
   const auto position = std::find(members.begin(), members.end(), variant);
@@ -163,7 +166,8 @@ unsigned LLVMTypeResolver::enumPayloadFieldIndex(
     semantic_analysis::program::DeclarationId variant, size_t index) {
   const auto& declaration =
       program.declarations()
-          .get<sun::semantic_analysis::VariantDeclarationRecord>(variant);
+          .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
+              variant);
   return getEnumVariantStruct(program, variant)->getNumElements() -
          declaration.payloadTypes.size() + index;
 }

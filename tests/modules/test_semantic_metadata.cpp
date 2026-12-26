@@ -42,13 +42,14 @@ TEST(Modules_SemanticMetadata, exports_specialized_nominal_without_syntax) {
   )");
   bool found = false;
   for (auto id : program->declarations().ids()) {
-    const auto& declaration = program->declarations().get(id);
+    const auto& declaration = program->declarations().getDefinedRecord(id);
     if (declaration.getKind() != DeclarationKind::Variable ||
         declaration.name != "box") {
       continue;
     }
     const auto& type = program->types().get(declaration.getType());
-    const auto& instance = program->declarations().get(type.declaration);
+    const auto& instance =
+        program->declarations().getDefinedRecord(type.declaration);
     ASSERT_TRUE(instance.getSpecialization());
     const auto metadata =
         sun::moon_bundling::exportSemanticType(*program, declaration.getType());

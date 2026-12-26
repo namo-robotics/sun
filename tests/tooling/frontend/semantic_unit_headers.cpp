@@ -73,8 +73,10 @@ static_assert(
     std::is_same_v<
         decltype(std::declval<
                      const sun::semantic_analysis::DeclarationRegistry&>()
-                     .get<sun::semantic_analysis::FunctionDeclarationRecord>(
-                         std::declval<program::DeclarationId>())),
+                     .getDeclarationRecord<
+                         sun::semantic_analysis::FunctionDeclarationRecord>(
+                         std::declval<program::DeclarationId>(),
+                         sun::semantic_analysis::DeclarationState::Defined)),
         const sun::semantic_analysis::FunctionDeclarationRecord&>);
 
 /** Detect whether a declaration stores a type-use lifetime contract. */
