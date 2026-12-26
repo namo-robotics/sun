@@ -1,7 +1,7 @@
 /** Resolves written types and scoped substitutions during semantic analysis. */
 #pragma once
-#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 
 /** Resolves declarations and checks Sun programs. */
 namespace sun::semantic_analysis::type_analysis {

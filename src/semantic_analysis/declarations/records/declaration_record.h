@@ -10,11 +10,11 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declarations/definition_kind.h"
 #include "semantic_analysis/declarations/lifetime_contract.h"
-#include "semantic_analysis/specialization/specialization.h"
-#include "semantic_analysis/specialization/specialization_identity.h"
 #include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/source.h"
+#include "semantic_analysis/specialization/specialization.h"
+#include "semantic_analysis/specialization/specialization_identity.h"
 
 /** Shares declaration data between registration, checking, and publication. */
 namespace sun::semantic_analysis {

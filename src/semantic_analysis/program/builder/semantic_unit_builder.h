@@ -479,17 +479,27 @@ class SemanticUnitBuilder {
    * For example, a global retains an initializer block while a local uses a
    * store.
    * @param id Reserved variable identity.
-   * @param record Resolved variable metadata copied into owned storage.
+   * @param record Read-only variable metadata copied into owned storage.
    * @param initializer Checked value or borrow with the variable's type.
    * @param global Whether to retain a module initialization block.
    * @return Completed initialization operation for source-expression mapping.
    */
   SemanticNodeId completeVariable(DeclarationId id,
-                                  VariableDeclarationRecord record,
+                                  const VariableDeclarationRecord &record,
                                   SemanticNodeId initializer, bool global);
-  /** Assemble an aggregate from its selected fields, constructor or variant. */
+
+  /** Assemble an aggregate from its selected fields, constructor or variant.
+   * @param input Resolved aggregate type, source origin, operands, and selected
+   * constructor, fields, or variant.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildConstruct(const ResolvedConstruction &input);
-  /** Assemble a compiler operation from its resolved types and declarations. */
+
+  /** Assemble a compiler operation from its resolved types and declarations.
+   * @param input Resolved intrinsic, result type, operands, source origin, and
+   * selected declarations.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildIntrinsic(const ResolvedIntrinsic &input);
   /** Assemble captures and an environment before checking a lambda body.
    * For example, a borrowed capture retains the original place and its
@@ -529,27 +539,84 @@ class SemanticUnitBuilder {
   void finishLoopConstruction(SemanticNodeId id, TypeId type,
                               SourceOrigin source, SemanticNodeId condition,
                               SemanticNodeId body, SemanticNodeId step = {});
-  /** Read an array dimension using resolved array and dimension operands. */
+
+  /** Read an array's rank or the extent of a selected dimension.
+   * @param type Integer result type local ID for the rank or extent.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param array Array value operation local ID.
+   * @param dimension Dimension index operation local ID; absent to query the
+   * rank.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildArrayQuery(TypeId type, SourceOrigin origin,
                                  SemanticNodeId array,
                                  SemanticNodeId dimension = {});
+
   /** Write to storage, retaining initialization and assignment-result behavior.
+   * @param type Assignment result type local ID, or void for a statement.
+   * @param category Value for an expression result, or Statement for a plain
+   * store.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param storage Destination storage operation local ID, evaluated before the
+   * value.
+   * @param value Value operation local ID, already converted to the storage
+   * type.
+   * @param initializes Whether the store initializes storage instead of
+   * replacing its value.
+   * @param resultValue Optional result alias within value or its conversions;
+   * not evaluated again.
+   * @return Local ID of the newly stored operation.
    */
   SemanticNodeId buildAssign(TypeId type, ValueCategory category,
                              SourceOrigin origin, SemanticNodeId storage = {},
                              SemanticNodeId value = {},
                              bool initializes = false,
                              SemanticNodeId resultValue = {});
-  /** Group resolved operations in their execution order. */
+
+  /** Group resolved operations in their execution order.
+   * @param type Block result type local ID, or void for a statement block.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operations Child operation local IDs in execution order.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildBlock(TypeId type, ValueCategory category,
                             SourceOrigin origin,
                             std::vector<SemanticNodeId> operations = {});
-  /** Select between resolved blocks using a condition evaluated once. */
+
+  /** Select between resolved blocks using a condition evaluated once.
+   * @param type Selected branch result type local ID, or void for a statement.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param condition Boolean condition operation local ID, evaluated once.
+   * @param thenBlock Block operation local ID selected when the condition is
+   * true.
+   * @param elseBlock Block operation local ID selected when false; absent
+   * without an else.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildBranch(TypeId type, ValueCategory category,
                              SourceOrigin origin, SemanticNodeId condition = {},
                              SemanticNodeId thenBlock = {},
                              SemanticNodeId elseBlock = {});
-  /** Invoke a selected callable with ordered arguments and dispatch metadata.
+
+  /** Build a resolved call with ordered arguments and dispatch metadata.
+   * For example, a direct method call places its receiver before explicit
+   * arguments; this builds the operation without executing the call.
+   * @param type Called function's return type local ID, matching the signature.
+   * @param category Result category; calls use Value, including void results.
+   * @param origin Source syntax and specialization instance for diagnostics.
+   * @param callee Selected callable declaration local ID; absent for an
+   * indirect call, which supplies its callable through options.
+   * @param signature Resolved callable type local ID for checking arguments and
+   * the result, required for both direct and indirect calls.
+   * @param arguments Converted operand local IDs in evaluation order, including
+   * the receiver first for a direct method call.
+   * @param interfaceSlot Optional zero-based member slot in the callee's owning
+   * interface for dynamic dispatch; absent for other calls.
+   * @param options Indirect callable evaluated before arguments, index-protocol
+   * borrowing metadata, and fields initialized by a constructor helper.
+   * @return Local ID of the call operation stored in this semantic unit.
    */
   SemanticNodeId buildCall(TypeId type, ValueCategory category,
                            SourceOrigin origin, DeclarationId callee = {},
@@ -557,129 +624,385 @@ class SemanticUnitBuilder {
                            std::vector<SemanticNodeId> arguments = {},
                            std::optional<size_t> interfaceSlot = {},
                            CallOptions options = {});
+
   /** Create a callable value with its ordered captures and environment
-   * identity. */
+   * identity.
+   * @param type Closure callable type local ID.
+   * @param category Value category for the resulting closure.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param function Function or lambda declaration local ID invoked by the
+   * closure.
+   * @param captures Captured declarations, value operands, and modes in
+   * environment order.
+   * @param options Environment storage declaration and whether this binds a
+   * method receiver.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildClosure(TypeId type, ValueCategory category,
                               SourceOrigin origin, DeclarationId function = {},
                               std::vector<Capture> captures = {},
                               ClosureOptions options = {});
-  /** Compare resolved operands using the selected comparison and signedness. */
+
+  /** Compare resolved operands using the selected comparison and signedness.
+   * @param type Boolean comparison result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operation Selected integer, floating-point, or equality predicate.
+   * @param isUnsigned Whether integer ordering uses unsigned operands.
+   * @param left Left operand operation local ID.
+   * @param right Right operand operation local ID, with the same type as left.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildCompare(TypeId type, SourceOrigin origin,
                               ComparisonOperation operation, bool isUnsigned,
                               SemanticNodeId left, SemanticNodeId right);
-  /** Store a constant spelling or an exact evaluated value with its type. */
+
+  /** Store a constant spelling or an exact evaluated value with its type.
+   * @param type Constant value type local ID.
+   * @param category Value category for the constant.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param spelling Literal text; empty when an evaluated value is supplied.
+   * @param evaluated Exact evaluated value, supplied instead of a nonempty
+   * spelling.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildConstant(
       TypeId type, ValueCategory category, SourceOrigin origin,
       std::string spelling = {},
       std::optional<ConstantEvalResult> evaluated = {});
+
   /** Construct an aggregate using selected fields, a constructor or an enum
-   * variant. */
+   * variant.
+   * @param type Constructed aggregate type local ID.
+   * @param category Value category for the constructed aggregate.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param constructor Selected constructor declaration local ID; absent for
+   * direct construction.
+   * @param arguments Converted constructor, field, or payload operation local
+   * IDs in source order.
+   * @param options Selected enum variant or field declarations corresponding to
+   * arguments.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildConstruct(TypeId type, ValueCategory category,
                                 SourceOrigin origin,
                                 DeclarationId constructor = {},
                                 std::vector<SemanticNodeId> arguments = {},
                                 ConstructOptions options = {});
+
   /** Apply an explicitly selected conversion without resolving names or
-   * overloads. */
+   * overloads.
+   * @param type Destination type local ID.
+   * @param category Value category for the converted result.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param value Source value or storage operation local ID required by the
+   * conversion.
+   * @param conversionKind Conversion selected by analysis, such as a borrow or
+   * numeric widening.
+   * @param options Numeric conversion details, selected method, and pointer
+   * lifetime retention.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildConvert(
       TypeId type, ValueCategory category, SourceOrigin origin,
       SemanticNodeId value = {},
       ConversionKind conversionKind = ConversionKind::PassValue,
       ConvertOptions options = {});
-  /** Expose the referent storage of a resolved reference value. */
+
+  /** Expose the referent storage of a resolved reference value.
+   * @param type Referent storage type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param reference Reference value operation local ID whose storage is
+   * exposed.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildDereference(TypeId type, SourceOrigin origin,
                                   SemanticNodeId reference);
+
   /** Evaluate retained operands and an effect before yielding the selected
-   * result. */
+   * result.
+   * @param type Yielded result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param bindings Operation local IDs evaluated once in order and retained
+   * within this node.
+   * @param operation Optional effect operation local ID, performed after the
+   * bindings.
+   * @param result Value operation local ID yielded afterward, reusing the
+   * retained bindings.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildEvaluate(TypeId type, SourceOrigin origin,
                                std::vector<SemanticNodeId> bindings,
                                SemanticNodeId operation, SemanticNodeId result);
-  /** Project a selected field from resolved object storage. */
+
+  /** Project a selected field from resolved object storage.
+   * @param type Selected field storage type local ID.
+   * @param category Storage category for the projected field.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param base Object storage operation local ID.
+   * @param field Field declaration local ID belonging to the base type.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildField(TypeId type, ValueCategory category,
                             SourceOrigin origin, SemanticNodeId base = {},
                             DeclarationId field = {});
-  /** Apply the selected floating-point operation to resolved operands. */
+
+  /** Apply the selected floating-point operation to resolved operands.
+   * @param type Floating-point operand and result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operation Selected arithmetic operation, including unary negation.
+   * @param left Left operand, or sole operand for negation, as an operation
+   * local ID.
+   * @param right Right operand operation local ID; absent for negation.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildFloating(TypeId type, SourceOrigin origin,
                                FloatingOperation operation, SemanticNodeId left,
                                SemanticNodeId right = {});
-  /** Append a FunctionValue operation with resolved operands and owned
-   * metadata. */
+
+  /** Create a value referring to a selected function.
+   * @param type Selected function signature type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param function Callable declaration local ID represented by the value.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildFunctionValue(TypeId type, SourceOrigin origin,
                                     DeclarationId function);
+
   /** Project array storage at resolved coordinates, including runtime view
-   * dimensions. */
+   * dimensions.
+   * @param type Projected element or subarray storage type local ID.
+   * @param category Storage category for the indexed result.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param base Base storage or evaluated array value operation local ID.
+   * @param index First integer coordinate operation local ID.
+   * @param additionalIndices Remaining coordinate operation local IDs for a
+   * runtime array view.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildIndex(TypeId type, ValueCategory category,
                             SourceOrigin origin, SemanticNodeId base = {},
                             SemanticNodeId index = {},
                             std::vector<SemanticNodeId> additionalIndices = {});
-  /** Append a IntegerBinary operation with resolved operands and owned
-   * metadata. */
+
+  /** Apply selected integer arithmetic, bitwise, or shift operations.
+   * @param type Shared operand and result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operation Selected arithmetic, bitwise, or shift operation.
+   * @param left Left operand operation local ID.
+   * @param right Right operand operation local ID.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildIntegerBinary(TypeId type, SourceOrigin origin,
                                     IntegerBinaryOperation operation,
                                     SemanticNodeId left, SemanticNodeId right);
-  /** Invoke a compiler operation with resolved operands and declaration
-   * metadata. */
+
+  /** Build a compiler operation with resolved operands and declaration
+   * metadata.
+   * @param type Result type local ID.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operation Compiler intrinsic selected by analysis.
+   * @param operands Operand operation local IDs in evaluation order.
+   * @param options Optional exception binding, type argument, and success or
+   * failure variants.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildIntrinsic(TypeId type, ValueCategory category,
                                 SourceOrigin origin,
                                 sun::intrinsics::Intrinsic operation,
                                 std::vector<SemanticNodeId> operands,
                                 IntrinsicOptions options = {});
-  /** Retain a resolved iteration protocol and its executable body. */
+
+  /** Retain a resolved iteration protocol and its executable body.
+   * @param type Void type local ID for the iteration statement.
+   * @param category Statement category for the iteration.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param iterable Iterable value operation local ID evaluated before
+   * iteration.
+   * @param body Block operation local ID executed for each yielded value.
+   * @param binding Declaration local ID receiving each yielded value.
+   * @param protocol Selected factory, next method, iterator and result types,
+   * and result variants.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildIterate(TypeId type, ValueCategory category,
                               SourceOrigin origin, SemanticNodeId iterable,
                               SemanticNodeId body, DeclarationId binding,
                               IterationProtocol protocol);
-  /** Read a value from resolved storage. */
+
+  /** Read a value from resolved storage.
+   * @param type Loaded value type local ID, matching the storage type.
+   * @param category Value category for the loaded result.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param storage Storage operation local ID to read.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildLoad(TypeId type, ValueCategory category,
                            SourceOrigin origin, SemanticNodeId storage = {});
-  /** Exit or continue the selected enclosing loop. */
+
+  /** Exit or continue the selected enclosing loop.
+   * @param type Void type local ID for the control-flow operation.
+   * @param category Statement category for the exit or continuation.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param loop Target loop or iteration operation local ID.
+   * @param isContinue True to continue the loop; false to break out of it.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildLoopExit(TypeId type, ValueCategory category,
                                SourceOrigin origin, SemanticNodeId loop = {},
                                bool isContinue = false);
-  /** Build a loop from its resolved condition, body and optional step. */
+
+  /** Build a loop from its resolved condition, body and optional step.
+   * @param type Void type local ID for the loop statement.
+   * @param category Statement category for the loop.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param condition Optional boolean condition operation local ID, tested each
+   * iteration.
+   * @param body Block operation local ID executed on each iteration.
+   * @param step Optional operation local ID executed after the body or a
+   * continue.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildLoop(TypeId type, ValueCategory category,
                            SourceOrigin origin, SemanticNodeId condition = {},
                            SemanticNodeId body = {}, SemanticNodeId step = {});
-  /** Select a resolved match arm using the evaluated subject. */
+
+  /** Select a resolved match arm using the evaluated subject.
+   * @param type Selected arm result type local ID, or void for a statement.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param value Subject operation local ID, evaluated once before testing
+   * arms.
+   * @param arms Resolved patterns, bindings, and bodies in source order.
+   * @param coversAllValues Whether analysis proved the arms cover every
+   * possible subject value.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildMatch(TypeId type, ValueCategory category,
                             SourceOrigin origin, SemanticNodeId value = {},
                             std::vector<MatchArm> arms = {},
                             bool coversAllValues = false);
-  /** Retain a computed value in temporary addressable storage. */
+
+  /** Retain a computed value in temporary addressable storage.
+   * @param type Temporary storage type local ID, matching the input value type.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param value Computed value operation local ID to place in addressable
+   * storage.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildMaterialize(TypeId type, SourceOrigin origin,
                                   SemanticNodeId value);
-  /** Load, store or destroy an element through a resolved raw pointer. */
+
+  /** Load, store or destroy an element through a resolved raw pointer.
+   * @param type Loaded value type local ID, or void for a store or destruction.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param elementType Element type local ID used for pointer arithmetic and
+   * access.
+   * @param pointer Raw pointer operation local ID, evaluated first.
+   * @param index Signed element-offset operation local ID, evaluated second.
+   * @param storedValue Optional value operation local ID to store; absent for
+   * loads or destruction.
+   * @param destroysValue Whether to destroy the element instead of loading or
+   * storing it.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildRawMemory(TypeId type, SourceOrigin origin,
                                 TypeId elementType, SemanticNodeId pointer,
                                 SemanticNodeId index,
                                 SemanticNodeId storedValue = {},
                                 bool destroysValue = false);
-  /** Return an optional converted value from the active callable. */
+
+  /** Return an optional converted value from the active callable.
+   * @param type Void type local ID for the return operation, not the returned
+   * value type.
+   * @param category Statement category for the return.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param value Converted return value operation local ID; absent for a void
+   * return.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildReturn(TypeId type, ValueCategory category,
                              SourceOrigin origin, SemanticNodeId value = {});
-  /** Append a StaticPointerQuery operation with resolved operands and owned
-   * metadata. */
+
+  /** Read a static pointer's raw address or element count.
+   * @param type Raw pointer or integer element-count result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param pointer Static pointer value operation local ID, evaluated once.
+   * @param raw True to extract the raw address; false to read the element
+   * count.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildStaticPointerQuery(TypeId type, SourceOrigin origin,
                                          SemanticNodeId pointer, bool raw);
-  /** Refer to storage belonging to a selected declaration. */
+
+  /** Refer to storage belonging to a selected declaration.
+   * @param type Declared storage type local ID.
+   * @param category Storage category for the selected declaration.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param declaration Variable, parameter, or binding declaration local ID
+   * owning the storage.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildStorage(TypeId type, ValueCategory category,
                               SourceOrigin origin,
                               DeclarationId declaration = {});
-  /** Raise an exception value or rethrow the selected catch binding. */
+
+  /** Raise an exception value or rethrow the selected catch binding.
+   * @param type Void type local ID for the throw operation.
+   * @param category Statement category for the throw.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param value Exception payload operation local ID; absent for a rethrow.
+   * @param rethrowBinding Catch binding declaration local ID for a rethrow;
+   * otherwise absent.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildThrow(TypeId type, ValueCategory category,
                             SourceOrigin origin, SemanticNodeId value = {},
                             DeclarationId rethrowBinding = {});
-  /** Associate a resolved body with its ordered exception handlers. */
+
+  /** Associate a resolved body with its ordered exception handlers.
+   * @param type Result type local ID of the try operation.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param body Protected block operation local ID.
+   * @param handlers Resolved catch bindings and handler bodies in matching
+   * order.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildTry(TypeId type, ValueCategory category,
                           SourceOrigin origin, SemanticNodeId body = {},
                           std::vector<Handler> handlers = {});
-  /** Query the size or alignment of a resolved type. */
+
+  /** Query the size or alignment of a resolved type.
+   * @param type Integer result type local ID for the size or alignment.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param queriedType Type local ID whose storage layout is queried.
+   * @param alignment True to query alignment; false to query size.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildTypeQuery(TypeId type, SourceOrigin origin,
                                 TypeId queriedType, bool alignment);
-  /** Test a resolved value against a selected type. */
+
+  /** Retain a resolved type-test result without evaluating its operand.
+   * @param type Boolean result type local ID.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param operand Checked expression operation local ID; not evaluated at
+   * runtime.
+   * @param matches Type or trait matching result already determined by
+   * analysis.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildTypeTest(TypeId type, SourceOrigin origin,
                                SemanticNodeId operand, bool matches);
-  /** Retain the explicit unsafe boundary around an analyzed body. */
+
+  /** Retain the explicit unsafe boundary around an analyzed body.
+   * @param type Body result type local ID, or void for a statement.
+   * @param category Result category: value, storage, or statement.
+   * @param origin Source origin for diagnostics and specialization tracking.
+   * @param body Analyzed block operation local ID enclosed by the unsafe
+   * boundary.
+   * @return Local ID of the newly stored operation.
+   */
   SemanticNodeId buildUnsafe(TypeId type, ValueCategory category,
                              SourceOrigin origin, SemanticNodeId body = {});
   /** Append one complete operation, excluding mutable aliases. */
@@ -788,6 +1111,13 @@ class SemanticUnitBuilder {
    * @return Executable root; unknown or non-callable declarations are errors.
    */
   SemanticNodeId getCallableBody(DeclarationId id) const;
+  /** Read a checked global initializer separately from its variable contract.
+   * For example, an imported variable has no local initializer root.
+   * @param id Variable declaration local ID belonging to this session.
+   * @return Completed root, or an absent local ID when no root is available;
+   * unknown or non-variable declarations are errors.
+   */
+  SemanticNodeId getGlobalInitializer(DeclarationId id) const;
   /** Find an instance by its local declaration ID without allocating another
    * record.
    */
@@ -1103,6 +1433,29 @@ class SemanticUnitBuilder {
   void retainDeclarationIdentities();
   /** Check every record and edge before transferring ownership. */
   void validate() const;
+  /** Reject unfinished or failed records before reading their contents. */
+  void validateRecordCompletion() const;
+  /** Reject cycles in persistent ID inputs, allowing nominal member recursion.
+   */
+  void validateIdentityDependencies() const;
+  /** Check canonical types, their referenced records, and nominal ownership. */
+  void validateTypes() const;
+  /** Reject recursive structural types while allowing nominal recursion. */
+  void validateStructuralTypeDependencies() const;
+  /** Check declaration contracts, bodies, ownership, and specialization
+   * uniqueness. */
+  void validateDeclarations() const;
+  /** Check each operation against its resolved operands, type, and source
+   * origin. */
+  void validateOperations() const;
+  /** Reject cycles in evaluation edges; calls and loop exits may reference
+   * targets. */
+  void validateEvaluationDependencies() const;
+  /** Check that module target assertions are supported and listed only once. */
+  void validateTargetAssertions() const;
+  /** Check global initialization decisions and require dependencies to precede
+   * use. */
+  void validateInitializationOrder() const;
 };
 
 }  // namespace sun::semantic_analysis::program

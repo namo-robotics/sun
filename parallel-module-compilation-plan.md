@@ -900,6 +900,37 @@ This advances the serial contract boundary. Global initializer storage, mutable
 contract completion, synchronized publication, and module workers remain
 outstanding.
 
-Validation: the full build, eight focused checks, and full CTest suite pass,
-with six tests skipped and two disabled. The build and native tests used access
-outside the sandbox.
+Review cleanup makes completion inputs read-only, reuses body lookups, and
+validates each body root once. The existing recursive-function regression also
+covers builder lookup and signature preservation, replacing the redundant
+standalone storage test.
+
+Validation: the full build, seven focused checks, and full CTest suite pass after
+cleanup, with six tests skipped and two disabled. The build and native tests used
+access outside the sandbox.
+
+### Separate global initializers from declaration contracts
+
+Variable records no longer retain executable initializer roots. The semantic
+unit stores checked global roots in a separate table keyed by declaration local
+ID, including roots later folded by constant evaluation. Borrow checking and
+publication validation read this storage; startup ordering and constant results
+retain their existing representation. Builder and snapshot queries expose roots
+without putting executable operations back into cloned variable contracts.
+
+Regression coverage checks retained roots, contract clones without initializers,
+invalid lookup identities, interrupted snapshots, and collection before initializer
+analysis. This completes the executable-root separation for callable and variable
+contracts. Mutable contract completion, synchronized publication, and module
+workers remain outstanding.
+
+Publication validation now follows named phases and delegates operation checks
+to helpers for each node kind. Variable completion reads its contract without
+an extra copy, and validation reuses declaration identities and class records.
+The existing initializer-storage test also checks cloned contracts, replacing
+the redundant standalone cloning test. Builder methods document all parameters
+and return values.
+
+Validation: the full build, nine focused initializer and publication checks,
+and full CTest suite pass after cleanup, with six tests skipped and two disabled.
+Builds and native tests used access outside the sandbox.

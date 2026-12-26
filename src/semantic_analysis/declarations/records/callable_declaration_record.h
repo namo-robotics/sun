@@ -2,9 +2,9 @@
 #pragma once
 
 #include "semantic_analysis/declarations/capture_description.h"
+#include "semantic_analysis/declarations/records/generic_declaration_record.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/visibility.h"
-#include "semantic_analysis/declarations/records/generic_declaration_record.h"
 
 /** Shares declaration data between registration, checking, and publication. */
 namespace sun::semantic_analysis {
@@ -12,7 +12,8 @@ namespace sun::semantic_analysis {
 /** Shared signature and environment data for functions and lambdas. */
 class CallableDeclarationRecord : public GenericDeclarationRecord {
  public:
-  /** Definition-site name used for lookup and diagnostics without source syntax. */
+  /** Definition-site name used for lookup and diagnostics without source
+   * syntax. */
   QualifiedName qualifiedName;
   /** Source access rule retained when the callable contract is prepared. */
   Visibility visibility = Visibility::Private;

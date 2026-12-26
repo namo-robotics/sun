@@ -20,6 +20,12 @@ SemanticNodeId SemanticUnit::getCallableBody(DeclarationId id) const {
   return found == callableBodies_.end() ? SemanticNodeId{} : found->second;
 }
 
+SemanticNodeId SemanticUnit::getGlobalInitializer(DeclarationId id) const {
+  declarations().get<VariableDeclarationRecord>(id);
+  const auto found = globalInitializers_.find(id);
+  return found == globalInitializers_.end() ? SemanticNodeId{} : found->second;
+}
+
 std::vector<SemanticNodeId> SemanticUnit::instances(SyntaxId id) const {
   source(id);
   std::vector<SemanticNodeId> result;

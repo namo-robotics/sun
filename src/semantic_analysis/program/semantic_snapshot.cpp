@@ -49,6 +49,14 @@ SemanticNodeId SemanticSnapshot::getCallableBody(DeclarationId id) const {
   return node(body) ? body : SemanticNodeId{};
 }
 
+SemanticNodeId SemanticSnapshot::getGlobalInitializer(DeclarationId id) const {
+  if (!declaration(id)) {
+    return {};
+  }
+  const auto initializer = program_->getGlobalInitializer(id);
+  return node(initializer) ? initializer : SemanticNodeId{};
+}
+
 std::vector<SemanticNodeId> SemanticSnapshot::nodes() const {
   std::vector<SemanticNodeId> result;
   for (size_t i = 0; i < nodes_.size(); ++i) {

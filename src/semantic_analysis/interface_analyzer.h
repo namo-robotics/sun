@@ -45,7 +45,10 @@ class InterfaceAnalyzer {
   InterfaceAnalyzer(SemanticContext &ctx, SemanticAnalyzer &sema,
                     GenericSpecializer &specializer,
                     type_analysis::TypeResolver &resolver)
-      : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(resolver) {}
+      : ctx_(ctx),
+        sema_(sema),
+        specializer_(specializer),
+        resolver_(resolver) {}
 
   /**
    * Resolves declarations and checks types in this interface definition,
