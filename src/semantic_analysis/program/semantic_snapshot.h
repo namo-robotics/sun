@@ -48,6 +48,13 @@ class SemanticSnapshot {
    * @return Completed root; foreign or completed non-callable IDs are errors.
    */
   SemanticNodeId getCallableBody(DeclarationId id) const;
+  /** Read a completed global initializer after interrupted analysis.
+   * For example, an error in a later global preserves earlier checked roots.
+   * @param id Variable declaration local ID, or an absent local ID.
+   * @return Completed root, or an absent local ID for unfinished work;
+   * foreign or completed non-variable local IDs are errors.
+   */
+  SemanticNodeId getGlobalInitializer(DeclarationId id) const;
   /** Enumerate only completed operations, preserving construction order. */
   std::vector<SemanticNodeId> nodes() const;
   /** Enumerate only completed declarations, preserving construction order. */

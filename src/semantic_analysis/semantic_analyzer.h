@@ -30,7 +30,6 @@ struct SourceLocation;
 #include "semantic_analysis/declaration_analyzer.h"
 #include "semantic_analysis/enum_analyzer.h"
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
-#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/library_analysis_output.h"
@@ -39,6 +38,7 @@ struct SourceLocation;
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
 

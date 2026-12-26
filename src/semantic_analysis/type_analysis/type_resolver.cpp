@@ -403,7 +403,8 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
       } else if (kind == DeclarationKind::Interface) {
         auto* info = ctx_.lookupGenericInterface(id);
         if (info) {
-          return specializer_.instantiateGenericInterface(sema_, *info, arguments);
+          return specializer_.instantiateGenericInterface(sema_, *info,
+                                                          arguments);
         }
       } else if (kind == DeclarationKind::Enum) {
         auto* info = ctx_.lookupGenericEnum(id);

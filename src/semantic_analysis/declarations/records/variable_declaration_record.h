@@ -19,9 +19,6 @@ class VariableDeclarationRecord final : public TypedDeclarationRecord {
   std::string externalSymbol;
   /** Whether the binding rejects replacement after initialization. */
   bool isConst = false;
-  /** Original checked global initializer, retained even when evaluation folds
-   * it. */
-  program::SemanticNodeId initializer;
 
   /** Read the external linker symbol selected for this declaration. */
   const std::string& getExternalSymbol() const override {

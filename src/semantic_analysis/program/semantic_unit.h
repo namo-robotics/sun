@@ -29,6 +29,8 @@ class SemanticUnit {
   DeclarationRegistry declarations_;
   /** Executable roots owned separately from prepared callable contracts. */
   std::map<DeclarationId, SemanticNodeId> callableBodies_;
+  /** Checked global roots retained even when constant evaluation folds them. */
+  std::map<DeclarationId, SemanticNodeId> globalInitializers_;
   std::vector<sun::support::SourceLocation> syntax_;
   std::vector<SourceValue> sourceValues_;
   std::vector<Initialization> initialization_;
@@ -89,6 +91,13 @@ class SemanticUnit {
    * @return Executable root; unknown or non-callable declarations are errors.
    */
   SemanticNodeId getCallableBody(DeclarationId id) const;
+  /** Read a checked global initializer separately from its variable contract.
+   * For example, an imported variable has no local initializer root.
+   * @param id Variable declaration local ID belonging to this unit.
+   * @return Completed root, or an absent local ID when no root is available;
+   * unknown or non-variable declarations are errors.
+   */
+  SemanticNodeId getGlobalInitializer(DeclarationId id) const;
 
   /** Read a declaration's immutable artifact identity for ABI metadata. */
   const std::string& artifactIdentity(DeclarationId id) const;

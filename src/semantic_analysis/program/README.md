@@ -172,8 +172,11 @@ published unit expose `getCallableBody`; a prepared or imported callable without
 a local body returns an absent local ID. Unknown and non-callable declarations
 are rejected. Snapshots expose only completed callable roots. Publication still
 requires bodies for executable declarations and validates every retained root.
-Global initializer roots remain on variable records; this separation does not yet
-make declaration publication or body construction safe for concurrent workers.
+Global initializer roots likewise belong to the separate `globalInitializers_`
+table. `getGlobalInitializer` preserves checked roots even after constant folding;
+variable contracts contain no executable roots. Snapshots expose completed roots
+and publication validates their blocks and global ownership. This separation
+does not yet make publication or construction safe for concurrent workers.
 
 The builder copies selected definitions into the unit's own registry. Unused
 source registrations stay outside it; imported contracts and templates need no

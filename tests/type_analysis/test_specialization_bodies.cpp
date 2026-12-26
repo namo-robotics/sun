@@ -607,7 +607,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
       dynamic_cast<const sun::semantic_analysis::VariableDeclarationRecord&>(
           results->declarationRegistry.getDeclarationRecord(id));
   ASSERT_TRUE(record.type);
-  EXPECT_FALSE(record.initializer);
+  EXPECT_FALSE(analyzer.builder().getGlobalInitializer(id));
   EXPECT_FALSE(context.expressionFacts().get(syntax));
   EXPECT_EQ(record.bundleHash, std::string(64, 'f'));
   EXPECT_TRUE(record.persistentId.has_value());

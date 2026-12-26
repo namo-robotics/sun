@@ -27,6 +27,6 @@
 #include "semantic_analysis/declarations/records/typed_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
-#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/declarations/template_record.h"
+#include "semantic_analysis/specialization/specialization.h"
 // IWYU pragma: end_exports

@@ -1913,8 +1913,9 @@ TEST(Tooling_Frontend_ScalarPipeline, PublishesSpecializationsOnce) {
   EXPECT_EQ(templates, 1u);
   EXPECT_EQ(instances, 1u);
   ASSERT_TRUE(instance);
-  EXPECT_EQ(checked->tree().node(checked->getCallableBody(instance)).origin.instance,
-            instance);
+  EXPECT_EQ(
+      checked->tree().node(checked->getCallableBody(instance)).origin.instance,
+      instance);
 }
 
 /** Module lookup keeps explicit and inferred generic bindings distinct. */
@@ -1941,7 +1942,8 @@ TEST(Tooling_Frontend_ScalarPipeline, SharesSpecializationSourceIdentity) {
   for (auto id : checked->declarations().ids()) {
     const auto& declaration = checked->declarations().get(id);
     if (declaration.getSpecialization()) {
-      origins.push_back(checked->tree().node(checked->getCallableBody(id)).origin);
+      origins.push_back(
+          checked->tree().node(checked->getCallableBody(id)).origin);
     }
   }
   ASSERT_EQ(origins.size(), 2u);

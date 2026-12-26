@@ -2919,8 +2919,7 @@ class SemanticUnitChecker {
           returns = check(operation) || returns;
         }
         reachable = wasReachable;
-        if (!returns && function &&
-            program.getCallableBody(function) == id) {
+        if (!returns && function && program.getCallableBody(function) == id) {
           requireRestoredCaptures(id);
         }
         leaveScope();
@@ -2950,9 +2949,10 @@ void BorrowChecker::check(
   for (const auto& initialization : program->initializationOrder()) {
     const auto& record = program->declarations().get<VariableDeclarationRecord>(
         initialization.declaration);
-    if (!record.initializer ||
-        (initialization.operation &&
-         initialization.operation != record.initializer) ||
+    const auto initializer =
+        program->getGlobalInitializer(initialization.declaration);
+    if (!initializer ||
+        (initialization.operation && initialization.operation != initializer) ||
         initialization.isConst != record.isConst) {
       logAndThrowError(
           "Global initialization must retain its checked source operation");
@@ -2960,7 +2960,7 @@ void BorrowChecker::check(
     initializedGlobals.insert(initialization.declaration.index());
     SemanticUnitChecker(*program, storageSelection, {}, visited,
                         initialization.declaration)
-        .check(record.initializer);
+        .check(initializer);
   }
   for (auto id : program->declarations().ids()) {
     const auto& declaration = program->declarations().get(id);

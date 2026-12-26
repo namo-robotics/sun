@@ -18,9 +18,9 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "support/source_location.h"
 
@@ -100,7 +100,8 @@ class CallAnalyzer {
    * type resolution.
    */
   CallAnalyzer(SemanticContext &ctx, SemanticAnalyzer &sema,
-               GenericSpecializer &specializer, type_analysis::TypeResolver &types)
+               GenericSpecializer &specializer,
+               type_analysis::TypeResolver &types)
       : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(types) {}
 
   /**

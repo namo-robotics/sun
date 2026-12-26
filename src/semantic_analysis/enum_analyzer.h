@@ -39,7 +39,8 @@ class EnumAnalyzer {
  public:
   /** Share the context and analysis helpers for this compilation. */
   EnumAnalyzer(SemanticContext &ctx, SemanticAnalyzer &sema,
-               GenericSpecializer &specializer, type_analysis::TypeResolver &types)
+               GenericSpecializer &specializer,
+               type_analysis::TypeResolver &types)
       : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(types) {}
 
   /**

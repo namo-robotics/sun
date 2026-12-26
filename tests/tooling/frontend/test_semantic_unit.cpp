@@ -30,7 +30,6 @@
 #include "semantic_analysis/declarations/records/parameter_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
-#include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/declarations/template_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
@@ -50,6 +49,7 @@
 #include "semantic_analysis/program/program_id.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/type.h"
+#include "semantic_analysis/specialization/specialization.h"
 #include "support/error.h"
 #include "support/source_location.h"
 #include "types/lambda_type.h"
@@ -426,7 +426,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsInvalidCallableBodyLookup) {
   EXPECT_THROW(program->getCallableBody(foreign), SunError);
 }
 
-/** Interrupted analysis preserves completed bodies and hides unfinished ones. */
+/** Interrupted analysis preserves completed bodies and hides unfinished ones.
+ */
 TEST_F(Tooling_Frontend_SemanticStorage, SnapshotRetainsCompletedCallableBody) {
   auto record = createFunction(voidType);
   record.definition = DefinitionKind::Executable;
@@ -2280,8 +2281,8 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   EXPECT_EQ(conversion.value, value);
 }
 
-/** A global built from a checked value retains its executable initializer for
- * startup and later constant-evaluation decisions.
+/** Checked initializer roots stay with their original variable, not contract
+ * copies, while retaining the assignment used by later compiler phases.
  */
 TEST_F(Tooling_Frontend_SemanticStorage, BuilderRetainsVariableInitializer) {
   const SourceOrigin origin{source, {}, {}};
@@ -2290,10 +2291,14 @@ TEST_F(Tooling_Frontend_SemanticStorage, BuilderRetainsVariableInitializer) {
   const auto initialization =
       builder.completeVariable(id, createRecord(), value, true);
 
+  EXPECT_EQ(builder.getGlobalInitializer(id), initialization);
+  const auto copy = builder.reserveDeclaration();
+  builder.defineDeclaration(copy, *builder.getDeclaration(id));
+  EXPECT_FALSE(builder.getGlobalInitializer(copy));
+
   auto program = builder.publish();
-  const auto& variable =
-      program->declarations().get<VariableDeclarationRecord>(id);
-  EXPECT_EQ(variable.initializer, initialization);
+  EXPECT_EQ(program->getGlobalInitializer(id), initialization);
+  EXPECT_FALSE(program->getGlobalInitializer(copy));
   const auto& body =
       dynamic_cast<const BlockNode&>(program->tree().node(initialization));
   ASSERT_EQ(body.operations.size(), 1u);
@@ -2304,6 +2309,36 @@ TEST_F(Tooling_Frontend_SemanticStorage, BuilderRetainsVariableInitializer) {
   const auto& target = dynamic_cast<const StorageNode&>(
       program->tree().node(assignment.storage));
   EXPECT_EQ(target.declaration, id);
+}
+
+/** Initializer queries reject unknown identities and non-variable contracts. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       RejectsInvalidGlobalInitializerLookup) {
+  const auto function = builder.reserveDeclaration();
+  builder.defineDeclaration(function, createFunction(voidType));
+  SemanticUnitBuilder other;
+  const auto foreign = other.reserveDeclaration();
+  EXPECT_THROW(builder.getGlobalInitializer(function), SunError);
+  EXPECT_THROW(builder.getGlobalInitializer(foreign), SunError);
+  const auto program = builder.publish();
+  EXPECT_THROW(program->getGlobalInitializer(function), SunError);
+  EXPECT_THROW(program->getGlobalInitializer(foreign), SunError);
+}
+
+/** Interrupted analysis preserves checked global roots without pending work. */
+TEST_F(Tooling_Frontend_SemanticStorage, SnapshotRetainsGlobalInitializer) {
+  const SourceOrigin origin{source, {}, {}};
+  const auto ready = builder.reserveDeclaration();
+  const auto initialization = builder.completeVariable(
+      ready, createRecord(), builder.constant(integer, origin, 42), true);
+  const auto pending = builder.reserveDeclaration();
+  const auto snapshot = builder.takeSnapshot();
+  EXPECT_EQ(snapshot->getGlobalInitializer(ready), initialization);
+  EXPECT_FALSE(snapshot->getGlobalInitializer(pending));
+  EXPECT_FALSE(snapshot->getGlobalInitializer({}));
+  SemanticUnitBuilder other;
+  EXPECT_THROW(snapshot->getGlobalInitializer(other.reserveDeclaration()),
+               SunError);
 }
 
 /** Ownership queries use table order even when local IDs were reserved in
