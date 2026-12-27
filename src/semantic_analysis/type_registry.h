@@ -36,6 +36,13 @@ class TypeRegistry {
   std::vector<bool> retained_;
   /** Structural types to revisit when an input receives its persistent ID. */
   std::vector<std::vector<program::TypeId>> typeDependents_;
+  /** One completed nominal type local ID per retained declaration local ID. */
+  std::unordered_map<DeclarationId, program::TypeId> nominalTypeIds_;
+  /** Structural hash buckets containing distinct completed descriptions.
+   * Full record equality resolves collisions; selection is checked on
+   * lookup so published copies can exclude records.
+   */
+  std::unordered_map<size_t, std::vector<program::TypeId>> structuralTypeIds_;
 
  public:
   /** Begin a registry tied to declarations that must outlive it.
@@ -69,12 +76,25 @@ class TypeRegistry {
   program::RecordState getTypeState(program::TypeId id) const;
   /** Reserve a local ID before its recursive description is available. */
   program::TypeId reserveType();
+  /** Find a completed type without allocating a reservation.
+   * For example, an array description finds its existing canonical local ID
+   * even before its element receives a persistent ID.
+   * @param record Nominal declaration local ID or structural description to
+   * look up; names and persistent IDs are ignored.
+   * @return Matching local ID, or an absent ID if none exists
+   * in this registry's retained selection.
+   */
+  program::TypeId findType(const program::TypeRecord& record) const;
   /** Reuse an equal completed contract or reserve and complete a new one.
+   * Conflicting descriptions for the same nominal declaration are rejected.
    * @param record Resolved description; any supplied persistent ID is ignored.
    * @return Canonical type local ID.
    */
   program::TypeId internType(const program::TypeRecord& record);
   /** Complete one reservation and resolve newly available structural IDs.
+   * Each nominal declaration or structural description can have only one
+   * completed type local ID. Duplicate completion leaves the reservation intact;
+   * callers seeking an existing type must use internType instead.
    * @param id Reserved type local ID; repeated or failed completion is
    * rejected.
    * @param record Description copied into stable storage without mutable

@@ -1,6 +1,8 @@
 /** @file Registers canonical type contracts and provides frontend views. */
 #include "semantic_analysis/type_registry.h"
 
+#include <llvm/ADT/Hashing.h>
+
 #include "semantic_analysis/declarations/lifetime_kind.h"
 #include "types/type_factory.h"
 
@@ -8,8 +10,30 @@
 namespace sun::semantic_analysis {
 using namespace program;
 
-/** Internal checks for registry-local structural type inputs. */
+/** Hashing and identity checks used by canonical type storage. */
 namespace {
+/** Hash structural inputs for lookup, excluding display and persistent data.
+ * For example, aliases of i32 share a bucket. Type local ID indices narrow
+ * the search; full equality also checks their program identities.
+ * @param record Type description whose equality fields select a bucket.
+ * @return Process-local lookup hash, never an artifact identity.
+ */
+size_t hashTypeDescription(const TypeRecord& record) {
+  auto hash = llvm::hash_combine(
+      static_cast<unsigned>(record.kind), record.bitWidth, record.isSigned,
+      record.hasRefEnvironment, record.declaration.index(),
+      record.element.index(), record.receiver.index(), record.result.index(),
+      record.isMutable, record.canThrow, record.requiresUnsafe,
+      record.isCVariadic, record.dimensions.size(), record.parameters.size());
+  for (auto dimension : record.dimensions) {
+    hash = llvm::hash_combine(hash, dimension);
+  }
+  for (auto parameter : record.parameters) {
+    hash = llvm::hash_combine(hash, parameter.index());
+  }
+  return hash;
+}
+
 /** Recognize an allocated local ID without changing publication diagnostics. */
 bool isLocalType(TypeId id, ProgramId program, size_t size) {
   return id && id.index() <= size && id == TypeId(program, id.index());
@@ -52,12 +76,32 @@ TypeId TypeRegistry::reserveType() {
   return TypeId(programId_, records_.size());
 }
 
-TypeId TypeRegistry::internType(const TypeRecord& record) {
-  for (size_t i = 0; i < records_.size(); ++i) {
-    if ((retained_.empty() || retained_[i]) &&
-        states_[i] == RecordState::Complete && records_[i] == record) {
-      return TypeId(programId_, i + 1);
+TypeId TypeRegistry::findType(const TypeRecord& record) const {
+  if (record.kind == TypeKind::Nominal) {
+    const auto found = nominalTypeIds_.find(record.declaration);
+    if (found == nominalTypeIds_.end() || !contains(found->second)) {
+      return {};
     }
+    return found->second;
+  }
+  const auto found = structuralTypeIds_.find(hashTypeDescription(record));
+  if (found == structuralTypeIds_.end()) {
+    return {};
+  }
+  for (auto id : found->second) {
+    if (contains(id) && records_[id.index() - 1] == record) {
+      return id;
+    }
+  }
+  return {};
+}
+
+TypeId TypeRegistry::internType(const TypeRecord& record) {
+  if (const auto id = findType(record)) {
+    if (record.kind == TypeKind::Nominal && !(getTypeRecord(id) == record)) {
+      support::logAndThrowError("Conflicting nominal type descriptions");
+    }
+    return id;
   }
   const auto id = reserveType();
   completeType(id, record);
@@ -67,6 +111,9 @@ TypeId TypeRegistry::internType(const TypeRecord& record) {
 void TypeRegistry::completeType(TypeId id, const TypeRecord& record) {
   if (getTypeState(id) != RecordState::Reserved) {
     support::logAndThrowError("Semantic record is not reserved");
+  }
+  if (findType(record)) {
+    support::logAndThrowError("Type already completed; use internType");
   }
   auto description = record;
   description.persistentId.reset();
@@ -81,6 +128,11 @@ void TypeRegistry::completeType(TypeId id, const TypeRecord& record) {
   }
   records_[id.index() - 1] = std::move(description);
   states_[id.index() - 1] = RecordState::Complete;
+  if (record.kind == TypeKind::Nominal) {
+    nominalTypeIds_.insert_or_assign(record.declaration, id);
+  } else {
+    structuralTypeIds_[hashTypeDescription(record)].push_back(id);
+  }
   refreshPersistentId(id);
 }
 
@@ -121,6 +173,8 @@ std::shared_ptr<TypeRegistry> TypeRegistry::copyRecords(
   copy->states_ = states_;
   copy->retained_ = retained_;
   copy->typeDependents_ = typeDependents_;
+  copy->structuralTypeIds_ = structuralTypeIds_;
+  copy->nominalTypeIds_ = nominalTypeIds_;
   return copy;
 }
 

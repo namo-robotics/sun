@@ -173,6 +173,15 @@ The builder delegates type operations to it and coordinates dependencies involvi
 declaration specializations. `getTypeRecord` requires completed records by default;
 `getTypeState` exposes readiness. Snapshots read that same readiness from their
 isolated registry rather than retaining a separate type-state vector.
+`findType` looks up completed nominal types by declaration local ID. Other types
+use a separate structural hash index followed by full equality checks. Names
+and persistent IDs do not affect lookup. Interning and duplicate validation
+reuse these indexes. Completion rejects a second type local ID for an existing
+nominal declaration or structural description before changing the reservation.
+References to a rejected reservation keep their original local ID; callers that
+want to reuse a completed type use interning instead. Nominal interning also
+rejects conflicting descriptions. Registry copies own their indexes;
+lookup ignores types excluded from a published selection.
 
 Canonical type storage preserves record references as later declarations reserve
 and complete more types. Type local IDs still identify indexed slots; published

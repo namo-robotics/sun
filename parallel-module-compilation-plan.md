@@ -1020,3 +1020,32 @@ specialization tests retain their distinct cases.
 Validation after cleanup: the full build, twelve focused checks, and full CTest
 suite pass, with six tests skipped and two disabled. Builds and native tests
 used access outside the sandbox.
+
+### Index completed type contracts
+
+`TypeRegistry` indexes completed nominal types by declaration local ID and
+structural types by description hash. `findType` reads these indexes without
+allocating a reservation; interning and publication validation reuse it instead
+of scanning all prior records. Full equality resolves structural hash collisions,
+including type local IDs from different programs with the same slot index.
+Names and persistent IDs do not affect lookup.
+
+Completion rejects duplicate types before modifying a reservation or its
+references. Interning reuses existing local IDs and rejects conflicting nominal
+layout or member descriptions. Publication retains a defensive uniqueness check.
+Unfinished and failed reservations stay outside the indexes. Registry copies own
+independent indexes and exclude unselected types from lookup.
+
+Regressions cover collisions, duplicate rejection without redirecting existing
+references, delayed identity completion, copy isolation, published selections,
+and nominal identity and contract conflicts. The builder regression covers
+structural duplicate rejection and recovery; the existing metadata test covers
+both display names and supplied persistent IDs.
+
+This removes repeated full-table searches but does not establish an end-to-end
+compilation speedup. Immutable declaration contracts, synchronized publication,
+and module workers remain outstanding.
+
+Validation after review cleanup: the full build, fifteen focused checks, and
+full CTest pass, with six tests skipped and two disabled. Builds and full CTest
+used access outside the sandbox.

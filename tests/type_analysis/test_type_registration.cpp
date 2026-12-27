@@ -427,10 +427,12 @@ TEST(TypeAnalysis_TypeRegistration, TypeReadinessBelongsToRegistry) {
   DeclarationRegistry declarations;
   TypeRegistry types(declarations);
   const auto id = types.reserveType();
+  EXPECT_FALSE(types.findType(TypeRecord{}));
   EXPECT_EQ(types.getTypeState(id), RecordState::Reserved);
   EXPECT_THROW(types.getTypeRecord(id), sun::support::SunError);
   EXPECT_NO_THROW(types.getTypeRecord(id, RecordState::Reserved));
   types.failType(id);
+  EXPECT_FALSE(types.findType(TypeRecord{}));
   EXPECT_EQ(types.getTypeState(id), RecordState::Failed);
   EXPECT_THROW(types.getTypeRecord(id), sun::support::SunError);
   EXPECT_NO_THROW(types.getTypeRecord(id, RecordState::Reserved));
@@ -463,6 +465,9 @@ TEST(TypeAnalysis_TypeRegistration, TypeCompletionResolvesDependentIdentities) {
   number.bitWidth = 32;
   number.isSigned = true;
   types.completeType(element, number);
+  EXPECT_EQ(types.findType(number), element);
+  EXPECT_EQ(types.internType(array), arrayId);
+  EXPECT_EQ(types.internType(pointer), pointerId);
   EXPECT_EQ(
       types.getTypeRecord(pointerId).persistentId,
       PersistentTypeId::pointer(
@@ -479,16 +484,113 @@ TEST(TypeAnalysis_TypeRegistration, TypeCopiesRetainIndependentReadiness) {
   DeclarationRegistry destination;
   std::shared_ptr<TypeRegistry> copy;
   TypeId id;
+  TypeId boolean;
+  TypeRecord logical;
+  logical.kind = TypeKind::Bool;
   {
     DeclarationRegistry declarations;
     TypeRegistry types(declarations);
     id = types.reserveType();
+    boolean = types.internType(logical);
     copy = types.copyRecords(destination);
     types.completeType(id, TypeRecord{});
+    EXPECT_FALSE(copy->findType(TypeRecord{}));
     EXPECT_EQ(copy->getTypeState(id), RecordState::Reserved);
     EXPECT_THROW(copy->getTypeRecord(id), sun::support::SunError);
   }
   copy->completeType(id, TypeRecord{});
+  EXPECT_EQ(copy->internType(TypeRecord{}), id);
+  EXPECT_EQ(copy->internType(logical), boolean);
   EXPECT_EQ(copy->getTypeRecord(id).persistentId,
             PersistentTypeId::primitive("void"));
+}
+
+/** Hash collisions still compare complete local type identities. */
+TEST(TypeAnalysis_TypeRegistration, TypeLookupDistinguishesForeignInputs) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  TypeRegistry foreign(declarations);
+  const auto local = types.internType(TypeRecord{});
+  const auto other = foreign.internType(TypeRecord{});
+  ASSERT_EQ(local.index(), other.index());
+  ASSERT_NE(local, other);
+  TypeRecord pointer;
+  pointer.kind = TypeKind::Pointer;
+  pointer.element = local;
+  const auto localPointer = types.internType(pointer);
+  pointer.element = other;
+  EXPECT_FALSE(types.findType(pointer));
+  const auto foreignPointer = types.internType(pointer);
+  EXPECT_NE(localPointer, foreignPointer);
+  EXPECT_EQ(types.findType(pointer), foreignPointer);
+  pointer.element = local;
+  EXPECT_EQ(types.findType(pointer), localPointer);
+}
+
+/** Nominal declarations retain distinct canonical types despite equal names. */
+TEST(TypeAnalysis_TypeRegistration, NominalTypesUseDeclarationIdentity) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  for (auto kind : {DeclarationKind::Class, DeclarationKind::Interface,
+                    DeclarationKind::Enum}) {
+    TypeRecord record;
+    record.kind = TypeKind::Nominal;
+    record.name = "Item";
+    record.declaration = declarations.registerDeclaration(kind, "Item");
+    EXPECT_FALSE(types.findType(record));
+    const auto first = types.internType(record);
+    record.name = "Alias";
+    EXPECT_EQ(types.findType(record), first);
+    EXPECT_EQ(types.internType(record), first);
+    record.declaration = declarations.registerDeclaration(kind, "Item");
+    EXPECT_FALSE(types.findType(record));
+    EXPECT_NE(types.internType(record), first);
+  }
+}
+
+/** Nominal identity lookup cannot silently discard conflicting layout facts. */
+TEST(TypeAnalysis_TypeRegistration, RejectsConflictingNominalDescriptions) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  TypeRecord record;
+  record.kind = TypeKind::Nominal;
+  record.declaration =
+      declarations.registerDeclaration(DeclarationKind::Class, "Box");
+  const auto original = types.internType(record);
+  record.packed = true;
+  EXPECT_EQ(types.findType(record), original);
+  EXPECT_THROW(types.internType(record), sun::support::SunError);
+  EXPECT_FALSE(types.getTypeRecord(original).packed);
+}
+
+/** A second reservation cannot publish another type for a nominal declaration. */
+TEST(TypeAnalysis_TypeRegistration, RejectsDuplicateNominalCompletion) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  TypeRecord record;
+  record.kind = TypeKind::Nominal;
+  record.declaration =
+      declarations.registerDeclaration(DeclarationKind::Class, "Box");
+  const auto first = types.reserveType();
+  const auto second = types.reserveType();
+  auto before = types.copyRecords(declarations);
+  types.completeType(second, record);
+  auto after = types.copyRecords(declarations);
+  EXPECT_THROW(types.completeType(first, record), sun::support::SunError);
+  EXPECT_EQ(types.getTypeState(first), RecordState::Reserved);
+  EXPECT_EQ(types.internType(record), second);
+  EXPECT_EQ(after->internType(record), second);
+  EXPECT_THROW(after->completeType(first, record), sun::support::SunError);
+  EXPECT_FALSE(before->findType(record));
+  before->completeType(first, record);
+  EXPECT_EQ(before->findType(record), first);
+  EXPECT_EQ(types.findType(record), second);
 }

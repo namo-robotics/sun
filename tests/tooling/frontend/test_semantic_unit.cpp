@@ -645,12 +645,33 @@ TEST_F(Tooling_Frontend_SemanticStorage, BuilderQueriesAreDetached) {
   EXPECT_EQ(builder.type(integer).name, "i32");
 }
 
-/** Repeated reservations cannot introduce aliases for canonical type
- * identities. */
+/** Duplicate completion preserves the reservation and its dependent types. */
 TEST_F(Tooling_Frontend_SemanticStorage, RejectsDuplicateTypes) {
+  using sun::semantic_analysis::PersistentTypeId;
   auto duplicate = builder.reserveType();
-  builder.complete(duplicate, builder.type(integer));
-  EXPECT_THROW(builder.publish(), SunError);
+  TypeRecord array;
+  array.kind = TypeKind::Array;
+  array.element = integer;
+  array.dimensions = {4};
+  const auto canonical = builder.internType(array);
+  TypeRecord pointer;
+  pointer.kind = TypeKind::Pointer;
+  pointer.element = duplicate;
+  const auto dependent = builder.internType(pointer);
+
+  EXPECT_THROW(builder.complete(duplicate, array), SunError);
+  EXPECT_EQ(builder.state(duplicate), RecordState::Reserved);
+  EXPECT_EQ(builder.internType(array), canonical);
+  EXPECT_EQ(builder.type(dependent).element, duplicate);
+  EXPECT_FALSE(builder.type(dependent).persistentId);
+
+  array.dimensions = {8};
+  builder.complete(duplicate, array);
+  auto unit = builder.publish();
+  EXPECT_EQ(unit->types().getTypeRecord(dependent).persistentId,
+            PersistentTypeId::pointer(
+                PersistentTypeId::array(PersistentTypeId::primitive("i32"), {8}),
+                false));
 }
 
 /** Calls must select either a direct declaration or an indirect callable. */
@@ -1164,10 +1185,12 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsTemplateOfWrongSyntaxKind) {
   EXPECT_THROW(builder.publish(), SunError);
 }
 
-/** Display names cannot split structural type or specialization identity. */
-TEST_F(Tooling_Frontend_SemanticStorage, TypeIdentityIgnoresDisplayNames) {
+/** Display names and supplied persistent IDs cannot split canonical types. */
+TEST_F(Tooling_Frontend_SemanticStorage, TypeIdentityIgnoresMetadata) {
   auto description = builder.type(integer);
   description.name = "IntegerAlias";
+  description.persistentId =
+      sun::semantic_analysis::PersistentTypeId::primitive("i64");
   EXPECT_EQ(builder.internType(description), integer);
   EXPECT_NO_THROW(builder.publish());
 }
@@ -2422,6 +2445,37 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   EXPECT_THROW(program->declarations().allocationPosition(foreign), SunError);
   EXPECT_TRUE(program->declarations().ownedBy({}).empty());
   EXPECT_EQ(program->declarations().maximumLocalId(), 0u);
+}
+
+/** Published type lookup excludes contracts for unselected declarations. */
+TEST(Tooling_Frontend_DeclarationRegistry, TypeLookupRespectsPublishedSelection) {
+  sun::semantic_analysis::DeclarationRegistry declarations;
+  const auto unused =
+      declarations.registerDeclaration(DeclarationKind::Class, "Unused");
+  SemanticUnitBuilder builder(declarations);
+  TypeRecord nominal;
+  nominal.kind = TypeKind::Nominal;
+  nominal.declaration = unused;
+  const auto nominalId = builder.internType(nominal);
+  TypeRecord pointer;
+  pointer.kind = TypeKind::Pointer;
+  pointer.element = nominalId;
+  const auto pointerId = builder.internType(pointer);
+  const auto voidId = builder.internType(TypeRecord{});
+  auto unit = builder.publish();
+  EXPECT_FALSE(unit->types().contains(nominalId));
+  EXPECT_FALSE(unit->types().contains(pointerId));
+  EXPECT_FALSE(unit->types().findType(nominal));
+  EXPECT_FALSE(unit->types().findType(pointer));
+  EXPECT_EQ(unit->types().findType(TypeRecord{}), voidId);
+  auto copy = unit->types().copyRecords(declarations);
+  EXPECT_FALSE(copy->findType(nominal));
+  EXPECT_FALSE(copy->findType(pointer));
+  EXPECT_EQ(copy->internType(TypeRecord{}), voidId);
+  const auto replacement = copy->internType(nominal);
+  EXPECT_NE(replacement, nominalId);
+  EXPECT_EQ(copy->findType(nominal), replacement);
+  EXPECT_FALSE(unit->types().findType(nominal));
 }
 
 /** Registered metadata does not make a declaration ready for publication. */

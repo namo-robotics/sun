@@ -201,6 +201,13 @@ queries.
 [TypeRegistry](type_registry.h) owns canonical type records, reservation and
 completion state, structural interning, persistent type IDs, and frontend nominal
 views. Equal descriptions, such as `array<i32, 4>`, share a type local ID.
+Nominal lookup maps a declaration local ID directly to its type local ID.
+Structural lookup uses a separate hash index and checks complete descriptions
+to resolve collisions. `findType` selects the index without reserving a new
+local ID; interning and publication's duplicate checks use the same lookup.
+Interning rejects conflicting descriptions for an existing nominal declaration.
+Completion rejects a second type local ID for an existing nominal declaration
+or structural description, leaving the rejected reservation unchanged.
 
 Type references remain valid as the registry grows. Published units and snapshots
 receive isolated registry copies without frontend caches. The builder coordinates

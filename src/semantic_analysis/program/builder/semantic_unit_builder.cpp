@@ -7779,12 +7779,9 @@ void SemanticUnitBuilder::validateTypes() const {
         typeRecord.persistentId == program.types().derivePersistentId(TypeId(
                                        program.programId_, typeIndex + 1)),
         "Stored type persistent ID disagrees with its description");
-    for (size_t previous = 0; previous < typeIndex; ++previous) {
-      require(
-          !program.types().contains(TypeId(program.programId_, previous + 1)) ||
-              !(typeRecord == program.types_->records_[previous]),
-          "Duplicate semantic type; use internType");
-    }
+    require(program.types().findType(typeRecord) ==
+                TypeId(program.programId_, typeIndex + 1),
+            "Duplicate semantic type; use internType");
     if (typeRecord.declaration) {
       program.declarations().getDefinedRecord(typeRecord.declaration);
     }
