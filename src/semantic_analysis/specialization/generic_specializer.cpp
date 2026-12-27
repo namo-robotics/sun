@@ -179,6 +179,12 @@ void GenericSpecializer::retainSyntax(DeclarationId source,
   if (entry.syntax && entry.syntax != syntax) {
     logAndThrowError("Specialization syntax was already constructed");
   }
+  if (entry.source && entry.source != source) {
+    logAndThrowError("Specialization source declaration changed");
+  }
+  if (syntax && !entry.syntax) {
+    instancesByTemplate_[source].push_back(instance);
+  }
   entry.source = source;
   entry.syntax = std::move(syntax);
 }
@@ -202,34 +208,33 @@ std::shared_ptr<ast::FunctionAST> GenericSpecializer::getFunctionSyntax(
                                        found->second.syntax);
 }
 
-std::map<DeclarationId, std::shared_ptr<ast::ClassDefinitionAST>>
-GenericSpecializer::getClassInstances(DeclarationId source) const {
+template <typename Syntax>
+std::map<DeclarationId, std::shared_ptr<Syntax>>
+GenericSpecializer::getInstances(DeclarationId templateDeclaration) const {
   std::lock_guard lock(mutex_);
-  std::map<DeclarationId, std::shared_ptr<ast::ClassDefinitionAST>> result;
-  for (const auto& [id, entry] : entries_) {
-    if (entry.source == source) {
-      if (auto syntax = std::dynamic_pointer_cast<ast::ClassDefinitionAST>(
-              entry.syntax)) {
-        result.emplace(id, std::move(syntax));
-      }
+  std::map<DeclarationId, std::shared_ptr<Syntax>> result;
+  const auto found = instancesByTemplate_.find(templateDeclaration);
+  if (found == instancesByTemplate_.end()) {
+    return result;
+  }
+  for (const auto id : found->second) {
+    if (auto syntax =
+            std::dynamic_pointer_cast<Syntax>(entries_.at(id).syntax)) {
+      result.emplace(id, std::move(syntax));
     }
   }
   return result;
 }
 
+std::map<DeclarationId, std::shared_ptr<ast::ClassDefinitionAST>>
+GenericSpecializer::getClassInstances(DeclarationId templateDeclaration) const {
+  return getInstances<ast::ClassDefinitionAST>(templateDeclaration);
+}
+
 std::map<DeclarationId, std::shared_ptr<ast::FunctionAST>>
-GenericSpecializer::getFunctionInstances(DeclarationId source) const {
-  std::lock_guard lock(mutex_);
-  std::map<DeclarationId, std::shared_ptr<ast::FunctionAST>> result;
-  for (const auto& [id, entry] : entries_) {
-    if (entry.source == source) {
-      if (auto syntax =
-              std::dynamic_pointer_cast<ast::FunctionAST>(entry.syntax)) {
-        result.emplace(id, std::move(syntax));
-      }
-    }
-  }
-  return result;
+GenericSpecializer::getFunctionInstances(
+    DeclarationId templateDeclaration) const {
+  return getInstances<ast::FunctionAST>(templateDeclaration);
 }
 
 void GenericSpecializer::discardPendingBodies() {

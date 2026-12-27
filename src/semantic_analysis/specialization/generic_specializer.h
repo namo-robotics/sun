@@ -85,6 +85,10 @@ class GenericSpecializer {
   std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
       specializations_;
   std::map<DeclarationId, Entry> entries_;
+  /** Retained syntax by template declaration local ID, excluding reservations
+   * without syntax. Access is protected by mutex_, like entries_. */
+  std::unordered_map<DeclarationId, std::vector<DeclarationId>>
+      instancesByTemplate_;
   std::deque<PendingBody> pendingBodies_;
 
  public:
@@ -112,12 +116,23 @@ class GenericSpecializer {
   /** Read retained function syntax; mutation requires serialized analysis. */
   std::shared_ptr<sun::ast::FunctionAST> getFunctionSyntax(
       DeclarationId id) const;
-  /** Snapshot the class instances owned for a source template. */
+  /** Snapshot retained class syntax using the template's index.
+   * For example, Box returns its retained Box<i32> and Box<i64> syntax.
+   * @param templateDeclaration Template declaration local ID.
+   * @return An independent map in declaration local ID order. Reservations
+   * without syntax are omitted; body readiness is not required.
+   */
   std::map<DeclarationId, std::shared_ptr<sun::ast::ClassDefinitionAST>>
-  getClassInstances(DeclarationId source) const;
-  /** Snapshot the function instances owned for a source template. */
+  getClassInstances(DeclarationId templateDeclaration) const;
+  /** Snapshot retained function syntax using the template's index.
+   * For example, a generic method returns instances for its class owner.
+   * @param templateDeclaration Function or method template declaration local
+   * ID.
+   * @return An independent map in declaration local ID order, including
+   * generated interface methods. Body readiness is not required.
+   */
   std::map<DeclarationId, std::shared_ptr<sun::ast::FunctionAST>>
-  getFunctionInstances(DeclarationId source) const;
+  getFunctionInstances(DeclarationId templateDeclaration) const;
 
   // ---- Classes -----------------------------------------------------------
 
@@ -282,6 +297,15 @@ class GenericSpecializer {
       std::optional<sun::support::SourceLocation> loc);
 
  private:
+  /** Copy one template's retained instances of the requested syntax kind.
+   * For example, a class query omits function syntax. Holds mutex_ while
+   * reading the index and entries.
+   * @param templateDeclaration Template declaration local ID.
+   * @return An independent map ordered by instance declaration local ID.
+   */
+  template <typename Syntax>
+  std::map<DeclarationId, std::shared_ptr<Syntax>> getInstances(
+      DeclarationId templateDeclaration) const;
   /** Return the worker context, rejecting a worker from another session.
    * Call while holding mutex_ before using shared frontend state.
    * @param analyzer Worker requesting specialization in this session.

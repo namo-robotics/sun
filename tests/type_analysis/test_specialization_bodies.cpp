@@ -1392,6 +1392,14 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       analyzer, second, "value", {Types::Int32()});
   ASSERT_TRUE(firstMethod);
   ASSERT_TRUE(secondMethod);
+  const auto firstInstances = generics.getFunctionInstances(
+      results->declarationRegistry.getDeclarationId(*firstTemplate));
+  const auto secondInstances = generics.getFunctionInstances(
+      results->declarationRegistry.getDeclarationId(*secondTemplate));
+  ASSERT_EQ(firstInstances.size(), 1u);
+  ASSERT_EQ(secondInstances.size(), 1u);
+  EXPECT_TRUE(firstInstances.contains(firstMethod));
+  EXPECT_TRUE(secondInstances.contains(secondMethod));
   auto* methodScope =
       results->getDeclarationConstruction(firstMethod).definitionScope;
   ASSERT_NE(methodScope, nullptr);
@@ -1431,6 +1439,14 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto& generics = analyzer.generics();
   auto owner = generics.instantiateGenericClass(analyzer, "consumers.Box",
                                                 {Types::Int32()});
+  const auto* provider = context.lookupGenericInterface("providers.Provider");
+  ASSERT_NE(provider, nullptr);
+  const auto sourceMethod = results->declarationRegistry.getDeclarationId(
+      *provider->AST->getMethods().front().function);
+  const auto defaults = generics.getFunctionInstances(sourceMethod);
+  ASSERT_EQ(defaults.size(), 1u);
+  EXPECT_EQ(defaults.begin()->second,
+            generics.getFunctionSyntax(defaults.begin()->first));
   ASSERT_TRUE(generics.instantiateGenericMethod(analyzer, owner, "value",
                                                 {Types::Int64()}));
   EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
@@ -2034,6 +2050,43 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersUnnamedTypeRequest) {
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
 
+/** Instance snapshots select retained syntax for one template. */
+TEST_F(TypeAnalysis_SpecializationBodies, IndexesRetainedInstancesByTemplate) {
+  prepare(R"(
+    /** Supplies multiple callable instances. */
+    function first<T>() i32 { return 1; }
+    /** Supplies an unrelated callable instance. */
+    function second<T>() i32 { return 2; }
+  )");
+  auto& specializer = results->specializer;
+  const auto firstTemplate = context.lookupGenericFunction("first");
+  const auto secondTemplate = context.lookupGenericFunction("second");
+  ASSERT_TRUE(firstTemplate);
+  ASSERT_TRUE(secondTemplate);
+  const auto reserved = specializer.reserveSpecialization(
+      {firstTemplate, {}, {Types::Int32()}, std::nullopt});
+  EXPECT_TRUE(specializer.getFunctionInstances(firstTemplate).empty());
+
+  const auto first = function("first");
+  EXPECT_EQ(first, reserved);
+  const auto snapshot = specializer.getFunctionInstances(firstTemplate);
+  ASSERT_EQ(snapshot.size(), 1u);
+  EXPECT_EQ(snapshot.at(first), specializer.getFunctionSyntax(first));
+  const auto second = function("second");
+  const auto wide = specializer.instantiateGenericFunction(
+      analyzer, firstTemplate, {Types::Int64()});
+  ASSERT_TRUE(wide);
+  const auto functions = specializer.getFunctionInstances(firstTemplate);
+  ASSERT_EQ(functions.size(), 2u);
+  EXPECT_TRUE(functions.contains(first));
+  EXPECT_TRUE(functions.contains(*wide));
+  EXPECT_FALSE(functions.contains(second));
+  EXPECT_EQ(snapshot.size(), 1u);
+  EXPECT_EQ(specializer.getFunctionInstances(secondTemplate).size(), 1u);
+  EXPECT_TRUE(specializer.getClassInstances(firstTemplate).empty());
+  EXPECT_TRUE(specializer.getFunctionInstances({}).empty());
+}
+
 /** Concurrent requests share one reservation, AST, and set of members. */
 TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsShareClassSyntax) {
   prepare(R"(
@@ -2098,6 +2151,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsRetainBodyFailure) {
   const auto argument = Types::Int32();
   ASSERT_TRUE(results->specializer.instantiateGenericFunction(analyzer, generic,
                                                               {argument}));
+  const auto instances = results->specializer.getFunctionInstances(generic);
+  ASSERT_EQ(instances.size(), 1u);
   std::exception_ptr original;
   try {
     results->specializer.analyzePendingBodies(analyzer);
@@ -2105,6 +2160,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsRetainBodyFailure) {
     original = std::current_exception();
   }
   ASSERT_NE(original, nullptr);
+  EXPECT_EQ(results->specializer.getFunctionInstances(generic), instances);
   std::barrier start(2);
   std::vector<std::exception_ptr> failures(2);
   std::vector<std::jthread> workers;

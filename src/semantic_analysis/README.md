@@ -260,6 +260,10 @@ contracts use the richer `DeclarationState` lifecycle described above.
 and reuses concrete instances requested with the same template and arguments.
 It reserves identities before resolving recursive contracts and retains prepared
 bodies for later analysis in their defining context.
+Instance queries use a template-declaration index of retained syntax instead of
+scanning every specialization. They return independent maps under the service
+lock, omit reservations without syntax, and preserve declaration local ID order.
+Retained syntax remains available for diagnostics after body analysis fails.
 
 | Supporting type | Purpose |
 | --- | --- |

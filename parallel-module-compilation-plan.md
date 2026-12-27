@@ -561,8 +561,10 @@ unfinished object. Preserve existing persistent identity recipes, scope lookup,
 and visibility rules.
 Workers may add generated or body-local declarations and types through these
 APIs; body-local names remain in their owner's scope, not global module lookup.
-Snapshot registry iteration or use stable work lists; never iterate a container
-concurrently with unsynchronized insertion.
+Schedule discovered bodies through per-module pending queues; do not scan or
+copy the entire declaration registry to discover work for each batch. Use targeted
+indexes for lookup. Any necessary whole-registry traversal must exclude concurrent
+insertion or use a snapshot created under synchronization.
 
 Build on `GenericSpecializer`'s existing distinction between preparing signatures
 and queuing bodies for `analyzePendingBodies()`. Keep the body analyzer recursive
@@ -1049,3 +1051,27 @@ and module workers remain outstanding.
 Validation after review cleanup: the full build, fifteen focused checks, and
 full CTest pass, with six tests skipped and two disabled. Builds and full CTest
 used access outside the sandbox.
+
+### Index retained specialization instances
+
+`GenericSpecializer` now indexes retained syntax by its template declaration local
+ID. Class and function instance queries visit only that template's instances,
+instead of scanning every specialization. Index updates and snapshot queries use
+the existing service lock. Reservations without syntax remain absent from the
+results; repeated requests reuse the same entry, and failed bodies retain their
+syntax for diagnostics. Results preserve declaration local ID ordering.
+
+Regression coverage checks template and syntax-kind filtering, reservations,
+independent snapshots, separate generic method owners, generated interface
+defaults, and retained syntax after body failure. This advances targeted lookup;
+per-module pending body queues, immutable contract publication, concurrent
+registries, and module workers remain outstanding. No end-to-end speedup has
+been measured for this change.
+
+Validation: the full build, six focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Native builds and full CTest used
+access outside the sandbox after sandboxed linking failed with `Bad system call`.
+
+Review cleanup shares the indexed traversal and syntax filtering between class
+and function queries. The focused index test omits duplicate class construction,
+request reuse, and body-deferral checks already covered by existing tests.
