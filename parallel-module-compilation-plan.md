@@ -1115,3 +1115,26 @@ recursive-type tests check reuse of the original declaration local ID.
 Validation after review cleanup: the full build, ten focused checks, and full
 CTest suite pass, with six tests skipped and two disabled. Builds and full CTest
 used access outside the sandbox; focused semantic checks passed inside it.
+
+### Own specialization queues while draining
+
+The serial specialization drain takes ownership of the selected pending queues.
+New requests enter fresh pending queues; the drain takes those queues in turn
+until no selected body is eligible. Unused imported bodies return to pending
+work, ahead of newer requests, so later references can make them eligible.
+Registration order selects work across modules. Body analysis enters the
+definition's scope and restores the caller's context. Failure releases receiver
+contexts and retains the original exception for both owned and pending work.
+
+The cross-module failure regression also checks work discovered during the
+drain, covering both owned and pending queues. Existing checks cover recursive
+discovery, module selection, reopened modules, and imported bodies. Analysis
+remains under the service lock; driver dispatch, private contexts, immutable
+contract publication, concurrent registries, and module workers remain
+outstanding. Queue emptiness is not a concurrent completion
+barrier. No end-to-end speedup has been measured.
+
+Validation after review cleanup: the full build, eight focused checks, and
+full CTest suite pass, with six tests skipped and two disabled. Focused checks
+passed inside the sandbox; the build and full suite used access outside it for
+native linking.

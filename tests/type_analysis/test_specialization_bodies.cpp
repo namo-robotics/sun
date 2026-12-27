@@ -1646,22 +1646,28 @@ TEST_F(TypeAnalysis_SpecializationBodies, GroupsReopenedModuleBodies) {
   EXPECT_FALSE(generics.hasQueuedSpecializations());
 }
 
-/** A serial drain preserves request order and fails every remaining module. */
+/** A failure follows request order and is retained for owned and pending work.
+ */
 TEST_F(TypeAnalysis_SpecializationBodies,
        PreservesBodyFailureAcrossModuleQueues) {
   prepare(R"(
     module earlier {
-      /** Must inherit the failure from the body requested first. */
+      /** Must inherit the failure from the body requested before it. */
       function bad<T>() i32 { return missingEarlier; }
     }
     module later {
-      /** Is requested first despite its later module declaration. */
+      /** Adds work to the fresh pending queue before the next body fails. */
+      function discover<T>() i32 { return next<T>(); }
+      /** Remains pending when checking the original queue fails. */
+      function next<T>() i32 { return 1; }
+      /** Fails before the body in the earlier module. */
       function bad<T>() i32 { return missingLater; }
     }
   )");
   {
     SemanticContext::ScopeSwitchGuard scope(context,
                                             context.lookupModuleScope("later"));
+    function("discover");
     function("bad");
   }
   {
@@ -1674,6 +1680,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_SUN_ERROR_WITH_MESSAGE(generics.analyzeQueuedSpecializations(analyzer),
                                 "missingLater");
   EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
+  {
+    SemanticContext::ScopeSwitchGuard scope(context,
+                                            context.lookupModuleScope("later"));
+    EXPECT_SUN_ERROR_WITH_MESSAGE(function("next"), "missingLater");
+  }
   SemanticContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("earlier"));
   EXPECT_SUN_ERROR_WITH_MESSAGE(function("bad"), "missingLater");

@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -267,8 +266,13 @@ std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
 
 void GenericSpecializer::discardQueuedSpecializations() {
   std::lock_guard lock(mutex_);
+  discardQueuedSpecializations(queuedSpecializations_);
+}
+
+void GenericSpecializer::discardQueuedSpecializations(
+    SpecializationQueues& queues) {
   const auto failure = std::current_exception();
-  for (const auto& [module, specializations] : queuedSpecializations_) {
+  for (const auto& [module, specializations] : queues) {
     for (const auto declaration : specializations) {
       auto& entry = entries_.at(declaration);
       if (failure) {
@@ -277,7 +281,7 @@ void GenericSpecializer::discardQueuedSpecializations() {
       entry.ownerClass.reset();
     }
   }
-  queuedSpecializations_.clear();
+  queues.clear();
 }
 
 bool GenericSpecializer::hasQueuedSpecializations() const {
@@ -730,14 +734,11 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 }
 
 DeclarationId GenericSpecializer::takeQueuedSpecialization(
-    SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
-  const auto end = queuedSpecializations_.end();
-  const auto begin = module ? queuedSpecializations_.find(*module)
-                            : queuedSpecializations_.begin();
-  const auto limit = module && begin != end ? std::next(begin) : end;
+    SemanticAnalyzer& analyzer, SpecializationQueues& queues) {
+  const auto end = queues.end();
   auto selectedModule = end;
   std::deque<DeclarationId>::iterator selectedSpecialization;
-  for (auto owner = begin; owner != limit; ++owner) {
+  for (auto owner = queues.begin(); owner != end; ++owner) {
     auto& specializations = owner->second;
     const auto candidate =
         std::find_if(specializations.begin(), specializations.end(),
@@ -760,7 +761,7 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
   const auto declaration = *selectedSpecialization;
   selectedModule->second.erase(selectedSpecialization);
   if (selectedModule->second.empty()) {
-    queuedSpecializations_.erase(selectedModule);
+    queues.erase(selectedModule);
   }
   return declaration;
 }
@@ -768,50 +769,76 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
 void GenericSpecializer::analyzeQueuedSpecializations(
     SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
   std::lock_guard lock(mutex_);
-  auto& context = getContext(analyzer);
+  getContext(analyzer);
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzeSpecializationBodies);
-  DeclarationId activeBody;
+  SpecializationQueues drainingQueues;
   try {
     while (!queuedSpecializations_.empty()) {
-      activeBody = {};
-      const auto declaration = takeQueuedSpecialization(analyzer, module);
-      if (!declaration) {
-        break;
-      }
-      activeBody = declaration;
-      auto& entry = entries_.at(declaration);
-      const auto ownerClass = std::move(entry.ownerClass);
-      SemanticContext::DeclarationScopeGuard scope(context, declaration);
-      const auto savedClass = context.getCurrentClass();
-      /** Restore the caller's class on both success and failure. */
-      auto restoreClass =
-          llvm::make_scope_exit([&] { context.setCurrentClass(savedClass); });
-
-      context.setCurrentClass(ownerClass);
-      auto* syntax = const_cast<ast::ExprAST*>(
-          context.state().getDeclarationSyntax(declaration));
-      if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
-        analyzeClassBody(analyzer, *definition, ownerClass);
-      } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
-        const auto owner = context.declarationRegistry()
-                               .getDeclarationRecord(declaration)
-                               .owner;
-        if (owner && context.declarationRegistry().getSourceKind(owner) ==
-                         DeclarationKind::Interface) {
-          analyzer.analyzeTemplateBody(*function);
-        } else {
-          analyzeCallableBody(analyzer, *function, ownerClass, entry.isMethod);
+      if (module) {
+        auto owner = queuedSpecializations_.extract(*module);
+        if (owner.empty()) {
+          break;
         }
+        drainingQueues.insert(std::move(owner));
       } else {
-        logAndThrowError("Deferred body has no registered source declaration");
+        drainingQueues.swap(queuedSpecializations_);
+      }
+      bool madeProgress = false;
+      while (const auto declaration =
+                 takeQueuedSpecialization(analyzer, drainingQueues)) {
+        analyzeSpecializationBody(analyzer, declaration);
+        madeProgress = true;
+      }
+      // Keep unused imported bodies ahead of newly requested work. They may
+      // become necessary when a later body references their declarations.
+      for (auto& [owner, remaining] : drainingQueues) {
+        auto& pending = queuedSpecializations_[owner];
+        pending.insert(pending.begin(), remaining.begin(), remaining.end());
+      }
+      drainingQueues.clear();
+      if (!madeProgress) {
+        break;
       }
     }
   } catch (...) {
-    if (activeBody) {
-      entries_[activeBody].failure = std::current_exception();
+    discardQueuedSpecializations(drainingQueues);
+    discardQueuedSpecializations(queuedSpecializations_);
+    throw;
+  }
+}
+
+void GenericSpecializer::analyzeSpecializationBody(SemanticAnalyzer& analyzer,
+                                                   DeclarationId declaration) {
+  auto& context = getContext(analyzer);
+  auto& entry = entries_.at(declaration);
+  try {
+    const auto ownerClass = std::move(entry.ownerClass);
+    SemanticContext::DeclarationScopeGuard scope(context, declaration);
+    const auto savedClass = context.getCurrentClass();
+    /** Restore the caller's class on both success and failure. */
+    auto restoreClass =
+        llvm::make_scope_exit([&] { context.setCurrentClass(savedClass); });
+
+    context.setCurrentClass(ownerClass);
+    auto* syntax = const_cast<ast::ExprAST*>(
+        context.state().getDeclarationSyntax(declaration));
+    if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
+      analyzeClassBody(analyzer, *definition, ownerClass);
+    } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
+      const auto owner =
+          context.declarationRegistry().getDeclarationRecord(declaration).owner;
+      if (owner && context.declarationRegistry().getSourceKind(owner) ==
+                       DeclarationKind::Interface) {
+        analyzer.analyzeTemplateBody(*function);
+      } else {
+        analyzeCallableBody(analyzer, *function, ownerClass, entry.isMethod);
+      }
+    } else {
+      logAndThrowError("Deferred body has no registered source declaration");
     }
-    discardQueuedSpecializations();
+  } catch (...) {
+    entry.failure = std::current_exception();
     throw;
   }
 }

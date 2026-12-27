@@ -268,9 +268,12 @@ Queued specializations are registered once under their declaration's module loca
 ID. Queues hold declaration local IDs; `SpecializationEntry` retains syntax,
 preparation state, failure, and deferred receiver and scheduling data. Analysis
 uses the defining context and drains either one module or all modules, preserving
-queue order. Module queries snapshot only queue owners. Failure discards all
-remaining work. Analysis remains serial; imported definitions still use their
-recorded module, without synthetic import owners or worker dispatch.
+queue order. A drain takes ownership of pending queues, leaving fresh queues
+for requests discovered during analysis. It repeats until no selected body is
+eligible. Unused imported bodies remain pending until needed. Module queries
+snapshot only pending queue owners. Failure discards both owned and pending work.
+Analysis remains serial; imported definitions still use their recorded module,
+without synthetic import owners or worker dispatch.
 
 Instance queries use a template-declaration index of retained syntax instead of
 scanning every specialization. They return independent maps under the service

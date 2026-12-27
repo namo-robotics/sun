@@ -103,7 +103,8 @@ class GenericSpecializer {
    * An absent module local ID represents declarations at the source root.
    * Queue order preserves the serial drain's original registration order.
    */
-  std::map<DeclarationId, std::deque<DeclarationId>> queuedSpecializations_;
+  using SpecializationQueues = std::map<DeclarationId, std::deque<DeclarationId>>;
+  SpecializationQueues queuedSpecializations_;
   size_t nextQueueOrder_ = 0;
 
  public:
@@ -169,7 +170,9 @@ class GenericSpecializer {
   /** Analyze queued bodies in registration order for all or one module.
    * For example, selecting a caller's module leaves newly requested bodies
    * from other modules queued. New work for the selected module is drained.
-   * Analysis remains serialized; failure discards every module's queue.
+   * Takes ownership of pending queues while new requests enter fresh queues,
+   * and repeats until no selected body is eligible. Analysis remains serialized;
+   * failure discards both owned work and every module's pending queue.
    * @param analyzer Analyzer from this compilation session.
    * @param module Selected module local ID; an absent local ID selects source
    * root work, while std::nullopt selects all modules.
@@ -334,15 +337,29 @@ class GenericSpecializer {
   void queueSpecialization(DeclarationId declaration,
                            std::shared_ptr<sun::types::ClassType> ownerClass,
                            bool isMethod = false);
-  /** Remove the earliest eligible specialization from the selected queues.
-   * For example, selecting module A leaves B's queued work untouched.
+  /** Remove the earliest eligible specialization from queues owned by a drain.
+   * For example, imported bodies remain queued until the builder needs them.
    * Holds no references into queues after removal. Call while holding mutex_.
    * @param analyzer Analyzer whose builder decides which bodies are needed.
-   * @param module Selected module local ID, or std::nullopt for all modules.
+   * @param queues Work owned by the current drain, separate from new requests.
    * @return Removed declaration local ID, or absent when no body is eligible.
    */
   DeclarationId takeQueuedSpecialization(SemanticAnalyzer &analyzer,
-                                         std::optional<DeclarationId> module);
+                                         SpecializationQueues &queues);
+  /** Analyze one owned body in its defining context and retain any failure.
+   * For example, a method uses its saved receiver class during checking.
+   * Call while holding mutex_.
+   * @param analyzer Analyzer from this compilation session.
+   * @param declaration Specialization declaration local ID removed from a queue.
+   */
+  void analyzeSpecializationBody(SemanticAnalyzer &analyzer,
+                                 DeclarationId declaration);
+  /** Release receiver contexts and retain the active failure for queued work.
+   * For example, a failed drain discards both its remaining and pending work.
+   * Call while holding mutex_.
+   * @param queues Queues to discard, emptied on return.
+   */
+  void discardQueuedSpecializations(SpecializationQueues &queues);
   /** Copy one template's retained instances of the requested syntax kind.
    * For example, a class query omits function syntax. Holds mutex_ while
    * reading the index and entries.
