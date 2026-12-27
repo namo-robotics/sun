@@ -10,12 +10,14 @@
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/nodes/call_node.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
+#include "semantic_analysis/semantic_context.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 
@@ -117,16 +119,18 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   ASSERT_NE(conversion, nullptr);
   EXPECT_EQ(conversion->integerConversion,
             program::IntegerConversion::SignExtend);
-  EXPECT_EQ(beforeProgram->types().get(before[1]->type).bitWidth, 64u);
+  EXPECT_EQ(beforeProgram->types().getTypeRecord(before[1]->type).bitWidth,
+            64u);
   const auto& selected =
       beforeProgram->declarations()
           .getDefinedRecord<sun::semantic_analysis::FunctionDeclarationRecord>(
               before[1]->callee);
   EXPECT_EQ(selected.name, "choose");
-  const auto& signature = beforeProgram->types().get(selected.type);
+  const auto& signature = beforeProgram->types().getTypeRecord(selected.type);
   ASSERT_EQ(signature.parameters.size(), 1u);
-  EXPECT_EQ(beforeProgram->types().get(signature.parameters.front()).kind,
-            program::TypeKind::Bool);
+  EXPECT_EQ(
+      beforeProgram->types().getTypeRecord(signature.parameters.front()).kind,
+      program::TypeKind::Bool);
 
   // Serialization stores syntax; reanalysis reconstructs selected semantic
   // calls.
@@ -172,4 +176,24 @@ TEST(TypeAnalysis_Integration, VariadicMethodSelectedSignature) {
     }
   )"),
             42);
+}
+
+/** Replacing a builder does not promote failed session types to completed ones.
+ */
+TEST(TypeAnalysis_Integration, ReplacementBuilderPreservesTypeFailure) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  auto state = std::make_shared<SemanticAnalysisState>();
+  SemanticContext context(state);
+  TypeId failed;
+  {
+    SemanticUnitBuilder builder(context);
+    failed = builder.reserveType();
+    builder.fail(failed);
+  }
+  SemanticUnitBuilder replacement(context);
+  EXPECT_EQ(replacement.state(failed), RecordState::Failed);
+  EXPECT_THROW(replacement.type(failed), sun::support::SunError);
+  const auto snapshot = replacement.takeSnapshot();
+  EXPECT_EQ(snapshot->type(failed), nullptr);
 }

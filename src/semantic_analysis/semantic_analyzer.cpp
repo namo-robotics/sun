@@ -49,10 +49,10 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
   auto restore = llvm::make_scope_exit([&] { phase_ = previous; });
   phase_ = phase;
   switch (phase) {
-    case SemanticAnalysisPhase::PrepareImports: {
+    case SemanticAnalysisPhase::ImportMoonLibraries: {
       support::TimingStage timing(
-          support::timing_stages::SemanticPrepareImports);
-      prepareImports(block);
+          support::timing_stages::SemanticImportMoonLibraries);
+      importMoonLibraries(block);
       break;
     }
     case SemanticAnalysisPhase::RegisterDeclarations: {
@@ -61,9 +61,10 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
       registerDeclarations(block, artifactHash);
       break;
     }
-    case SemanticAnalysisPhase::BindImports: {
-      support::TimingStage timing(support::timing_stages::SemanticBindImports);
-      bindImports(block);
+    case SemanticAnalysisPhase::BindUsingStatements: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticBindUsingStatements);
+      bindUsingStatements(block);
       break;
     }
     case SemanticAnalysisPhase::MergePartialClasses: {
@@ -96,10 +97,10 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
       evaluateGlobalInitializers(block);
       break;
     }
-    case SemanticAnalysisPhase::CheckImportedAssertions: {
+    case SemanticAnalysisPhase::CheckLibraryAssertions: {
       support::TimingStage timing(
-          support::timing_stages::SemanticCheckImportedAssertions);
-      checkImportedAssertions(block);
+          support::timing_stages::SemanticCheckLibraryAssertions);
+      checkLibraryAssertions(block);
       break;
     }
     case SemanticAnalysisPhase::PublishProgram: {
@@ -117,32 +118,33 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::runPhase(
   return nullptr;
 }
 
-void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
-  /** Import preparation reuses analysis routines that invoke the builder;
+void SemanticAnalyzer::importMoonLibraries(sun::ast::BlockExprAST& block) {
+  /** Moon-library importing reuses analysis routines that invoke the builder;
    * defer semantic construction until imported contracts are resolved. */
   const auto enabled = builder().setConstructionEnabled(false);
   auto restore =
       llvm::make_scope_exit([&] { builder().setConstructionEnabled(enabled); });
-  const auto imports = passes::collectMoonScopeASTs(block);
+  const auto moonLibraries = passes::collectMoonScopeASTs(block);
 
   auto& registry = ctx_.state().declarationRegistry;
-  passes::ImportLibraryDeclarationsPass(registry).run(imports);
-  passes::ImportDependencyValidationPass(ctx_).run(imports);
-  passes::FieldInitializerPreparationPass().run(imports);
-  passes::DeclarationIdentityPass(ctx_.state()).run(imports);
-  for (const auto* moon : imports) {
+  passes::ImportLibraryDeclarationsPass(registry).run(moonLibraries);
+  passes::ImportDependencyValidationPass(ctx_).run(moonLibraries);
+  passes::FieldInitializerPreparationPass().run(moonLibraries);
+  passes::DeclarationIdentityPass(ctx_.state()).run(moonLibraries);
+  for (const auto* moon : moonLibraries) {
     builder().addImportedRoot(registry.getDeclarationId(*moon));
   }
   passes::DeclarationNamingPass(ctx_.expressionFacts())
-      .run(imports, ctx_.getCurrentScopePath());
-  passes::TypeRegistrationPass(ctx_).run(imports);
+      .run(moonLibraries, ctx_.getCurrentScopePath());
+  passes::TypeRegistrationPass(ctx_).run(moonLibraries);
   passes::forEachImportedBody(
-      imports, ctx_, [this](ast::BlockExprAST& body) { bindImports(body); });
-  passes::forEachImportedBody(imports, ctx_, [this](ast::BlockExprAST& body) {
-    mergePartialClasses(body);
-  });
-  declarationAnalyzer_.collectDeclarations(imports);
-  passes::ImportCompletionPass(*this).run(imports);
+      moonLibraries, ctx_,
+      [this](ast::BlockExprAST& body) { bindUsingStatements(body); });
+  passes::forEachImportedBody(
+      moonLibraries, ctx_,
+      [this](ast::BlockExprAST& body) { mergePartialClasses(body); });
+  declarationAnalyzer_.collectDeclarations(moonLibraries);
+  passes::ImportCompletionPass(*this).run(moonLibraries);
 }
 
 void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
@@ -160,9 +162,9 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
   passes::TypeRegistrationPass(ctx_).run(block);
 }
 
-void SemanticAnalyzer::bindImports(sun::ast::BlockExprAST& block) {
+void SemanticAnalyzer::bindUsingStatements(sun::ast::BlockExprAST& block) {
   SemanticContext::CollectDeclarationsGuard collection(ctx_);
-  declarationAnalyzer_.bindImports(block);
+  declarationAnalyzer_.bindUsingStatements(block);
 }
 
 void SemanticAnalyzer::mergePartialClasses(sun::ast::BlockExprAST& block) {
@@ -277,9 +279,11 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
 }
 
 void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
-  // Import preparation needs signatures, not another check of retained bodies.
-  // Specialization clones and checks those bodies with concrete type arguments.
-  if (phase_ == SemanticAnalysisPhase::PrepareImports && ctx_.isInMoonScope()) {
+  // Moon-library importing needs signatures, not another check of retained
+  // bodies. Specialization clones and checks those bodies with concrete type
+  // arguments.
+  if (phase_ == SemanticAnalysisPhase::ImportMoonLibraries &&
+      ctx_.isInMoonScope()) {
     return;
   }
   const auto enabled = builder().setConstructionEnabled(false);
@@ -318,16 +322,16 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
     partial->reset();
   }
   try {
-    runPhase(SemanticAnalysisPhase::PrepareImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::ImportMoonLibraries, block, artifactHash);
     runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
-    runPhase(SemanticAnalysisPhase::BindImports, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::BindUsingStatements, block, artifactHash);
     runPhase(SemanticAnalysisPhase::MergePartialClasses, block, artifactHash);
     runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
     runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
              artifactHash);
-    runPhase(SemanticAnalysisPhase::CheckImportedAssertions, block,
+    runPhase(SemanticAnalysisPhase::CheckLibraryAssertions, block,
              artifactHash);
     return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
   } catch (...) {
@@ -348,23 +352,23 @@ LibraryAnalysisOutput SemanticAnalyzer::analyzeLibrary(
   return output;
 }
 
-void SemanticAnalyzer::checkImportedAssertions(const ast::BlockExprAST& block,
-                                               bool imported) {
+void SemanticAnalyzer::checkLibraryAssertions(const ast::BlockExprAST& block,
+                                              bool inImportedLibrary) {
   for (const auto& expression : block.getBody()) {
     if (const auto* moon =
             dynamic_cast<const ast::MoonScopeAST*>(expression.get())) {
       auto* scope = ctx_.lookupModuleScope(
           ctx_.declarationRegistry().getDeclarationId(*moon));
       SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
-      checkImportedAssertions(moon->getBody(),
-                              imported || !moon->isOwnBundle());
+      checkLibraryAssertions(moon->getBody(),
+                             inImportedLibrary || !moon->isOwnBundle());
     } else if (const auto* module =
                    dynamic_cast<const ast::ModuleAST*>(expression.get())) {
       auto* scope = ctx_.lookupModuleScope(
           ctx_.declarationRegistry().getDeclarationId(*module));
       SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
-      checkImportedAssertions(module->getBody(), imported);
-    } else if (imported &&
+      checkLibraryAssertions(module->getBody(), inImportedLibrary);
+    } else if (inImportedLibrary &&
                (expression->getType() == ast::ASTNodeType::CALL ||
                 expression->getType() == ast::ASTNodeType::GENERIC_CALL)) {
       analyzeExpr(*expression);

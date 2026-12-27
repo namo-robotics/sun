@@ -1163,7 +1163,7 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
     return enumType;
   }
 
-  // Resolve the name through using imports (e.g., Vec -> sun_Vec)
+  // Resolve the name through using statements (e.g., Vec -> sun_Vec)
   auto resolved = ctx_.resolveNameWithUsings(name);
 
   // Check if it's a named function

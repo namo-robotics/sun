@@ -104,14 +104,13 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
                 ctx.state().declarationRegistry)
                 .encoding());
         auto target = use.is_module_import() ? "*" : use.target();
-        ctx.addUsingImport(sun::semantic_analysis::UsingImport(
+        ctx.addUsingStatement(sun::semantic_analysis::UsingStatementInfo(
             static_cast<const ModuleScope&>(*module).qualifiedName.lookupName(),
             target));
-        ctx.addImportBinding(
+        ctx.addUsingBinding(
             target == "*"
-                ? sun::semantic_analysis::ImportBinding::wildcard(module)
-                : sun::semantic_analysis::ImportBinding(target, module,
-                                                        target));
+                ? sun::semantic_analysis::UsingBinding::wildcard(module)
+                : sun::semantic_analysis::UsingBinding(target, module, target));
       }
       return;
     }

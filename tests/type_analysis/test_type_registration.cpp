@@ -1,6 +1,7 @@
 /** Checks that type registration works independently of semantic resolution. */
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -34,7 +35,7 @@ TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
   EXPECT_EQ(&item->getFields(), &declaration.frontend->fields);
   EXPECT_EQ(&item->getMethods(), &declaration.frontend->methods);
 
-  types.clear();
+  types.clearFrontendViews();
   const auto replacement = types.getClass(id);
   EXPECT_NE(replacement, item);
   EXPECT_EQ(&replacement->getFields(), &item->getFields());
@@ -62,7 +63,7 @@ TEST(TypeAnalysis_TypeRegistration, InterfaceDefinitionSurvivesTypeCacheReset) {
   EXPECT_EQ(&child->getFields(), &declaration.frontend->fields);
   EXPECT_EQ(&child->getMethods(), &declaration.frontend->methods);
 
-  types.clear();
+  types.clearFrontendViews();
   const auto replacement = types.getInterface(childId);
   EXPECT_NE(replacement, child);
   EXPECT_EQ(&replacement->getMethods(), &child->getMethods());
@@ -89,7 +90,7 @@ TEST(TypeAnalysis_TypeRegistration, EnumDefinitionSurvivesTypeCacheReset) {
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(&option->getVariants(), &declaration.frontend->variants);
 
-  types.clear();
+  types.clearFrontendViews();
   const auto replacement = types.getEnum(id);
   EXPECT_NE(replacement, option);
   EXPECT_EQ(&replacement->getVariants(), &option->getVariants());
@@ -299,9 +300,9 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
     }
   )");
   auto* source = context.lookupModuleScope("source");
-  ImportBinding binding("LocalItem", source, "Item");
+  UsingBinding binding("LocalItem", source, "Item");
   binding.sourceFileId = 1;
-  context.currentScope().importBindings.push_back(binding);
+  context.currentScope().usingBindings.push_back(binding);
   EXPECT_FALSE(lookup("LocalItem"));
   SemanticContext::SourceFileGuard file(context, 1);
   const auto found = lookup("LocalItem");
@@ -385,4 +386,109 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   ASSERT_NE(context.currentScope().lookupVariable("captured"), nullptr);
   EXPECT_EQ(context.currentScope().lookupVariable("captured")->declarationId,
             id);
+}
+
+/** Canonical contracts remain usable through registry growth and cache reset.
+ */
+TEST(TypeAnalysis_TypeRegistration, CanonicalContractsSurviveRegistryGrowth) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  TypeRecord number;
+  number.kind = TypeKind::Integer;
+  number.name = "i32";
+  number.bitWidth = 32;
+  number.isSigned = true;
+  const auto integer = types.internType(number);
+  const auto* contract = &types.getTypeRecord(integer);
+
+  for (uint64_t size = 1; size <= 512; ++size) {
+    TypeRecord array;
+    array.kind = TypeKind::Array;
+    array.element = integer;
+    array.dimensions = {size};
+    types.internType(array);
+  }
+  types.clearFrontendViews();
+
+  ASSERT_EQ(contract, &types.getTypeRecord(integer));
+  EXPECT_EQ(contract->name, "i32");
+  EXPECT_EQ(contract->bitWidth, 32u);
+  EXPECT_EQ(contract->persistentId, PersistentTypeId::primitive("i32"));
+  EXPECT_EQ(types.internType(*contract), integer);
+  EXPECT_EQ(types.getFrontendType(integer), sun::types::Types::Int32());
+}
+
+/** Incomplete and failed type contracts reject completed reads and retries. */
+TEST(TypeAnalysis_TypeRegistration, TypeReadinessBelongsToRegistry) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  const auto id = types.reserveType();
+  EXPECT_EQ(types.getTypeState(id), RecordState::Reserved);
+  EXPECT_THROW(types.getTypeRecord(id), sun::support::SunError);
+  EXPECT_NO_THROW(types.getTypeRecord(id, RecordState::Reserved));
+  types.failType(id);
+  EXPECT_EQ(types.getTypeState(id), RecordState::Failed);
+  EXPECT_THROW(types.getTypeRecord(id), sun::support::SunError);
+  EXPECT_NO_THROW(types.getTypeRecord(id, RecordState::Reserved));
+  EXPECT_THROW(types.completeType(id, TypeRecord{}), sun::support::SunError);
+  EXPECT_THROW(types.getTypeRecord(id, RecordState::Failed),
+               sun::support::SunError);
+  TypeRegistry other(declarations);
+  EXPECT_THROW(other.getTypeState(id), sun::support::SunError);
+}
+
+/** Completing a late input resolves all dependent structural identities. */
+TEST(TypeAnalysis_TypeRegistration, TypeCompletionResolvesDependentIdentities) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  const auto element = types.reserveType();
+  TypeRecord array;
+  array.kind = TypeKind::Array;
+  array.element = element;
+  array.dimensions = {4};
+  const auto arrayId = types.internType(array);
+  TypeRecord pointer;
+  pointer.kind = TypeKind::Pointer;
+  pointer.element = arrayId;
+  const auto pointerId = types.internType(pointer);
+  EXPECT_FALSE(types.getTypeRecord(pointerId).persistentId);
+  TypeRecord number;
+  number.kind = TypeKind::Integer;
+  number.bitWidth = 32;
+  number.isSigned = true;
+  types.completeType(element, number);
+  EXPECT_EQ(
+      types.getTypeRecord(pointerId).persistentId,
+      PersistentTypeId::pointer(
+          PersistentTypeId::array(PersistentTypeId::primitive("i32"), {4}),
+          false));
+  EXPECT_THROW(types.completeType(element, number), sun::support::SunError);
+}
+
+/** Registry copies keep their readiness and storage after the source changes.
+ */
+TEST(TypeAnalysis_TypeRegistration, TypeCopiesRetainIndependentReadiness) {
+  using namespace sun::semantic_analysis;
+  using namespace sun::semantic_analysis::program;
+  DeclarationRegistry destination;
+  std::shared_ptr<TypeRegistry> copy;
+  TypeId id;
+  {
+    DeclarationRegistry declarations;
+    TypeRegistry types(declarations);
+    id = types.reserveType();
+    copy = types.copyRecords(destination);
+    types.completeType(id, TypeRecord{});
+    EXPECT_EQ(copy->getTypeState(id), RecordState::Reserved);
+    EXPECT_THROW(copy->getTypeRecord(id), sun::support::SunError);
+  }
+  copy->completeType(id, TypeRecord{});
+  EXPECT_EQ(copy->getTypeRecord(id).persistentId,
+            PersistentTypeId::primitive("void"));
 }

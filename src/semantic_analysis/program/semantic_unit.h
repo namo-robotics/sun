@@ -11,7 +11,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/program/initialization.h"
 #include "semantic_analysis/program/semantic_tree.h"
-#include "semantic_analysis/program/type_table.h"
+#include "semantic_analysis/type_registry.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -23,10 +23,11 @@ namespace sun::semantic_analysis::program {
 class SemanticUnit {
   friend class SemanticUnitBuilder;
   friend class SemanticSnapshot;
-  ProgramId programId_ = createProgramId();
+  /** Shared local identity domain supplied by the type registry. */
+  ProgramId programId_;
   SemanticTree tree_{programId_};
-  std::shared_ptr<TypeTable> types_{new TypeTable(programId_)};
   DeclarationRegistry declarations_;
+  std::shared_ptr<TypeRegistry> types_;
   /** Executable roots owned separately from prepared callable contracts. */
   std::map<DeclarationId, SemanticNodeId> callableBodies_;
   /** Checked global roots retained even when constant evaluation folds them. */
@@ -79,8 +80,8 @@ class SemanticUnit {
   /** Read the operation tree containing callable bodies and initializers. */
   const SemanticTree& tree() const { return tree_; }
 
-  /** Read the unit's language type table. */
-  const TypeTable& types() const { return *types_; }
+  /** Read the unit's canonical type registry. */
+  const TypeRegistry& types() const { return *types_; }
 
   /** Read the unit's resolved declaration table. */
   const DeclarationRegistry& declarations() const { return declarations_; }
@@ -141,8 +142,8 @@ class SemanticUnit {
 
  private:
   /** Create storage privately for one builder. */
-  explicit SemanticUnit(ProgramId identity = createProgramId())
-      : programId_(identity) {}
+  explicit SemanticUnit(std::shared_ptr<TypeRegistry> types)
+      : programId_(types->getProgramId()), types_(std::move(types)) {}
 };
 
 }  // namespace sun::semantic_analysis::program

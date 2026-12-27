@@ -267,11 +267,11 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
   collectDeclarationContracts(block);
 }
 
-void DeclarationAnalyzer::bindImports(BlockExprAST& block) {
-  // Bind this block's imports before anything in it is resolved. Declaration
-  // order does not matter at module level, and a merged bundle places every
-  // file-level `using` after the modules it precedes in source, so the
-  // nested modules, class shapes and signatures below must not depend on
+void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
+  // Bind this block's using statements before anything in it is resolved.
+  // Declaration order does not matter at module level, and a merged bundle
+  // places every file-level `using` after the modules it precedes in source, so
+  // the nested modules, class shapes and signatures below must not depend on
   // where the `using` sits. Type registration already created every module
   // scope, so the bindings resolve now.
   for (const auto& expr : block.getBody()) {
@@ -281,7 +281,7 @@ void DeclarationAnalyzer::bindImports(BlockExprAST& block) {
     }
   }
 
-  // Bind parent imports before visiting child modules.
+  // Bind parent using statements before visiting child modules.
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
@@ -289,20 +289,20 @@ void DeclarationAnalyzer::bindImports(BlockExprAST& block) {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
-        bindImports(const_cast<BlockExprAST&>(nsDecl.getBody()));
+        bindUsingStatements(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
       }
       case ASTNodeType::MOON_SCOPE: {
         // The bundle being built: its sources are collected here, in
         // declaration order with everything else, under the bundle's hash.
-        // Imported bundles were completed by import preparation.
+        // Imported bundles were completed by Moon-library importing.
         auto& moonScope = static_cast<MoonScopeAST&>(*expr);
         if (!moonScope.isOwnBundle()) {
           break;
         }
         SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
-        bindImports(const_cast<BlockExprAST&>(moonScope.getBody()));
+        bindUsingStatements(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
       }
       default:
@@ -330,7 +330,7 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
       case ASTNodeType::MOON_SCOPE: {
         // The bundle being built: its sources are collected here, in
         // declaration order with everything else, under the bundle's hash.
-        // Imported bundles were completed by import preparation.
+        // Imported bundles were completed by Moon-library importing.
         auto& moonScope = static_cast<MoonScopeAST&>(*expr);
         if (!moonScope.isOwnBundle()) {
           break;
@@ -998,7 +998,7 @@ std::vector<DeclarationAnalyzer::ConstantDependency>
 DeclarationAnalyzer::getConstantDependencies(const ast::ExprAST& declaration) {
   // Imported contracts already carry concrete dimensions. Source collection,
   // including direct pass callers, records unresolved contracts without bodies.
-  if (sema_.phase() == SemanticAnalysisPhase::PrepareImports ||
+  if (sema_.phase() == SemanticAnalysisPhase::ImportMoonLibraries ||
       declaration.isPrecompiled()) {
     return {};
   }
@@ -1010,7 +1010,7 @@ DeclarationAnalyzer::getConstantDependencies(const ast::ExprAST& declaration) {
 
 bool DeclarationAnalyzer::requiresDeferredTypeInference(
     const ast::ExprAST& declaration) const {
-  if (sema_.phase() == SemanticAnalysisPhase::PrepareImports ||
+  if (sema_.phase() == SemanticAnalysisPhase::ImportMoonLibraries ||
       declaration.isPrecompiled()) {
     return false;
   }
@@ -1140,8 +1140,9 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
       return;
     }
     bool imported = false;
-    for (const auto& binding : scope->importBindings) {
-      if (binding.sourceScope && scope->admitsImport(binding.sourceFileId) &&
+    for (const auto& binding : scope->usingBindings) {
+      if (binding.sourceScope &&
+          scope->admitsUsingStatement(binding.sourceFileId) &&
           (binding.isWildcard || binding.localName == name)) {
         imported |=
             completeInScope(binding.sourceScope,
@@ -1233,22 +1234,22 @@ void DeclarationAnalyzer::registerUsing(sun::ast::UsingAST& usingDecl) {
         namespacePath.empty() ? target : namespacePath + "." + target;
     if (auto* modScope = ctx_.lookupModuleScope(displayPath)) {
       ctx_.requireModuleAccessible(*modScope, usingDecl.getLocation());
-      UsingImport import(displayPath, "*");
-      ctx_.addUsingImport(import);
-      ctx_.addImportBinding(ImportBinding::wildcard(modScope));
+      UsingStatementInfo statement(displayPath, "*");
+      ctx_.addUsingStatement(statement);
+      ctx_.addUsingBinding(UsingBinding::wildcard(modScope));
       return;
     }
   }
 
-  // Normal case: import symbol or wildcard from namespace
-  UsingImport import(namespacePath, target);
-  ctx_.addUsingImport(import);
+  // Bind a selected symbol or all names from the namespace
+  UsingStatementInfo statement(namespacePath, target);
+  ctx_.addUsingStatement(statement);
   if (auto* modScope = ctx_.lookupModuleScope(namespacePath)) {
     ctx_.requireModuleAccessible(*modScope, usingDecl.getLocation());
-    if (import.isWildcard) {
-      ctx_.addImportBinding(ImportBinding::wildcard(modScope));
+    if (statement.isWildcard) {
+      ctx_.addUsingBinding(UsingBinding::wildcard(modScope));
     } else {
-      ctx_.addImportBinding(ImportBinding(target, modScope, target));
+      ctx_.addUsingBinding(UsingBinding(target, modScope, target));
     }
   }
 }

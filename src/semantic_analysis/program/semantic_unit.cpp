@@ -65,7 +65,7 @@ const Id& assigned(const std::optional<Id>& id) {
 
 const semantic_analysis::PersistentTypeId& SemanticUnit::persistentId(
     TypeId id) const {
-  return assigned(types().get(id).persistentId);
+  return assigned(types().getTypeRecord(id).persistentId);
 }
 
 const semantic_analysis::PersistentDeclarationId& SemanticUnit::persistentId(

@@ -70,9 +70,9 @@ Value* ClassGenerator::codegen(
     gen_.exceptionGenerator().emitPossiblyThrowingCall(
         constructor->getFunctionType(), constructor, arguments,
         program.types()
-            .get(program.declarations()
-                     .getDefinedRecord(node.constructor)
-                     .getType())
+            .getTypeRecord(program.declarations()
+                               .getDefinedRecord(node.constructor)
+                               .getType())
             .canThrow,
         "");
     scopes().trackSemanticAllocation(storage, "class.value", node.type);

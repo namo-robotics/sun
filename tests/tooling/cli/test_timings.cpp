@@ -155,10 +155,10 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
        {"machine code generation", "object file flush", "object file reading",
         "exception source indexing", "object file rewriting",
         "native linker execution", "compiler cleanup", "semantic analysis",
-        "semantic prepare imports", "semantic register declarations",
-        "semantic bind imports", "semantic merge partial classes",
+        "semantic import Moon libraries", "semantic register declarations",
+        "semantic bind using statements", "semantic merge partial classes",
         "semantic collect declarations", "semantic evaluate constants",
-        "semantic check imported assertions", "semantic analyze bodies",
+        "semantic check library assertions", "semantic analyze bodies",
         "semantic analyze specialization bodies",
         "semantic evaluate global initializers", "semantic publish program"}) {
     EXPECT_TRUE(names.contains(name)) << name;

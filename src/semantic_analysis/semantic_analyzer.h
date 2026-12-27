@@ -61,15 +61,15 @@ using QualifiedName = sun::semantic_analysis::QualifiedName;
  */
 enum class SemanticAnalysisPhase {
   OutsideProgramAnalysis,
-  PrepareImports,
+  ImportMoonLibraries,
   RegisterDeclarations,
-  BindImports,
+  BindUsingStatements,
   MergePartialClasses,
   CollectDeclarations,
   EvaluateConstants,
   AnalyzeBodies,
   EvaluateGlobalInitializers,
-  CheckImportedAssertions,
+  CheckLibraryAssertions,
   PublishProgram
 };
 
@@ -169,8 +169,8 @@ class SemanticAnalyzer {
   LibraryAnalysisOutput analyzeLibrary(sun::ast::BlockExprAST &block,
                                        const std::string &artifactHash);
   /** Check a source template without publishing abstract operations.
-   * Imported templates are not rechecked during import preparation; concrete
-   * specializations still undergo body analysis when requested.
+   * Imported templates are not rechecked during Moon-library importing;
+   * concrete specializations still undergo body analysis when requested.
    */
   void analyzeTemplateBody(ast::FunctionAST &function);
 
@@ -247,24 +247,27 @@ class SemanticAnalyzer {
   std::unique_ptr<const program::SemanticUnit> runPhase(
       SemanticAnalysisPhase phase, sun::ast::BlockExprAST &block,
       const std::string &artifactHash);
-  /** Check imported ABI assertions after bodies and global initialization.
+  /** Check Moon library ABI assertions after bodies and global initialization.
    * For example, validate a library's target layout before publishing output.
    * @param block Registered source and imported module tree.
-   * @param imported Whether this subtree belongs to an imported bundle.
+   * @param inImportedLibrary Whether this subtree belongs to an imported Moon
+   * library.
    */
-  void checkImportedAssertions(const ast::BlockExprAST &block,
-                               bool imported = false);
-  /** Register and check loaded bundles before visiting source declarations. */
-  void prepareImports(sun::ast::BlockExprAST &block);
+  void checkLibraryAssertions(const ast::BlockExprAST &block,
+                              bool inImportedLibrary = false);
+  /** Register and check already loaded Moon libraries before source
+   * declarations. */
+  void importMoonLibraries(sun::ast::BlockExprAST &block);
   /** Assign identities and names and register globals, types, and templates. */
   void registerDeclarations(sun::ast::BlockExprAST &block,
                             const std::string &artifactHash);
-  /** Bind imports in registered module scopes before resolving class targets.
+  /** Bind using statements in registered module scopes before resolving class
+   * targets.
    * @param block Registered source or imported module declarations.
    */
-  void bindImports(sun::ast::BlockExprAST &block);
-  /** Merge partial-class methods after imports are bound, before contracts
-   * resolve.
+  void bindUsingStatements(sun::ast::BlockExprAST &block);
+  /** Merge partial-class methods after using statements are bound, before
+   * contracts resolve.
    * @param block Registered source or imported module declarations.
    */
   void mergePartialClasses(sun::ast::BlockExprAST &block);

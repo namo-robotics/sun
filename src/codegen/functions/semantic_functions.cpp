@@ -37,17 +37,17 @@ void FunctionGenerator::forwardDeclareFunction(
       program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   const auto& symbol = declaration.externalSymbol;
   if (declaration.definition == DefinitionKind::Foreign) {
-    const auto& signature = program.types().get(declaration.type);
+    const auto& signature = program.types().getTypeRecord(declaration.type);
     abi::SignednessInfo signs;
     /** Use the integer representation when a C parameter or result is an enum.
      */
     const auto signedInteger = [&](TypeId id) {
-      const auto* type = &program.types().get(id);
+      const auto* type = &program.types().getTypeRecord(id);
       if (type->kind == TypeKind::Nominal &&
           program.declarations()
                   .getDefinedRecord(type->declaration)
                   .getKind() == DeclarationKind::Enum) {
-        type = &program.types().get(
+        type = &program.types().getTypeRecord(
             program.declarations()
                 .getDefinedRecord<EnumDeclarationRecord>(type->declaration)
                 .underlyingType);
@@ -144,10 +144,12 @@ void FunctionGenerator::codegenFunc(
       program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   auto* function = functions().lookupFunctionById(id);
   CodegenState::ReturnGuard restoreReturn(state_);
-  state_.frame.canError = program.types().get(declaration.type).canThrow;
+  state_.frame.canError =
+      program.types().getTypeRecord(declaration.type).canThrow;
   state_.frame.returnsRef =
-      program.types().get(program.types().get(declaration.type).result).kind ==
-      TypeKind::Reference;
+      program.types()
+          .getTypeRecord(program.types().getTypeRecord(declaration.type).result)
+          .kind == TypeKind::Reference;
   ctx.builder->SetInsertPoint(
       llvm::BasicBlock::Create(ctx.getContext(), "entry", function));
   state_.debugInfo.enterFunction(*ctx.builder, function, declaration.name,
@@ -182,7 +184,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
   auto* value = gen_.codegen(node.value);
   const auto& program = state_.semanticUnit();
   const auto type = program.tree().node(node.value).type;
-  const auto& result = program.types().get(type);
+  const auto& result = program.types().getTypeRecord(type);
   if (result.kind == TypeKind::Reference &&
       isInterfaceValue(program, result.element)) {
     value = loadStorage(*ctx.builder,

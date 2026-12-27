@@ -99,7 +99,7 @@ void IntrinsicsGenerator::codegenTargetAssertion(
     }
     return;
   }
-  const auto& type = program.types().get(expr.typeArgument);
+  const auto& type = program.types().getTypeRecord(expr.typeArgument);
   auto* storage = llvm::cast<llvm::StructType>(
       typeResolver.resolve(program, expr.typeArgument));
   const auto& layout = module->getDataLayout();
@@ -136,13 +136,15 @@ Value* IntrinsicsGenerator::codegenEnumFromIntIntrinsic(
   using sun::semantic_analysis::EnumDeclarationRecord;
   using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
-  const auto& target = program.types().get(expr.typeArgument);
+  const auto& target = program.types().getTypeRecord(expr.typeArgument);
   const auto& enumeration =
       program.declarations().getDefinedRecord<EnumDeclarationRecord>(
           target.declaration);
-  const auto& underlying = program.types().get(enumeration.underlyingType);
+  const auto& underlying =
+      program.types().getTypeRecord(enumeration.underlyingType);
   const auto operand = expr.operands.front();
-  const auto& source = program.types().get(program.tree().node(operand).type);
+  const auto& source =
+      program.types().getTypeRecord(program.tree().node(operand).type);
   auto* comparisonType = IntegerType::get(ctx.getContext(), 65);
   auto* value = ctx.builder->CreateIntCast(gen_.codegen(operand),
                                            comparisonType, source.isSigned);

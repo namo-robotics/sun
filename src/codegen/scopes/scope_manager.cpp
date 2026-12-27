@@ -335,7 +335,7 @@ Value* ScopeManager::trackSemanticCapture(
     if (isClassValue(program, selected)) {
       auto* layout = state_.typeResolver.resolve(program, selected);
       for (auto member :
-           nominalMembers(program, program.types().get(selected))) {
+           nominalMembers(program, program.types().getTypeRecord(selected))) {
         const auto& record = program.declarations().getDefinedRecord(member);
         if (record.getKind() != DeclarationKind::Field ||
             !needsDrop(program, record.getType())) {
@@ -424,7 +424,7 @@ void ScopeManager::emitSemanticDrop(
   if (!needsDrop(program, type)) {
     return;
   }
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   if (isInterfaceValue(program, type)) {
     emitInterfaceDrop(storage, name);
     return;

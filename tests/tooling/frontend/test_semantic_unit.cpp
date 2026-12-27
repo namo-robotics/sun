@@ -229,8 +229,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignProgramIdentity) {
   EXPECT_NE(integer, foreign);
   EXPECT_THROW(builder.complete(foreign, TypeRecord{}), SunError);
   auto program = builder.publish();
-  EXPECT_THROW(program->types().get(foreign), SunError);
-  EXPECT_THROW(program->types().get({}), SunError);
+  EXPECT_THROW(program->types().getTypeRecord(foreign), SunError);
+  EXPECT_THROW(program->types().getTypeRecord({}), SunError);
 }
 
 /** Publication validates foreign references nested inside completed records. */
@@ -247,9 +247,10 @@ TEST_F(Tooling_Frontend_SemanticStorage, RejectsForeignReferenceOnPublication) {
 /** A successful publication consumes the builder and exposes const records. */
 TEST_F(Tooling_Frontend_SemanticStorage, PublicationConsumesBuilder) {
   auto program = builder.publish();
-  static_assert(std::is_same_v<decltype(program->types().get(integer)),
-                               const TypeRecord&>);
-  EXPECT_EQ(program->types().get(integer).name, "i32");
+  static_assert(
+      std::is_same_v<decltype(program->types().getTypeRecord(integer)),
+                     const TypeRecord&>);
+  EXPECT_EQ(program->types().getTypeRecord(integer).name, "i32");
   EXPECT_THROW(builder.reserveType(), SunError);
   EXPECT_THROW(builder.publish(), SunError);
 }
@@ -365,7 +366,8 @@ TEST_F(Tooling_Frontend_SemanticStorage, ReservesRecursiveNominalTypes) {
   builder.defineDeclaration(declaration, record);
   auto program = builder.publish();
   EXPECT_EQ(program->types()
-                .get(program->declarations().getDefinedRecord(field).getType())
+                .getTypeRecord(
+                    program->declarations().getDefinedRecord(field).getType())
                 .element,
             nominal);
 }
@@ -790,7 +792,7 @@ TEST_F(Tooling_Frontend_SemanticStorage, DestroyedProgramIdsCannotBeReused) {
   EXPECT_EQ(stale.index(), integer.index());
   EXPECT_NE(stale, integer);
   auto program = builder.publish();
-  EXPECT_THROW(program->types().get(stale), SunError);
+  EXPECT_THROW(program->types().getTypeRecord(stale), SunError);
 }
 
 /** Traversal follows operand order even when nodes were allocated differently.
@@ -1874,7 +1876,7 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   auto program = builder.publish();
   EXPECT_EQ(program->persistentId(integer), expected);
   EXPECT_EQ(&program->persistentId(integer),
-            &*program->types().get(integer).persistentId);
+            &*program->types().getTypeRecord(integer).persistentId);
 }
 
 /** A specialization's identity does not depend on completing its executable
@@ -1925,6 +1927,38 @@ TEST_F(Tooling_Frontend_SemanticStorage,
   builder.defineDeclaration(outer, record);
   record.specialization = nestedKey;
   builder.defineDeclaration(nested, record);
+  EXPECT_NO_THROW(builder.publish());
+}
+
+/** Registry-resolved structural IDs still unblock declaration specializations. */
+TEST_F(Tooling_Frontend_SemanticStorage,
+       LateStructuralTypeIdentityReachesSpecialization) {
+  using sun::semantic_analysis::PersistentDeclarationId;
+  using sun::semantic_analysis::PersistentTypeId;
+  const auto generic = genericFunction();
+  const auto sourceId =
+      PersistentDeclarationId::original(std::string(64, 'a'), 2);
+  builder.bindPersistentId(generic, sourceId);
+  const auto element = builder.reserveType();
+  TypeRecord array;
+  array.kind = TypeKind::Array;
+  array.element = element;
+  array.dimensions = {4};
+  const auto argument = builder.internType(array);
+  Specialization key{generic, {}, {argument}, std::nullopt};
+  const auto instance = builder.reserveSpecialization(key);
+  EXPECT_THROW(builder.persistentId(instance), SunError);
+  TypeRecord boolean;
+  boolean.kind = TypeKind::Bool;
+  builder.complete(element, boolean);
+  EXPECT_EQ(builder.persistentId(instance),
+            PersistentDeclarationId::specialization(
+                sourceId,
+                {PersistentTypeId::array(PersistentTypeId::primitive("bool"),
+                                         {4})}));
+  auto record = createFunction(integer);
+  record.specialization = key;
+  builder.defineDeclaration(instance, record);
   EXPECT_NO_THROW(builder.publish());
 }
 
@@ -2244,8 +2278,9 @@ TEST_F(Tooling_Frontend_SemanticStorage,
           outerId);
   ASSERT_EQ(declaration.captures.size(), 1u);
   const auto captureType = declaration.captures.front().type;
-  EXPECT_EQ(program->types().get(captureType).kind, TypeKind::Reference);
-  EXPECT_FALSE(program->types().get(captureType).isMutable);
+  EXPECT_EQ(program->types().getTypeRecord(captureType).kind,
+            TypeKind::Reference);
+  EXPECT_FALSE(program->types().getTypeRecord(captureType).isMutable);
 }
 
 /** A lambda without captures needs no environment initialization wrapper. */

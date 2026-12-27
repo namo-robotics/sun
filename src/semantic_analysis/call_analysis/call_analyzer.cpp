@@ -338,7 +338,7 @@ std::vector<TypePtr> CallAnalyzer::analyzeCallArguments(CallExprAST& callExpr,
   if (calleeASTType == ASTNodeType::VARIABLE_REFERENCE) {
     const auto& varRef =
         static_cast<const VariableReferenceAST&>(*callExpr.getCallee());
-    // Resolve the name through using imports
+    // Resolve the name through using statements
     QualifiedName resolved = ctx_.resolveNameWithUsings(varRef.getName());
     // Try to look up function parameters
     auto allFuncs = ctx_.getAllFunctions(resolved.baseName);
@@ -422,7 +422,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
     sema_.analyzeExpr(varRef);
     return out;
   }
-  // Resolve the name through using imports (e.g., Vec -> sun_Vec)
+  // Resolve the name through using statements (e.g., Vec -> sun_Vec)
   QualifiedName resolved = ctx_.resolveNameWithUsings(varRef.getName());
 
   // Store the qualified name so codegen doesn't need to do name resolution
@@ -1236,7 +1236,7 @@ void CallAnalyzer::checkRequiresUnsafeBlock(const std::string& name,
 void CallAnalyzer::analyzeGenericCall(GenericCallAST& genericCall) {
   const std::string& funcName = genericCall.getFunctionName();
 
-  // Resolve the function/class name through using imports
+  // Resolve the function/class name through using statements
   QualifiedName resolved = ctx_.resolveNameWithUsings(funcName);
   const std::string& lookupName = resolved.baseName;
 
@@ -1309,7 +1309,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   const std::string& funcName = genericCall.getFunctionName();
   const auto& args = genericCall.getArgs();
 
-  // Resolve the function name through using imports
+  // Resolve the function name through using statements
   QualifiedName resolved = ctx_.resolveNameWithUsings(funcName);
   const std::string& lookupName = resolved.baseName;
 
@@ -1428,7 +1428,7 @@ void CallAnalyzer::analyzeGenericClassConstruction(
   const auto& args = genericCall.getArgs();
   const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
 
-  // Resolve the class name through using imports
+  // Resolve the class name through using statements
   QualifiedName resolved = ctx_.resolveNameWithUsings(funcName);
   const std::string& lookupName = resolved.baseName;
 

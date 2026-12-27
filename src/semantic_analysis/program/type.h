@@ -38,7 +38,7 @@ enum class TypeKind {
 struct TypeRecord {
   TypeKind kind = TypeKind::Void;
   std::string name;
-  /** Assigned by the builder from the type description; ignored on input. */
+  /** Assigned by the registry from the type description; ignored on input. */
   std::optional<semantic_analysis::PersistentTypeId> persistentId;
   /** Numeric precision; zero for nonnumeric types. */
   unsigned bitWidth = 0;

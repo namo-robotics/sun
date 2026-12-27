@@ -14,7 +14,7 @@
 #include "semantic_analysis/program/nodes/semantic_node.h"
 #include "semantic_analysis/program/semantic_tree.h"
 #include "semantic_analysis/program/semantic_unit.h"
-#include "semantic_analysis/program/type_table.h"
+#include "semantic_analysis/type_registry.h"
 
 #ifdef LLVM_IR_TYPE_H
 #error "Semantic storage must not depend on LLVM IR types"
@@ -31,7 +31,8 @@ static_assert(!std::is_copy_constructible_v<program::SemanticUnit>);
 static_assert(!std::is_copy_constructible_v<program::SemanticUnitBuilder>);
 
 static_assert(!std::is_copy_constructible_v<program::SemanticTree>);
-static_assert(!std::is_copy_constructible_v<program::TypeTable>);
+static_assert(
+    !std::is_copy_constructible_v<sun::semantic_analysis::TypeRegistry>);
 static_assert(
     !std::is_copy_constructible_v<sun::semantic_analysis::DeclarationRegistry>);
 static_assert(std::is_same_v<
@@ -39,7 +40,7 @@ static_assert(std::is_same_v<
               const program::SemanticTree&>);
 static_assert(std::is_same_v<
               decltype(std::declval<const program::SemanticUnit&>().types()),
-              const program::TypeTable&>);
+              const sun::semantic_analysis::TypeRegistry&>);
 static_assert(
     std::is_same_v<
         decltype(std::declval<const program::SemanticUnit&>().declarations()),

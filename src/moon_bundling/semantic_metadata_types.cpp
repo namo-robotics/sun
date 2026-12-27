@@ -49,7 +49,7 @@ std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
 
 pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
                                        const LifetimeContract& lifetimes) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   pbc::TypeAnnotation output;
   switch (type.kind) {
     case TypeKind::Void:
@@ -136,13 +136,13 @@ pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
 void exportSemanticConstant(const SemanticUnit& program,
                             const ConstantEvalResult& value,
                             pbc::ConstantValue& output) {
-  const auto& type = program.types().get(value.type);
+  const auto& type = program.types().getTypeRecord(value.type);
   const auto& representation =
       type.kind == TypeKind::Nominal &&
               program.declarations()
                       .getDefinedRecord(type.declaration)
                       .getKind() == DeclarationKind::Enum
-          ? program.types().get(
+          ? program.types().getTypeRecord(
                 program.declarations()
                     .getDefinedRecord<EnumDeclarationRecord>(type.declaration)
                     .underlyingType)

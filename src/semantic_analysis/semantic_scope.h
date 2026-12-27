@@ -168,48 +168,47 @@ enum class ScopeType {
 };
 
 /**
- * Alias import from a using statement (legacy — being replaced by
- * ImportBinding)
+ * Path and target recorded from a using statement for metadata and lookup.
  */
-struct UsingImport {
+struct UsingStatementInfo {
   SourceFileId sourceFileId = 0;
   std::string namespacePath;  // "std" or "std.nested"
   std::string target;         // "Vec" for specific, "*" for wildcard
   bool isWildcard;            // true if target == "*" (using std;)
 
-  /** Records the imported scope path and the name selected from it. */
-  UsingImport(std::string nsPath, std::string t)
+  /** Records the selected scope path and the name selected from it. */
+  UsingStatementInfo(std::string nsPath, std::string t)
       : namespacePath(std::move(nsPath)),
         target(std::move(t)),
         isWildcard(target == "*") {}
 };
 
-// Forward declaration for scope pointer in ImportBinding
+// Forward declaration for scope pointer in UsingBinding
 struct SemanticScopeBase;
 
 /**
- * Scope-based import binding — a reference to a symbol in another scope
+ * A resolved using statement referencing a symbol or all names in another scope
  */
-struct ImportBinding {
+struct UsingBinding {
   SourceFileId sourceFileId = 0;
   std::string localName;  // How the symbol is referred to locally ("Vec")
-  SemanticScopeBase* sourceScope;  // Pointer to the scope it was imported from
+  SemanticScopeBase* sourceScope;  // Scope containing the selected declaration
   std::string sourceName;          // Name in the source scope ("Vec")
   bool isWildcard;  // true for "using std;" (localName/sourceName unused)
 
-  /** Creates a binding from a local import name to its source declaration. */
-  ImportBinding() : sourceScope(nullptr), isWildcard(false) {}
+  /** Creates a binding from a local name to its source declaration. */
+  UsingBinding() : sourceScope(nullptr), isWildcard(false) {}
 
-  /** Creates a binding from a local import name to its source declaration. */
-  ImportBinding(std::string local, SemanticScopeBase* src, std::string srcName)
+  /** Creates a binding from a local name to its source declaration. */
+  UsingBinding(std::string local, SemanticScopeBase* src, std::string srcName)
       : localName(std::move(local)),
         sourceScope(src),
         sourceName(std::move(srcName)),
         isWildcard(false) {}
 
-  /** Creates an import binding that exposes names from the supplied scope. */
-  static ImportBinding wildcard(SemanticScopeBase* src) {
-    ImportBinding b;
+  /** Creates a using binding that exposes names from the supplied scope. */
+  static UsingBinding wildcard(SemanticScopeBase* src) {
+    UsingBinding b;
     b.sourceScope = src;
     b.isWildcard = true;
     return b;
@@ -420,8 +419,8 @@ struct SemanticScopeBase
   /** Module aliases reserved before their target types are resolved. */
   std::map<std::string, sun::ast::DeclareTypeAST*> typeAliasDeclarations;
   std::map<std::string, sun::types::TypePtr> narrowedTypes;
-  std::vector<UsingImport> usingImports;
-  std::vector<ImportBinding> importBindings;
+  std::vector<UsingStatementInfo> usingStatements;
+  std::vector<UsingBinding> usingBindings;
   // Parent scope pointer (tree structure)
   SemanticScopeBase* parent = nullptr;
   // Non-module child scopes (for scope tree traversal)
@@ -599,8 +598,8 @@ struct SemanticScopeBase
     return s->accessContext;
   }
 
-  /** Whether an import belongs to the source unit performing lookup. */
-  bool admitsImport(SourceFileId sourceFile) const {
+  /** Whether a using statement belongs to the source unit performing lookup. */
+  bool admitsUsingStatement(SourceFileId sourceFile) const {
     const auto* context = accessCtx();
     return sourceFile == (context ? context->currentSourceFileId() : 0);
   }
@@ -635,7 +634,7 @@ struct SemanticScopeBase
                         std::vector<DeclarationId>& results) const;
   // ===== Scope-chain lookup methods =====
   // These traverse the parent chain, import scopes,
-  // and import bindings to find symbols.
+  // and using bindings to find symbols.
 
   /** Find a type binding without preparing its contract or constructing a type.
    * For example, `buffers.Buffer` can identify a class with pending fields.
@@ -719,9 +718,9 @@ struct SemanticScopeBase
    */
   SemanticScopeBase* lookupModuleScope(const std::string& dotPath) const;
   /**
-   * Get all active using imports from all enclosing scopes
+   * Get all active using statements from all enclosing scopes
    */
-  std::vector<UsingImport> getActiveUsingImports() const;
+  std::vector<UsingStatementInfo> getActiveUsingStatements() const;
   /**
    * Resolve a name considering using statements and module scopes
    */

@@ -28,7 +28,7 @@ class TypeRegistrationPass {
   explicit TypeRegistrationPass(SemanticContext& ctx) : ctx_(ctx) {}
 
   /** Register source declarations, skipping imported bundle wrappers whose
-   * contents are registered separately by import preparation.
+   * contents are registered separately by Moon-library importing.
    */
   void run(sun::ast::BlockExprAST& block);
 };

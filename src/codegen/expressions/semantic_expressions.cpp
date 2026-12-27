@@ -115,7 +115,7 @@ void CodegenVisitor::codegen(
         return (declaration.getKind() == DeclarationKind::Function ||
                 declaration.getKind() == DeclarationKind::Lambda) &&
                declaration.getType() &&
-               program.types().get(declaration.getType()).canThrow;
+               program.types().getTypeRecord(declaration.getType()).canThrow;
       });
   if (usesExceptions) {
     module->addModuleFlag(llvm::Module::Max, "sun.exceptions.bounded", 1);
@@ -148,7 +148,7 @@ void CodegenVisitor::codegen(
     const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.getKind() == DeclarationKind::Function &&
         declaration.getExternalSymbol() == "main" &&
-        program.types().get(declaration.getType()).canThrow) {
+        program.types().getTypeRecord(declaration.getType()).canThrow) {
       exceptions.wrapMain(functions.lookupFunctionById(id),
                           state_.position(declaration.origins.front()));
     }
@@ -182,7 +182,7 @@ llvm::Constant* CodegenVisitor::codegenConstant(
                                      {bytes, length});
   }
   if (value.kind == ConstantEvalResultKind::Float) {
-    const auto width = program.types().get(value.type).bitWidth;
+    const auto width = program.types().getTypeRecord(value.type).bitWidth;
     return llvm::ConstantFP::get(
         ctx.getContext(),
         llvm::APFloat(width == 32 ? llvm::APFloat::IEEEsingle()
@@ -301,7 +301,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         }
         auto* table = classes.getOrCreateInterfaceVtable(
             program.types()
-                .get(program.tree().node(intrinsic.operands[1]).type)
+                .getTypeRecord(program.tree().node(intrinsic.operands[1]).type)
                 .element,
             node.type);
         llvm::Value* owner = llvm::UndefValue::get(
@@ -324,13 +324,15 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
                   : program.tree().node(intrinsic.operands.front()).type;
         auto* contextType =
             llvm::dyn_cast<llvm::StructType>(typeResolver.resolve(
-                program, program.types().get(contextPointer).element));
+                program,
+                program.types().getTypeRecord(contextPointer).element));
         if (!contextType || contextType->getNumElements() != 5) {
           sun::support::logAndThrowError(
               "Thread context must retain its five runtime fields");
         }
         if (spawn) {
-          const auto& signature = program.types().get(intrinsic.typeArgument);
+          const auto& signature =
+              program.types().getTypeRecord(intrinsic.typeArgument);
           std::vector<llvm::Value*> arguments;
           std::vector<std::pair<llvm::Value*, TypeId>> pending;
           for (auto operand : intrinsic.operands) {
@@ -372,10 +374,11 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
             resultType, contextType, context, drop, [&](llvm::Value* storage) {
               scopes.emitSemanticDropInPlace(type, storage, "join.result");
             });
-        if (drop || program.types().get(type).kind == TypeKind::Void) {
+        if (drop ||
+            program.types().getTypeRecord(type).kind == TypeKind::Void) {
           return result;
         }
-        const auto& output = program.types().get(type);
+        const auto& output = program.types().getTypeRecord(type);
         auto* value = output.kind == TypeKind::Lambda ||
                               output.kind == TypeKind::StaticPointer
                           ? result
@@ -624,7 +627,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         case Intrinsic::BswapU32:
         case Intrinsic::BswapU64:
           return intrinsics.codegenBswapIntrinsic(
-              operands[0], program.types().get(node.type).bitWidth);
+              operands[0], program.types().getTypeRecord(node.type).bitWidth);
         default:
           sun::support::logAndThrowError(
               "Unsupported checked compiler operation");
@@ -760,7 +763,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         llvm::Value* owner = loadStorage(*ctx.builder, layout, address);
         scopes.markSemanticMoved(address, source);
         while (source != node.type) {
-          const auto& contract = program.types().get(source);
+          const auto& contract = program.types().getTypeRecord(source);
           auto* table = ctx.builder->CreateExtractValue(owner, 2);
           auto* pointer = llvm::PointerType::getUnqual(ctx.getContext());
           auto* slot = ctx.builder->CreateGEP(
@@ -823,15 +826,16 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
               LLVMValueLayouts::getOwnedInterfaceType(ctx.getContext()),
               address, 1);
         }
-        if (source.type == program.types().get(node.type).element) {
+        if (source.type == program.types().getTypeRecord(node.type).element) {
           return address;
         }
         return classes.createSemanticInterfaceView(
-            address, source.type, program.types().get(node.type).element);
+            address, source.type,
+            program.types().getTypeRecord(node.type).element);
       }
       if (conversion.conversionKind == ConversionKind::ArrayToView) {
-        const auto& array =
-            program.types().get(program.tree().node(conversion.value).type);
+        const auto& array = program.types().getTypeRecord(
+            program.tree().node(conversion.value).type);
         return emitArrayView(codegen(conversion.value),
                              std::vector<size_t>(array.dimensions.begin(),
                                                  array.dimensions.end()));
@@ -1002,7 +1006,7 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
           DefinitionKind::Foreign) {
         return target;
       }
-      const auto& signature = program.types().get(node.type);
+      const auto& signature = program.types().getTypeRecord(node.type);
       if (signature.isCVariadic) {
         if (externC.needsMarshalling(target)) {
           sun::support::logAndThrowError(
@@ -1069,7 +1073,8 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         scopes.markSemanticMoved(storage, type);
       }
       if (callable) {
-        if (program.types().get(call.signature).kind == TypeKind::Lambda) {
+        if (program.types().getTypeRecord(call.signature).kind ==
+            TypeKind::Lambda) {
           auto* closure =
               createEntryBlockAlloca(ctx.builder->GetInsertBlock()->getParent(),
                                      "call.closure", callable->getType());
@@ -1080,11 +1085,12 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         auto* result = exceptions.emitPossiblyThrowingCall(
             typeResolver.resolveDirectFunctionSignature(program,
                                                         call.signature),
-            callable, arguments, program.types().get(call.signature).canThrow,
-            "");
+            callable, arguments,
+            program.types().getTypeRecord(call.signature).canThrow, "");
         auto* value =
-            (program.types().get(node.type).kind == TypeKind::StaticPointer ||
-             program.types().get(node.type).kind == TypeKind::Lambda)
+            (program.types().getTypeRecord(node.type).kind ==
+                 TypeKind::StaticPointer ||
+             program.types().getTypeRecord(node.type).kind == TypeKind::Lambda)
                 ? result
                 : materializeStructReturn(result);
         scopes.trackSemanticAllocation(value, "call.result", node.type);
@@ -1106,11 +1112,12 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
         auto* result = exceptions.emitPossiblyThrowingCall(
             typeResolver.resolveDirectFunctionSignature(program,
                                                         call.signature),
-            target, arguments, program.types().get(call.signature).canThrow,
-            "");
+            target, arguments,
+            program.types().getTypeRecord(call.signature).canThrow, "");
         auto* value =
-            (program.types().get(node.type).kind == TypeKind::StaticPointer ||
-             program.types().get(node.type).kind == TypeKind::Lambda)
+            (program.types().getTypeRecord(node.type).kind ==
+                 TypeKind::StaticPointer ||
+             program.types().getTypeRecord(node.type).kind == TypeKind::Lambda)
                 ? result
                 : materializeStructReturn(result);
         scopes.trackSemanticAllocation(value, "interface.result", node.type);
@@ -1132,10 +1139,11 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
                 llvm::ArrayRef<llvm::Value*> values) -> llvm::Value* {
               return ctx.builder->CreateCall(signature, callee, values);
             });
-        const auto& output = program.types().get(node.type);
+        const auto& output = program.types().getTypeRecord(node.type);
         if (output.kind == TypeKind::Reference &&
-            program.types().get(output.element).kind == TypeKind::Array &&
-            program.types().get(output.element).dimensions.empty()) {
+            program.types().getTypeRecord(output.element).kind ==
+                TypeKind::Array &&
+            program.types().getTypeRecord(output.element).dimensions.empty()) {
           return loadStorage(*ctx.builder,
                              typeResolver.resolve(program, node.type), result);
         }
@@ -1154,16 +1162,19 @@ llvm::Value* CodegenVisitor::codegen(SemanticNodeId id) {
       }
       auto* result = exceptions.emitPossiblyThrowingCall(
           target->getFunctionType(), target, arguments,
-          program.types().get(call.signature).canThrow, "");
+          program.types().getTypeRecord(call.signature).canThrow, "");
       if (state_.semanticUnit().suppressesCleanup(id)) {
         scopes.markSemanticMoved(
-            receiver, program.types()
-                          .get(program.types().get(call.signature).receiver)
-                          .element);
+            receiver,
+            program.types()
+                .getTypeRecord(
+                    program.types().getTypeRecord(call.signature).receiver)
+                .element);
       }
       auto* value =
-          (program.types().get(node.type).kind == TypeKind::StaticPointer ||
-           program.types().get(node.type).kind == TypeKind::Lambda)
+          (program.types().getTypeRecord(node.type).kind ==
+               TypeKind::StaticPointer ||
+           program.types().getTypeRecord(node.type).kind == TypeKind::Lambda)
               ? result
               : materializeStructReturn(result);
       scopes.trackSemanticAllocation(value, "call.result", node.type);

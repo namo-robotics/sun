@@ -1277,7 +1277,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_EQ(record.parameters.size(), 1u);
   EXPECT_EQ(registry.getSourceParameters(function), record.parameters);
   EXPECT_EQ(registry.getDeclarationRecord(record.receiver).name, "this");
-  const auto& signature = result.state->types->getCanonicalType(record.type);
+  const auto& signature = result.state->types->getTypeRecord(record.type);
   EXPECT_EQ(signature.receiver,
             registry.getDeclarationRecord(record.receiver).getType());
   ASSERT_EQ(signature.parameters.size(), 1u);

@@ -36,7 +36,7 @@ const semantic::TypeRecord* SemanticQueries::type(semantic::TypeId id) const {
     return nullptr;
   }
   if (program_) {
-    return &program_->types().get(id);
+    return &program_->types().getTypeRecord(id);
   }
   return partial_ ? partial_->type(id) : nullptr;
 }

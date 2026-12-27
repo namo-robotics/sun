@@ -1,50 +1,106 @@
-/** Owns nominal frontend type views for a session. */
+/** @file Owns canonical type contracts and frontend type views. */
 #pragma once
 
+#include <deque>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+#include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/declarations/records/enum_declaration_record.h"
 #include "semantic_analysis/declarations/records/interface_declaration_record.h"
-#include "semantic_analysis/program/type_table.h"
+#include "semantic_analysis/program/record_state.h"
+#include "semantic_analysis/program/type.h"
 #include "types/types.h"
 
 /** Registers declarations and their nominal types during semantic analysis. */
 namespace sun::semantic_analysis {
-/**
- * TypeRegistry - Per-compilation-unit registry for class and interface types.
- *
- * This replaces the static caches in Types class to avoid cross-test pollution.
- * One exists per compilation, as part of its SemanticAnalysisState, next to the
- * DeclarationRegistry whose declarations its types are created for.
+/** Owns canonical types, their readiness, and nominal frontend views.
+ * For example, interning array<i32, 4> reuses its local ID while nominal views
+ * borrow declarations from the associated registry. All mutation remains
+ * serial.
  */
 class TypeRegistry {
   friend class program::SemanticUnitBuilder;
-  // The declarations types are created for; owned by the analysis state.
+  /** Associated declarations, owned by analysis state or the published unit. */
   DeclarationRegistry& declarations_;
   std::unordered_map<DeclarationId, std::shared_ptr<sun::types::NominalType>>
       nominalTypes_;
-  /** Shared canonical types retained independently of body emission. */
-  std::shared_ptr<program::TypeTable> canonicalTypes_;
+  program::ProgramId programId_;
+  /** Appending reservations preserves references to existing contracts. */
+  std::deque<program::TypeRecord> records_;
+  std::vector<program::RecordState> states_;
+  /** Empty during analysis; published copies can exclude unused contracts. */
+  std::vector<bool> retained_;
+  /** Structural types to revisit when an input receives its persistent ID. */
+  std::vector<std::vector<program::TypeId>> typeDependents_;
 
  public:
-  /** Creates nominal types tied to declarations, which must outlive this
-   * registry. */
-  explicit TypeRegistry(DeclarationRegistry& declarations)
-      : declarations_(declarations) {}
-
-  /** Attach the session's canonical table without copying resolved types. */
-  void bindCanonicalTypes(std::shared_ptr<program::TypeTable> types) {
-    canonicalTypes_ = std::move(types);
-  }
-
-  /** Read an interned semantic type; absence is an internal preparation error.
+  /** Begin a registry tied to declarations that must outlive it.
+   * @param declarations Declaration identities used by nominal types.
+   * @param identity Local type identity domain; fresh unless copying a unit.
    */
-  const program::TypeRecord& getCanonicalType(program::TypeId id) const {
-    if (!canonicalTypes_) {
-      sun::support::logAndThrowError(
-          "Canonical type storage is not initialized");
-    }
-    return canonicalTypes_->get(id);
-  }
+  explicit TypeRegistry(
+      DeclarationRegistry& declarations,
+      program::ProgramId identity = program::createProgramId())
+      : declarations_(declarations), programId_(identity) {}
+
+  /** Read the local identity domain shared with the owning semantic unit. */
+  program::ProgramId getProgramId() const { return programId_; }
+
+  /** Count allocated type slots, including unfinished reservations. */
+  size_t size() const { return records_.size(); }
+
+  /** Whether a local slot belongs to this registry's published selection. */
+  bool contains(program::TypeId id) const;
+  /** Read a type contract with an explicit readiness requirement.
+   * For example, Complete rejects unfinished or failed reservations; Reserved
+   * permits inspecting them. References survive later registry growth.
+   * @param id Type local ID owned by this registry.
+   * @param requiredState Complete by default, or Reserved for metadata access.
+   * @return Read-only record; foreign, excluded, or unready types are errors.
+   */
+  const program::TypeRecord& getTypeRecord(
+      program::TypeId id, program::RecordState requiredState =
+                              program::RecordState::Complete) const;
+  /** Read completion state, rejecting foreign or excluded local IDs. */
+  program::RecordState getTypeState(program::TypeId id) const;
+  /** Reserve a local ID before its recursive description is available. */
+  program::TypeId reserveType();
+  /** Reuse an equal completed contract or reserve and complete a new one.
+   * @param record Resolved description; any supplied persistent ID is ignored.
+   * @return Canonical type local ID.
+   */
+  program::TypeId internType(const program::TypeRecord& record);
+  /** Complete one reservation and resolve newly available structural IDs.
+   * @param id Reserved type local ID; repeated or failed completion is
+   * rejected.
+   * @param record Description copied into stable storage without mutable
+   * aliases.
+   */
+  void completeType(program::TypeId id, const program::TypeRecord& record);
+  /** Mark a reservation failed permanently; completed types cannot fail. */
+  void failType(program::TypeId id);
+  /** Derive an available persistent ID from completed contracts and
+   * declarations.
+   * @param id Type local ID to inspect.
+   * @return Derived persistent ID, or no value while inputs are unresolved.
+   */
+  std::optional<PersistentTypeId> derivePersistentId(program::TypeId id) const;
+  /** Refresh a type's persistent ID and its structural dependents.
+   * For example, assigning a nominal declaration's persistent ID unblocks
+   * arrays.
+   * @param id Type local ID whose declaration or inputs may now be ready.
+   */
+  void refreshPersistentId(program::TypeId id);
+  /** Copy records and readiness without retaining frontend views.
+   * @param declarations Destination declarations that outlive the copy.
+   * @return Independent registry preserving type local IDs and selection.
+   */
+  std::shared_ptr<TypeRegistry> copyRecords(
+      DeclarationRegistry& declarations) const;
 
   /** Create a frontend view of a canonical type without caching a signature.
    * For example, a borrowed parameter restores its declared lifetime names.
@@ -170,10 +226,8 @@ class TypeRegistry {
     return type;
   }
 
-  /**
-   * Clear all caches (useful for REPL reset)
-   */
-  void clear() { nominalTypes_.clear(); }
+  /** Release cached frontend views while retaining canonical contracts. */
+  void clearFrontendViews() { nominalTypes_.clear(); }
 
  private:
   /** Looks up the class, interface, or enum type for a declaration identity. */

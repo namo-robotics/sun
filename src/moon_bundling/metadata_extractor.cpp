@@ -108,7 +108,7 @@ class ExportRecords {
     if (function.definition == DefinitionKind::Template) {
       return;
     }
-    const auto& type = program.types().get(function.type);
+    const auto& type = program.types().getTypeRecord(function.type);
     if (function.parameters.size() != static_cast<size_t>(output.args_size())) {
       sun::support::logAndThrowError(
           "Exported signature has incompatible parameter syntax");

@@ -177,7 +177,8 @@ TEST(Tooling_Backend_TypeLowering, class_storage_constraints) {
       16u);
   EXPECT_TRUE(
       program->types()
-          .get(program->declarations().getDefinedRecord(packed).getType())
+          .getTypeRecord(
+              program->declarations().getDefinedRecord(packed).getType())
           .packed);
   EXPECT_EQ(program->declarations()
                 .getDefinedRecord<ClassDeclarationRecord>(aligned)

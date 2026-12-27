@@ -77,11 +77,12 @@ class OwnershipEffects {
       }
       std::set<size_t> captures;
       for (const auto& capture : callable->captures) {
-        if (program_.types().get(capture.type).kind == TypeKind::Reference &&
+        if (program_.types().getTypeRecord(capture.type).kind ==
+                TypeKind::Reference &&
             program_.types()
-                    .get(program_.declarations()
-                             .getDefinedRecord(capture.declaration)
-                             .getType())
+                    .getTypeRecord(program_.declarations()
+                                       .getDefinedRecord(capture.declaration)
+                                       .getType())
                     .kind != TypeKind::Reference) {
           captures.insert(capture.declaration.index());
         }
@@ -218,7 +219,7 @@ class OwnershipEffects {
   /** Report whether a result owns aggregate storage rather than an array view.
    */
   bool owns(TypeId type) const {
-    const auto& record = program_.types().get(type);
+    const auto& record = program_.types().getTypeRecord(type);
     return isAggregateValue(program_, type) &&
            (record.kind != TypeKind::Array || !record.dimensions.empty());
   }

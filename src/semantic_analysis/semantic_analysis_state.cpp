@@ -28,7 +28,7 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
   if (isCallablePrepared(id)) {
     const auto& record =
         declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
-    const auto& type = types->getCanonicalType(record.type);
+    const auto& type = types->getTypeRecord(record.type);
     CallableInputs result;
     result.declarationId = id;
     result.returnType = types->getFrontendType(

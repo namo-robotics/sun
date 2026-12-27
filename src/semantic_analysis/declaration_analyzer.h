@@ -66,30 +66,31 @@ class DeclarationAnalyzer {
   DeclarationAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
-  /** Bind imports throughout the module tree before resolving declarations.
-   * For example, a child module can use a parent's file-local import.
+  /** Bind using statements throughout the module tree before resolving
+   * declarations. For example, a child module can use a parent's file-local
+   * using statement.
    * @param block Registered module syntax; imported bundle wrappers are
    * skipped.
    */
-  void bindImports(sun::ast::BlockExprAST &block);
+  void bindUsingStatements(sun::ast::BlockExprAST &block);
   /** Merge partial-class methods into their primary definitions throughout
    * modules. For example, a partial Item's methods join Item before signatures
-   * resolve. Imports must already be bound so target lookup uses the
+   * resolve. Using statements must already be bound so target lookup uses the
    * definition's context.
    * @param block Registered module syntax; imported bundle wrappers are
    * skipped.
    */
   void mergePartialClasses(sun::ast::BlockExprAST &block);
-  /** Collect imported contracts after imports are bound and partial classes
-   * merged. */
+  /** Collect imported contracts after using statements are bound and partial
+   * classes merged. */
   void collectDeclarations(
       const std::vector<sun::ast::MoonScopeAST *> &imports);
   /**
    * Resolve class shapes and concrete function signatures before checking
-   * bodies. The caller must register types, bind imports, and merge partial
-   * classes first. This allows forward references between declarations at the
-   * same scope level. Imported bundle wrappers are skipped; import preparation
-   * invokes this same operation directly on their contents.
+   * bodies. The caller must register types, bind using statements, and merge
+   * partial classes first. This allows forward references between declarations
+   * at the same scope level. Imported bundle wrappers are skipped; Moon-library
+   * importing invokes this same operation directly on their contents.
    */
   void collectDeclarations(sun::ast::BlockExprAST &block);
   /** Complete pending contracts after all immediately available signatures.
@@ -313,7 +314,8 @@ class DeclarationAnalyzer {
       std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
   /** Resolve available contracts and record declarations waiting for constants.
-   * Imports must be bound and partial classes merged before this traversal.
+   * Using statements must be bound and partial classes merged before this
+   * traversal.
    * @param block Registered source or imported declarations.
    */
   void collectDeclarationContracts(sun::ast::BlockExprAST &block);

@@ -129,19 +129,19 @@ llvm::Value* CodegenVisitor::codegen(
         continue;
       }
       if (arm.kind == PatternKind::Type) {
-        const auto target = program.types().get(binding.type).element;
+        const auto target = program.types().getTypeRecord(binding.type).element;
         /** Borrow the selected payload, preserving interface owner and view
          * layouts. */
         auto borrow = [&](llvm::Value* address, TypeId source) -> llvm::Value* {
           const bool reference =
-              program.types().get(source).kind == TypeKind::Reference;
+              program.types().getTypeRecord(source).kind == TypeKind::Reference;
           if (reference) {
             if (!isInterfaceReference(program, source)) {
               address = loadStorage(
                   *ctx.builder, typeResolver.resolveStorage(program, source),
                   address);
             }
-            source = program.types().get(source).element;
+            source = program.types().getTypeRecord(source).element;
           }
           if (isInterfaceValue(program, source) && !reference) {
             address = ctx.builder->CreateStructGEP(

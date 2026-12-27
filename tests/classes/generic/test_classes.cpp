@@ -436,7 +436,7 @@ TEST(Classes_Generic_Errors, error_on_generic_type_not_in_scope) {
 // Bodies always saw a file-level import. The declaration pre-pass resolves
 // class fields and function signatures before bodies, and merged compilation
 // places every file-level `using` after the modules, so the pre-pass has to
-// bind imports before it resolves anything (issue #198).
+// bind using statements before it resolves anything (issue #198).
 // ============================================================================
 
 TEST(Classes_Generic_Scoping,

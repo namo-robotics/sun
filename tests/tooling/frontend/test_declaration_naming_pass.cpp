@@ -268,7 +268,7 @@ TEST(Tooling_Frontend_DeclarationNames,
 
   sun::semantic_analysis::passes::TypeRegistrationPass(analyzer.context())
       .run(*program);
-  analyzer.declarations().bindImports(*program);
+  analyzer.declarations().bindUsingStatements(*program);
   analyzer.declarations().mergePartialClasses(*program);
   EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*program));
   EXPECT_EQ(analyzer.context().getAllFunctions("answer").size(), 1u);

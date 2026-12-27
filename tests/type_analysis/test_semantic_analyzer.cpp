@@ -1,4 +1,4 @@
-/** Checks import preparation and source ordering in whole-program analysis. */
+/** Checks Moon-library importing and source ordering in whole-program analysis. */
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -298,7 +298,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
       results->declarationRegistry.findDeclarationByPersistentId(key('b')));
 }
 
-/** Import preparation attaches template identities without specializing them.
+/** Moon-library importing attaches template identities without specializing them.
  */
 TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
@@ -584,7 +584,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
   EXPECT_EQ(context.findTypeAlias("Scalar"), sun::types::Types::Int32());
 }
 
-/** Import preparation retains template syntax without inspecting its body. */
+/** Moon-library importing retains template syntax without inspecting its body. */
 TEST_F(TypeAnalysis_SemanticAnalyzer, SkipsImportedTemplateBody) {
   const auto& retained = addImportedFunctionBody(true);
   ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
@@ -593,12 +593,12 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, SkipsImportedTemplateBody) {
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
 }
 
-/** A real body reaching import preparation is an internal phase violation. */
+/** A real body reaching Moon-library importing is an internal phase violation. */
 TEST_F(TypeAnalysis_SemanticAnalyzer, RejectsBodyDuringImportPreparation) {
   const auto& function = addImportedFunctionBody(false);
   try {
     analyzer.analyzeProgram(tree, std::string(64, 'f'));
-    FAIL() << "Expected body entry to fail during import preparation";
+    FAIL() << "Expected body entry to fail during Moon-library importing";
   } catch (const sun::support::SunError& error) {
     EXPECT_NE(std::string(error.what())
                   .find("cannot analyze a body in this semantic phase"),

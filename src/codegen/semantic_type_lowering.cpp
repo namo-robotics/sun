@@ -32,7 +32,7 @@ llvm::Type* LLVMTypeResolver::resolveStorage(
 llvm::Type* LLVMTypeResolver::resolve(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   if (auto found = programTypeCache.find(id); found != programTypeCache.end()) {
     return found->second;
   }
@@ -96,7 +96,7 @@ llvm::Type* LLVMTypeResolver::resolve(
              type.kind == TypeKind::Function) {
     result = llvm::PointerType::getUnqual(ctx);
   } else if (type.kind == TypeKind::Reference) {
-    const auto& referent = program.types().get(type.element);
+    const auto& referent = program.types().getTypeRecord(type.element);
     result =
         referent.kind == TypeKind::Array && referent.dimensions.empty()
             ? static_cast<llvm::Type*>(LLVMValueLayouts::getArrayViewType(ctx))
@@ -135,7 +135,7 @@ unsigned LLVMTypeResolver::semanticFieldIndex(
   const auto& owner =
       program.declarations().getDefinedRecord(declaration.owner);
   const auto& members =
-      nominalMembers(program, program.types().get(owner.getType()));
+      nominalMembers(program, program.types().getTypeRecord(owner.getType()));
   const auto found = std::find(members.begin(), members.end(), field);
   if (found == members.end()) {
     sun::support::logAndThrowError(
@@ -152,7 +152,7 @@ llvm::StructType* LLVMTypeResolver::getEnumVariantStruct(
           .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
               variant);
   resolve(program, declaration.type);
-  const auto& members = program.types().get(declaration.type).members;
+  const auto& members = program.types().getTypeRecord(declaration.type).members;
   const auto position = std::find(members.begin(), members.end(), variant);
   if (position == members.end()) {
     sun::support::logAndThrowError("Enum variant is absent from its owner");
@@ -175,7 +175,7 @@ unsigned LLVMTypeResolver::enumPayloadFieldIndex(
 llvm::FunctionType* LLVMTypeResolver::resolveDirectFunctionSignature(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
-  const auto& signature = program.types().get(id);
+  const auto& signature = program.types().getTypeRecord(id);
   if (signature.kind != semantic_analysis::program::TypeKind::Function &&
       signature.kind != semantic_analysis::program::TypeKind::Lambda) {
     sun::support::logAndThrowError(
@@ -189,7 +189,7 @@ llvm::FunctionType* LLVMTypeResolver::resolveDirectFunctionSignature(
   for (auto parameter : signature.parameters) {
     parameters.push_back(resolve(program, parameter));
   }
-  const auto& result = program.types().get(signature.result);
+  const auto& result = program.types().getTypeRecord(signature.result);
   auto* returnType =
       result.kind == semantic_analysis::program::TypeKind::Reference &&
               semantic_analysis::program::isInterfaceValue(program,

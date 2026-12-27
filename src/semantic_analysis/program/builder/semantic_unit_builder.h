@@ -48,8 +48,10 @@ class SemanticUnitBuilder {
   std::unique_ptr<DeclarationRegistry> ownedRegistry_;
   DeclarationRegistry *registry_;
   std::set<DeclarationId> resolvedDeclarations_;
-  std::unique_ptr<SemanticUnit> program_{new SemanticUnit};
-  std::vector<RecordState> nodes_, types_;
+  /** Type identities already propagated to declaration specializations. */
+  std::set<size_t> resolvedTypes_;
+  std::unique_ptr<SemanticUnit> program_;
+  std::vector<RecordState> nodes_;
   /** Specializations for reservations that do not yet have concrete records. */
   std::vector<std::optional<Specialization>> pendingSpecializations_;
   std::vector<std::vector<PersistentIdTarget>> typeIdDependents_,
@@ -1067,14 +1069,17 @@ class SemanticUnitBuilder {
    */
   SemanticUnitBuilder()
       : ownedRegistry_(std::make_unique<DeclarationRegistry>()),
-        registry_(ownedRegistry_.get()) {}
+        registry_(ownedRegistry_.get()),
+        program_(new SemanticUnit(std::make_shared<TypeRegistry>(*registry_))) {
+  }
 
   /** Construct semantic records using the analysis session's registry.
    * For example, a variable retains the handle assigned during name lookup.
    * @param registry Declaration storage that must outlive this builder.
    */
   explicit SemanticUnitBuilder(DeclarationRegistry &registry)
-      : registry_(&registry) {}
+      : registry_(&registry),
+        program_(new SemanticUnit(std::make_shared<TypeRegistry>(registry))) {}
 
   /** Read the declaration registry used by this construction session. */
   const DeclarationRegistry &declarationRegistry() const { return *registry_; }
@@ -1416,9 +1421,6 @@ class SemanticUnitBuilder {
   /** Assign ready persistent IDs and notify dependents without recursive
    * encoding. */
   void resolvePersistentIds(PersistentIdTarget target);
-  /** Derive a persistent type ID when all inputs have persistent IDs. */
-  std::optional<semantic_analysis::PersistentTypeId> readyPersistentId(
-      TypeId id) const;
   /** Register specialization inputs once their structural argument types
    * resolve. */
   void registerIdentity(DeclarationId id);

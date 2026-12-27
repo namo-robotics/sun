@@ -22,21 +22,25 @@ void Driver::prepareMainEntry(
         declaration.owner || declaration.name != "main") {
       continue;
     }
-    const auto& signature = program.types().get(declaration.getType());
-    const auto& result = program.types().get(signature.result);
+    const auto& signature =
+        program.types().getTypeRecord(declaration.getType());
+    const auto& result = program.types().getTypeRecord(signature.result);
     const auto& position = program.source(declaration.origins.front().syntax);
     if (signature.canThrow && !signature.parameters.empty()) {
       bool valid = signature.parameters.size() == 2;
       if (valid) {
-        const auto& count = program.types().get(signature.parameters.front());
-        const auto& vector = program.types().get(signature.parameters.back());
+        const auto& count =
+            program.types().getTypeRecord(signature.parameters.front());
+        const auto& vector =
+            program.types().getTypeRecord(signature.parameters.back());
         valid = count.kind == TypeKind::Integer && count.bitWidth == 32 &&
                 count.isSigned && vector.kind == TypeKind::Pointer;
         if (valid) {
-          const auto& argument = program.types().get(vector.element);
+          const auto& argument = program.types().getTypeRecord(vector.element);
           valid = argument.kind == TypeKind::Pointer;
           if (valid) {
-            const auto& character = program.types().get(argument.element);
+            const auto& character =
+                program.types().getTypeRecord(argument.element);
             valid = character.kind == TypeKind::Integer &&
                     character.bitWidth == 8 && character.isSigned;
           }
@@ -58,7 +62,7 @@ void Driver::prepareMainEntry(
     bool stringResult = false;
     if (result.kind == TypeKind::Pointer ||
         result.kind == TypeKind::StaticPointer) {
-      const auto& element = program.types().get(result.element);
+      const auto& element = program.types().getTypeRecord(result.element);
       stringResult = element.kind == TypeKind::Integer &&
                      element.bitWidth == 8 &&
                      (result.kind == TypeKind::Pointer || !element.isSigned);

@@ -4,14 +4,11 @@
 #include <memory>
 #include <vector>
 
+#include "semantic_analysis/program/record_state.h"
 #include "semantic_analysis/program/semantic_unit.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
-
-/** Distinguishes unfinished work from completed and explicitly failed records.
- */
-enum class RecordState { Reserved, Complete, Failed };
 
 /** Retains completed records from an interrupted analysis for editor queries.
  * For example, a local declared before an invalid expression still has a type.
@@ -21,7 +18,7 @@ enum class RecordState { Reserved, Complete, Failed };
 class SemanticSnapshot {
   friend class SemanticUnitBuilder;
   std::unique_ptr<const SemanticUnit> program_;
-  std::vector<RecordState> nodes_, types_;
+  std::vector<RecordState> nodes_;
 
  public:
   /** Read an owned source range using the same identity checks as publication.
@@ -63,11 +60,8 @@ class SemanticSnapshot {
  private:
   /** Take ownership of interrupted construction without publishing it. */
   SemanticSnapshot(std::unique_ptr<const SemanticUnit> program,
-                   std::vector<RecordState> nodes,
-                   std::vector<RecordState> types)
-      : program_(std::move(program)),
-        nodes_(std::move(nodes)),
-        types_(std::move(types)) {}
+                   std::vector<RecordState> nodes)
+      : program_(std::move(program)), nodes_(std::move(nodes)) {}
 };
 
 }  // namespace sun::semantic_analysis::program

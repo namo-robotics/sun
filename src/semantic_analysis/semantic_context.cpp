@@ -250,8 +250,9 @@ SemanticScope* SemanticContext::lookupModuleScope(
   return currentScope_->lookupModuleScope(dotPath);
 }
 
-std::vector<UsingImport> SemanticContext::getActiveUsingImports() const {
-  return currentScope_->getActiveUsingImports();
+std::vector<UsingStatementInfo> SemanticContext::getActiveUsingStatements()
+    const {
+  return currentScope_->getActiveUsingStatements();
 }
 
 // -------------------------------------------------------------------
@@ -363,11 +364,11 @@ static std::vector<SemanticScope*> collectAllModuleScopes(
         }
       }
 
-      // Also check ImportBindings for matching module scopes (from using
+      // Also check UsingBindings for matching module scopes (from using
       // statements) Compare the binding's source scope's scopeName against
       // path
-      for (const auto& binding : s->importBindings) {
-        if (!s->admitsImport(binding.sourceFileId)) {
+      for (const auto& binding : s->usingBindings) {
+        if (!s->admitsUsingStatement(binding.sourceFileId)) {
           continue;
         }
         if (!binding.sourceScope || !binding.isWildcard) {
@@ -766,23 +767,23 @@ QualifiedName SemanticContext::resolveNameWithUsings(
   return currentScope_->resolveNameWithUsings(name);
 }
 
-void SemanticContext::addUsingImport(const UsingImport& import) {
+void SemanticContext::addUsingStatement(const UsingStatementInfo& statement) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope_->usingImports) {
+  for (const auto& existing : currentScope_->usingStatements) {
     if (existing.sourceFileId == currentSourceFileId() &&
-        existing.namespacePath == import.namespacePath &&
-        existing.target == import.target) {
+        existing.namespacePath == statement.namespacePath &&
+        existing.target == statement.target) {
       return;
     }
   }
-  auto scopedImport = import;
-  scopedImport.sourceFileId = currentSourceFileId();
-  currentScope_->usingImports.push_back(std::move(scopedImport));
+  auto scopedStatement = statement;
+  scopedStatement.sourceFileId = currentSourceFileId();
+  currentScope_->usingStatements.push_back(std::move(scopedStatement));
 }
 
-void SemanticContext::addImportBinding(const ImportBinding& binding) {
+void SemanticContext::addUsingBinding(const UsingBinding& binding) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope_->importBindings) {
+  for (const auto& existing : currentScope_->usingBindings) {
     if (existing.sourceFileId == currentSourceFileId() &&
         existing.sourceScope == binding.sourceScope &&
         existing.isWildcard == binding.isWildcard &&
@@ -793,7 +794,7 @@ void SemanticContext::addImportBinding(const ImportBinding& binding) {
   }
   auto scopedBinding = binding;
   scopedBinding.sourceFileId = currentSourceFileId();
-  currentScope_->importBindings.push_back(std::move(scopedBinding));
+  currentScope_->usingBindings.push_back(std::move(scopedBinding));
 }
 
 std::shared_ptr<ClassType> SemanticContext::lookupClass(

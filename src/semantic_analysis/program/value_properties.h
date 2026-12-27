@@ -33,7 +33,7 @@ inline const std::vector<DeclarationId>& nominalMembers(
  * @return Whether at least one enum variant carries a payload.
  */
 inline bool hasEnumPayload(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations()
                  .getDefinedRecord(record.declaration)
@@ -52,7 +52,7 @@ inline bool hasEnumPayload(const SemanticUnit& program, TypeId type) {
  * @return Whether the value is a class instance.
  */
 inline bool isClassValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations()
                  .getDefinedRecord(record.declaration)
@@ -61,7 +61,7 @@ inline bool isClassValue(const SemanticUnit& program, TypeId type) {
 
 /** Report whether a nominal type denotes an interface contract. */
 inline bool isInterfaceValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
          program.declarations()
                  .getDefinedRecord(record.declaration)
@@ -70,7 +70,7 @@ inline bool isInterfaceValue(const SemanticUnit& program, TypeId type) {
 
 /** Report whether a reference stores a complete borrowed interface view. */
 inline bool isInterfaceReference(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Reference &&
          isInterfaceValue(program, record.element);
 }
@@ -91,7 +91,7 @@ inline bool implementsInterface(const SemanticUnit& program, TypeId source,
       continue;
     }
     visited.push_back(current);
-    const auto& type = program.types().get(current);
+    const auto& type = program.types().getTypeRecord(current);
     const auto& parents =
         isClassValue(program, current)
             ? program.declarations()
@@ -112,7 +112,7 @@ inline bool implementsInterface(const SemanticUnit& program, TypeId source,
  * separately.
  */
 inline bool isAggregateValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Array || isClassValue(program, type) ||
          isInterfaceValue(program, type) || hasEnumPayload(program, type);
 }
@@ -127,7 +127,7 @@ inline bool needsDrop(const SemanticUnit& program, TypeId type) {
   if (isInterfaceValue(program, type)) {
     return true;
   }
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   if (record.kind == TypeKind::Array) {
     return !record.dimensions.empty() && needsDrop(program, record.element);
   }
@@ -171,8 +171,8 @@ inline bool isReadOnlyView(const SemanticUnit& program, TypeId source,
   if (source == target) {
     return true;
   }
-  const auto& from = program.types().get(source);
-  const auto& to = program.types().get(target);
+  const auto& from = program.types().getTypeRecord(source);
+  const auto& to = program.types().getTypeRecord(target);
   if (from.kind != to.kind) {
     return false;
   }

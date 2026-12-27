@@ -318,7 +318,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
       found != programTypeCache_.end()) {
     return llvm::cast_or_null<llvm::DIType>(found->second.get());
   }
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   using semantic_analysis::program::TypeKind;
   DIType* metadata = nullptr;
   switch (type.kind) {
@@ -401,7 +401,8 @@ DIType* DebugInfoBuilder::resolveSemanticType(
       const auto& enumeration =
           program.declarations().getDefinedRecord<EnumDeclarationRecord>(
               type.declaration);
-      const auto& integer = program.types().get(enumeration.underlyingType);
+      const auto& integer =
+          program.types().getTypeRecord(enumeration.underlyingType);
       llvm::SmallVector<llvm::Metadata*, 8> variants;
       for (auto member : nominalMembers(program, type)) {
         const auto& variant =
@@ -438,7 +439,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
     }
     case TypeKind::Function: {
       llvm::SmallVector<llvm::Metadata*, 4> signature;
-      signature.push_back(program.types().get(type.result).kind ==
+      signature.push_back(program.types().getTypeRecord(type.result).kind ==
                                   TypeKind::Void
                               ? nullptr
                               : resolveSemanticType(program, type.result));
@@ -453,7 +454,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
       break;
     }
     case TypeKind::Reference: {
-      const auto& referent = program.types().get(type.element);
+      const auto& referent = program.types().getTypeRecord(type.element);
       metadata =
           (referent.kind == TypeKind::Array && referent.dimensions.empty()) ||
                   semantic_analysis::program::isInterfaceValue(program,

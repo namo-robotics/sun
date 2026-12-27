@@ -127,8 +127,10 @@ void VariableGenerator::createFunctionStorage(
                                   .getDefinedRecord(capture.declaration)
                                   .getType();
       semanticStorage_[capture.declaration.index()] =
-          program.types().get(capture.type).kind == TypeKind::Reference &&
-                  program.types().get(sourceType).kind != TypeKind::Reference
+          program.types().getTypeRecord(capture.type).kind ==
+                      TypeKind::Reference &&
+                  program.types().getTypeRecord(sourceType).kind !=
+                      TypeKind::Reference
               ? loadStorage(*ctx.builder,
                             typeResolver.resolve(program, capture.type), slot)
               : slot;
@@ -154,7 +156,8 @@ void VariableGenerator::createFunctionStorage(
   size_t explicitParameterIndex = 0;
   unsigned debugParameterIndex = 0;
   for (auto& argument : function.args()) {
-    if (program.types().get(declaration.type).kind == TypeKind::Lambda &&
+    if (program.types().getTypeRecord(declaration.type).kind ==
+            TypeKind::Lambda &&
         argument.getArgNo() == 0) {
       continue;
     }

@@ -122,7 +122,7 @@ flowchart TD
 
 A logical module is the compilation boundary, not a source file or a group of
 LLVM functions. Merge reopened fragments in existing source order, preserving
-file-local imports. Give each nested logical module its own task; its declarations
+file-local using statements. Give each nested logical module its own task; its declarations
 retain their parent namespace and visibility. Top-level declarations outside an
 explicit module belong to one synthetic root module. A Moon package is an
 artifact boundary and may contain several logical modules.
@@ -433,7 +433,7 @@ Class layout, method-signature, and conformance rules now live in `ClassAnalyzer
 declaration collection and class definition analysis use its
 `resolveClassContract` entry point.
 
-The analyzer runs import binding and partial-class merging as separate timed
+The analyzer runs using binding and partial-class merging as separate timed
 phases after type registration, before collecting contracts. Imported bundles
 follow the same order. Regression coverage verifies rejection of invalid partial
 targets during merging, retained failures, and existing module/import behavior.
@@ -532,7 +532,7 @@ these through the same dependency records until no required work remains. Track
 active dependencies and report actual cycles, such as a function needing an array
 layout whose size requires evaluating that same function. Ordinary recursive
 calls consume ready signatures and must remain valid. Preserve definition-site
-scope, file-local imports, visibility, and source locations for every deferred
+scope, file-local using statements, visibility, and source locations for every deferred
 operation. Do not retry partially analyzed bodies or catch semantic errors as a
 scheduling signal. Construct each prerequisite body once and retain it for later
 borrow checking, code generation, and debugging.
@@ -720,7 +720,7 @@ separate proposals driven by later measurements.
 Add focused coverage alongside the existing module, semantic-unit, borrow-checker,
 native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 
-- Reopened and nested modules across files, file-local imports, root declarations,
+- Reopened and nested modules across files, file-local using statements, root declarations,
   forward references, mutual calls, and actual type/constant dependency cycles.
 - Inner-module lookup of outer types while the outer module's body task is
   unfinished, preserving private-name access rules, shadowing, and per-file imports.
@@ -957,3 +957,66 @@ outstanding.
 Validation after review cleanup: the full build, nine focused readiness and
 signature tests, and full CTest suite pass, with six tests skipped and two disabled. The build and
 native tests used access outside the sandbox.
+
+### Preserve canonical type references during registry growth
+
+Canonical type records now use storage that preserves references when later
+contracts reserve or intern more types. Type local IDs and structural interning
+retain their existing behavior; published selections and snapshots still copy
+their records into isolated storage. The registry and storage guides document
+this reference lifetime.
+
+A regression retains an integer contract while interning array types, then
+checks its address, contents, persistent ID, and canonical identity. It fails
+with the original vector storage because growth relocates the retained record.
+
+This prepares the shared contract boundary but does not synchronize access.
+Type completion and persistent ID assignment remain serial; immutable contract
+publication, synchronized registries, and module workers remain outstanding.
+
+Validation: the full build, seven focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. The regression was also run against
+the original storage and failed as expected. Native builds and full CTest used
+access outside the sandbox after sandboxed linking failed with `Bad system call`.
+
+### Unify canonical type storage and registration
+
+`TypeRegistry` now owns canonical records, reservation and completion state,
+structural interning, persistent type ID derivation, and frontend nominal views.
+The separate `TypeTable` is removed. Frontend and published consumers share the
+`getTypeRecord` API; completed reads reject unfinished and failed reservations.
+The builder delegates type construction to the registry and retains coordination
+for identity dependencies involving declaration specializations.
+
+Published units and interrupted snapshots copy the registry's records and
+readiness, bind the copy to their own declarations, and omit frontend caches.
+Replacing a builder preserves the session's actual type readiness. Clearing
+frontend views leaves canonical contracts intact. The stable storage guarantee
+from the preceding change is preserved.
+
+Regressions exercise registry use without a builder, delayed structural identity
+completion, readiness and failed retries, independent registry copies, and failed
+types across builder replacement. This remains serial; synchronized publication
+and module workers are still outstanding.
+
+Validation: the full build, twelve focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. The focused checks include a late
+structural type ID unblocking a declaration specialization. Identity propagation
+stops at already resolved types, avoiding repeated derivation during library
+construction. Builds and native tests used access outside the sandbox.
+
+
+Review cleanup removes the builder's redundant type-ID derivation wrapper and
+constructs its selected registry directly, without allocating a temporary one.
+Persistent-ID propagation no longer returns an unused change flag. Type identity
+helpers use descriptive names, and the construction-state documentation explains
+its distinction from declaration readiness.
+
+The registry ownership and stable-reference tests are combined into one direct
+registry test. The existing display-name interning test retains alias coverage;
+separate failure, copy isolation, builder replacement, and cross-registry
+specialization tests retain their distinct cases.
+
+Validation after cleanup: the full build, twelve focused checks, and full CTest
+suite pass, with six tests skipped and two disabled. Builds and native tests
+used access outside the sandbox.

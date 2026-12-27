@@ -82,7 +82,7 @@ using support::logAndThrowError;
 
 /** Recognize the resource-free integer types in this increment. */
 bool integer(const SemanticUnit& program, TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   return type.kind == TypeKind::Integer &&
          (type.bitWidth == 8 || type.bitWidth == 16 || type.bitWidth == 32 ||
           type.bitWidth == 64);
@@ -90,7 +90,7 @@ bool integer(const SemanticUnit& program, TypeId id) {
 
 /** Recognize the supported floating-point precisions. */
 bool floating(const SemanticUnit& program, TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   return type.kind == TypeKind::Float &&
          (type.bitWidth == 32 || type.bitWidth == 64);
 }
@@ -98,7 +98,7 @@ bool floating(const SemanticUnit& program, TypeId id) {
 /** Recognize resource-free values accepted by the current semantic consumers.
  */
 bool scalar(const SemanticUnit& program, TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   if (type.kind == TypeKind::Nominal &&
       program.declarations().getDefinedRecord(type.declaration).getKind() ==
           DeclarationKind::Enum) {
@@ -110,13 +110,13 @@ bool scalar(const SemanticUnit& program, TypeId id) {
                        });
   }
   return integer(program, id) || floating(program, id) ||
-         program.types().get(id).kind == TypeKind::Bool ||
-         program.types().get(id).kind == TypeKind::Char ||
-         program.types().get(id).kind == TypeKind::StaticPointer ||
-         program.types().get(id).kind == TypeKind::Pointer ||
-         program.types().get(id).kind == TypeKind::NullPointer ||
-         program.types().get(id).kind == TypeKind::Function ||
-         program.types().get(id).kind == TypeKind::Lambda;
+         program.types().getTypeRecord(id).kind == TypeKind::Bool ||
+         program.types().getTypeRecord(id).kind == TypeKind::Char ||
+         program.types().getTypeRecord(id).kind == TypeKind::StaticPointer ||
+         program.types().getTypeRecord(id).kind == TypeKind::Pointer ||
+         program.types().getTypeRecord(id).kind == TypeKind::NullPointer ||
+         program.types().getTypeRecord(id).kind == TypeKind::Function ||
+         program.types().getTypeRecord(id).kind == TypeKind::Lambda;
 }
 
 /** Recognize inline aggregates with supported ownership and cleanup rules. */
@@ -124,7 +124,7 @@ bool ownedAggregate(const SemanticUnit& program, TypeId id) {
   if (isInterfaceValue(program, id)) {
     return true;
   }
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   if (isClassValue(program, id)) {
     return std::all_of(nominalMembers(program, type).begin(),
                        nominalMembers(program, type).end(), [&](auto member) {
@@ -133,8 +133,9 @@ bool ownedAggregate(const SemanticUnit& program, TypeId id) {
                          return field.getKind() == DeclarationKind::Function ||
                                 (field.getKind() == DeclarationKind::Field &&
                                  (scalar(program, field.getType()) ||
-                                  program.types().get(field.getType()).kind ==
-                                      TypeKind::Reference ||
+                                  program.types()
+                                          .getTypeRecord(field.getType())
+                                          .kind == TypeKind::Reference ||
                                   ownedAggregate(program, field.getType())));
                        });
   }
@@ -145,13 +146,14 @@ bool ownedAggregate(const SemanticUnit& program, TypeId id) {
           const auto& variant =
               program.declarations().getDefinedRecord<VariantDeclarationRecord>(
                   member);
-          return std::all_of(variant.payloadTypes.begin(),
-                             variant.payloadTypes.end(), [&](auto payload) {
-                               return scalar(program, payload) ||
-                                      program.types().get(payload).kind ==
-                                          TypeKind::Reference ||
-                                      ownedAggregate(program, payload);
-                             });
+          return std::all_of(
+              variant.payloadTypes.begin(), variant.payloadTypes.end(),
+              [&](auto payload) {
+                return scalar(program, payload) ||
+                       program.types().getTypeRecord(payload).kind ==
+                           TypeKind::Reference ||
+                       ownedAggregate(program, payload);
+              });
         });
   }
   return type.kind == TypeKind::Array && !type.dimensions.empty() &&
@@ -175,7 +177,7 @@ bool containsReferences(const SemanticUnit& program, TypeId id) {
     if (!visited.insert(current.index()).second) {
       continue;
     }
-    const auto& type = program.types().get(current);
+    const auto& type = program.types().getTypeRecord(current);
     if (type.kind == TypeKind::Reference || type.kind == TypeKind::Lambda ||
         isInterfaceValue(program, current)) {
       return true;
@@ -212,7 +214,7 @@ bool containsReferences(const SemanticUnit& program, TypeId id) {
 
 /** Recognize scalar storage and fixed or unsized arrays of scalar elements. */
 bool borrowable(const SemanticUnit& program, TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   return scalar(program, id) || ownedAggregate(program, id) ||
          isInterfaceValue(program, id) ||
          (type.kind == TypeKind::Array &&
@@ -223,7 +225,7 @@ bool borrowable(const SemanticUnit& program, TypeId id) {
 /** Return the selected scalar representation width for conversion validation.
  */
 unsigned scalarWidth(const SemanticUnit& program, TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   return type.kind == TypeKind::Bool   ? 1
          : type.kind == TypeKind::Char ? 32
                                        : type.bitWidth;
@@ -377,7 +379,8 @@ class SemanticUnitChecker {
     if (!isClassValue(program, type)) {
       return;
     }
-    for (auto member : nominalMembers(program, program.types().get(type))) {
+    for (auto member :
+         nominalMembers(program, program.types().getTypeRecord(type))) {
       const auto& field = program.declarations().getDefinedRecord(member);
       if (field.getKind() != DeclarationKind::Field) {
         continue;
@@ -675,8 +678,9 @@ class SemanticUnitChecker {
     const auto& declaration =
         program.declarations().getDefinedRecord(origin.declaration);
     return declaration.getKind() == DeclarationKind::Parameter &&
-           (origin.carried || program.types().get(declaration.getType()).kind ==
-                                  TypeKind::Reference);
+           (origin.carried ||
+            program.types().getTypeRecord(declaration.getType()).kind ==
+                TypeKind::Reference);
   }
 
   /** Require a captured environment to outlive storage a callee may update. */
@@ -756,7 +760,7 @@ class SemanticUnitChecker {
                                  SemanticNodeId operation) {
     const auto& contract = *callable.lifetimes;
     const auto receiver = callable.receiver;
-    const auto& signature = program.types().get(call.signature);
+    const auto& signature = program.types().getTypeRecord(call.signature);
     const size_t receiverArgumentCount = signature.receiver ? 1 : 0;
     if (contract.parameters.size() + receiverArgumentCount !=
         call.arguments.size()) {
@@ -772,8 +776,9 @@ class SemanticUnitChecker {
       return contract.parameters.at(index - receiverArgumentCount);
     };
     for (size_t source = 0; source < call.arguments.size(); ++source) {
-      if (program.types().get(signature.getCallOperandType(source)).kind !=
-          TypeKind::Lambda) {
+      if (program.types()
+              .getTypeRecord(signature.getCallOperandType(source))
+              .kind != TypeKind::Lambda) {
         continue;
       }
       const auto life = getArgumentLifetimes(source).lifetime;
@@ -813,8 +818,9 @@ class SemanticUnitChecker {
         }
       }
       for (size_t target = 0; target < call.arguments.size(); ++target) {
-        if (program.types().get(signature.getCallOperandType(target)).kind !=
-            TypeKind::Reference) {
+        if (program.types()
+                .getTypeRecord(signature.getCallOperandType(target))
+                .kind != TypeKind::Reference) {
           continue;
         }
         const auto destination = getArgumentLifetimes(target).lifetime;
@@ -868,8 +874,9 @@ class SemanticUnitChecker {
       }
     }
     for (size_t target = 0; target < call.arguments.size(); ++target) {
-      if (program.types().get(signature.getCallOperandType(target)).kind !=
-          TypeKind::Reference) {
+      if (program.types()
+              .getTypeRecord(signature.getCallOperandType(target))
+              .kind != TypeKind::Reference) {
         continue;
       }
       for (const auto& binding : getArgumentLifetimes(target).arguments) {
@@ -918,7 +925,7 @@ class SemanticUnitChecker {
     // order for declarations in the same scope.
     for (size_t target = 0; target < call.arguments.size(); ++target) {
       const auto& parameter =
-          program.types().get(signature.getCallOperandType(target));
+          program.types().getTypeRecord(signature.getCallOperandType(target));
       if (parameter.kind != TypeKind::Reference || !parameter.isMutable) {
         continue;
       }
@@ -926,10 +933,12 @@ class SemanticUnitChecker {
           borrowedStorage.at(call.arguments[target].index());
       for (size_t source = 0; source < call.arguments.size(); ++source) {
         if (source == target ||
-            program.types().get(signature.getCallOperandType(source)).kind ==
-                TypeKind::Reference ||
-            program.types().get(signature.getCallOperandType(source)).kind ==
-                TypeKind::Lambda ||
+            program.types()
+                    .getTypeRecord(signature.getCallOperandType(source))
+                    .kind == TypeKind::Reference ||
+            program.types()
+                    .getTypeRecord(signature.getCallOperandType(source))
+                    .kind == TypeKind::Lambda ||
             !carriesReferences(call.arguments[source])) {
           continue;
         }
@@ -1016,7 +1025,7 @@ class SemanticUnitChecker {
     } else if (const auto* dereference =
                    dynamic_cast<const DereferenceNode*>(&node)) {
       if (!program.types()
-               .get(program.tree().node(dereference->reference).type)
+               .getTypeRecord(program.tree().node(dereference->reference).type)
                .isMutable) {
         logAndThrowError("Cannot write through a shared reference",
                          position(id));
@@ -1437,9 +1446,9 @@ class SemanticUnitChecker {
         (conversion->conversionKind == ConversionKind::DereferenceRawPointer ||
          conversion->conversionKind == ConversionKind::RawPointerAsReference);
     if (rawArgument) {
-      const auto& pointer =
-          program.types().get(program.tree().node(conversion->value).type);
-      const auto& parameter = program.types().get(conversion->type);
+      const auto& pointer = program.types().getTypeRecord(
+          program.tree().node(conversion->value).type);
+      const auto& parameter = program.types().getTypeRecord(conversion->type);
       if (pointer.kind != TypeKind::Pointer ||
           pointer.element != (parameter.kind == TypeKind::Reference
                                   ? parameter.element
@@ -1470,8 +1479,8 @@ class SemanticUnitChecker {
       const auto id = program.declarations().ids()[position];
       const auto& declaration = program.declarations().getDefinedRecord(id);
       auto type = declaration.getType();
-      if (program.types().get(type).kind == TypeKind::Reference) {
-        type = program.types().get(type).element;
+      if (program.types().getTypeRecord(type).kind == TypeKind::Reference) {
+        type = program.types().getTypeRecord(type).element;
       }
       collectFieldStorage(id, type, {}, declaration.name);
     }
@@ -1485,20 +1494,22 @@ class SemanticUnitChecker {
       const auto& record =
           program.declarations().getDefinedRecord<CallableDeclarationRecord>(
               function);
-      result = program.types().get(record.type).result;
+      result = program.types().getTypeRecord(record.type).result;
       for (const auto& capture : record.captures) {
         capturedStorage.insert(capture.declaration.index());
-        if (program.types().get(capture.type).kind == TypeKind::Reference &&
+        if (program.types().getTypeRecord(capture.type).kind ==
+                TypeKind::Reference &&
             program.types()
-                    .get(program.declarations()
-                             .getDefinedRecord(capture.declaration)
-                             .getType())
+                    .getTypeRecord(program.declarations()
+                                       .getDefinedRecord(capture.declaration)
+                                       .getType())
                     .kind != TypeKind::Reference) {
           capturedBorrows[capture.declaration.index()] =
-              program.types().get(capture.type).isMutable;
+              program.types().getTypeRecord(capture.type).isMutable;
         }
         initializeStorage({capture.declaration, {}});
-        if (program.types().get(capture.type).kind == TypeKind::Reference) {
+        if (program.types().getTypeRecord(capture.type).kind ==
+            TypeKind::Reference) {
           referenceTargets[capture.declaration.index()] = {
               {capture.declaration, capture.declaration, {}, {}, true}};
         } else if (containsReferences(program, capture.type)) {
@@ -1511,7 +1522,7 @@ class SemanticUnitChecker {
         initializeStorage({parameter, {}});
         const auto parameterType =
             program.declarations().getDefinedRecord(parameter).getType();
-        const auto& selected = program.types().get(parameterType);
+        const auto& selected = program.types().getTypeRecord(parameterType);
         if ((selected.kind != TypeKind::Reference &&
              containsReferences(program, parameterType)) ||
             (selected.kind == TypeKind::Reference &&
@@ -1520,9 +1531,9 @@ class SemanticUnitChecker {
               {parameter, parameter, {}, {}, true}};
         }
         if (program.types()
-                .get(program.declarations()
-                         .getDefinedRecord(parameter)
-                         .getType())
+                .getTypeRecord(program.declarations()
+                                   .getDefinedRecord(parameter)
+                                   .getType())
                 .kind == TypeKind::Reference) {
           referenceTargets[parameter.index()] = {
               {parameter, parameter, {}, {}, false, selected.isMutable}};
@@ -1636,7 +1647,7 @@ class SemanticUnitChecker {
         return false;
       case SemanticNodeKind::TypeQuery: {
         const auto& query = static_cast<const TypeQueryNode&>(node);
-        const auto& target = program.types().get(query.queriedType);
+        const auto& target = program.types().getTypeRecord(query.queriedType);
         if (!borrowable(program, query.queriedType) &&
             !(target.kind == TypeKind::Reference &&
               borrowable(program, target.element))) {
@@ -1658,7 +1669,7 @@ class SemanticUnitChecker {
       case SemanticNodeKind::IntegerBinary: {
         const auto& binary = static_cast<const IntegerBinaryNode&>(node);
         if (!integer(program, node.type) &&
-            program.types().get(node.type).kind != TypeKind::Bool) {
+            program.types().getTypeRecord(node.type).kind != TypeKind::Bool) {
           logAndThrowError("Unsupported integer operation type");
         }
         check(binary.left);
@@ -1684,7 +1695,7 @@ class SemanticUnitChecker {
           return false;
         }
         if (selected.conversionKind == ConversionKind::PassValue &&
-            program.types().get(node.type).kind == TypeKind::Lambda) {
+            program.types().getTypeRecord(node.type).kind == TypeKind::Lambda) {
           check(selected.value);
           borrowedStorage[id.index()] =
               borrowedStorage.at(selected.value.index());
@@ -1757,7 +1768,8 @@ class SemanticUnitChecker {
             conversion.conversionKind == ConversionKind::BorrowInterface) {
           auto root = storage(conversion.value);
           for (auto& origin : root) {
-            origin.mutableBorrow = program.types().get(node.type).isMutable;
+            origin.mutableBorrow =
+                program.types().getTypeRecord(node.type).isMutable;
           }
           requireInitialized(root, id);
           requireLiveStorage(root, id);
@@ -1765,7 +1777,7 @@ class SemanticUnitChecker {
             if (!origin.declaration || origin.carried) {
               continue;
             }
-            if (program.types().get(node.type).isMutable &&
+            if (program.types().getTypeRecord(node.type).isMutable &&
                 program.declarations()
                         .getDefinedRecord(origin.declaration)
                         .getKind() != DeclarationKind::Parameter) {
@@ -1808,7 +1820,7 @@ class SemanticUnitChecker {
               continue;
             }
             requireLoan(
-                program.types().get(node.type).isMutable
+                program.types().getTypeRecord(node.type).isMutable
                     ? (origin.loan
                            ? loans.canMutateThroughRef(loanKey(origin.loan))
                            : loans.canMutateDirectly(
@@ -1817,7 +1829,7 @@ class SemanticUnitChecker {
                                     origin.loan ? loanKey(origin.loan) : ""),
                 id);
           }
-          if (program.types().get(node.type).isMutable) {
+          if (program.types().getTypeRecord(node.type).isMutable) {
             requireMutableStorage(conversion.value);
             for (const auto& origin : root) {
               if (!origin.declaration) {
@@ -1839,14 +1851,15 @@ class SemanticUnitChecker {
         }
         auto source = program.tree().node(conversion.value).type;
         if (conversion.conversionKind == ConversionKind::Bitcast) {
-          if (program.types().get(source).kind == TypeKind::Pointer &&
-              program.types().get(node.type).kind == TypeKind::Pointer &&
+          if (program.types().getTypeRecord(source).kind == TypeKind::Pointer &&
+              program.types().getTypeRecord(node.type).kind ==
+                  TypeKind::Pointer &&
               !conversion.integerConversion && !conversion.floatingConversion) {
             check(conversion.value);
             return false;
           }
           if ((!integer(program, source) && !floating(program, source) &&
-               program.types().get(source).kind != TypeKind::Char) ||
+               program.types().getTypeRecord(source).kind != TypeKind::Char) ||
               (!integer(program, node.type) && !floating(program, node.type)) ||
               scalarWidth(program, source) != scalarWidth(program, node.type) ||
               conversion.integerConversion || conversion.floatingConversion) {
@@ -1865,10 +1878,10 @@ class SemanticUnitChecker {
           const bool toFloat = floating(program, node.type);
           const bool fromInteger =
               integer(program, source) ||
-              program.types().get(source).kind == TypeKind::Bool;
+              program.types().getTypeRecord(source).kind == TypeKind::Bool;
           const bool toInteger =
               integer(program, node.type) ||
-              program.types().get(node.type).kind == TypeKind::Bool;
+              program.types().getTypeRecord(node.type).kind == TypeKind::Bool;
           bool valid = false;
           switch (*conversion.floatingConversion) {
             case FloatingConversion::Extend:
@@ -1893,8 +1906,8 @@ class SemanticUnitChecker {
           if (!valid) {
             logAndThrowError(
                 "Floating conversion has incompatible operand types: " +
-                    program.types().get(source).name + " to " +
-                    program.types().get(node.type).name,
+                    program.types().getTypeRecord(source).name + " to " +
+                    program.types().getTypeRecord(node.type).name,
                 position(id));
           }
           check(conversion.value);
@@ -1974,9 +1987,9 @@ class SemanticUnitChecker {
         }
         if (construct.constructor &&
             program.types()
-                .get(program.declarations()
-                         .getDefinedRecord(construct.constructor)
-                         .getType())
+                .getTypeRecord(program.declarations()
+                                   .getDefinedRecord(construct.constructor)
+                                   .getType())
                 .canThrow) {
           recordExceptionalEdge();
         }
@@ -1996,7 +2009,8 @@ class SemanticUnitChecker {
         auto declaration = storage(place);
         requireInitialized(declaration, id);
         selectedStorage[place.index()] = declaration;
-        if (program.types().get(node.type).kind == TypeKind::Reference) {
+        if (program.types().getTypeRecord(node.type).kind ==
+            TypeKind::Reference) {
           StorageOrigins targets;
           for (const auto& origin : declaration) {
             const auto& bound =
@@ -2092,7 +2106,7 @@ class SemanticUnitChecker {
         }
         check(assign.value);
         if (program.types()
-                    .get(program.tree().node(assign.storage).type)
+                    .getTypeRecord(program.tree().node(assign.storage).type)
                     .kind == TypeKind::Reference &&
             program.tree().node(assign.storage).kind() !=
                 SemanticNodeKind::Field) {
@@ -2122,7 +2136,8 @@ class SemanticUnitChecker {
                     loans.addBorrow(
                         loanKey(origin.declaration), loanKey(declaration),
                         program.types()
-                                .get(program.tree().node(assign.value).type)
+                                .getTypeRecord(
+                                    program.tree().node(assign.value).type)
                                 .isMutable
                             ? BorrowKind::Mutable
                             : BorrowKind::Shared,
@@ -2147,8 +2162,9 @@ class SemanticUnitChecker {
             }
           }
         }
-        if (program.types().get(program.tree().node(assign.value).type).kind ==
-                TypeKind::Lambda &&
+        if (program.types()
+                    .getTypeRecord(program.tree().node(assign.value).type)
+                    .kind == TypeKind::Lambda &&
             declaration) {
           const auto targets = callableContracts(assign.value);
           auto& retained = callableTargets[declaration.index()];
@@ -2177,8 +2193,9 @@ class SemanticUnitChecker {
           }
         }
         if (carriesReferences(assign.value) &&
-            (program.types().get(program.tree().node(assign.value).type).kind !=
-                 TypeKind::Reference ||
+            (program.types()
+                     .getTypeRecord(program.tree().node(assign.value).type)
+                     .kind != TypeKind::Reference ||
              program.tree().node(assign.storage).kind() ==
                  SemanticNodeKind::Field)) {
           auto origins = borrowedStorage.at(assign.value.index());
@@ -2278,7 +2295,8 @@ class SemanticUnitChecker {
         const auto& evaluation = static_cast<const EvaluateNode&>(node);
         if (!scalar(program, node.type) &&
             !ownedAggregate(program, node.type) &&
-            program.types().get(node.type).kind != TypeKind::Reference) {
+            program.types().getTypeRecord(node.type).kind !=
+                TypeKind::Reference) {
           logAndThrowError("Unsupported ordered evaluation result");
         }
         const auto previousValues = evaluatedValues;
@@ -2356,7 +2374,7 @@ class SemanticUnitChecker {
           if (capture.mode != CaptureMode::Copy ||
               (!scalar(program, program.tree().node(capture.value).type) &&
                program.types()
-                       .get(program.tree().node(capture.value).type)
+                       .getTypeRecord(program.tree().node(capture.value).type)
                        .kind != TypeKind::Reference)) {
             logAndThrowError("Unverified closure capture ownership");
           }
@@ -2396,7 +2414,7 @@ class SemanticUnitChecker {
         if (call.callable) {
           checkCallArgument(call.callable);
         }
-        const auto& signature = program.types().get(call.signature);
+        const auto& signature = program.types().getTypeRecord(call.signature);
         if (signature.requiresUnsafe && !unsafeDepth) {
           logAndThrowError("Unsafe call requires an unsafe semantic boundary");
         }
@@ -2553,7 +2571,8 @@ class SemanticUnitChecker {
         const auto& ret = static_cast<const ReturnNode&>(node);
         if (ret.value) {
           if ((!scalar(program, result) && !ownedAggregate(program, result) &&
-               program.types().get(result).kind != TypeKind::Reference) ||
+               program.types().getTypeRecord(result).kind !=
+                   TypeKind::Reference) ||
               program.tree().node(ret.value).type != result) {
             logAndThrowError(
                 "Semantic return type does not match the function result");
@@ -2587,9 +2606,10 @@ class SemanticUnitChecker {
                             .getKind() != DeclarationKind::Parameter ||
                     (!origin.carried &&
                      program.types()
-                             .get(program.declarations()
-                                      .getDefinedRecord(origin.declaration)
-                                      .getType())
+                             .getTypeRecord(
+                                 program.declarations()
+                                     .getDefinedRecord(origin.declaration)
+                                     .getType())
                              .kind != TypeKind::Reference)))) {
                 throw buildBorrowCheckError(
                     {{isClassValue(program, result)
@@ -2606,7 +2626,8 @@ class SemanticUnitChecker {
             }
           }
           consumeArray(ret.value);
-        } else if (program.types().get(result).kind != TypeKind::Void) {
+        } else if (program.types().getTypeRecord(result).kind !=
+                   TypeKind::Void) {
           logAndThrowError("Semantic return requires a value");
         }
         requireRestoredCaptures(id);
@@ -2615,7 +2636,7 @@ class SemanticUnitChecker {
       case SemanticNodeKind::Loop: {
         const auto& loop = static_cast<const LoopNode&>(node);
         if (node.category != ValueCategory::Statement ||
-            program.types().get(node.type).kind != TypeKind::Void) {
+            program.types().getTypeRecord(node.type).kind != TypeKind::Void) {
           logAndThrowError("Scalar loop must be a void statement");
         }
         if (loop.condition) {
@@ -2678,7 +2699,7 @@ class SemanticUnitChecker {
       case SemanticNodeKind::LoopExit: {
         const auto& exit = static_cast<const LoopExitNode&>(node);
         if (node.category != ValueCategory::Statement ||
-            program.types().get(node.type).kind != TypeKind::Void) {
+            program.types().getTypeRecord(node.type).kind != TypeKind::Void) {
           logAndThrowError("Scalar loop exit must be a void statement");
         }
         if (loops.empty() || loops.back().id != exit.loop) {
@@ -2695,7 +2716,7 @@ class SemanticUnitChecker {
         const auto& branch = static_cast<const BranchNode&>(node);
         if (node.category != ValueCategory::Value &&
             (node.category != ValueCategory::Statement ||
-             program.types().get(node.type).kind != TypeKind::Void)) {
+             program.types().getTypeRecord(node.type).kind != TypeKind::Void)) {
           logAndThrowError("Scalar branch must be a value or a void statement");
         }
         check(branch.condition);
@@ -2809,7 +2830,8 @@ class SemanticUnitChecker {
             }
             if (!scalar(program, binding.type) &&
                 !ownedAggregate(program, binding.type) &&
-                program.types().get(binding.type).kind != TypeKind::Reference) {
+                program.types().getTypeRecord(binding.type).kind !=
+                    TypeKind::Reference) {
               logAndThrowError("Unsupported enum payload binding");
             }
             if (arm.kind == PatternKind::Type) {
@@ -2830,7 +2852,7 @@ class SemanticUnitChecker {
                        (ownedAggregate(program, binding.type) &&
                         carriesReferences(match.value))) {
               const auto& origins = borrowedStorage.at(match.value.index());
-              if (program.types().get(binding.type).kind ==
+              if (program.types().getTypeRecord(binding.type).kind ==
                   TypeKind::Reference) {
                 referenceTargets[binding.declaration.index()] = origins;
                 if (const auto* load = dynamic_cast<const LoadNode*>(
@@ -2937,7 +2959,7 @@ class SemanticUnitChecker {
         ++scopeDepth;
         if (node.category != ValueCategory::Value &&
             (node.category != ValueCategory::Statement ||
-             program.types().get(node.type).kind != TypeKind::Void)) {
+             program.types().getTypeRecord(node.type).kind != TypeKind::Void)) {
           logAndThrowError("Scalar block must be a value or a void statement");
         }
         const auto& operations = static_cast<const BlockNode&>(node).operations;
@@ -3024,7 +3046,7 @@ void BorrowChecker::check(
       if (function.definition == DefinitionKind::Template) {
         continue;
       }
-      const auto& signature = program->types().get(function.type);
+      const auto& signature = program->types().getTypeRecord(function.type);
       if (function.definition == DefinitionKind::Contract) {
         continue;
       }
@@ -3038,11 +3060,13 @@ void BorrowChecker::check(
           (!foreign && signature.isCVariadic) ||
           (!scalar(*program, signature.result) &&
            (!ownedAggregate(*program, signature.result) &&
-            !(program->types().get(signature.result).kind ==
+            !(program->types().getTypeRecord(signature.result).kind ==
                   TypeKind::Reference &&
-              borrowable(*program,
-                         program->types().get(signature.result).element))) &&
-           program->types().get(signature.result).kind != TypeKind::Void) ||
+              borrowable(
+                  *program,
+                  program->types().getTypeRecord(signature.result).element))) &&
+           program->types().getTypeRecord(signature.result).kind !=
+               TypeKind::Void) ||
           signature.parameters.size() != function.parameters.size()) {
         logAndThrowError("Unsupported function in scalar borrow checking");
       }
@@ -3050,8 +3074,10 @@ void BorrowChecker::check(
            ++parameter) {
         const auto type = signature.getCallOperandType(parameter);
         if (!scalar(*program, type) && !ownedAggregate(*program, type) &&
-            !(program->types().get(type).kind == TypeKind::Reference &&
-              borrowable(*program, program->types().get(type).element))) {
+            !(program->types().getTypeRecord(type).kind ==
+                  TypeKind::Reference &&
+              borrowable(*program,
+                         program->types().getTypeRecord(type).element))) {
           logAndThrowError("Unsupported checked function parameter");
         }
       }
@@ -3061,8 +3087,8 @@ void BorrowChecker::check(
       const bool returns =
           SemanticUnitChecker(*program, storageSelection, id, visited)
               .check(program->getCallableBody(id));
-      if (!returns &&
-          program->types().get(signature.result).kind != TypeKind::Void) {
+      if (!returns && program->types().getTypeRecord(signature.result).kind !=
+                          TypeKind::Void) {
         logAndThrowError(
             "Scalar function can reach its end without returning a value");
       }
@@ -3080,11 +3106,11 @@ void BorrowChecker::check(
     } else if (declaration.getKind() == DeclarationKind::Field) {
       if ((!scalar(*program, declaration.getType()) &&
            !ownedAggregate(*program, declaration.getType()) &&
-           !(program->types().get(declaration.getType()).kind ==
+           !(program->types().getTypeRecord(declaration.getType()).kind ==
                  TypeKind::Reference &&
-             borrowable(
-                 *program,
-                 program->types().get(declaration.getType()).element))) ||
+             borrowable(*program, program->types()
+                                      .getTypeRecord(declaration.getType())
+                                      .element))) ||
           !declaration.owner ||
           (program->declarations()
                    .getDefinedRecord(declaration.owner)
@@ -3143,11 +3169,11 @@ void BorrowChecker::check(
                 declaration.getKind() != DeclarationKind::Binding) ||
                (!scalar(*program, declaration.getType()) &&
                 !ownedAggregate(*program, declaration.getType()) &&
-                !(program->types().get(declaration.getType()).kind ==
+                !(program->types().getTypeRecord(declaration.getType()).kind ==
                       TypeKind::Reference &&
-                  borrowable(
-                      *program,
-                      program->types().get(declaration.getType()).element))) ||
+                  borrowable(*program, program->types()
+                                           .getTypeRecord(declaration.getType())
+                                           .element))) ||
                !declaration.owner ||
                (program->declarations()
                         .getDefinedRecord(declaration.owner)

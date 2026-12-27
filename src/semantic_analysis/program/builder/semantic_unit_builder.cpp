@@ -561,11 +561,11 @@ DeclarationId SemanticUnitBuilder::findSpecialization(
     state(key.enclosing);
   }
   for (auto arg : key.arguments) {
-    p.types().get(arg);
+    p.types().getTypeState(arg);
   }
   if (key.variadic) {
     for (auto arg : *key.variadic) {
-      p.types().get(arg);
+      p.types().getTypeState(arg);
     }
   }
   for (size_t i = 0; i < p.declarations_.entries_.size(); ++i) {
@@ -763,16 +763,15 @@ DeclarationId SemanticUnitBuilder::module(const std::string& name,
 namespace {
 /** Recognize a local reference without changing publication's validation
  * timing. */
-template <typename Id>
-bool local(Id id, ProgramId program, size_t size) {
-  return id && id.index() <= size && id == Id(program, id.index());
+bool isLocalType(TypeId id, ProgramId program, size_t size) {
+  return id && id.index() <= size && id == TypeId(program, id.index());
 }
 
 }  // namespace
 
 void SemanticUnitBuilder::trackPersistentIdDependencies(TypeId id) {
   auto& p = active();
-  const auto& type = p.types().get(id);
+  const auto& type = p.types().getTypeRecord(id, RecordState::Reserved);
   PersistentIdTarget target{false, id.index() - 1};
   if (type.kind == TypeKind::Nominal) {
     if (p.declarations_.contains(type.declaration)) {
@@ -792,7 +791,7 @@ void SemanticUnitBuilder::trackPersistentIdDependencies(TypeId id) {
       inputs.push_back(type.result);
     }
     for (auto input : inputs) {
-      if (local(input, p.programId_, types_.size())) {
+      if (isLocalType(input, p.programId_, p.types().size())) {
         typeIdDependents_[input.index() - 1].push_back(target);
       }
     }
@@ -820,98 +819,10 @@ void SemanticUnitBuilder::trackPersistentIdDependencies(DeclarationId id) {
     arguments.insert(arguments.end(), s.variadic->begin(), s.variadic->end());
   }
   for (auto input : arguments) {
-    if (local(input, p.programId_, types_.size())) {
+    if (isLocalType(input, p.programId_, p.types().size())) {
       typeIdDependents_[input.index() - 1].push_back(target);
     }
   }
-}
-
-std::optional<semantic_analysis::PersistentTypeId>
-SemanticUnitBuilder::readyPersistentId(TypeId id) const {
-  const auto& p = active();
-  if (state(id) != RecordState::Complete) {
-    return {};
-  }
-  const auto& t = p.types().get(id);
-  /** Structural identity constructors shared with artifact serialization. */
-  using Id = semantic_analysis::PersistentTypeId;
-  const auto input = [&](TypeId child) -> std::optional<Id> {
-    if (!local(child, p.programId_, types_.size()) ||
-        state(child) != RecordState::Complete) {
-      return {};
-    }
-    return p.types().get(child).persistentId;
-  };
-  switch (t.kind) {
-    case TypeKind::Void:
-      return Id::primitive("void");
-    case TypeKind::Bool:
-      return Id::primitive("bool");
-    case TypeKind::Char:
-      return Id::primitive("char");
-    case TypeKind::Slice:
-      return Id::primitive("slice");
-    case TypeKind::NullPointer:
-      return Id::primitive("null");
-    case TypeKind::Integer:
-      if (t.bitWidth != 8 && t.bitWidth != 16 && t.bitWidth != 32 &&
-          t.bitWidth != 64) {
-        return {};
-      }
-      return Id::primitive(std::string(t.isSigned ? "i" : "u") +
-                           std::to_string(t.bitWidth));
-    case TypeKind::Float:
-      if (t.bitWidth != 32 && t.bitWidth != 64) {
-        return {};
-      }
-      return Id::primitive("f" + std::to_string(t.bitWidth));
-    case TypeKind::Nominal:
-      if (p.declarations_.contains(t.declaration)) {
-        const auto& key = registry_->getPersistentId(t.declaration);
-        if (key) {
-          return Id::nominal(*key);
-        }
-      }
-      return {};
-    case TypeKind::Reference:
-    case TypeKind::Pointer:
-    case TypeKind::StaticPointer:
-    case TypeKind::Array: {
-      auto element = input(t.element);
-      if (!element) {
-        return {};
-      }
-      if (t.kind == TypeKind::Reference) {
-        return Id::reference(*element, t.isMutable);
-      }
-      if (t.kind == TypeKind::Array) {
-        return Id::array(*element, t.dimensions);
-      }
-      return Id::pointer(*element, t.kind == TypeKind::StaticPointer);
-    }
-    case TypeKind::Function:
-    case TypeKind::Lambda: {
-      auto result = input(t.result);
-      if (!result) {
-        return {};
-      }
-      std::vector<Id> parameters;
-      for (size_t i = 0; i < t.getCallOperandCount(); ++i) {
-        auto value = input(t.getCallOperandType(i));
-        if (!value) {
-          return {};
-        }
-        parameters.push_back(*value);
-      }
-      return Id::function(*result, parameters, t.canThrow,
-                          t.kind == TypeKind::Lambda, t.hasRefEnvironment,
-                          t.requiresUnsafe, t.isCVariadic);
-    }
-    case TypeKind::Module:
-    case TypeKind::TypeParameter:
-      return {};
-  }
-  return {};
 }
 
 void SemanticUnitBuilder::registerIdentity(DeclarationId id) {
@@ -937,11 +848,11 @@ void SemanticUnitBuilder::registerIdentity(DeclarationId id) {
       continue;
     }
     for (auto input : *inputs) {
-      if (!local(input, p.programId_, types_.size()) ||
+      if (!isLocalType(input, p.programId_, p.types().size()) ||
           state(input) != RecordState::Complete) {
         return;
       }
-      const auto& type = p.types().get(input);
+      const auto& type = p.types().getTypeRecord(input);
       IdentityType recipe;
       if (type.kind == TypeKind::Nominal) {
         recipe.kind = IdentityType::Kind::Nominal;
@@ -979,11 +890,10 @@ void SemanticUnitBuilder::resolvePersistentIds(PersistentIdTarget target) {
         changed = resolvedDeclarations_.insert(id).second;
       }
     } else {
-      auto value = readyPersistentId(TypeId(p.programId_, index + 1));
-      auto& stored = p.types_->records_[index].persistentId;
-      if (value) {
-        changed = !stored;
-        stored = std::move(value);
+      const TypeId id(p.programId_, index + 1);
+      p.types_->refreshPersistentId(id);
+      if (p.types().getTypeRecord(id, RecordState::Reserved).persistentId) {
+        changed = resolvedTypes_.insert(id.index()).second;
       }
     }
     if (initial || changed) {
@@ -1167,12 +1077,9 @@ void SemanticUnitBuilder::retainDeclarationIdentities() {
 
 std::unique_ptr<const SemanticSnapshot> SemanticUnitBuilder::takeSnapshot() {
   retainDeclarationIdentities();
-  auto types = std::shared_ptr<TypeTable>(new TypeTable(active().programId_));
-  types->records_ = active().types_->records_;
-  types->retained_ = active().types_->retained_;
-  active().types_ = std::move(types);
-  return std::unique_ptr<const SemanticSnapshot>(new SemanticSnapshot(
-      std::move(program_), std::move(nodes_), std::move(types_)));
+  active().types_ = active().types_->copyRecords(active().declarations_);
+  return std::unique_ptr<const SemanticSnapshot>(
+      new SemanticSnapshot(std::move(program_), std::move(nodes_)));
 }
 
 void SemanticUnitBuilder::addInitialization(
@@ -1186,8 +1093,7 @@ void SemanticUnitBuilder::addTargetAssertion(SemanticNodeId assertion) {
 
 void SemanticUnitBuilder::selectPublishedTypes() {
   auto& program = active();
-  auto selected = std::shared_ptr<TypeTable>(new TypeTable(program.programId_));
-  selected->records_ = program.types_->records_;
+  auto selected = program.types_->copyRecords(program.declarations_);
   selected->retained_.assign(selected->records_.size(), true);
   bool changed;
   do {
@@ -1232,9 +1138,10 @@ void SemanticUnitBuilder::selectPublishedTypes() {
 }
 
 std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::publish() {
-  for (size_t i = 0; i < types_.size(); ++i) {
+  for (size_t i = 0; i < active().types().size(); ++i) {
     const TypeId id(active().programId_, i + 1);
-    if (active().types().get(id).kind == TypeKind::Nominal) {
+    if (active().types().getTypeRecord(id, RecordState::Reserved).kind ==
+        TypeKind::Nominal) {
       trackPersistentIdDependencies(id);
       resolvePersistentIds({false, i});
     }
@@ -1244,10 +1151,10 @@ std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::publish() {
   for (size_t index = 0; index < active().declarations_.size(); ++index) {
     resolvePersistentIds({true, index});
   }
+  retainDeclarationIdentities();
   selectPublishedTypes();
   validate();
   completeOwnershipEffects();
-  retainDeclarationIdentities();
   active().declarations_.buildIndexes();
   return std::move(program_);
 }
@@ -4978,7 +4885,7 @@ void SemanticUnitBuilder::retainSourceValues() {
 std::unique_ptr<const program::SemanticUnit>
 SemanticUnitBuilder::finishProgramConstruction() {
   // Contracts prepared without bodies may reference imported nominal types.
-  // Complete their definitions once import preparation has resolved all shapes.
+  // Complete their definitions once Moon-library importing has resolved all shapes.
   const std::vector<DeclarationId> selectedDeclarations(
       construction_.declarations.begin(), construction_.declarations.end());
   for (const auto id : selectedDeclarations) {
@@ -5081,15 +4988,15 @@ SemanticUnitBuilder::takeConstructionSnapshot() {
 }
 
 SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
-    : context_(&context), registry_(&context.declarationRegistry()) {
-  if (auto existing = context.types()->canonicalTypes_) {
-    program_.reset(new SemanticUnit(existing->programId_));
-    active().types_ = std::move(existing);
-    types_.assign(active().types().size(), RecordState::Complete);
-    typeIdDependents_.resize(types_.size());
-    for (size_t i = 0; i < types_.size(); ++i) {
+    : context_(&context),
+      registry_(&context.declarationRegistry()),
+      program_(new SemanticUnit(context.types())) {
+  if (context.types()->size() != 0) {
+    typeIdDependents_.resize(active().types().size());
+    for (size_t i = 0; i < active().types().size(); ++i) {
       const TypeId id(active().programId_, i + 1);
-      const auto& record = active().types().get(id);
+      const auto& record =
+          active().types().getTypeRecord(id, RecordState::Reserved);
       if (record.kind == TypeKind::Nominal) {
         switch (registry_->getSourceKind(record.declaration)) {
           case semantic_analysis::DeclarationKind::Class:
@@ -5115,13 +5022,12 @@ SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
         construction_.functions.insert(id);
       }
     }
-    return;
   }
-  context.types()->bindCanonicalTypes(active().types_);
   contractOnly_ = true;
   for (const auto& [id, construction] : context.state().declarations) {
     if (!construction.intrinsicPrototype ||
-        construction.intrinsicPrototype->isGeneric()) {
+        construction.intrinsicPrototype->isGeneric() ||
+        registry_->getDeclarationRecord(id).getType()) {
       continue;
     }
     const auto& prototype = *construction.intrinsicPrototype;
@@ -5499,7 +5405,7 @@ void SemanticUnitBuilder::addSourceValue(const SourceValue& value) {
   auto& program = active();
   program.source(value.origin.syntax);
   if (value.type) {
-    value.type.checkedIndex(program.programId_, types_.size());
+    value.type.checkedIndex(program.programId_, active().types().size());
   }
   if (value.target) {
     program.declarations_.getDeclarationPosition(value.target);
@@ -5559,49 +5465,37 @@ SemanticNodeId SemanticUnitBuilder::add(const SemanticNode& node) {
   return id;
 }
 
-using builder_detail::finish;
-
 TypeId SemanticUnitBuilder::reserveType() {
-  auto& p = active();
-  p.types_->records_.emplace_back();
-  types_.push_back(RecordState::Reserved);
-  typeIdDependents_.emplace_back();
-  return TypeId(p.programId_, p.types_->records_.size());
+  auto id = active().types_->reserveType();
+  typeIdDependents_.resize(active().types().size());
+  return id;
 }
 
 TypeId SemanticUnitBuilder::internType(const TypeRecord& record) {
-  auto& p = active();
-  for (size_t i = 0; i < p.types_->records_.size(); ++i) {
-    if (types_[i] == RecordState::Complete && p.types_->records_[i] == record) {
-      return TypeId(p.programId_, i + 1);
-    }
+  const auto previousSize = active().types().size();
+  auto id = active().types_->internType(record);
+  if (active().types().size() != previousSize) {
+    typeIdDependents_.resize(active().types().size());
+    trackPersistentIdDependencies(id);
+    resolvePersistentIds({false, id.index() - 1});
   }
-  auto id = reserveType();
-  complete(id, record);
   return id;
 }
 
 TypeRecord SemanticUnitBuilder::type(TypeId id) const {
-  require(state(id) == RecordState::Complete, "Semantic type is incomplete");
-  return active().types().get(id);
+  return active().types().getTypeRecord(id);
 }
 
 void SemanticUnitBuilder::complete(TypeId id, const TypeRecord& record) {
-  auto& p = active();
-  auto description = record;
-  description.persistentId.reset();
-  finish(p.types_->records_, types_,
-         id.checkedIndex(p.programId_, types_.size()), description);
+  active().types_->completeType(id, record);
   trackPersistentIdDependencies(id);
   resolvePersistentIds({false, id.index() - 1});
 }
 
-void SemanticUnitBuilder::fail(TypeId id) {
-  markFailed(types_, id.checkedIndex(active().programId_, types_.size()));
-}
+void SemanticUnitBuilder::fail(TypeId id) { active().types_->failType(id); }
 
 RecordState SemanticUnitBuilder::state(TypeId id) const {
-  return types_[id.checkedIndex(active().programId_, types_.size())];
+  return active().types().getTypeState(id);
 }
 
 SemanticNodeId SemanticUnitBuilder::buildTypeQuery(TypeId type,
@@ -5665,7 +5559,7 @@ bool arraySlotType(const SemanticUnit& program, const TypeRecord& array,
   if (array.dimensions.size() <= 1) {
     return slot == array.element;
   }
-  const auto& nested = program.types().get(slot);
+  const auto& nested = program.types().getTypeRecord(slot);
   return nested.kind == TypeKind::Array && nested.element == array.element &&
          nested.dimensions ==
              std::vector<uint64_t>(array.dimensions.begin() + 1,
@@ -5739,7 +5633,7 @@ void validateLifetime(const SemanticUnit& p, const LifetimeContract& contract,
  */
 bool zeroInitializable(const SemanticUnit& program, TypeId id,
                        std::set<size_t>& active) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   switch (type.kind) {
     case TypeKind::Bool:
     case TypeKind::Char:
@@ -5799,7 +5693,7 @@ void validateConstantEvalResult(const SemanticUnit& p,
                                 const ConstantEvalResult& result,
                                 TypeId expected) {
   require(result.type == expected, "Constant value type mismatch");
-  const auto& type = p.types().get(expected);
+  const auto& type = p.types().getTypeRecord(expected);
   if (result.kind == ConstantEvalResultKind::Array) {
     require(type.kind == TypeKind::Array && !type.dimensions.empty(),
             "Constant value requires a sized array");
@@ -5809,7 +5703,7 @@ void validateConstantEvalResult(const SemanticUnit& p,
       if (type.dimensions.size() == 1) {
         validateConstantEvalResult(p, element, type.element);
       } else {
-        const auto& nested = p.types().get(element.type);
+        const auto& nested = p.types().getTypeRecord(element.type);
         require(nested.kind == TypeKind::Array &&
                     nested.element == type.element &&
                     nested.dimensions ==
@@ -5839,11 +5733,12 @@ void validateConstantEvalResult(const SemanticUnit& p,
     return;
   }
   if (result.kind == ConstantEvalResultKind::String) {
-    require(type.kind == TypeKind::StaticPointer &&
-                p.types().get(type.element).kind == TypeKind::Integer &&
-                p.types().get(type.element).bitWidth == 8 &&
-                !p.types().get(type.element).isSigned,
-            "String value requires a static byte pointer");
+    require(
+        type.kind == TypeKind::StaticPointer &&
+            p.types().getTypeRecord(type.element).kind == TypeKind::Integer &&
+            p.types().getTypeRecord(type.element).bitWidth == 8 &&
+            !p.types().getTypeRecord(type.element).isSigned,
+        "String value requires a static byte pointer");
     require(result.bits == 0, "String value has numeric data");
     return;
   }
@@ -5865,7 +5760,7 @@ void validateConstantEvalResult(const SemanticUnit& p,
       const auto& enumeration =
           p.declarations().getDefinedRecord<EnumDeclarationRecord>(
               type.declaration);
-      width = p.types().get(enumeration.underlyingType).bitWidth;
+      width = p.types().getTypeRecord(enumeration.underlyingType).bitWidth;
       const auto mask = width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
       bool found = false;
       for (auto member : nominalMembers(p, type)) {
@@ -6001,7 +5896,7 @@ void validateCallArguments(const SemanticUnit& program, DeclarationId callee,
   require(callable(declaration.getKind()), "Selected callee is not callable");
   require(declaration.getType() == signature,
           "Call signature does not match selected callee");
-  const auto& type = program.types().get(signature);
+  const auto& type = program.types().getTypeRecord(signature);
   require((type.kind == TypeKind::Function || type.kind == TypeKind::Lambda) &&
               (type.isCVariadic
                    ? declaration.definition == DefinitionKind::Foreign &&
@@ -6017,7 +5912,7 @@ void validateCallArguments(const SemanticUnit& program, DeclarationId callee,
                   type.getCallOperandType(argumentIndex),
               "Call argument requires an explicit conversion");
     } else {
-      const auto& argument = program.types().get(
+      const auto& argument = program.types().getTypeRecord(
           program.tree().node(arguments[argumentIndex]).type);
       require(
           (argument.kind == TypeKind::Integer && argument.bitWidth >= 32) ||
@@ -6086,8 +5981,8 @@ void validateMaterializeNode(const SemanticUnit& program,
 void validateDereferenceNode(const SemanticUnit& program,
                              const DereferenceNode& operation) {
   validateValueCategory(program, operation.reference, ValueCategory::Value);
-  const auto& reference =
-      program.types().get(program.tree().node(operation.reference).type);
+  const auto& reference = program.types().getTypeRecord(
+      program.tree().node(operation.reference).type);
   require(operation.category == ValueCategory::Storage &&
               reference.kind == TypeKind::Reference &&
               reference.element == operation.type,
@@ -6115,7 +6010,7 @@ void validateFieldNode(const SemanticUnit& program,
   validateValueCategory(program, operation.base, ValueCategory::Storage);
   const auto& field = program.declarations().getDefinedRecord(operation.field);
   const auto& base =
-      program.types().get(program.tree().node(operation.base).type);
+      program.types().getTypeRecord(program.tree().node(operation.base).type);
   require(field.getKind() == DeclarationKind::Field &&
               field.owner == base.declaration &&
               std::find(nominalMembers(program, base).begin(),
@@ -6141,35 +6036,41 @@ void validateFieldNode(const SemanticUnit& program,
 void validateIndexNode(const SemanticUnit& program,
                        const IndexNode& operation) {
   const auto& base = program.tree().node(operation.base);
-  require(base.category == ValueCategory::Storage ||
-              (base.category == ValueCategory::Value &&
-               program.types().get(base.type).kind == TypeKind::Array),
-          "Index requires storage or an evaluated array value");
+  require(
+      base.category == ValueCategory::Storage ||
+          (base.category == ValueCategory::Value &&
+           program.types().getTypeRecord(base.type).kind == TypeKind::Array),
+      "Index requires storage or an evaluated array value");
   validateValueCategory(program, operation.index, ValueCategory::Value);
-  require(program.types().get(program.tree().node(operation.index).type).kind ==
-              TypeKind::Integer,
+  require(program.types()
+                  .getTypeRecord(program.tree().node(operation.index).type)
+                  .kind == TypeKind::Integer,
           "Index is not an integer");
-  require(operation.additionalIndices.empty() ||
-              (program.types().get(base.type).kind == TypeKind::Array &&
-               program.types().get(base.type).dimensions.empty()),
-          "Only an array view retains multiple runtime coordinates");
+  require(
+      operation.additionalIndices.empty() ||
+          (program.types().getTypeRecord(base.type).kind == TypeKind::Array &&
+           program.types().getTypeRecord(base.type).dimensions.empty()),
+      "Only an array view retains multiple runtime coordinates");
   for (auto index : operation.additionalIndices) {
     validateValueCategory(program, index, ValueCategory::Value);
-    require(program.types().get(program.tree().node(index).type).kind ==
-                TypeKind::Integer,
-            "View index is not an integer");
+    require(
+        program.types().getTypeRecord(program.tree().node(index).type).kind ==
+            TypeKind::Integer,
+        "View index is not an integer");
   }
   require(
       operation.category == ValueCategory::Storage &&
-          (program.types().get(program.tree().node(operation.base).type).kind ==
-                   TypeKind::Array
+          (program.types()
+                       .getTypeRecord(program.tree().node(operation.base).type)
+                       .kind == TypeKind::Array
                ? arraySlotType(program,
-                               program.types().get(
+                               program.types().getTypeRecord(
                                    program.tree().node(operation.base).type),
                                operation.type)
                : operation.type ==
                      program.types()
-                         .get(program.tree().node(operation.base).type)
+                         .getTypeRecord(
+                             program.tree().node(operation.base).type)
                          .element),
       "Index projection type or category mismatch");
 }
@@ -6183,11 +6084,13 @@ void validateIndexNode(const SemanticUnit& program,
 void validateArrayQueryNode(const SemanticUnit& program,
                             const ArrayQueryNode& operation) {
   validateValueCategory(program, operation.array, ValueCategory::Value);
-  require(program.types().get(program.tree().node(operation.array).type).kind ==
-                  TypeKind::Array &&
+  require(program.types()
+                      .getTypeRecord(program.tree().node(operation.array).type)
+                      .kind == TypeKind::Array &&
               operation.category == ValueCategory::Value &&
-              program.types().get(operation.type).kind == TypeKind::Integer &&
-              program.types().get(operation.type).bitWidth == 64,
+              program.types().getTypeRecord(operation.type).kind ==
+                  TypeKind::Integer &&
+              program.types().getTypeRecord(operation.type).bitWidth == 64,
           "Array query requires an array and an i64 result");
   if (operation.dimension) {
     validateValueCategory(program, operation.dimension, ValueCategory::Value);
@@ -6241,14 +6144,15 @@ void validateAssignNode(const SemanticUnit& program,
  */
 void validateRawMemoryNode(const SemanticUnit& program,
                            const RawMemoryNode& operation) {
-  program.types().get(operation.elementType);
+  program.types().getTypeRecord(operation.elementType);
   validateValueCategory(program, operation.pointer, ValueCategory::Value);
   validateValueCategory(program, operation.index, ValueCategory::Value);
   const auto& index =
-      program.types().get(program.tree().node(operation.index).type);
+      program.types().getTypeRecord(program.tree().node(operation.index).type);
   require(
-      program.types().get(program.tree().node(operation.pointer).type).kind ==
-              TypeKind::Pointer &&
+      program.types()
+                  .getTypeRecord(program.tree().node(operation.pointer).type)
+                  .kind == TypeKind::Pointer &&
           index.kind == TypeKind::Integer && index.bitWidth == 64 &&
           index.isSigned,
       "Raw memory access requires a raw pointer and a signed element "
@@ -6257,12 +6161,14 @@ void validateRawMemoryNode(const SemanticUnit& program,
           "Raw destruction cannot also store a value");
   if (operation.destroysValue) {
     require(operation.category == ValueCategory::Statement &&
-                program.types().get(operation.type).kind == TypeKind::Void,
+                program.types().getTypeRecord(operation.type).kind ==
+                    TypeKind::Void,
             "Raw destruction requires a void statement result");
   } else if (operation.storedValue) {
     validateValueCategory(program, operation.storedValue, ValueCategory::Value);
     require(operation.category == ValueCategory::Statement &&
-                program.types().get(operation.type).kind == TypeKind::Void &&
+                program.types().getTypeRecord(operation.type).kind ==
+                    TypeKind::Void &&
                 program.tree().node(operation.storedValue).type ==
                     operation.elementType,
             "Raw store requires its selected element value and void result");
@@ -6281,9 +6187,9 @@ void validateRawMemoryNode(const SemanticUnit& program,
 void validateStaticPointerQueryNode(const SemanticUnit& program,
                                     const StaticPointerQueryNode& operation) {
   validateValueCategory(program, operation.pointer, ValueCategory::Value);
-  const auto& input =
-      program.types().get(program.tree().node(operation.pointer).type);
-  const auto& output = program.types().get(operation.type);
+  const auto& input = program.types().getTypeRecord(
+      program.tree().node(operation.pointer).type);
+  const auto& output = program.types().getTypeRecord(operation.type);
   require(input.kind == TypeKind::StaticPointer &&
               operation.category == ValueCategory::Value,
           "Static pointer accessor requires a static pointer value");
@@ -6308,7 +6214,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
   if (intrinsic.operation == Intrinsic::AssertCLayout ||
       intrinsic.operation == Intrinsic::AssertCTarget) {
     require(intrinsic.category == ValueCategory::Statement &&
-                program.types().get(intrinsic.type).kind == TypeKind::Void,
+                program.types().getTypeRecord(intrinsic.type).kind ==
+                    TypeKind::Void,
             "Target assertion requires a void statement");
     require(std::find(program.targetAssertions().begin(),
                       program.targetAssertions().end(),
@@ -6320,8 +6227,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
                   isClassValue(program, intrinsic.typeArgument),
               "C layout assertion requires a concrete class");
       expected = 2;
-      for (auto member : nominalMembers(
-               program, program.types().get(intrinsic.typeArgument))) {
+      for (auto member : nominalMembers(program, program.types().getTypeRecord(
+                                                     intrinsic.typeArgument))) {
         if (program.declarations().getDefinedRecord(member).getKind() ==
             DeclarationKind::Field) {
           ++expected;
@@ -6348,11 +6255,12 @@ void validateIntrinsicNode(const SemanticUnit& program,
             "Enum decoding requires a target and one integer operand");
     const auto operand = intrinsic.operands.front();
     validateValueCategory(program, operand, ValueCategory::Value);
-    require(program.types().get(program.tree().node(operand).type).kind ==
-                TypeKind::Integer,
-            "Enum decoding requires an integer operand");
-    const auto& target = program.types().get(intrinsic.typeArgument);
-    const auto& result = program.types().get(intrinsic.type);
+    require(
+        program.types().getTypeRecord(program.tree().node(operand).type).kind ==
+            TypeKind::Integer,
+        "Enum decoding requires an integer operand");
+    const auto& target = program.types().getTypeRecord(intrinsic.typeArgument);
+    const auto& result = program.types().getTypeRecord(intrinsic.type);
     require(target.kind == TypeKind::Nominal && target.declaration &&
                 program.declarations()
                         .getDefinedRecord(target.declaration)
@@ -6389,12 +6297,12 @@ void validateIntrinsicNode(const SemanticUnit& program,
     for (auto operand : intrinsic.operands) {
       validateValueCategory(program, operand, ValueCategory::Value);
     }
-    const auto& owner =
-        program.types().get(program.tree().node(intrinsic.operands[0]).type);
-    const auto& object =
-        program.types().get(program.tree().node(intrinsic.operands[1]).type);
-    const auto& cleanup =
-        program.types().get(program.tree().node(intrinsic.operands[2]).type);
+    const auto& owner = program.types().getTypeRecord(
+        program.tree().node(intrinsic.operands[0]).type);
+    const auto& object = program.types().getTypeRecord(
+        program.tree().node(intrinsic.operands[1]).type);
+    const auto& cleanup = program.types().getTypeRecord(
+        program.tree().node(intrinsic.operands[2]).type);
     require(owner.kind == TypeKind::Pointer &&
                 object.kind == TypeKind::Pointer &&
                 isClassValue(program, object.element) &&
@@ -6402,7 +6310,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
             "Interface ownership requires a concrete implementing object");
     require(cleanup.kind == TypeKind::Function && !cleanup.canThrow &&
                 !cleanup.requiresUnsafe &&
-                program.types().get(cleanup.result).kind == TypeKind::Void &&
+                program.types().getTypeRecord(cleanup.result).kind ==
+                    TypeKind::Void &&
                 cleanup.parameters.size() == 1 &&
                 cleanup.parameters.front() ==
                     program.tree().node(intrinsic.operands[0]).type,
@@ -6421,12 +6330,12 @@ void validateIntrinsicNode(const SemanticUnit& program,
     for (auto operand : intrinsic.operands) {
       validateValueCategory(program, operand, ValueCategory::Value);
     }
-    const auto& contextPointer = program.types().get(
+    const auto& contextPointer = program.types().getTypeRecord(
         spawn ? intrinsic.type
               : program.tree().node(intrinsic.operands.front()).type);
     require(contextPointer.kind == TypeKind::Pointer,
             "Thread context requires a raw pointer");
-    const auto& context = program.types().get(contextPointer.element);
+    const auto& context = program.types().getTypeRecord(contextPointer.element);
     require(context.kind == TypeKind::Nominal &&
                 program.declarations()
                         .getDefinedRecord(context.declaration)
@@ -6437,7 +6346,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
          ++index) {
       const auto& member = program.declarations().getDefinedRecord(
           nominalMembers(program, context)[index]);
-      const auto& field = program.types().get(member.getType());
+      const auto& field = program.types().getTypeRecord(member.getType());
       require(member.getKind() == DeclarationKind::Field &&
                   (index == 3 ? field.kind == TypeKind::Integer &&
                                     field.bitWidth == 64 && field.isSigned
@@ -6445,7 +6354,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
               "Thread context field has an invalid representation");
     }
     if (spawn) {
-      const auto& signature = program.types().get(intrinsic.typeArgument);
+      const auto& signature =
+          program.types().getTypeRecord(intrinsic.typeArgument);
       require(
           (signature.kind == TypeKind::Function ||
            signature.kind == TypeKind::Lambda) &&
@@ -6463,7 +6373,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
     } else {
       require(intrinsic.operation == Intrinsic::ThreadJoin
                   ? intrinsic.type == intrinsic.typeArgument
-                  : program.types().get(intrinsic.type).kind == TypeKind::Void,
+                  : program.types().getTypeRecord(intrinsic.type).kind ==
+                        TypeKind::Void,
               "Thread join has an invalid result type");
     }
     return;
@@ -6473,7 +6384,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
     const bool status = intrinsic.operation == Intrinsic::ExceptionTraceStatus;
     require(intrinsic.operands.size() == (frames || status ? 1 : 0),
             "Exception operation has an invalid operand count");
-    const auto& result = program.types().get(intrinsic.type);
+    const auto& result = program.types().getTypeRecord(intrinsic.type);
     if (frames || status) {
       require(intrinsic.exceptionBinding &&
                   program.declarations()
@@ -6482,7 +6393,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
               "Exception trace requires a selected catch binding");
       validateValueCategory(program, intrinsic.operands.front(),
                             ValueCategory::Value);
-      const auto& input = program.types().get(
+      const auto& input = program.types().getTypeRecord(
           program.tree().node(intrinsic.operands.front()).type);
       require(
           input.kind == TypeKind::Reference &&
@@ -6495,10 +6406,10 @@ void validateIntrinsicNode(const SemanticUnit& program,
       if (frames) {
         require(result.kind == TypeKind::Reference && !result.isMutable,
                 "Exception frames require a shared array view");
-        const auto& array = program.types().get(result.element);
+        const auto& array = program.types().getTypeRecord(result.element);
         require(array.kind == TypeKind::Array && array.dimensions.empty(),
                 "Exception frames require an unsized array");
-        const auto& element = program.types().get(array.element);
+        const auto& element = program.types().getTypeRecord(array.element);
         require(element.kind == TypeKind::Integer && element.bitWidth == 64 &&
                     !element.isSigned,
                 "Exception frames require u64 addresses");
@@ -6522,7 +6433,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
     auto matches = [&](TypeId type,
                        sun::intrinsics::IntrinsicValueKind expected) {
       using sun::intrinsics::IntrinsicValueKind;
-      const auto& value = program.types().get(type);
+      const auto& value = program.types().getTypeRecord(type);
       if (expected == IntrinsicValueKind::Void) {
         return value.kind == TypeKind::Void;
       }
@@ -6544,7 +6455,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
       if (value.kind != pointerKind) {
         return false;
       }
-      const auto& element = program.types().get(value.element);
+      const auto& element = program.types().getTypeRecord(value.element);
       if (expected == IntrinsicValueKind::RawF32) {
         return element.kind == TypeKind::Float && element.bitWidth == 32;
       }
@@ -6606,18 +6517,18 @@ void validateIntrinsicNode(const SemanticUnit& program,
                             ValueCategory::Value);
       auto type = program.tree().node(intrinsic.operands[index]).type;
       if (index == 0) {
-        const auto& pointer = program.types().get(type);
+        const auto& pointer = program.types().getTypeRecord(type);
         require(pointer.kind == TypeKind::Pointer,
                 "Atomic intrinsic requires a raw pointer");
         type = pointer.element;
       }
-      const auto& integer = program.types().get(type);
+      const auto& integer = program.types().getTypeRecord(type);
       require(integer.kind == TypeKind::Integer &&
                   integer.bitWidth == atomic->bitWidth &&
                   integer.isSigned == atomic->signedValues,
               "Atomic intrinsic has an invalid integer representation");
     }
-    const auto& output = program.types().get(intrinsic.type);
+    const auto& output = program.types().getTypeRecord(intrinsic.type);
     require(returnsValue ? intrinsic.category == ValueCategory::Value &&
                                output.kind == TypeKind::Integer &&
                                output.bitWidth == atomic->bitWidth &&
@@ -6629,7 +6540,8 @@ void validateIntrinsicNode(const SemanticUnit& program,
   }
   if (sun::intrinsics::isPrintIntrinsic(intrinsic.operation)) {
     require(intrinsic.category == ValueCategory::Statement &&
-                program.types().get(intrinsic.type).kind == TypeKind::Void,
+                program.types().getTypeRecord(intrinsic.type).kind ==
+                    TypeKind::Void,
             "Print intrinsic must have a void result");
     const size_t count = intrinsic.operation == Intrinsic::PrintNewline ? 0
                          : intrinsic.operation == Intrinsic::PrintBytes ? 2
@@ -6640,19 +6552,19 @@ void validateIntrinsicNode(const SemanticUnit& program,
       validateValueCategory(program, operand, ValueCategory::Value);
     }
     if (count) {
-      const auto& input =
-          program.types().get(program.tree().node(intrinsic.operands[0]).type);
+      const auto& input = program.types().getTypeRecord(
+          program.tree().node(intrinsic.operands[0]).type);
       if (intrinsic.operation == Intrinsic::PrintlnStr ||
           intrinsic.operation == Intrinsic::PrintBytes) {
         require(input.kind == TypeKind::Pointer ||
                     (intrinsic.operation == Intrinsic::PrintlnStr &&
                      input.kind == TypeKind::StaticPointer),
                 "Print intrinsic requires a byte pointer");
-        const auto& element = program.types().get(input.element);
+        const auto& element = program.types().getTypeRecord(input.element);
         require(element.kind == TypeKind::Integer && element.bitWidth == 8,
                 "Print intrinsic requires a byte pointer");
         if (count == 2) {
-          const auto& length = program.types().get(
+          const auto& length = program.types().getTypeRecord(
               program.tree().node(intrinsic.operands[1]).type);
           require(length.kind == TypeKind::Integer && length.bitWidth == 64 &&
                       length.isSigned,
@@ -6715,7 +6627,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
     for (size_t index = 0; index < parameters.size(); ++index) {
       validateValueCategory(program, intrinsic.operands[index],
                             ValueCategory::Value);
-      const auto& parameter = program.types().get(
+      const auto& parameter = program.types().getTypeRecord(
           program.tree().node(intrinsic.operands[index]).type);
       require(parameter.kind == parameters[index],
               "Memory intrinsic has an invalid operand type");
@@ -6727,7 +6639,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
                 "signedness");
       }
     }
-    const auto& output = program.types().get(intrinsic.type);
+    const auto& output = program.types().getTypeRecord(intrinsic.type);
     require(output.kind == result &&
                 intrinsic.category == (result == TypeKind::Void
                                            ? ValueCategory::Statement
@@ -6744,7 +6656,7 @@ void validateIntrinsicNode(const SemanticUnit& program,
   const unsigned width = intrinsic.operation == Intrinsic::BswapU16   ? 16
                          : intrinsic.operation == Intrinsic::BswapU32 ? 32
                                                                       : 64;
-  const auto& result = program.types().get(intrinsic.type);
+  const auto& result = program.types().getTypeRecord(intrinsic.type);
   require(intrinsic.category == ValueCategory::Value &&
               result.kind == TypeKind::Integer && !result.isSigned &&
               result.bitWidth == width,
@@ -6767,9 +6679,10 @@ void validateIntrinsicNode(const SemanticUnit& program,
 void validateTypeTestNode(const SemanticUnit& program,
                           const TypeTestNode& operation) {
   program.tree().node(operation.operand);
-  require(operation.category == ValueCategory::Value &&
-              program.types().get(operation.type).kind == TypeKind::Bool,
-          "Type tests must produce a Boolean value");
+  require(
+      operation.category == ValueCategory::Value &&
+          program.types().getTypeRecord(operation.type).kind == TypeKind::Bool,
+      "Type tests must produce a Boolean value");
 }
 
 /** Check the storage type and result of a type query.
@@ -6778,12 +6691,13 @@ void validateTypeTestNode(const SemanticUnit& program,
  */
 void validateTypeQueryNode(const SemanticUnit& program,
                            const TypeQueryNode& operation) {
-  const auto& result = program.types().get(operation.type);
+  const auto& result = program.types().getTypeRecord(operation.type);
   require(operation.category == ValueCategory::Value &&
               result.kind == TypeKind::Integer && result.bitWidth == 64 &&
               result.isSigned,
           "Type storage query must return i64");
-  require(program.types().get(operation.queriedType).kind != TypeKind::Void,
+  require(program.types().getTypeRecord(operation.queriedType).kind !=
+              TypeKind::Void,
           "Type storage query requires a storage type");
 }
 
@@ -6797,20 +6711,21 @@ void validateCompareNode(const SemanticUnit& program,
   validateValueCategory(program, operation.left, ValueCategory::Value);
   validateValueCategory(program, operation.right, ValueCategory::Value);
   const auto operand = program.tree().node(operation.left).type;
-  const auto kind = program.types().get(operand).kind;
-  require(
-      operation.category == ValueCategory::Value &&
-          program.types().get(operation.type).kind == TypeKind::Bool &&
-          (kind == TypeKind::Integer || kind == TypeKind::Bool ||
-           kind == TypeKind::Char || kind == TypeKind::Float ||
-           kind == TypeKind::Pointer || kind == TypeKind::NullPointer ||
-           (kind == TypeKind::Nominal &&
-            program.declarations()
-                    .getDefinedRecord(program.types().get(operand).declaration)
-                    .getKind() == DeclarationKind::Enum)) &&
-          program.tree().node(operation.right).type == operand,
-      "Comparison requires matching scalar operands and a boolean "
-      "result");
+  const auto kind = program.types().getTypeRecord(operand).kind;
+  require(operation.category == ValueCategory::Value &&
+              program.types().getTypeRecord(operation.type).kind ==
+                  TypeKind::Bool &&
+              (kind == TypeKind::Integer || kind == TypeKind::Bool ||
+               kind == TypeKind::Char || kind == TypeKind::Float ||
+               kind == TypeKind::Pointer || kind == TypeKind::NullPointer ||
+               (kind == TypeKind::Nominal &&
+                program.declarations()
+                        .getDefinedRecord(
+                            program.types().getTypeRecord(operand).declaration)
+                        .getKind() == DeclarationKind::Enum)) &&
+              program.tree().node(operation.right).type == operand,
+          "Comparison requires matching scalar operands and a boolean "
+          "result");
   switch (operation.operation) {
     case ComparisonOperation::FloatEqual:
     case ComparisonOperation::FloatNotEqual:
@@ -6844,7 +6759,8 @@ void validateFloatingNode(const SemanticUnit& program,
                           const FloatingNode& operation) {
   validateValueCategory(program, operation.left, ValueCategory::Value);
   require(operation.category == ValueCategory::Value &&
-              program.types().get(operation.type).kind == TypeKind::Float &&
+              program.types().getTypeRecord(operation.type).kind ==
+                  TypeKind::Float &&
               program.tree().node(operation.left).type == operation.type,
           "Floating operation requires matching float values");
   switch (operation.operation) {
@@ -6874,8 +6790,10 @@ void validateIntegerBinaryNode(const SemanticUnit& program,
   validateValueCategory(program, operation.left, ValueCategory::Value);
   validateValueCategory(program, operation.right, ValueCategory::Value);
   require(operation.category == ValueCategory::Value &&
-              (program.types().get(operation.type).kind == TypeKind::Integer ||
-               program.types().get(operation.type).kind == TypeKind::Bool) &&
+              (program.types().getTypeRecord(operation.type).kind ==
+                   TypeKind::Integer ||
+               program.types().getTypeRecord(operation.type).kind ==
+                   TypeKind::Bool) &&
               program.tree().node(operation.left).type == operation.type &&
               program.tree().node(operation.right).type == operation.type,
           "Integer operation requires matching integer values");
@@ -6929,10 +6847,10 @@ void validateConvertNode(const SemanticUnit& program,
     return;
   }
   if (operation.conversionKind == ConversionKind::PassValue &&
-      program.types().get(operation.type).kind == TypeKind::Lambda) {
-    const auto& source =
-        program.types().get(program.tree().node(operation.value).type);
-    const auto& target = program.types().get(operation.type);
+      program.types().getTypeRecord(operation.type).kind == TypeKind::Lambda) {
+    const auto& source = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
+    const auto& target = program.types().getTypeRecord(operation.type);
     require(source.kind == TypeKind::Lambda && source.result == target.result &&
                 source.parameters == target.parameters &&
                 source.canThrow == target.canThrow &&
@@ -6950,16 +6868,17 @@ void validateConvertNode(const SemanticUnit& program,
     const auto& method =
         program.declarations().getDefinedRecord<FunctionDeclarationRecord>(
             operation.method);
-    const auto& signature = program.types().get(method.type);
+    const auto& signature = program.types().getTypeRecord(method.type);
     require(bool(signature.receiver),
             "Const method result view requires its receiver parameter");
-    const auto& receiver = program.types().get(signature.receiver);
-    require(
-        receiver.kind == TypeKind::Reference && !receiver.isMutable &&
-            program.types().get(receiver.element).kind == TypeKind::Nominal &&
-            program.types().get(receiver.element).declaration == method.owner,
-        "Const method result view requires its declared immutable "
-        "receiver");
+    const auto& receiver = program.types().getTypeRecord(signature.receiver);
+    require(receiver.kind == TypeKind::Reference && !receiver.isMutable &&
+                program.types().getTypeRecord(receiver.element).kind ==
+                    TypeKind::Nominal &&
+                program.types().getTypeRecord(receiver.element).declaration ==
+                    method.owner,
+            "Const method result view requires its declared immutable "
+            "receiver");
     require(
         method.isConstMethod && method.owner &&
             (program.declarations().getDefinedRecord(method.owner).getKind() ==
@@ -6978,8 +6897,8 @@ void validateConvertNode(const SemanticUnit& program,
   }
   if (operation.conversionKind == ConversionKind::DereferenceRawPointer) {
     validateValueCategory(program, operation.value, ValueCategory::Value);
-    const auto& input =
-        program.types().get(program.tree().node(operation.value).type);
+    const auto& input = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
     require(operation.category == ValueCategory::Value &&
                 input.kind == TypeKind::Pointer &&
                 input.element == operation.type &&
@@ -6990,9 +6909,9 @@ void validateConvertNode(const SemanticUnit& program,
   }
   if (operation.conversionKind == ConversionKind::AddressOf ||
       operation.conversionKind == ConversionKind::RawPointerAsReference) {
-    const auto& output = program.types().get(operation.type);
-    const auto& input =
-        program.types().get(program.tree().node(operation.value).type);
+    const auto& output = program.types().getTypeRecord(operation.type);
+    const auto& input = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
     const bool address = operation.conversionKind == ConversionKind::AddressOf;
     validateValueCategory(
         program, operation.value,
@@ -7010,9 +6929,9 @@ void validateConvertNode(const SemanticUnit& program,
   if (operation.conversionKind == ConversionKind::NullToPointer ||
       operation.conversionKind == ConversionKind::StaticToRawPointer) {
     validateValueCategory(program, operation.value, ValueCategory::Value);
-    const auto& input =
-        program.types().get(program.tree().node(operation.value).type);
-    const auto& output = program.types().get(operation.type);
+    const auto& input = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
+    const auto& output = program.types().getTypeRecord(operation.type);
     require(operation.category == ValueCategory::Value &&
                 output.kind == TypeKind::Pointer &&
                 !operation.integerConversion && !operation.floatingConversion &&
@@ -7026,8 +6945,8 @@ void validateConvertNode(const SemanticUnit& program,
   }
   if (operation.conversionKind == ConversionKind::EnumToInteger) {
     validateValueCategory(program, operation.value, ValueCategory::Value);
-    const auto& input =
-        program.types().get(program.tree().node(operation.value).type);
+    const auto& input = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
     require(input.kind == TypeKind::Nominal &&
                 program.declarations()
                         .getDefinedRecord(input.declaration)
@@ -7061,7 +6980,7 @@ void validateConvertNode(const SemanticUnit& program,
           "Conversion result is not a value");
   if (operation.conversionKind == ConversionKind::Borrow ||
       operation.conversionKind == ConversionKind::BorrowMutable) {
-    const auto& reference = program.types().get(operation.type);
+    const auto& reference = program.types().getTypeRecord(operation.type);
     require(
         reference.kind == TypeKind::Reference &&
             (reference.element == program.tree().node(operation.value).type ||
@@ -7073,7 +6992,7 @@ void validateConvertNode(const SemanticUnit& program,
         "Borrow must preserve its referent type and mutability");
   }
   if (operation.conversionKind == ConversionKind::BorrowInterface) {
-    const auto& reference = program.types().get(operation.type);
+    const auto& reference = program.types().getTypeRecord(operation.type);
     require(
         reference.kind == TypeKind::Reference &&
             isInterfaceValue(program, reference.element) &&
@@ -7084,19 +7003,22 @@ void validateConvertNode(const SemanticUnit& program,
                                 program.tree().node(operation.value).type,
                                 reference.element),
         ("Interface borrow requires a declared class conformance: " +
-         program.types().get(program.tree().node(operation.value).type).name +
+         program.types()
+             .getTypeRecord(program.tree().node(operation.value).type)
+             .name +
          " -> " +
-         (reference.element ? program.types().get(reference.element).name
-                            : reference.name))
+         (reference.element
+              ? program.types().getTypeRecord(reference.element).name
+              : reference.name))
             .c_str());
   }
   if (operation.conversionKind == ConversionKind::ArrayToView) {
-    const auto& reference = program.types().get(operation.type);
+    const auto& reference = program.types().getTypeRecord(operation.type);
     require(reference.kind == TypeKind::Reference,
             "Array view conversion requires a reference result");
-    const auto& target = program.types().get(reference.element);
-    const auto& source =
-        program.types().get(program.tree().node(operation.value).type);
+    const auto& target = program.types().getTypeRecord(reference.element);
+    const auto& source = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
     require(target.kind == TypeKind::Array && target.dimensions.empty() &&
                 source.kind == TypeKind::Array && !source.dimensions.empty() &&
                 source.element == target.element,
@@ -7137,7 +7059,8 @@ void validateFunctionValueNode(const SemanticUnit& program,
   require(selected.getKind() == DeclarationKind::Function &&
               selected.getType() == operation.type &&
               operation.category == ValueCategory::Value &&
-              program.types().get(operation.type).kind == TypeKind::Function,
+              program.types().getTypeRecord(operation.type).kind ==
+                  TypeKind::Function,
           "Function value requires its selected callable signature");
 }
 
@@ -7156,13 +7079,14 @@ void validateCallNode(const SemanticUnit& program, const CallNode& operation) {
              program.declarations().getDefinedRecord(operation.callee).name ==
                  "__slice__"),
         "Index protocol requires its selected getter and two arguments");
-    const auto& receiver = program.types().get(
+    const auto& receiver = program.types().getTypeRecord(
         program.tree().node(operation.arguments.front()).type);
-    const auto& indices = program.types().get(
+    const auto& indices = program.types().getTypeRecord(
         program.tree().node(operation.arguments.back()).type);
     require(receiver.kind == TypeKind::Reference &&
                 indices.kind == TypeKind::Reference &&
-                program.types().get(indices.element).kind == TypeKind::Array,
+                program.types().getTypeRecord(indices.element).kind ==
+                    TypeKind::Array,
             "Index protocol requires borrowed receiver and index storage");
   }
   if (operation.callable) {
@@ -7171,7 +7095,7 @@ void validateCallNode(const SemanticUnit& program, const CallNode& operation) {
     validateValueCategory(program, operation.callable, ValueCategory::Value);
     require(program.tree().node(operation.callable).type == operation.signature,
             "Indirect callable signature mismatch");
-    const auto& signature = program.types().get(operation.signature);
+    const auto& signature = program.types().getTypeRecord(operation.signature);
     require((signature.kind == TypeKind::Function ||
              signature.kind == TypeKind::Lambda) &&
                 signature.parameters.size() == operation.arguments.size(),
@@ -7199,12 +7123,14 @@ void validateCallNode(const SemanticUnit& program, const CallNode& operation) {
             "Call initialization effect does not select a field");
   }
   require(operation.category == ValueCategory::Value &&
-              operation.type == program.types().get(operation.signature).result,
+              operation.type ==
+                  program.types().getTypeRecord(operation.signature).result,
           "Call result type or category mismatch");
   if (operation.interfaceSlot) {
     const auto& owner = program.declarations().getDefinedRecord(
         program.declarations().getDefinedRecord(operation.callee).owner);
-    const auto& members = program.types().get(owner.getType()).members;
+    const auto& members =
+        program.types().getTypeRecord(owner.getType()).members;
     require(owner.getKind() == DeclarationKind::Interface &&
                 *operation.interfaceSlot < members.size() &&
                 members[*operation.interfaceSlot] == operation.callee,
@@ -7219,7 +7145,7 @@ void validateCallNode(const SemanticUnit& program, const CallNode& operation) {
  */
 void validateConstructNode(const SemanticUnit& program,
                            const ConstructNode& operation) {
-  const auto& constructed = program.types().get(operation.type);
+  const auto& constructed = program.types().getTypeRecord(operation.type);
   if (constructed.kind == TypeKind::Array) {
     require(operation.category == ValueCategory::Value &&
                 !operation.constructor && !operation.variant &&
@@ -7260,13 +7186,15 @@ void validateConstructNode(const SemanticUnit& program,
             "Constructor call also contains field literal operands");
     const auto& declarationRecord =
         program.declarations().getDefinedRecord(operation.constructor);
-    const auto& signature = program.types().get(declarationRecord.getType());
+    const auto& signature =
+        program.types().getTypeRecord(declarationRecord.getType());
     require(callable(declarationRecord.getKind()) &&
                 signature.kind == TypeKind::Function && signature.receiver &&
                 signature.parameters.size() == operation.arguments.size() &&
-                program.types().get(signature.result).kind == TypeKind::Void,
+                program.types().getTypeRecord(signature.result).kind ==
+                    TypeKind::Void,
             "Constructor requires a receiver and matching argument arity");
-    const auto& receiver = program.types().get(signature.receiver);
+    const auto& receiver = program.types().getTypeRecord(signature.receiver);
     require(receiver.kind == TypeKind::Reference && receiver.isMutable &&
                 receiver.element == operation.type &&
                 declarationRecord.owner == constructed.declaration,
@@ -7325,8 +7253,8 @@ void validateClosureNode(const SemanticUnit& program,
       program.declarations().getDefinedRecord<CallableDeclarationRecord>(
           operation.function);
   if (operation.boundMethod) {
-    const auto& method = program.types().get(function.getType());
-    const auto& value = program.types().get(operation.type);
+    const auto& method = program.types().getTypeRecord(function.getType());
+    const auto& value = program.types().getTypeRecord(operation.type);
     require(
         function.getKind() == DeclarationKind::Function && function.owner &&
             program.declarations().getDefinedRecord(function.owner).getKind() ==
@@ -7340,7 +7268,7 @@ void validateClosureNode(const SemanticUnit& program,
             method.parameters == value.parameters &&
             operation.captures.size() == 1 && !operation.environment,
         "Bound method must retain its selected signature and receiver");
-    const auto& receiver = program.types().get(method.receiver);
+    const auto& receiver = program.types().getTypeRecord(method.receiver);
     const auto& capture = operation.captures.front();
     validateValueCategory(program, capture.value, ValueCategory::Storage);
     require(operation.category == ValueCategory::Value &&
@@ -7362,7 +7290,8 @@ void validateClosureNode(const SemanticUnit& program,
     const auto& anchor =
         program.declarations().getDefinedRecord(operation.environment);
     require(anchor.getKind() == DeclarationKind::Variable &&
-                program.types().get(anchor.getType()).kind == TypeKind::Bool,
+                program.types().getTypeRecord(anchor.getType()).kind ==
+                    TypeKind::Bool,
             "Closure environment requires a local lifetime anchor");
   }
 
@@ -7374,7 +7303,7 @@ void validateClosureNode(const SemanticUnit& program,
             "Closure capture order differs from its environment");
     const auto& value = program.tree().node(capture.value);
     if (capture.mode == CaptureMode::Move) {
-      require(program.types().get(operation.type).hasRefEnvironment,
+      require(program.types().getTypeRecord(operation.type).hasRefEnvironment,
               "Owned capture requires a frame-bound lambda");
     }
     const bool borrowed = capture.mode == CaptureMode::Borrow ||
@@ -7383,11 +7312,11 @@ void validateClosureNode(const SemanticUnit& program,
         program, capture.value,
         borrowed ? ValueCategory::Storage : ValueCategory::Value);
     if (borrowed) {
-      const auto& type = program.types().get(description.type);
+      const auto& type = program.types().getTypeRecord(description.type);
       require(
           type.kind == TypeKind::Reference && type.element == value.type &&
               type.isMutable == (capture.mode == CaptureMode::BorrowMutable) &&
-              program.types().get(operation.type).hasRefEnvironment,
+              program.types().getTypeRecord(operation.type).hasRefEnvironment,
           "Borrowed capture type or environment mismatch");
     } else {
       require(value.type == description.type, "Capture type mismatch");
@@ -7421,10 +7350,10 @@ void validateBlockNode(const SemanticUnit& program,
 void validateBranchNode(const SemanticUnit& program,
                         const BranchNode& operation) {
   validateValueCategory(program, operation.condition, ValueCategory::Value);
-  require(
-      program.types().get(program.tree().node(operation.condition).type).kind ==
-          TypeKind::Bool,
-      "Branch condition is not boolean");
+  require(program.types()
+                  .getTypeRecord(program.tree().node(operation.condition).type)
+                  .kind == TypeKind::Bool,
+          "Branch condition is not boolean");
   validateBlockRoot(program, operation.thenBlock);
   if (operation.elseBlock) {
     validateBlockRoot(program, operation.elseBlock);
@@ -7448,10 +7377,11 @@ void validateBranchNode(const SemanticUnit& program,
 void validateLoopNode(const SemanticUnit& program, const LoopNode& operation) {
   if (operation.condition) {
     validateValueCategory(program, operation.condition, ValueCategory::Value);
-    require(program.types()
-                    .get(program.tree().node(operation.condition).type)
-                    .kind == TypeKind::Bool,
-            "Loop condition is not boolean");
+    require(
+        program.types()
+                .getTypeRecord(program.tree().node(operation.condition).type)
+                .kind == TypeKind::Bool,
+        "Loop condition is not boolean");
   }
   validateBlockRoot(program, operation.body);
   if (operation.step) {
@@ -7467,19 +7397,19 @@ void validateLoopNode(const SemanticUnit& program, const LoopNode& operation) {
 void validateIterateNode(const SemanticUnit& program,
                          const IterateNode& operation) {
   const auto& protocol = operation.protocol;
-  const auto& iterable =
-      program.types().get(program.tree().node(operation.iterable).type);
-  const auto& iterator = program.types().get(protocol.iteratorType);
+  const auto& iterable = program.types().getTypeRecord(
+      program.tree().node(operation.iterable).type);
+  const auto& iterator = program.types().getTypeRecord(protocol.iteratorType);
   require(
       iterable.kind == TypeKind::Nominal && iterator.kind == TypeKind::Nominal,
       "Iteration requires nominal container and iterator types");
   if (protocol.factory) {
     const auto& factory =
         program.declarations().getDefinedRecord(protocol.factory);
-    const auto& signature = program.types().get(factory.getType());
+    const auto& signature = program.types().getTypeRecord(factory.getType());
     auto result = signature.result;
-    if (program.types().get(result).kind == TypeKind::Reference) {
-      result = program.types().get(result).element;
+    if (program.types().getTypeRecord(result).kind == TypeKind::Reference) {
+      result = program.types().getTypeRecord(result).element;
     }
     require(callable(factory.getKind()) &&
                 factory.owner == iterable.declaration &&
@@ -7491,18 +7421,18 @@ void validateIterateNode(const SemanticUnit& program,
         "Direct iterator type mismatch");
   }
   const auto& next = program.declarations().getDefinedRecord(protocol.next);
-  const auto& signature = program.types().get(next.getType());
+  const auto& signature = program.types().getTypeRecord(next.getType());
   require(callable(next.getKind()) && next.owner == iterator.declaration &&
               signature.result == protocol.resultType && signature.receiver &&
               signature.parameters.empty(),
           "Iteration next method has the wrong signature");
-  const auto& container = program.types().get(signature.receiver);
+  const auto& container = program.types().getTypeRecord(signature.receiver);
   require(container.kind == TypeKind::Reference &&
               container.element == program.tree().node(operation.iterable).type,
           "Iteration next method requires the container by reference");
   auto result = protocol.resultType;
-  if (program.types().get(result).kind == TypeKind::Reference) {
-    result = program.types().get(result).element;
+  if (program.types().getTypeRecord(result).kind == TypeKind::Reference) {
+    result = program.types().getTypeRecord(result).element;
   }
   const auto& some =
       program.declarations().getDefinedRecord<VariantDeclarationRecord>(
@@ -7560,16 +7490,17 @@ void validateMatchNode(const SemanticUnit& program,
         enumTags.insert(pattern->constantEvalResult->bits);
       }
       if (pattern &&
-          program.types().get(pattern->type).kind == TypeKind::Bool &&
+          program.types().getTypeRecord(pattern->type).kind == TypeKind::Bool &&
           pattern->constantEvalResult) {
         matchedTrue |= pattern->constantEvalResult->bits == 1;
         matchedFalse |= pattern->constantEvalResult->bits == 0;
       }
     }
   }
-  bool complete = program.types().get(valueType).kind == TypeKind::Bool &&
-                  matchedTrue && matchedFalse;
-  const auto& discriminant = program.types().get(valueType);
+  bool complete =
+      program.types().getTypeRecord(valueType).kind == TypeKind::Bool &&
+      matchedTrue && matchedFalse;
+  const auto& discriminant = program.types().getTypeRecord(valueType);
   if (discriminant.kind == TypeKind::Nominal &&
       program.declarations()
               .getDefinedRecord(discriminant.declaration)
@@ -7577,7 +7508,8 @@ void validateMatchNode(const SemanticUnit& program,
     const auto& enumeration =
         program.declarations().getDefinedRecord<EnumDeclarationRecord>(
             discriminant.declaration);
-    const auto width = program.types().get(enumeration.underlyingType).bitWidth;
+    const auto width =
+        program.types().getTypeRecord(enumeration.underlyingType).bitWidth;
     const auto mask = width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
     complete = !discriminant.members.empty();
     for (auto member : discriminant.members) {
@@ -7600,8 +7532,9 @@ void validateMatchNode(const SemanticUnit& program,
       validateValueCategory(program, arm.pattern, ValueCategory::Value);
       if (arm.test) {
         validateValueCategory(program, arm.test, ValueCategory::Value);
-        require(program.types().get(program.tree().node(arm.test).type).kind ==
-                    TypeKind::Bool,
+        require(program.types()
+                        .getTypeRecord(program.tree().node(arm.test).type)
+                        .kind == TypeKind::Bool,
                 "Scalar pattern test must produce a boolean");
       } else {
         require(program.tree().node(arm.pattern).type ==
@@ -7619,11 +7552,11 @@ void validateMatchNode(const SemanticUnit& program,
       /** Check the reference representation selected for a typed binding.
        */
       auto acceptsBorrow = [&](TypeId source) {
-        const auto& binding = program.types().get(arm.bindingType);
+        const auto& binding = program.types().getTypeRecord(arm.bindingType);
         if (binding.kind != TypeKind::Reference) {
           return false;
         }
-        const auto& payload = program.types().get(source);
+        const auto& payload = program.types().getTypeRecord(source);
         if (payload.kind == TypeKind::Reference) {
           if (binding.isMutable && !payload.isMutable) {
             return false;
@@ -7665,7 +7598,7 @@ void validateMatchNode(const SemanticUnit& program,
         }
       }
       if (arm.kind == PatternKind::Type) {
-        program.types().get(arm.bindingType);
+        program.types().getTypeRecord(arm.bindingType);
         require(arm.bindings.size() == 1 &&
                     arm.bindings.front().type == arm.bindingType &&
                     (!arm.bindings.front().declaration ||
@@ -7713,8 +7646,8 @@ void validateThrowNode(const SemanticUnit& program,
                        const ThrowNode& operation) {
   if (operation.value) {
     validateValueCategory(program, operation.value, ValueCategory::Value);
-    const auto& type =
-        program.types().get(program.tree().node(operation.value).type);
+    const auto& type = program.types().getTypeRecord(
+        program.tree().node(operation.value).type);
     require(type.kind == TypeKind::Nominal &&
                 program.declarations()
                         .getDefinedRecord(type.declaration)
@@ -7742,7 +7675,7 @@ void validateTryNode(const SemanticUnit& program, const TryNode& operation) {
           program.declarations().getDefinedRecord(handler.binding).getKind() ==
               DeclarationKind::Binding,
           "Exception handler has an invalid binding");
-      const auto& type = program.types().get(
+      const auto& type = program.types().getTypeRecord(
           program.declarations().getDefinedRecord(handler.binding).getType());
       require(
           type.kind == TypeKind::Nominal &&
@@ -7787,7 +7720,7 @@ void SemanticUnitBuilder::validate() const {
 
 void SemanticUnitBuilder::validateRecordCompletion() const {
   const auto& program = active();
-  for (const auto* states : {&nodes_, &types_}) {
+  for (const auto* states : {&nodes_, &program.types().states_}) {
     for (auto state : *states) {
       require(state == RecordState::Complete,
               "Cannot publish incomplete or failed semantic records");
@@ -7805,7 +7738,7 @@ void SemanticUnitBuilder::validateIdentityDependencies() const {
   // Identity dependencies must terminate even when no artifact ID was supplied.
   // Nominal member recursion is allowed: members are not identity inputs.
   std::vector<unsigned char> identityVisits(
-      types_.size() + program.declarations_.size(), 0);
+      active().types().size() + program.declarations_.size(), 0);
   for (size_t root = 0; root < identityVisits.size(); ++root) {
     std::vector<std::pair<size_t, bool>> pending{{root, false}};
     while (!pending.empty()) {
@@ -7822,12 +7755,13 @@ void SemanticUnitBuilder::validateIdentityDependencies() const {
       identityVisits[index] = 1;
       pending.emplace_back(index, true);
       const auto& dependents =
-          index < types_.size()
+          index < active().types().size()
               ? typeIdDependents_[index]
-              : declarationIdDependents_[index - types_.size()];
+              : declarationIdDependents_[index - active().types().size()];
       for (auto [declaration, dependent] : dependents) {
         pending.emplace_back(
-            declaration ? types_.size() + dependent : dependent, false);
+            declaration ? active().types().size() + dependent : dependent,
+            false);
       }
     }
   }
@@ -7841,9 +7775,10 @@ void SemanticUnitBuilder::validateTypes() const {
       continue;
     }
     const auto& typeRecord = program.types_->records_[typeIndex];
-    require(typeRecord.persistentId ==
-                readyPersistentId(TypeId(program.programId_, typeIndex + 1)),
-            "Stored type persistent ID disagrees with its description");
+    require(
+        typeRecord.persistentId == program.types().derivePersistentId(TypeId(
+                                       program.programId_, typeIndex + 1)),
+        "Stored type persistent ID disagrees with its description");
     for (size_t previous = 0; previous < typeIndex; ++previous) {
       require(
           !program.types().contains(TypeId(program.programId_, previous + 1)) ||
@@ -7854,19 +7789,19 @@ void SemanticUnitBuilder::validateTypes() const {
       program.declarations().getDefinedRecord(typeRecord.declaration);
     }
     if (typeRecord.element) {
-      program.types().get(typeRecord.element);
+      program.types().getTypeRecord(typeRecord.element);
     }
     if (typeRecord.result) {
-      program.types().get(typeRecord.result);
+      program.types().getTypeRecord(typeRecord.result);
     }
     if (typeRecord.receiver) {
       require(typeRecord.kind == TypeKind::Function &&
-                  program.types().get(typeRecord.receiver).kind ==
+                  program.types().getTypeRecord(typeRecord.receiver).kind ==
                       TypeKind::Reference,
               "Only method signatures have a reference receiver");
     }
     for (auto parameter : typeRecord.parameters) {
-      program.types().get(parameter);
+      program.types().getTypeRecord(parameter);
     }
     for (auto member : typeRecord.members) {
       program.declarations().getDefinedRecord(member);
@@ -7903,7 +7838,7 @@ void SemanticUnitBuilder::validateTypes() const {
                 !typeRecord.declaration,
             "Structural type unexpectedly has a declaration");
     for (auto interface : typeRecord.interfaces) {
-      const auto& type = program.types().get(interface);
+      const auto& type = program.types().getTypeRecord(interface);
       require(type.kind == TypeKind::Nominal &&
                   program.declarations()
                           .getDefinedRecord(type.declaration)
@@ -7937,7 +7872,8 @@ void SemanticUnitBuilder::validateTypes() const {
         while (current) {
           require(ancestry.insert(current.index()).second,
                   "Cyclic interface ancestry");
-          const auto& parents = program.types().get(current).interfaces;
+          const auto& parents =
+              program.types().getTypeRecord(current).interfaces;
           require(parents.size() <= 1,
                   "An interface may have only one direct parent");
           current = parents.empty() ? TypeId{} : parents.front();
@@ -7993,11 +7929,11 @@ void SemanticUnitBuilder::validateTypes() const {
         typeRecord.kind == TypeKind::Pointer ||
         typeRecord.kind == TypeKind::StaticPointer ||
         typeRecord.kind == TypeKind::Array) {
-      program.types().get(typeRecord.element);
+      program.types().getTypeRecord(typeRecord.element);
     }
     if (typeRecord.kind == TypeKind::Function ||
         typeRecord.kind == TypeKind::Lambda) {
-      program.types().get(typeRecord.result);
+      program.types().getTypeRecord(typeRecord.result);
     }
   }
 }
@@ -8065,7 +8001,7 @@ void SemanticUnitBuilder::validateDeclarations() const {
               "Declaration module is not a module");
     }
     if (declarationRecord.getType()) {
-      program.types().get(declarationRecord.getType());
+      program.types().getTypeRecord(declarationRecord.getType());
     }
     if (body) {
       validateBlockRoot(program, body);
@@ -8096,7 +8032,8 @@ void SemanticUnitBuilder::validateDeclarations() const {
     }
     if (callable(declarationRecord.getKind()) &&
         declarationRecord.definition != DefinitionKind::Template) {
-      const auto& signature = program.types().get(declarationRecord.getType());
+      const auto& signature =
+          program.types().getTypeRecord(declarationRecord.getType());
       require(signature.kind == TypeKind::Function ||
                   signature.kind == TypeKind::Lambda,
               "Callable signature is incomplete");
@@ -8118,7 +8055,7 @@ void SemanticUnitBuilder::validateDeclarations() const {
         declarationRecord.getKind() != DeclarationKind::LifetimeParameter &&
         declarationRecord.definition != DefinitionKind::Template &&
         !callable(declarationRecord.getKind())) {
-      program.types().get(declarationRecord.getType());
+      program.types().getTypeRecord(declarationRecord.getType());
     }
     if (declarationRecord.definition == DefinitionKind::Executable) {
       require(callableRecord != nullptr,
@@ -8135,14 +8072,16 @@ void SemanticUnitBuilder::validateDeclarations() const {
       const auto& destructor =
           program.declarations().getDefinedRecord<FunctionDeclarationRecord>(
               classRecord->destructor);
-      const auto& signature = program.types().get(destructor.type);
-      require(destructor.owner ==
-                      program.types().get(classRecord->type).declaration &&
+      const auto& signature = program.types().getTypeRecord(destructor.type);
+      require(destructor.owner == program.types()
+                                      .getTypeRecord(classRecord->type)
+                                      .declaration &&
                   signature.receiver && signature.parameters.empty() &&
-                  program.types().get(signature.result).kind == TypeKind::Void,
+                  program.types().getTypeRecord(signature.result).kind ==
+                      TypeKind::Void,
               "Class destructor must select an owned method with one receiver "
               "and no result");
-      const auto& receiver = program.types().get(signature.receiver);
+      const auto& receiver = program.types().getTypeRecord(signature.receiver);
       require(receiver.kind == TypeKind::Reference &&
                   receiver.element == classRecord->type && receiver.isMutable,
               "Class destructor must borrow its own mutable storage");
@@ -8155,10 +8094,11 @@ void SemanticUnitBuilder::validateDeclarations() const {
                           .getKind() == DeclarationKind::Interface,
               "An interface method contract requires an interface owner and no "
               "executable body");
-      const auto& signature = program.types().get(declarationRecord.getType());
+      const auto& signature =
+          program.types().getTypeRecord(declarationRecord.getType());
       require(bool(signature.receiver),
               "Interface contract requires a receiver");
-      const auto& receiver = program.types().get(signature.receiver);
+      const auto& receiver = program.types().getTypeRecord(signature.receiver);
       require(
           receiver.kind == TypeKind::Reference &&
               receiver.element == program.declarations()
@@ -8194,26 +8134,28 @@ void SemanticUnitBuilder::validateDeclarations() const {
       }
       if (classRecord->exceptionParent) {
         const auto& parentType =
-            program.types().get(classRecord->exceptionParent);
-        require(classRecord->isException &&
-                    parentType.kind == TypeKind::Nominal &&
-                    parentType.declaration !=
-                        program.types().get(classRecord->type).declaration &&
-                    program.declarations()
-                            .getDefinedRecord(parentType.declaration)
-                            .getKind() == DeclarationKind::Class &&
-                    program.declarations()
-                        .getDefinedRecord<ClassDeclarationRecord>(
-                            parentType.declaration)
-                        .isException,
-                "Exception parent must name a distinct exception family");
+            program.types().getTypeRecord(classRecord->exceptionParent);
+        require(
+            classRecord->isException && parentType.kind == TypeKind::Nominal &&
+                parentType.declaration != program.types()
+                                              .getTypeRecord(classRecord->type)
+                                              .declaration &&
+                program.declarations()
+                        .getDefinedRecord(parentType.declaration)
+                        .getKind() == DeclarationKind::Class &&
+                program.declarations()
+                    .getDefinedRecord<ClassDeclarationRecord>(
+                        parentType.declaration)
+                    .isException,
+            "Exception parent must name a distinct exception family");
       }
       std::set<size_t> contracts;
       for (auto interface : classRecord->interfaces) {
         require(isInterfaceValue(program, interface) &&
                     contracts.insert(interface.index()).second,
                 "Class conformance requires distinct interface contracts");
-        for (auto requirement : program.types().get(interface).members) {
+        for (auto requirement :
+             program.types().getTypeRecord(interface).members) {
           require(
               std::count_if(classRecord->interfaceMethods.begin(),
                             classRecord->interfaceMethods.end(),
@@ -8231,16 +8173,17 @@ void SemanticUnitBuilder::validateDeclarations() const {
         const auto& method =
             program.declarations().getDefinedRecord<FunctionDeclarationRecord>(
                 implementation);
-        const auto& required = program.types().get(contract.type);
-        const auto& supplied = program.types().get(method.type);
+        const auto& required = program.types().getTypeRecord(contract.type);
+        const auto& supplied = program.types().getTypeRecord(method.type);
         const bool compatibleResult =
             required.result == supplied.result ||
             (isInterfaceValue(program, required.result) &&
              implementsInterface(program, supplied.result, required.result));
         require(
             contract.definition == DefinitionKind::Contract &&
-                method.owner ==
-                    program.types().get(classRecord->type).declaration &&
+                method.owner == program.types()
+                                    .getTypeRecord(classRecord->type)
+                                    .declaration &&
                 compatibleResult && required.receiver && supplied.receiver &&
                 (!contract.isConstMethod || method.isConstMethod) &&
                 supplied.requiresUnsafe == required.requiresUnsafe &&
@@ -8259,13 +8202,14 @@ void SemanticUnitBuilder::validateDeclarations() const {
               "Foreign storage requires an external symbol and no local owner "
               "or initializer");
     } else if (declarationRecord.definition == DefinitionKind::Foreign) {
-      require(
-          declarationRecord.getKind() == DeclarationKind::Function &&
-              callableRecord && !body &&
-              !declarationRecord.getExternalSymbol().empty() &&
-              program.types().get(declarationRecord.getType()).requiresUnsafe,
-          "Foreign function requires an unsafe signature and external "
-          "symbol without a body");
+      require(declarationRecord.getKind() == DeclarationKind::Function &&
+                  callableRecord && !body &&
+                  !declarationRecord.getExternalSymbol().empty() &&
+                  program.types()
+                      .getTypeRecord(declarationRecord.getType())
+                      .requiresUnsafe,
+              "Foreign function requires an unsafe signature and external "
+              "symbol without a body");
     }
     if (callable(declarationRecord.getKind())) {
       require(declarationRecord.definition != DefinitionKind::Data,
@@ -8325,7 +8269,7 @@ void SemanticUnitBuilder::validateDeclarations() const {
       }
       if (declarationRecord.definition != DefinitionKind::Template) {
         const auto& signature =
-            program.types().get(declarationRecord.getType());
+            program.types().getTypeRecord(declarationRecord.getType());
         require(bool(callableRecord->receiver) == bool(signature.receiver) &&
                     (!callableRecord->receiver ||
                      program.declarations()
@@ -8348,20 +8292,21 @@ void SemanticUnitBuilder::validateDeclarations() const {
       std::set<size_t> captureDeclarations;
       for (const auto& capture : callableRecord->captures) {
         require(callable(declarationRecord.getKind()) &&
-                    program.types().get(declarationRecord.getType()).kind ==
-                        TypeKind::Lambda,
+                    program.types()
+                            .getTypeRecord(declarationRecord.getType())
+                            .kind == TypeKind::Lambda,
                 "Only lambdas have capture environments");
         require(captureDeclarations.insert(capture.declaration.index()).second,
                 "Duplicate closure capture declaration");
         program.declarations().getDefinedRecord(capture.declaration);
-        program.types().get(capture.type);
+        program.types().getTypeRecord(capture.type);
       }
     }
     if (const auto* enumeration =
             dynamic_cast<const EnumDeclarationRecord*>(&declarationRecord)) {
       require(!enumeration->frontend,
               "Published enum declaration retains mutable frontend data");
-      require(program.types().get(enumeration->underlyingType).kind ==
+      require(program.types().getTypeRecord(enumeration->underlyingType).kind ==
                   TypeKind::Integer,
               "Enum requires a declared integer representation");
     }
@@ -8373,12 +8318,13 @@ void SemanticUnitBuilder::validateDeclarations() const {
                   declarationRecord.getType() == owner.getType() &&
                   variant->variantTag,
               "Enum variant lacks its owner, type or resolved tag");
-      const auto& members = program.types().get(owner.getType()).members;
+      const auto& members =
+          program.types().getTypeRecord(owner.getType()).members;
       require(std::find(members.begin(), members.end(), declarationId) !=
                   members.end(),
               "Enum variant is absent from its owner");
       for (auto payload : variant->payloadTypes) {
-        program.types().get(payload);
+        program.types().getTypeRecord(payload);
       }
     }
     if (declarationRecord.getTemplate()) {
@@ -8404,11 +8350,11 @@ void SemanticUnitBuilder::validateDeclarations() const {
         program.declarations().getDefinedRecord(specialization.enclosing);
       }
       for (auto argumentType : specialization.arguments) {
-        program.types().get(argumentType);
+        program.types().getTypeRecord(argumentType);
       }
       if (specialization.variadic) {
         for (auto argumentType : *specialization.variadic) {
-          program.types().get(argumentType);
+          program.types().getTypeRecord(argumentType);
         }
       }
       for (size_t previousDeclarationIndex = 0;
@@ -8434,7 +8380,7 @@ void SemanticUnitBuilder::validateOperations() const {
   const auto& program = active();
   for (auto nodeId : program.tree().ids()) {
     const auto& node = program.tree().node(nodeId);
-    program.types().get(node.type);
+    program.types().getTypeRecord(node.type);
     validateSourceOrigin(program, node.origin);
     switch (node.kind()) {
       case SemanticNodeKind::Constant:

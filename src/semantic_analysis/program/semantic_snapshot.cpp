@@ -26,9 +26,9 @@ const TypeRecord* SemanticSnapshot::type(TypeId id) const {
   if (!id) {
     return nullptr;
   }
-  auto index = id.checkedIndex(program_->programId_, types_.size());
-  return types_[index] == RecordState::Complete ? &program_->types().get(id)
-                                                : nullptr;
+  return program_->types().getTypeState(id) == RecordState::Complete
+             ? &program_->types().getTypeRecord(id)
+             : nullptr;
 }
 
 const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {

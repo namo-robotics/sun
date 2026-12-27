@@ -8,7 +8,7 @@ bodies. Borrow checking, code generation, and editor queries consume the result.
 
 ```mermaid
 flowchart TD
-    AST["Source AST and imports"] --> Analyzer
+    AST["Source AST and Moon libraries"] --> Analyzer
     subgraph Analysis["Semantic analysis"]
         Analyzer["SemanticAnalyzer<br/>coordinates declaration, type, and body checks"]
         State["SemanticAnalysisState<br/>declaration registry, types, and temporary facts"]
@@ -41,13 +41,15 @@ flowchart TD
 
 | Operation | Responsibility |
 | --- | --- |
-| `PrepareImports` | Register and complete imported declarations and lookup information. |
+| `ImportMoonLibraries` | Register and complete declarations and lookup information from already loaded Moon libraries. |
 | `RegisterDeclarations` | Assign source identities and names, create frontend type objects, and register globals, types, and templates in their scopes. |
+| `BindUsingStatements` | Bind source using statements to declarations in their target scopes. |
+| `MergePartialClasses` | Merge partial-class methods after using statements are bound. |
 | `CollectDeclarations` | Resolve available signatures, fields, storage types, and source class/interface conformance into declaration records. Mark declarations needing constants or initializer type inference as pending. |
 | `EvaluateConstants` | Complete pending declarations, checking only the bodies needed to evaluate their constants. Report dependency cycles. |
 | `AnalyzeBodies` | Check remaining bodies and initializers, attaching semantic operations to the existing records. Reuse bodies already checked during constant evaluation. |
 | `EvaluateGlobalInitializers` | Determine constant values and startup initialization work. |
-| `CheckImportedAssertions` | Check imported ABI assertions. |
+| `CheckLibraryAssertions` | Check Moon library ABI assertions. |
 | `PublishProgram` | Validate and publish the completed `SemanticUnit`. |
 
 Imported records and generic specializations are completed as needed through the

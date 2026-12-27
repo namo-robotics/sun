@@ -96,7 +96,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     }
     {
       SemanticContext::CollectDeclarationsGuard collection(context);
-      analyzer.declarations().bindImports(*tree);
+      analyzer.declarations().bindUsingStatements(*tree);
       analyzer.declarations().mergePartialClasses(*tree);
     }
     analyzer.declarations().collectDeclarations(*tree);
@@ -1733,15 +1733,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
   }
   namespace stages = sun::support::timing_stages;
   const std::vector<const stages::StageDefinition*> expected{
-      &stages::SemanticPrepareImports,
+      &stages::SemanticImportMoonLibraries,
       &stages::SemanticRegisterDeclarations,
-      &stages::SemanticBindImports,
+      &stages::SemanticBindUsingStatements,
       &stages::SemanticMergePartialClasses,
       &stages::SemanticCollectDeclarations,
       &stages::SemanticEvaluateConstants,
       &stages::SemanticAnalyzeBodies,
       &stages::SemanticEvaluateGlobalInitializers,
-      &stages::SemanticCheckImportedAssertions,
+      &stages::SemanticCheckLibraryAssertions,
       &stages::SemanticPublishProgram};
   const auto records = session.records();
   ASSERT_FALSE(records.empty());

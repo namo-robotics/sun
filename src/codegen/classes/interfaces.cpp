@@ -27,8 +27,8 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
     semantic_analysis::program::TypeId source,
     semantic_analysis::program::TypeId target) {
   const auto& program = state_.semanticUnit();
-  const auto& concrete = program.types().get(source);
-  const auto& contract = program.types().get(target);
+  const auto& concrete = program.types().getTypeRecord(source);
+  const auto& contract = program.types().getTypeRecord(target);
   const auto& definition =
       program.declarations()
           .getDefinedRecord<sun::semantic_analysis::ClassDeclarationRecord>(
@@ -81,7 +81,7 @@ llvm::Value* ClassGenerator::createSemanticInterfaceView(
   if (semantic_analysis::program::isInterfaceValue(program, source)) {
     view = ctx.builder->CreateLoad(layout, address, "interface.view");
     while (source != target) {
-      const auto& current = program.types().get(source);
+      const auto& current = program.types().getTypeRecord(source);
       if (current.interfaces.empty()) {
         sun::support::logAndThrowError(
             "Interface view has no requested ancestor");

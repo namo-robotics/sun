@@ -92,11 +92,12 @@ constinit const StageDefinition SemanticAnalysis =
         "semantic analysis", Category::Compiler,
         "Resolves names and types and checks program semantics.");
 
-constinit const StageDefinition SemanticPrepareImports =
-    detail::DefinitionFactory::make(
-        "semantic prepare imports", Category::Compiler,
-        "Registers and completes imported declarations on the serial frontend "
-        "path.");
+constinit const StageDefinition SemanticImportMoonLibraries =
+    detail::DefinitionFactory::make("semantic import Moon libraries",
+                                    Category::Compiler,
+                                    "Registers and completes Moon library "
+                                    "declarations on the serial frontend "
+                                    "path.");
 
 constinit const StageDefinition SemanticRegisterDeclarations =
     detail::DefinitionFactory::make(
@@ -104,10 +105,11 @@ constinit const StageDefinition SemanticRegisterDeclarations =
         "Assigns source identities and names and registers globals, types, and "
         "templates in their scopes.");
 
-constinit const StageDefinition SemanticBindImports =
-    detail::DefinitionFactory::make("semantic bind imports", Category::Compiler,
-                                    "Binds imports in registered module scopes "
-                                    "before contract resolution.");
+constinit const StageDefinition SemanticBindUsingStatements =
+    detail::DefinitionFactory::make(
+        "semantic bind using statements", Category::Compiler,
+        "Binds using statements in registered module scopes "
+        "before contract resolution.");
 
 constinit const StageDefinition SemanticMergePartialClasses =
     detail::DefinitionFactory::make("semantic merge partial classes",
@@ -150,10 +152,11 @@ constinit const StageDefinition SemanticEvaluateGlobalInitializers =
         "semantic evaluate global initializers", Category::Compiler,
         "Classifies global initialization and constructs startup decisions.");
 
-constinit const StageDefinition SemanticCheckImportedAssertions =
-    detail::DefinitionFactory::make(
-        "semantic check imported assertions", Category::Compiler,
-        "Checks imported target assertions before publishing semantic output.");
+constinit const StageDefinition SemanticCheckLibraryAssertions =
+    detail::DefinitionFactory::make("semantic check library assertions",
+                                    Category::Compiler,
+                                    "Checks Moon library target assertions "
+                                    "before publishing semantic output.");
 
 constinit const StageDefinition SemanticPublishProgram =
     detail::DefinitionFactory::make("semantic publish program",
@@ -420,9 +423,9 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &Lowering,
       &MoonImports,
       &SemanticAnalysis,
-      &SemanticPrepareImports,
+      &SemanticImportMoonLibraries,
       &SemanticRegisterDeclarations,
-      &SemanticBindImports,
+      &SemanticBindUsingStatements,
       &SemanticMergePartialClasses,
       &SemanticCollectDeclarations,
       &SemanticEvaluateConstants,
@@ -430,7 +433,7 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &SemanticAnalyzeBodies,
       &SemanticAnalyzeSpecializationBodies,
       &SemanticEvaluateGlobalInitializers,
-      &SemanticCheckImportedAssertions,
+      &SemanticCheckLibraryAssertions,
       &SemanticPublishProgram,
       &BorrowCheck,
       &BorrowCheckSetup,

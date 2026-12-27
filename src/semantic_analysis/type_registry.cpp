@@ -1,4 +1,4 @@
-/** @file Provides frontend views of canonical semantic types. */
+/** @file Registers canonical type contracts and provides frontend views. */
 #include "semantic_analysis/type_registry.h"
 
 #include "semantic_analysis/declarations/lifetime_kind.h"
@@ -6,11 +6,218 @@
 
 /** Resolves declaration identities and structural language types. */
 namespace sun::semantic_analysis {
+using namespace program;
+
+/** Internal checks for registry-local structural type inputs. */
+namespace {
+/** Recognize an allocated local ID without changing publication diagnostics. */
+bool isLocalType(TypeId id, ProgramId program, size_t size) {
+  return id && id.index() <= size && id == TypeId(program, id.index());
+}
+}  // namespace
+
+bool TypeRegistry::contains(TypeId id) const {
+  const auto index = id.checkedIndex(programId_, records_.size());
+  return retained_.empty() || retained_[index];
+}
+
+const TypeRecord& TypeRegistry::getTypeRecord(TypeId id,
+                                              RecordState requiredState) const {
+  const auto state = getTypeState(id);
+  if (requiredState != RecordState::Reserved &&
+      requiredState != RecordState::Complete) {
+    support::logAndThrowError("Invalid type read state requirement");
+  }
+  if (requiredState == RecordState::Complete &&
+      state != RecordState::Complete) {
+    support::logAndThrowError("Semantic type is incomplete or failed");
+  }
+  return records_[id.index() - 1];
+}
+
+RecordState TypeRegistry::getTypeState(TypeId id) const {
+  if (!contains(id)) {
+    support::logAndThrowError("Type is not part of this semantic unit");
+  }
+  return states_[id.index() - 1];
+}
+
+TypeId TypeRegistry::reserveType() {
+  records_.emplace_back();
+  states_.push_back(RecordState::Reserved);
+  typeDependents_.emplace_back();
+  if (!retained_.empty()) {
+    retained_.push_back(true);
+  }
+  return TypeId(programId_, records_.size());
+}
+
+TypeId TypeRegistry::internType(const TypeRecord& record) {
+  for (size_t i = 0; i < records_.size(); ++i) {
+    if ((retained_.empty() || retained_[i]) &&
+        states_[i] == RecordState::Complete && records_[i] == record) {
+      return TypeId(programId_, i + 1);
+    }
+  }
+  const auto id = reserveType();
+  completeType(id, record);
+  return id;
+}
+
+void TypeRegistry::completeType(TypeId id, const TypeRecord& record) {
+  if (getTypeState(id) != RecordState::Reserved) {
+    support::logAndThrowError("Semantic record is not reserved");
+  }
+  auto description = record;
+  description.persistentId.reset();
+  auto inputs = description.parameters;
+  inputs.push_back(description.receiver);
+  inputs.push_back(description.element);
+  inputs.push_back(description.result);
+  for (auto input : inputs) {
+    if (isLocalType(input, programId_, size())) {
+      typeDependents_[input.index() - 1].push_back(id);
+    }
+  }
+  records_[id.index() - 1] = std::move(description);
+  states_[id.index() - 1] = RecordState::Complete;
+  refreshPersistentId(id);
+}
+
+void TypeRegistry::failType(TypeId id) {
+  if (getTypeState(id) != RecordState::Reserved) {
+    support::logAndThrowError("Semantic record is not reserved");
+  }
+  states_[id.index() - 1] = RecordState::Failed;
+}
+
+void TypeRegistry::refreshPersistentId(TypeId id) {
+  getTypeState(id);
+  if (records_[id.index() - 1].persistentId) {
+    return;
+  }
+  std::vector<TypeId> pending{id};
+  while (!pending.empty()) {
+    const auto current = pending.back();
+    pending.pop_back();
+    auto& stored = records_[current.index() - 1].persistentId;
+    if (stored) {
+      continue;
+    }
+    auto value = derivePersistentId(current);
+    if (!value) {
+      continue;
+    }
+    stored = std::move(value);
+    const auto& dependents = typeDependents_[current.index() - 1];
+    pending.insert(pending.end(), dependents.begin(), dependents.end());
+  }
+}
+
+std::shared_ptr<TypeRegistry> TypeRegistry::copyRecords(
+    DeclarationRegistry& declarations) const {
+  auto copy = std::make_shared<TypeRegistry>(declarations, programId_);
+  copy->records_ = records_;
+  copy->states_ = states_;
+  copy->retained_ = retained_;
+  copy->typeDependents_ = typeDependents_;
+  return copy;
+}
+
+std::optional<PersistentTypeId> TypeRegistry::derivePersistentId(
+    TypeId id) const {
+  if (getTypeState(id) != RecordState::Complete) {
+    return {};
+  }
+  const auto& record = getTypeRecord(id);
+  /** Read an input identity only after its local type is complete. */
+  const auto getInputPersistentId =
+      [&](TypeId child) -> std::optional<PersistentTypeId> {
+    if (!isLocalType(child, programId_, size()) ||
+        getTypeState(child) != RecordState::Complete) {
+      return {};
+    }
+    return getTypeRecord(child).persistentId;
+  };
+  switch (record.kind) {
+    case TypeKind::Void:
+      return PersistentTypeId::primitive("void");
+    case TypeKind::Bool:
+      return PersistentTypeId::primitive("bool");
+    case TypeKind::Char:
+      return PersistentTypeId::primitive("char");
+    case TypeKind::Slice:
+      return PersistentTypeId::primitive("slice");
+    case TypeKind::NullPointer:
+      return PersistentTypeId::primitive("null");
+    case TypeKind::Integer:
+      if (record.bitWidth != 8 && record.bitWidth != 16 &&
+          record.bitWidth != 32 && record.bitWidth != 64) {
+        return {};
+      }
+      return PersistentTypeId::primitive(
+          std::string(record.isSigned ? "i" : "u") +
+          std::to_string(record.bitWidth));
+    case TypeKind::Float:
+      if (record.bitWidth != 32 && record.bitWidth != 64) {
+        return {};
+      }
+      return PersistentTypeId::primitive("f" + std::to_string(record.bitWidth));
+    case TypeKind::Nominal:
+      if (declarations_.contains(record.declaration)) {
+        const auto& key = declarations_.getPersistentId(record.declaration);
+        if (key) {
+          return PersistentTypeId::nominal(*key);
+        }
+      }
+      return {};
+    case TypeKind::Reference:
+    case TypeKind::Pointer:
+    case TypeKind::StaticPointer:
+    case TypeKind::Array: {
+      auto element = getInputPersistentId(record.element);
+      if (!element) {
+        return {};
+      }
+      if (record.kind == TypeKind::Reference) {
+        return PersistentTypeId::reference(*element, record.isMutable);
+      }
+      if (record.kind == TypeKind::Array) {
+        return PersistentTypeId::array(*element, record.dimensions);
+      }
+      return PersistentTypeId::pointer(*element,
+                                       record.kind == TypeKind::StaticPointer);
+    }
+    case TypeKind::Function:
+    case TypeKind::Lambda: {
+      auto result = getInputPersistentId(record.result);
+      if (!result) {
+        return {};
+      }
+      std::vector<PersistentTypeId> parameters;
+      for (size_t i = 0; i < record.getCallOperandCount(); ++i) {
+        auto value = getInputPersistentId(record.getCallOperandType(i));
+        if (!value) {
+          return {};
+        }
+        parameters.push_back(*value);
+      }
+      return PersistentTypeId::function(
+          *result, parameters, record.canThrow, record.kind == TypeKind::Lambda,
+          record.hasRefEnvironment, record.requiresUnsafe, record.isCVariadic);
+    }
+    case TypeKind::Module:
+    case TypeKind::TypeParameter:
+      return {};
+  }
+  return {};
+}
+
 sun::types::TypePtr TypeRegistry::getFrontendType(
     program::TypeId id, const LifetimeContract& lifetimes) {
   using namespace sun::types;
   using program::TypeKind;
-  const auto& type = getCanonicalType(id);
+  const auto& type = getTypeRecord(id);
   /** Restore a source lifetime spelling from its semantic identity. */
   const auto lifetimeName = [&](const LifetimeUse& use) -> std::string {
     switch (use.kind) {

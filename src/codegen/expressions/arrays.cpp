@@ -89,7 +89,8 @@ llvm::Value* CodegenVisitor::codegen(
   const auto& program = state_.semanticUnit();
   auto* base = codegen(node.base);
   auto* index = codegen(node.index);
-  const auto& array = program.types().get(program.tree().node(node.base).type);
+  const auto& array =
+      program.types().getTypeRecord(program.tree().node(node.base).type);
   if (array.dimensions.empty()) {
     std::vector<Value*> indices{index};
     for (auto coordinate : node.additionalIndices) {
@@ -184,7 +185,8 @@ Value* CodegenVisitor::emitArrayViewIndex(
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::ArrayQueryNode& node) {
   const auto& program = state_.semanticUnit();
-  const auto& array = program.types().get(program.tree().node(node.array).type);
+  const auto& array =
+      program.types().getTypeRecord(program.tree().node(node.array).type);
   const std::vector<size_t> dims(array.dimensions.begin(),
                                  array.dimensions.end());
   auto* integer = llvm::Type::getInt64Ty(ctx.getContext());

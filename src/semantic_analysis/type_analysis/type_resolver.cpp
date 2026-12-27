@@ -624,7 +624,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
       typeArgs.push_back(argType);
     }
 
-    // Resolve the base name through using imports
+    // Resolve the base name through using statements
     sun::semantic_analysis::QualifiedName resolved =
         ctx_.resolveNameWithUsings(annot.baseName);
 
@@ -671,7 +671,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
                      annotationLocation(annot.span, ctx_.currentLocation()));
   }
 
-  // Resolve the base name through using imports. A dotted name keeps its
+  // Resolve the base name through using statements. A dotted name keeps its
   // module path, so the lookups below can find the symbol inside that module
   // (the generic branch above does the same).
   sun::semantic_analysis::QualifiedName resolved =

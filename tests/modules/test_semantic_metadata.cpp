@@ -47,7 +47,7 @@ TEST(Modules_SemanticMetadata, exports_specialized_nominal_without_syntax) {
         declaration.name != "box") {
       continue;
     }
-    const auto& type = program->types().get(declaration.getType());
+    const auto& type = program->types().getTypeRecord(declaration.getType());
     const auto& instance =
         program->declarations().getDefinedRecord(type.declaration);
     ASSERT_TRUE(instance.getSpecialization());

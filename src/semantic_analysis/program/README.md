@@ -26,7 +26,7 @@ flowchart TD
     subgraph Program["SemanticUnit"]
         Tree["SemanticTree"]
         Declarations["DeclarationRegistry"]
-        Types["TypeTable"]
+        Types["TypeRegistry"]
         Sources["Source mappings"]
         Initialization["Initialization order"]
         Ownership["Ownership effects"]
@@ -166,6 +166,20 @@ or `Defined`; `getDefinedRecord` requires `Defined`. Both helpers reject failure
 and delegate to the common getter, which rejects other requested states. These
 checks remain serial. Reference and catch bindings retain their source kind for
 library compatibility.
+
+The session's `TypeRegistry` owns canonical records, reservation and completion
+state, structural interning, persistent type IDs, and frontend nominal views.
+The builder delegates type operations to it and coordinates dependencies involving
+declaration specializations. `getTypeRecord` requires completed records by default;
+`getTypeState` exposes readiness. Snapshots read that same readiness from their
+isolated registry rather than retaining a separate type-state vector.
+
+Canonical type storage preserves record references as later declarations reserve
+and complete more types. Type local IDs still identify indexed slots; published
+selections and snapshots retain isolated registry copies bound to their own
+declarations, without frontend caches. Stable references do not provide
+synchronization: reservation, completion, and persistent ID assignment remain
+serial operations.
 
 Callable body roots belong to the semantic unit's `callableBodies_` table, keyed
 by declaration local ID. `finishFunctionConstruction` and
@@ -495,7 +509,7 @@ Module-level C layout and target assertions are explicit semantic roots in
 `targetAssertions()`. Publication requires literal operands and a concrete class
 for layout checks. The borrow checker visits these roots; the existing intrinsic
 generator verifies their requirements against the selected backend target before
-emitting executable bodies. Imported assertions retain these checks in consumers.
+emitting executable bodies. Moon library assertions retain these checks in consumers.
 
 Class conformance is completed on `ClassDeclarationRecord`, alongside selected
 interface method bindings. Interface type records retain only their parent

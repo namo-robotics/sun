@@ -48,7 +48,8 @@ foreach(header IN ITEMS
         ../declarations/records/type_parameter_declaration_record
         ../declarations/records/variable_declaration_record
         ../declarations/records/variant_declaration_record
-        ../declaration ../declaration_registry ../declaration_kind type type_table
+        ../declaration ../declaration_registry ../declaration_kind
+        ../type_registry type record_state
         nodes/assign_node
         nodes/block_node
         nodes/branch_node

@@ -118,7 +118,8 @@ class SemanticContext : public AccessContext {
       }
     }
 
-    /** Restores the source file used to resolve imports and report errors. */
+    /** Restores the source file used to resolve using statements and report
+     * errors. */
     ~SourceFileGuard() { ctx.sourceFileId_ = saved; }
 
     /** Changes the active source file and saves the previous source context. */
@@ -158,9 +159,9 @@ class SemanticContext : public AccessContext {
   };
 
   /** Resolve a declaration in its registered scope and source file.
-   * For example, specializing an imported template retains its private imports.
-   * Both contexts are restored when the guard leaves scope, including on
-   * failure.
+   * For example, specializing an imported template retains its private using
+   * statements. Both contexts are restored when the guard leaves scope,
+   * including on failure.
    */
   class DeclarationScopeGuard {
     ScopeSwitchGuard scope_;
@@ -376,17 +377,17 @@ class SemanticContext : public AccessContext {
       SymbolKind filterKind = SymbolKind::None,
       const std::vector<sun::types::TypePtr> *argTypes = nullptr) const;
   /**
-   * Resolve a bare name against the `using` imports in scope, giving the
+   * Resolve a bare name against the `using` statements in scope, giving the
    * qualified name it refers to (the name itself when nothing matches).
    */
   sun::semantic_analysis::QualifiedName resolveNameWithUsings(
       const std::string &name) const;
-  /** Add a using import (legacy string-based). */
-  void addUsingImport(const UsingImport &import);
-  /** Add a scope-based import binding. */
-  void addImportBinding(const ImportBinding &binding);
-  /** Get all active using imports (from all enclosing scopes). */
-  std::vector<UsingImport> getActiveUsingImports() const;
+  /** Record the path and target of a using statement. */
+  void addUsingStatement(const UsingStatementInfo &statement);
+  /** Add a scope-based using binding. */
+  void addUsingBinding(const UsingBinding &binding);
+  /** Get all active using statements (from all enclosing scopes). */
+  std::vector<UsingStatementInfo> getActiveUsingStatements() const;
   // ---- Unsafe context ---------------------------------------------------
 
   /** Check if we're currently inside an unsafe block. */
@@ -500,7 +501,8 @@ class SemanticContext : public AccessContext {
   /** The type a `type` alias names, searching outwards (null if none). */
   sun::types::TypePtr findTypeAlias(const std::string &name) const;
 
-  /** The file whose imports are visible during the current operation. */
+  /** The file whose using statements are visible during the current operation.
+   */
   SourceFileId currentSourceFileId() const override { return sourceFileId_; }
 
   /** The innermost location a LocationGuard recorded, if any. */

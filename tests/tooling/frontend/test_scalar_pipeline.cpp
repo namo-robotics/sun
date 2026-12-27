@@ -143,7 +143,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RecordsOverloadLiteralCoercion) {
           static_cast<const ConstantNode&>(node).constantEvalResult;
       if (value && value->bits == 127) {
         ++literals;
-        EXPECT_EQ(checked->types().get(node.type).bitWidth, 8u);
+        EXPECT_EQ(checked->types().getTypeRecord(node.type).bitWidth, 8u);
       }
     } else if (node.kind() == SemanticNodeKind::Call) {
       callees.push_back(static_cast<const CallNode&>(node).callee);
@@ -1239,7 +1239,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesShiftLiteralInference) {
         static_cast<const ConstantNode&>(node).constantEvalResult &&
         static_cast<const ConstantNode&>(node).constantEvalResult->bits == 1) {
       foundLiteral = true;
-      EXPECT_EQ(checked->types().get(node.type).bitWidth, 32u);
+      EXPECT_EQ(checked->types().getTypeRecord(node.type).bitWidth, 32u);
     }
   }
   EXPECT_TRUE(foundLiteral);
@@ -1750,7 +1750,8 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsUnsafeBoundaries) {
     if (declaration.definition == DefinitionKind::Foreign) {
       ++foreign;
       EXPECT_EQ(declaration.getExternalSymbol(), "abs");
-      EXPECT_TRUE(checked->types().get(declaration.getType()).requiresUnsafe);
+      EXPECT_TRUE(
+          checked->types().getTypeRecord(declaration.getType()).requiresUnsafe);
     }
   }
   EXPECT_EQ(boundaries, 1u);
@@ -3009,7 +3010,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsNamedReferenceLifetimes) {
     const auto& function =
         program->declarations().getDefinedRecord<FunctionDeclarationRecord>(id);
     ASSERT_EQ(function.lifetimeParameters.size(), 2u);
-    const auto& signature = program->types().get(function.type);
+    const auto& signature = program->types().getTypeRecord(function.type);
     EXPECT_EQ(signature.parameters[0], signature.parameters[1]);
     EXPECT_EQ(function.lifetimes.parameters[0].lifetime.parameter,
               function.lifetimeParameters[0]);

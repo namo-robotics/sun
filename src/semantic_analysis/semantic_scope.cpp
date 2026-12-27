@@ -404,8 +404,9 @@ DottedName splitDotted(const std::string& name) {
 }
 
 /** Search lexical scopes and imports with one name-aware probe.
- * For example, an import named Local probes its source declaration's name.
- * The probe decides whether a binding is accessible and ready for its caller.
+ * For example, a using binding named Local probes its source declaration's
+ * name. The probe decides whether a binding is accessible and ready for its
+ * caller.
  * @param start First scope to inspect; constness is preserved for the probe.
  * @param name Source name requested by the caller.
  * @param probe Function receiving each candidate scope and its local name.
@@ -432,8 +433,9 @@ Result findInScopeChain(Scope* start, const std::string& name, Probe probe) {
         }
       }
     }
-    for (const auto& binding : scope->importBindings) {
-      if (binding.sourceScope && scope->admitsImport(binding.sourceFileId) &&
+    for (const auto& binding : scope->usingBindings) {
+      if (binding.sourceScope &&
+          scope->admitsUsingStatement(binding.sourceFileId) &&
           (binding.isWildcard || binding.localName == name)) {
         if (auto result =
                 probe(binding.sourceScope,
@@ -866,9 +868,9 @@ VariableInfo* SemanticScopeBase::lookupVariable(const std::string& name) {
         }
       }
     }
-    // Search import bindings from using statements
-    for (const auto& binding : s->importBindings) {
-      if (!s->admitsImport(binding.sourceFileId)) {
+    // Search using bindings from using statements
+    for (const auto& binding : s->usingBindings) {
+      if (!s->admitsUsingStatement(binding.sourceFileId)) {
         continue;
       }
       if (!binding.sourceScope ||
@@ -941,8 +943,8 @@ UnanalyzedGlobal SemanticScopeBase::findUnanalyzedGlobal(
         return unanalyzed;
       }
     }
-    for (const auto& binding : scope->importBindings) {
-      if (!scope->admitsImport(binding.sourceFileId)) {
+    for (const auto& binding : scope->usingBindings) {
+      if (!scope->admitsUsingStatement(binding.sourceFileId)) {
         continue;
       }
       if (!binding.sourceScope ||
@@ -991,8 +993,9 @@ DeclarationId SemanticScopeBase::lookupGenericFunction(
         }
       }
     }
-    for (const auto& binding : scope->importBindings) {
-      if (!scope->admitsImport(binding.sourceFileId) || !binding.sourceScope ||
+    for (const auto& binding : scope->usingBindings) {
+      if (!scope->admitsUsingStatement(binding.sourceFileId) ||
+          !binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
         continue;
       }
@@ -1040,8 +1043,8 @@ std::vector<DeclarationId> SemanticScopeBase::getAllFunctions(
         }
       }
     }
-    for (const auto& binding : s->importBindings) {
-      if (!s->admitsImport(binding.sourceFileId)) {
+    for (const auto& binding : s->usingBindings) {
+      if (!s->admitsUsingStatement(binding.sourceFileId)) {
         continue;
       }
       if (!binding.sourceScope ||
@@ -1181,7 +1184,7 @@ std::optional<DeclarationId> SemanticScopeBase::lookupFunction(
                                       matchAlternatives, loc);
   };
 
-  // One scope plus its import children and import bindings
+  // One scope plus its import children and using bindings
   auto searchScope =
       [&](const SemanticScopeBase* s) -> std::optional<DeclarationId> {
     auto result = findInScope(s);
@@ -1205,8 +1208,8 @@ std::optional<DeclarationId> SemanticScopeBase::lookupFunction(
         }
       }
     }
-    for (const auto& binding : s->importBindings) {
-      if (!s->admitsImport(binding.sourceFileId)) {
+    for (const auto& binding : s->usingBindings) {
+      if (!s->admitsUsingStatement(binding.sourceFileId)) {
         continue;
       }
       if (!binding.sourceScope ||
@@ -1320,14 +1323,15 @@ SemanticScopeBase* SemanticScopeBase::lookupModuleScope(
 }
 
 // -------------------------------------------------------------------
-// getActiveUsingImports — collect all using imports from scope chain
+// getActiveUsingStatements — collect all using statements from scope chain
 // -------------------------------------------------------------------
-std::vector<UsingImport> SemanticScopeBase::getActiveUsingImports() const {
-  std::vector<UsingImport> result;
+std::vector<UsingStatementInfo> SemanticScopeBase::getActiveUsingStatements()
+    const {
+  std::vector<UsingStatementInfo> result;
   for (auto* s = this; s != nullptr; s = s->parent) {
-    for (const auto& import : s->usingImports) {
-      if (s->admitsImport(import.sourceFileId)) {
-        result.push_back(import);
+    for (const auto& statement : s->usingStatements) {
+      if (s->admitsUsingStatement(statement.sourceFileId)) {
+        result.push_back(statement);
       }
     }
   }
@@ -1468,8 +1472,8 @@ static std::vector<SemanticScopeBase*> collectAllModuleScopes(
         }
       }
 
-      for (const auto& binding : s->importBindings) {
-        if (!s->admitsImport(binding.sourceFileId)) {
+      for (const auto& binding : s->usingBindings) {
+        if (!s->admitsUsingStatement(binding.sourceFileId)) {
           continue;
         }
         if (!binding.sourceScope || !binding.isWildcard) {
@@ -1543,14 +1547,14 @@ QualifiedName SemanticScopeBase::resolveNameWithUsings(
     }
   }
 
-  // 3. Check using imports
-  auto activeImports = getActiveUsingImports();
-  for (const auto& import : activeImports) {
-    if (!import.isWildcard && import.target != name) {
+  // 3. Check using statements
+  auto activeStatements = getActiveUsingStatements();
+  for (const auto& statement : activeStatements) {
+    if (!statement.isWildcard && statement.target != name) {
       continue;
     }
 
-    auto allScopes = collectAllModuleScopes(this, import.namespacePath);
+    auto allScopes = collectAllModuleScopes(this, statement.namespacePath);
     for (auto* modScope : allScopes) {
       if (modScope->hasAccessibleSymbol(name, filter)) {
         addCandidate(modScope);

@@ -72,7 +72,7 @@ std::vector<sun::types::TypePtr> SemanticAnalysisState::getCallableParamTypes(
   }
   const auto& record =
       declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
-  const auto& signature = types->getCanonicalType(record.type);
+  const auto& signature = types->getTypeRecord(record.type);
   std::vector<sun::types::TypePtr> result;
   for (size_t i = 0;
        i < signature.parameters.size() && i < record.fixedParameterCount; ++i) {
@@ -105,7 +105,7 @@ sun::types::TypePtr SemanticAnalysisState::getCallableReturnType(
   }
   const auto& record =
       declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
-  return types->getFrontendType(types->getCanonicalType(record.type).result,
+  return types->getFrontendType(types->getTypeRecord(record.type).result,
                                 record.lifetimes.results.empty()
                                     ? LifetimeContract{}
                                     : record.lifetimes.results.front());
@@ -135,7 +135,7 @@ SemanticAnalysisState::getCallableVariadicTypes(DeclarationId id) const {
   if (!record.variadicParameter) {
     return {};
   }
-  const auto& signature = types->getCanonicalType(record.type);
+  const auto& signature = types->getTypeRecord(record.type);
   std::vector<sun::types::TypePtr> result;
   for (size_t i = record.fixedParameterCount; i < signature.parameters.size();
        ++i) {
@@ -178,7 +178,7 @@ std::vector<Capture> SemanticAnalysisState::getCallableCaptures(
     const bool borrowed = capture.mode == CaptureMode::Borrow ||
                           capture.mode == CaptureMode::BorrowMutable;
     const auto type =
-        borrowed ? types->getCanonicalType(capture.type).element : capture.type;
+        borrowed ? types->getTypeRecord(capture.type).element : capture.type;
     result.push_back(
         {declarationRegistry.getDeclarationRecord(capture.declaration).name,
          types->getFrontendType(type),

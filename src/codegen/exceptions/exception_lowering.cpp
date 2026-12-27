@@ -82,7 +82,7 @@ Constant* ExceptionGenerator::exceptionDescriptor(
   using namespace sun::semantic_analysis::program;
   using sun::semantic_analysis::ClassDeclarationRecord;
   const auto& program = state_.semanticUnit();
-  const auto& nominal = program.types().get(type);
+  const auto& nominal = program.types().getTypeRecord(type);
   const auto& declaration =
       program.declarations().getDefinedRecord<ClassDeclarationRecord>(
           nominal.declaration);
@@ -416,7 +416,7 @@ Value* ExceptionGenerator::codegen(
     recordThrowSource(
         *module, location,
         program.declarations()
-            .getDefinedRecord(program.types().get(type).declaration)
+            .getDefinedRecord(program.types().getTypeRecord(type).declaration)
             .name);
     auto raise =
         module->getOrInsertFunction("sun_eh_throw", builder.getVoidTy(),
