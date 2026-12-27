@@ -1555,8 +1555,60 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
 }
 
-/** Module drains leave newly discovered foreign work for the next dispatch. */
-TEST_F(TypeAnalysis_SpecializationBodies, DrainsBodiesByDefinitionModule) {
+/** A batch defers same-module discoveries while recursive calls reuse contracts. */
+TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredBodiesToNextBatch) {
+  prepare(R"(
+    /** Discovers the second specialization while checking its body. */
+    function first<T>() i32 { return second<T>(); }
+    /** Reuses the first contract without queuing it again. */
+    function second<T>() i32 { return first<T>(); }
+  )",
+          true);
+  auto& generics = analyzer.generics();
+  const auto first = function("first");
+  const auto module =
+      results->declarationRegistry.getDeclarationRecord(first).module;
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 1u);
+  EXPECT_TRUE(analyzer.builder().getCallableBody(first));
+  const auto instances =
+      generics.getFunctionInstances(context.lookupGenericFunction("second"));
+  ASSERT_EQ(instances.size(), 1u);
+  const auto second = instances.begin()->first;
+  EXPECT_FALSE(analyzer.builder().getCallableBody(second));
+
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 1u);
+  EXPECT_TRUE(analyzer.builder().getCallableBody(second));
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 0u);
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** A discovered invalid body fails its own batch after the caller is complete. */
+TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredFailureToNextBatch) {
+  prepare(R"(
+    /** Uses the valid signature of a specialization with an invalid body. */
+    function first<T>() i32 { return broken<T>(); }
+    /** Reports an error only when its queued body is checked. */
+    function broken<T>() i32 { return missing; }
+  )",
+          true);
+  auto& generics = analyzer.generics();
+  const auto first = function("first");
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer), 1u);
+  EXPECT_TRUE(analyzer.builder().getCallableBody(first));
+  const auto instances =
+      generics.getFunctionInstances(context.lookupGenericFunction("broken"));
+  ASSERT_EQ(instances.size(), 1u);
+  const auto broken = instances.begin()->first;
+  EXPECT_FALSE(analyzer.builder().getCallableBody(broken));
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      generics.analyzeQueuedSpecializationBatch(analyzer), "missing");
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(function("broken"), "missing");
+  EXPECT_TRUE(analyzer.builder().getCallableBody(first));
+}
+
+/** Module batches leave newly discovered foreign work for the next dispatch. */
+TEST_F(TypeAnalysis_SpecializationBodies, BatchesBodiesByDefinitionModule) {
   prepare(R"(
     module caller {
       /** Requests a specialization owned by another logical module. */
@@ -1579,19 +1631,20 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsBodiesByDefinitionModule) {
   ASSERT_TRUE(callerModule);
   const auto initialModules = generics.getQueuedSpecializationModules();
   EXPECT_EQ(initialModules, (std::vector<DeclarationId>{callerModule}));
-  ASSERT_NO_THROW(
-      generics.analyzeQueuedSpecializations(analyzer, callerModule));
+  EXPECT_EQ(
+      generics.analyzeQueuedSpecializationBatch(analyzer, callerModule), 1u);
   const auto remainingModules = generics.getQueuedSpecializationModules();
   ASSERT_EQ(remainingModules.size(), 1u);
   EXPECT_NE(remainingModules.front(), callerModule);
   EXPECT_EQ(initialModules, (std::vector<DeclarationId>{callerModule}));
 
   // Repeating a completed module cannot consume another module's queued work.
-  ASSERT_NO_THROW(
-      generics.analyzeQueuedSpecializations(analyzer, callerModule));
+  EXPECT_EQ(
+      generics.analyzeQueuedSpecializationBatch(analyzer, callerModule), 0u);
   EXPECT_EQ(generics.getQueuedSpecializationModules(), remainingModules);
-  ASSERT_NO_THROW(generics.analyzeQueuedSpecializations(
-      analyzer, remainingModules.front()));
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(
+                analyzer, remainingModules.front()),
+            1u);
   EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
 }
 
@@ -1677,8 +1730,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   }
   auto& generics = analyzer.generics();
   ASSERT_EQ(generics.getQueuedSpecializationModules().size(), 2u);
-  EXPECT_SUN_ERROR_WITH_MESSAGE(generics.analyzeQueuedSpecializations(analyzer),
-                                "missingLater");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      generics.analyzeQueuedSpecializationBatch(analyzer), "missingLater");
   EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
   {
     SemanticContext::ScopeSwitchGuard scope(context,

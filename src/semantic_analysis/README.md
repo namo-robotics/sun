@@ -267,10 +267,14 @@ Callables without concrete arguments or supplied variadic packs remain deferred.
 Queued specializations are registered once under their declaration's module local
 ID. Queues hold declaration local IDs; `SpecializationEntry` retains syntax,
 preparation state, failure, and deferred receiver and scheduling data. Analysis
-uses the defining context and drains either one module or all modules, preserving
-queue order. A drain takes ownership of pending queues, leaving fresh queues
-for requests discovered during analysis. It repeats until no selected body is
-eligible. Unused imported bodies remain pending until needed. Module queries
+uses the defining context and selects either one module or all modules, preserving
+queue order. `analyzeQueuedSpecializationBatch()` takes ownership of pending
+queues and returns the number of specializations processed. Requests discovered
+during analysis stay pending for a later batch, including requests in the same
+module.
+`analyzeQueuedSpecializations()` repeats batches until no selected body is
+eligible. Unused imported bodies remain pending until needed; a batch that
+processes no bodies does not imply whole-session completion. Module queries
 snapshot only pending queue owners. Failure discards both owned and pending work.
 Analysis remains serial; imported definitions still use their recorded module,
 without synthetic import owners or worker dispatch.

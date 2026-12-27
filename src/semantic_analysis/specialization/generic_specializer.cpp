@@ -249,7 +249,7 @@ void GenericSpecializer::queueSpecialization(
   entry.ownerClass = std::move(ownerClass);
   entry.isMethod = isMethod;
   entry.queueOrder = nextQueueOrder_++;
-  queuedSpecializations_[module].push_back(declaration);
+  pendingSpecializations_[module].push_back(declaration);
   entry.bodyAnalysisScheduled = true;
 }
 
@@ -257,8 +257,8 @@ std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
     const {
   std::lock_guard lock(mutex_);
   std::vector<DeclarationId> modules;
-  modules.reserve(queuedSpecializations_.size());
-  for (const auto& [module, specializations] : queuedSpecializations_) {
+  modules.reserve(pendingSpecializations_.size());
+  for (const auto& [module, specializations] : pendingSpecializations_) {
     modules.push_back(module);
   }
   return modules;
@@ -266,7 +266,7 @@ std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
 
 void GenericSpecializer::discardQueuedSpecializations() {
   std::lock_guard lock(mutex_);
-  discardQueuedSpecializations(queuedSpecializations_);
+  discardQueuedSpecializations(pendingSpecializations_);
 }
 
 void GenericSpecializer::discardQueuedSpecializations(
@@ -286,7 +286,7 @@ void GenericSpecializer::discardQueuedSpecializations(
 
 bool GenericSpecializer::hasQueuedSpecializations() const {
   std::lock_guard lock(mutex_);
-  return !queuedSpecializations_.empty();
+  return !pendingSpecializations_.empty();
 }
 
 void GenericSpecializer::checkTypeParameterConstraints(
@@ -769,41 +769,42 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
 void GenericSpecializer::analyzeQueuedSpecializations(
     SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
   std::lock_guard lock(mutex_);
+  while (analyzeQueuedSpecializationBatch(analyzer, module) != 0) {
+  }
+}
+
+size_t GenericSpecializer::analyzeQueuedSpecializationBatch(
+    SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
+  std::lock_guard lock(mutex_);
   getContext(analyzer);
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzeSpecializationBodies);
-  SpecializationQueues drainingQueues;
+  SpecializationQueues currentBatch;
   try {
-    while (!queuedSpecializations_.empty()) {
-      if (module) {
-        auto owner = queuedSpecializations_.extract(*module);
-        if (owner.empty()) {
-          break;
-        }
-        drainingQueues.insert(std::move(owner));
-      } else {
-        drainingQueues.swap(queuedSpecializations_);
+    if (module) {
+      auto owner = pendingSpecializations_.extract(*module);
+      if (!owner.empty()) {
+        currentBatch.insert(std::move(owner));
       }
-      bool madeProgress = false;
-      while (const auto declaration =
-                 takeQueuedSpecialization(analyzer, drainingQueues)) {
-        analyzeSpecializationBody(analyzer, declaration);
-        madeProgress = true;
-      }
-      // Keep unused imported bodies ahead of newly requested work. They may
-      // become necessary when a later body references their declarations.
-      for (auto& [owner, remaining] : drainingQueues) {
-        auto& pending = queuedSpecializations_[owner];
-        pending.insert(pending.begin(), remaining.begin(), remaining.end());
-      }
-      drainingQueues.clear();
-      if (!madeProgress) {
-        break;
-      }
+    } else {
+      currentBatch.swap(pendingSpecializations_);
     }
+    size_t processedSpecializations = 0;
+    while (const auto declaration =
+               takeQueuedSpecialization(analyzer, currentBatch)) {
+      analyzeSpecializationBody(analyzer, declaration);
+      ++processedSpecializations;
+    }
+    // Keep unused imported bodies ahead of newly requested work. They may
+    // become necessary when a later body references their declarations.
+    for (const auto& [owner, remaining] : currentBatch) {
+      auto& pending = pendingSpecializations_[owner];
+      pending.insert(pending.begin(), remaining.begin(), remaining.end());
+    }
+    return processedSpecializations;
   } catch (...) {
-    discardQueuedSpecializations(drainingQueues);
-    discardQueuedSpecializations(queuedSpecializations_);
+    discardQueuedSpecializations(currentBatch);
+    discardQueuedSpecializations(pendingSpecializations_);
     throw;
   }
 }

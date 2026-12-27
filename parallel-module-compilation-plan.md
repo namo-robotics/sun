@@ -1138,3 +1138,33 @@ Validation after review cleanup: the full build, eight focused checks, and
 full CTest suite pass, with six tests skipped and two disabled. Focused checks
 passed inside the sandbox; the build and full suite used access outside it for
 native linking.
+
+### Expose bounded specialization body batches
+
+`analyzeQueuedSpecializationBatch()` checks the selected module's pending bodies,
+or all pending modules, and reports how many specializations it processed.
+Newly discovered bodies stay queued for the next call, including discoveries in
+the same module. The existing serial drain repeats this operation until no
+selected work is eligible. Unused imported bodies return to pending work in their
+original order.
+Failure discards both owned and pending queues and retains the original error.
+
+Regression coverage checks same-module discovery across batches, recursive
+contract reuse, failure deferred to the discovered body's batch, module selection,
+and failures affecting both owned and newly pending work. A zero result means no
+selected work was eligible; it is not a session completion barrier.
+
+This provides a bounded operation for future driver dispatch. Analysis still
+uses the service lock and shared frontend state. Driver-controlled module tasks,
+private construction contexts, concurrent publication, and module workers remain
+outstanding. No end-to-end speedup has been measured.
+
+Review cleanup names the owned queues `currentBatch` and the waiting work
+`pendingSpecializations_`. The discovery regression uses two mutually recursive
+functions; the separate failure regression checks deferred diagnostics. Both
+inspect existing instances without creating the work they expect to find.
+
+Validation after cleanup: the full build, eight focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Focused checks passed inside the
+sandbox; the build and full suite used access outside it for compiler-cache
+writes and native linking and execution.

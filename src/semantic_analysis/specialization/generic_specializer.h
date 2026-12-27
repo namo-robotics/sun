@@ -104,7 +104,8 @@ class GenericSpecializer {
    * Queue order preserves the serial drain's original registration order.
    */
   using SpecializationQueues = std::map<DeclarationId, std::deque<DeclarationId>>;
-  SpecializationQueues queuedSpecializations_;
+  /** Work waiting for a batch, including discoveries made by the current batch. */
+  SpecializationQueues pendingSpecializations_;
   size_t nextQueueOrder_ = 0;
 
  public:
@@ -170,14 +171,30 @@ class GenericSpecializer {
   /** Analyze queued bodies in registration order for all or one module.
    * For example, selecting a caller's module leaves newly requested bodies
    * from other modules queued. New work for the selected module is drained.
-   * Takes ownership of pending queues while new requests enter fresh queues,
-   * and repeats until no selected body is eligible. Analysis remains serialized;
-   * failure discards both owned work and every module's pending queue.
+   * Repeats analyzeQueuedSpecializationBatch until no selected body is eligible.
+   * Holds the service lock across batches to preserve serial analysis.
    * @param analyzer Analyzer from this compilation session.
    * @param module Selected module local ID; an absent local ID selects source
    * root work, while std::nullopt selects all modules.
    */
   void analyzeQueuedSpecializations(
+      SemanticAnalyzer &analyzer,
+      std::optional<DeclarationId> module = std::nullopt);
+
+  /** Analyze one batch of already queued bodies for all or one module.
+   * For example, if first<T> requests second<T>, the new second<T> body stays
+   * pending for the next batch, even when both belong to the same module.
+   * Takes ownership of the selected pending queues and checks eligible bodies
+   * in registration order. Unused imported bodies return to pending work.
+   * Analysis remains serialized; failure discards owned and pending work.
+   * @param analyzer Analyzer from this compilation session.
+   * @param module Selected module local ID; an absent local ID selects source
+   * root work, while std::nullopt selects all modules.
+   * @return Number of queued specializations processed; a class and its
+   * methods count as one entry. Zero means no selected work was eligible,
+   * not that every module is complete or every request has settled.
+   */
+  size_t analyzeQueuedSpecializationBatch(
       SemanticAnalyzer &analyzer,
       std::optional<DeclarationId> module = std::nullopt);
 
