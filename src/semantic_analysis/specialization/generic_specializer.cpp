@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,12 +99,13 @@ std::vector<ConstrainedTypeArgument> constrainedTypeArguments(
 }
 }  // namespace
 
-GenericSpecializer::SignaturePreparation::SignaturePreparation(Entry& entry)
+GenericSpecializer::SignaturePreparationGuard::SignaturePreparationGuard(
+    SpecializationEntry& entry)
     : entry_(entry),
       previous_(std::exchange(entry.preparation, PreparationState::Preparing)),
       exceptionCount_(std::uncaught_exceptions()) {}
 
-GenericSpecializer::SignaturePreparation::~SignaturePreparation() {
+GenericSpecializer::SignaturePreparationGuard::~SignaturePreparationGuard() {
   if (std::uncaught_exceptions() == exceptionCount_ &&
       previous_ != PreparationState::Preparing) {
     finish();
@@ -112,7 +114,7 @@ GenericSpecializer::SignaturePreparation::~SignaturePreparation() {
   }
 }
 
-void GenericSpecializer::SignaturePreparation::finish() {
+void GenericSpecializer::SignaturePreparationGuard::finish() {
   entry_.preparation = PreparationState::Ready;
 }
 
@@ -237,19 +239,50 @@ GenericSpecializer::getFunctionInstances(
   return getInstances<ast::FunctionAST>(templateDeclaration);
 }
 
-void GenericSpecializer::discardPendingBodies() {
-  std::lock_guard lock(mutex_);
-  if (const auto failure = std::current_exception()) {
-    for (const auto& pending : pendingBodies_) {
-      entries_[pending.declaration].failure = failure;
-    }
+void GenericSpecializer::queueSpecialization(
+    DeclarationId declaration, std::shared_ptr<ClassType> ownerClass,
+    bool isMethod) {
+  auto& entry = entries_.at(declaration);
+  if (entry.bodyAnalysisScheduled) {
+    return;
   }
-  pendingBodies_.clear();
+  const auto module = declarations_.getDeclarationRecord(declaration).module;
+  entry.ownerClass = std::move(ownerClass);
+  entry.isMethod = isMethod;
+  entry.queueOrder = nextQueueOrder_++;
+  queuedSpecializations_[module].push_back(declaration);
+  entry.bodyAnalysisScheduled = true;
 }
 
-bool GenericSpecializer::hasPendingBodies() const {
+std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
+    const {
   std::lock_guard lock(mutex_);
-  return !pendingBodies_.empty();
+  std::vector<DeclarationId> modules;
+  modules.reserve(queuedSpecializations_.size());
+  for (const auto& [module, specializations] : queuedSpecializations_) {
+    modules.push_back(module);
+  }
+  return modules;
+}
+
+void GenericSpecializer::discardQueuedSpecializations() {
+  std::lock_guard lock(mutex_);
+  const auto failure = std::current_exception();
+  for (const auto& [module, specializations] : queuedSpecializations_) {
+    for (const auto declaration : specializations) {
+      auto& entry = entries_.at(declaration);
+      if (failure) {
+        entry.failure = failure;
+      }
+      entry.ownerClass.reset();
+    }
+  }
+  queuedSpecializations_.clear();
+}
+
+bool GenericSpecializer::hasQueuedSpecializations() const {
+  std::lock_guard lock(mutex_);
+  return !queuedSpecializations_.empty();
 }
 
 void GenericSpecializer::checkTypeParameterConstraints(
@@ -341,6 +374,10 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     const GenericClassInfo* genericClassInfo = &info;
     const std::string& baseName = info.qualifiedName.baseName;
 
+    SpecializationKey key{
+        genericClassInfo->declarationId, {}, typeArgs, std::nullopt};
+    instanceId = reserveSpecialization(key);
+
     /**
      * The template's members, interfaces and bodies are analyzed in the scope
      * the template was declared in, wherever this instantiation was requested
@@ -351,36 +388,27 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     SemanticContext::DeclarationScopeGuard definitionScope(
         context, genericClassInfo->declarationId);
 
-    // Verify type argument count matches
-    if (typeArgs.size() != genericClassInfo->typeParameters.size()) {
-      logAndThrowError("Generic class '" + baseName + "' expects " +
-                       std::to_string(genericClassInfo->typeParameters.size()) +
-                       " type arguments, got " +
-                       std::to_string(typeArgs.size()));
-    }
-    checkTypeParameterConstraints(analyzer, genericClassInfo->typeParameters,
-                                  typeArgs, "generic class", baseName);
-
     const auto& specializedQName = genericClassInfo->qualifiedName;
 
     // Resolve members of shapes such as Vec<Sample<T>> for template signatures.
     // Only concrete specializations may have their bodies checked and emitted.
     const bool abstractShape = anyMentionsTypeParameter(typeArgs);
 
-    SpecializationKey key{
-        genericClassInfo->declarationId, {}, typeArgs, std::nullopt};
-    if (auto existingId = findSpecialization(key);
-        existingId &&
-        entries_.at(existingId).preparation != PreparationState::Reserved) {
-      auto existing = context.types()->getClass(existingId);
-      if (auto syntax = getClassSyntax(existingId); syntax && !abstractShape) {
+    if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
+      auto existing = context.types()->getClass(instanceId);
+      if (auto syntax = getClassSyntax(instanceId); syntax && !abstractShape) {
         analyzer.builder().constructClassDefinition(existing, syntax.get());
         analyzer.builder().completeClassContracts(existing->getDeclarationId());
       }
       return existing;
     }
-    instanceId = reserveSpecialization(key);
-    SignaturePreparation preparation(entries_.at(instanceId));
+    SignaturePreparationGuard preparation(entries_.at(instanceId));
+    if (typeArgs.size() != genericClassInfo->typeParameters.size()) {
+      logAndThrowError("Generic class '" + baseName + "' expects " +
+                       std::to_string(genericClassInfo->typeParameters.size()) +
+                       " type arguments, got " +
+                       std::to_string(typeArgs.size()));
+    }
     const bool compiledShape =
         !abstractShape && genericClassInfo->AST->isPrecompiled() &&
         genericClassInfo->AST->hasCompiledSpecialization(
@@ -390,6 +418,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     auto specializedClass = context.types()->getSpecializedClass(
         instanceId, specializedQName, genericClassInfo->qualifiedName,
         typeArgs);
+    checkTypeParameterConstraints(analyzer, genericClassInfo->typeParameters,
+                                  typeArgs, "generic class", baseName);
 
     specializedClass->setLifetimeParams(sun::ast::lifetimeParameterNames(
         genericClassInfo->AST->getLifetimeParameters()));
@@ -680,9 +710,9 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       analyzer.builder().beginFunctionDeclarationConstruction(
           context.declarationRegistry().getDeclarationId(*method.function));
     }
-    pendingBodies_.push_back(
-        {context.declarationRegistry().getDeclarationId(*specializedAST),
-         specializedClass});
+    queueSpecialization(
+        context.declarationRegistry().getDeclarationId(*specializedAST),
+        specializedClass);
 
     // Restore old class context
     context.setCurrentClass(savedClass);
@@ -699,56 +729,79 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   }
 }
 
-void GenericSpecializer::analyzePendingBodies(SemanticAnalyzer& analyzer) {
+DeclarationId GenericSpecializer::takeQueuedSpecialization(
+    SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
+  const auto end = queuedSpecializations_.end();
+  const auto begin = module ? queuedSpecializations_.find(*module)
+                            : queuedSpecializations_.begin();
+  const auto limit = module && begin != end ? std::next(begin) : end;
+  auto selectedModule = end;
+  std::deque<DeclarationId>::iterator selectedSpecialization;
+  for (auto owner = begin; owner != limit; ++owner) {
+    auto& specializations = owner->second;
+    const auto candidate =
+        std::find_if(specializations.begin(), specializations.end(),
+                     [&](DeclarationId declaration) {
+                       return analyzer.builder().needsSemanticBody(declaration);
+                     });
+    if (candidate == specializations.end()) {
+      continue;
+    }
+    if (selectedModule == end ||
+        entries_.at(*candidate).queueOrder <
+            entries_.at(*selectedSpecialization).queueOrder) {
+      selectedModule = owner;
+      selectedSpecialization = candidate;
+    }
+  }
+  if (selectedModule == end) {
+    return {};
+  }
+  const auto declaration = *selectedSpecialization;
+  selectedModule->second.erase(selectedSpecialization);
+  if (selectedModule->second.empty()) {
+    queuedSpecializations_.erase(selectedModule);
+  }
+  return declaration;
+}
+
+void GenericSpecializer::analyzeQueuedSpecializations(
+    SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzeSpecializationBodies);
   DeclarationId activeBody;
   try {
-    while (!pendingBodies_.empty()) {
+    while (!queuedSpecializations_.empty()) {
       activeBody = {};
-      const auto next = std::find_if(
-          pendingBodies_.begin(), pendingBodies_.end(),
-          [&](const auto& candidate) {
-            return analyzer.builder().needsSemanticBody(candidate.declaration);
-          });
-      if (next == pendingBodies_.end()) {
+      const auto declaration = takeQueuedSpecialization(analyzer, module);
+      if (!declaration) {
         break;
       }
-      auto job = std::move(*next);
-      pendingBodies_.erase(next);
-      activeBody = job.declaration;
-      SemanticContext::DeclarationScopeGuard scope(context, job.declaration);
+      activeBody = declaration;
+      auto& entry = entries_.at(declaration);
+      const auto ownerClass = std::move(entry.ownerClass);
+      SemanticContext::DeclarationScopeGuard scope(context, declaration);
+      const auto savedClass = context.getCurrentClass();
+      /** Restore the caller's class on both success and failure. */
+      auto restoreClass =
+          llvm::make_scope_exit([&] { context.setCurrentClass(savedClass); });
 
-      /** Restore the caller's class even if a queued body throws. */
-      struct ClassGuard {
-        SemanticContext& context;
-        std::shared_ptr<ClassType> saved;
-
-        /** Retain the caller's class while checking a prepared body. */
-        explicit ClassGuard(SemanticContext& context)
-            : context(context), saved(context.getCurrentClass()) {}
-
-        /** Restore the caller's class after body checking. */
-        ~ClassGuard() { context.setCurrentClass(saved); }
-      } restoreClass(context);
-
-      context.setCurrentClass(job.ownerClass);
+      context.setCurrentClass(ownerClass);
       auto* syntax = const_cast<ast::ExprAST*>(
-          context.state().getDeclarationSyntax(job.declaration));
+          context.state().getDeclarationSyntax(declaration));
       if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
-        analyzeClassBody(analyzer, *definition, job.ownerClass);
+        analyzeClassBody(analyzer, *definition, ownerClass);
       } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
         const auto owner = context.declarationRegistry()
-                               .getDeclarationRecord(job.declaration)
+                               .getDeclarationRecord(declaration)
                                .owner;
         if (owner && context.declarationRegistry().getSourceKind(owner) ==
                          DeclarationKind::Interface) {
           analyzer.analyzeTemplateBody(*function);
         } else {
-          analyzeCallableBody(analyzer, *function, job.ownerClass,
-                              job.isMethod);
+          analyzeCallableBody(analyzer, *function, ownerClass, entry.isMethod);
         }
       } else {
         logAndThrowError("Deferred body has no registered source declaration");
@@ -758,7 +811,7 @@ void GenericSpecializer::analyzePendingBodies(SemanticAnalyzer& analyzer) {
     if (activeBody) {
       entries_[activeBody].failure = std::current_exception();
     }
-    discardPendingBodies();
+    discardQueuedSpecializations();
     throw;
   }
 }
@@ -1016,7 +1069,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
                           typeArgs,
                           variadicArgTypes};
     instanceId = reserveSpecialization(key);
-    SignaturePreparation preparation(entries_.at(instanceId));
+    SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (auto existing = getFunctionSyntax(instanceId)) {
       analyzer.builder().beginFunctionDeclarationConstruction(
           context.declarationRegistry().getDeclarationId(*existing));
@@ -1134,7 +1187,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
       }
     }
     if (clonedFunc->hasBody()) {
-      pendingBodies_.push_back({instanceId, enclosingClass});
+      queueSpecialization(instanceId, enclosingClass);
     }
 
     context.exitScope();  // type parameter scope
@@ -1238,20 +1291,18 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
       return {};
     }
 
-    if (methodTypeArgs.size() != methodTypeParams.size()) {
-      logAndThrowError(
-          "Type argument count mismatch for generic method " + methodName,
-          genericMethodAST->getLocation());
-      return {};
-    }
-
     SpecializationKey key{context.declarationRegistry().getDeclarationId(proto),
                           classType->getDeclarationId(), methodTypeArgs,
                           variadicArgTypes};
     instanceId = reserveSpecialization(key);
-    SignaturePreparation preparation(entries_.at(instanceId));
+    SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (auto existing = getFunctionSyntax(instanceId)) {
       return instanceId;
+    }
+    if (methodTypeArgs.size() != methodTypeParams.size()) {
+      logAndThrowError(
+          "Type argument count mismatch for generic method " + methodName,
+          genericMethodAST->getLocation());
     }
     SemanticContext::DeclarationScopeGuard definitionScope(context, key.source);
     context.enterTypeParamScope(proto.getTypeParameterNames(), methodTypeArgs);
@@ -1316,7 +1367,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
         context.declarationRegistry().getDeclarationId(*clonedFunc));
 
     if (clonedFunc->hasBody()) {
-      pendingBodies_.push_back({instanceId, classType, true});
+      queueSpecialization(instanceId, classType, true);
     }
     context.exitScope();  // type parameter scope
 
@@ -1362,36 +1413,33 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     }
     const auto baseName = genericInfo->qualifiedName.display();
 
-    // Verify type argument count matches
+    SpecializationKey key{
+        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    instanceId = reserveSpecialization(key);
+
+    if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
+      auto existing = context.types()->getInterface(instanceId);
+
+      analyzer.builder().constructInterfaceDefinition(existing,
+                                                      *genericInfo->AST);
+      return existing;
+    }
+    SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (typeArgs.size() != genericInfo->typeParameters.size()) {
       logAndThrowError("Generic interface '" + baseName + "' expects " +
                        std::to_string(genericInfo->typeParameters.size()) +
                        " type arguments, got " +
                        std::to_string(typeArgs.size()));
     }
+    auto name = genericInfo->qualifiedName;
+    auto specializedInterface = context.types()->getSpecializedInterface(
+        instanceId, name, genericInfo->qualifiedName, typeArgs);
     {
       SemanticContext::DeclarationScopeGuard definitionScope(
           context, genericInfo->declarationId);
       checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
                                     typeArgs, "generic interface", baseName);
     }
-
-    SpecializationKey key{
-        genericInfo->declarationId, {}, typeArgs, std::nullopt};
-    if (auto existingId = findSpecialization(key);
-        existingId &&
-        entries_.at(existingId).preparation != PreparationState::Reserved) {
-      auto existing = context.types()->getInterface(existingId);
-
-      analyzer.builder().constructInterfaceDefinition(existing,
-                                                      *genericInfo->AST);
-      return existing;
-    }
-    instanceId = reserveSpecialization(key);
-    SignaturePreparation preparation(entries_.at(instanceId));
-    auto name = genericInfo->qualifiedName;
-    auto specializedInterface = context.types()->getSpecializedInterface(
-        instanceId, name, genericInfo->qualifiedName, typeArgs);
 
     specializedInterface->setVisibility(genericInfo->AST->getVisibility());
     specializedInterface->setLifetimeParams(sun::ast::lifetimeParameterNames(
@@ -1562,7 +1610,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           retainSyntax(context.declarationRegistry().getDeclarationId(original),
                        member->declarationId, function);
           if (declaration.hasDefaultImpl && !function->getProto().isGeneric()) {
-            pendingBodies_.push_back({member->declarationId, receiver, true});
+            queueSpecialization(member->declarationId, receiver, true);
           }
         }
       }
@@ -1612,38 +1660,34 @@ GenericSpecializer::instantiateGenericEnum(
       logAndThrowError("Generic enum has no declaration");
     }
     const auto baseName = genericInfo->qualifiedName.display();
+
+    SpecializationKey key{
+        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    instanceId = reserveSpecialization(key);
     const auto& templateName = genericInfo->qualifiedName.baseName;
 
+    // Resolve unresolved payloads for template signatures, but only record
+    // concrete enum specializations for code generation.
+    const bool abstractShape = anyMentionsTypeParameter(typeArgs);
+
+    if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
+      return context.types()->getEnum(instanceId);
+    }
+    SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (typeArgs.size() != genericInfo->typeParameters.size()) {
       logAndThrowError("Generic enum '" + baseName + "' expects " +
                        std::to_string(genericInfo->typeParameters.size()) +
                        " type argument(s), got " +
                        std::to_string(typeArgs.size()));
     }
+    auto specialized =
+        context.types()->getEnum(instanceId, genericInfo->qualifiedName);
     {
       SemanticContext::DeclarationScopeGuard definitionScope(
           context, genericInfo->declarationId);
       checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
                                     typeArgs, "generic enum", baseName);
     }
-
-    // Resolve unresolved payloads for template signatures, but only record
-    // concrete enum specializations for code generation.
-    const bool abstractShape = anyMentionsTypeParameter(typeArgs);
-
-    SpecializationKey key{
-        genericInfo->declarationId, {}, typeArgs, std::nullopt};
-    if (auto existingId = findSpecialization(key);
-        existingId &&
-        entries_.at(existingId).preparation != PreparationState::Reserved) {
-      auto existing = context.types()->getEnum(existingId);
-
-      return existing;
-    }
-    instanceId = reserveSpecialization(key);
-    SignaturePreparation preparation(entries_.at(instanceId));
-    auto specialized =
-        context.types()->getEnum(instanceId, genericInfo->qualifiedName);
 
     specialized->setUnderlyingType(
         Types::fromString(genericInfo->AST->getUnderlyingTypeName()));

@@ -330,8 +330,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
       analyzer, *generic, {sun::types::Types::Int32()});
   ASSERT_NE(specialized->getField("value"), nullptr);
   EXPECT_EQ(specialized->getField("value")->type, sun::types::Types::Int32());
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Imported function signatures and interface fields are ready on return. */
@@ -607,7 +607,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RejectsBodyDuringImportPreparation) {
   EXPECT_FALSE(
       context.expressionFacts().get(*function.getBody().getBody().front()));
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Skipping an imported template never skips checking its concrete instance. */
@@ -623,10 +623,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
   ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(
       analyzer, generic, {sun::types::Types::Int32()}));
   try {
-    analyzer.generics().analyzePendingBodies(analyzer);
+    analyzer.generics().analyzeQueuedSpecializations(analyzer);
     FAIL() << "Expected the concrete body to reject its unresolved name";
   } catch (const sun::support::SunError& error) {
     EXPECT_NE(std::string(error.what()).find("missing"), std::string::npos);
   }
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }

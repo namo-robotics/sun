@@ -15,6 +15,7 @@
 #include "ast/declare_type_ast.h"
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
+#include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
@@ -126,6 +127,12 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
         .value();
   }
 };
+
+/** Exercises early identity reservation for each nominal specialization kind.
+ */
+class TypeAnalysis_SpecializationReservation
+    : public TypeAnalysis_SpecializationBodies,
+      public ::testing::WithParamInterface<const char*> {};
 }  // namespace
 
 /** Signature lookup cannot choose a scope for an unregistered declaration. */
@@ -915,8 +922,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, AliasSpecializationDefersBodies) {
     }
   )");
   ASSERT_NE(context.findTypeAlias("Concrete"), nullptr);
-  EXPECT_TRUE(analyzer.generics().hasPendingBodies());
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
+  EXPECT_TRUE(analyzer.generics().hasQueuedSpecializations());
+  EXPECT_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer),
                sun::support::SunError);
 }
 
@@ -1410,7 +1417,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       results->getCallableReturnType(firstMethod)->equals(*Types::Int32()));
   EXPECT_TRUE(
       results->getCallableReturnType(secondMethod)->equals(*Types::Int64()));
-  EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
+  EXPECT_NO_THROW(generics.analyzeQueuedSpecializations(analyzer));
 }
 
 /** A cloned generic default keeps the interface's private lexical names. */
@@ -1449,7 +1456,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
             generics.getFunctionSyntax(defaults.begin()->first));
   ASSERT_TRUE(generics.instantiateGenericMethod(analyzer, owner, "value",
                                                 {Types::Int64()}));
-  EXPECT_NO_THROW(generics.analyzePendingBodies(analyzer));
+  EXPECT_NO_THROW(generics.analyzeQueuedSpecializations(analyzer));
 }
 
 /** Invalid class, function and method bodies fail only at the explicit drain.
@@ -1483,12 +1490,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
                 context.state().declarationRegistry.getDeclarationId(
                     results->getDeclarationPrototype(method))),
             Types::Int32());
-  EXPECT_TRUE(generics.hasPendingBodies());
+  EXPECT_TRUE(generics.hasQueuedSpecializations());
   auto* scope = context.scope();
   const auto file = context.currentSourceFileId();
   auto owner = context.getCurrentClass();
-  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
-  EXPECT_FALSE(generics.hasPendingBodies());
+  EXPECT_THROW(generics.analyzeQueuedSpecializations(analyzer),
+               sun::support::SunError);
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
   EXPECT_EQ(context.scope(), scope);
   EXPECT_EQ(context.currentSourceFileId(), file);
   EXPECT_EQ(context.getCurrentClass(), owner);
@@ -1504,11 +1512,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
     }
   )");
   function("standalone");
-  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
+  EXPECT_THROW(generics.analyzeQueuedSpecializations(analyzer),
+               sun::support::SunError);
   generics.instantiateGenericMethod(analyzer, context.lookupClass("Other"),
                                     "bad", {Types::Int32()});
-  EXPECT_THROW(generics.analyzePendingBodies(analyzer), sun::support::SunError);
-  EXPECT_FALSE(generics.hasPendingBodies());
+  EXPECT_THROW(generics.analyzeQueuedSpecializations(analyzer),
+               sun::support::SunError);
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
 }
 
 /** A drain handles recursive cache hits and newly requested bodies exactly
@@ -1532,8 +1542,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
            ->getBody()
            .getBody()
            .back()));
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
   EXPECT_TRUE(analyzer.context().expressionFacts().get(
       *results->getDeclarationSyntax<sun::ast::FunctionAST>(first)
            ->getBody()
@@ -1541,8 +1551,132 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
            .back()));
   function("first");
   function("second");
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
-  EXPECT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
+  EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
+}
+
+/** Module drains leave newly discovered foreign work for the next dispatch. */
+TEST_F(TypeAnalysis_SpecializationBodies, DrainsBodiesByDefinitionModule) {
+  prepare(R"(
+    module caller {
+      /** Requests a specialization owned by another logical module. */
+      public function first<T>() i32 { return library.second<T>(); }
+    }
+    module library {
+      /** Reuses the caller's prepared contract without requeuing its body. */
+      public function second<T>() i32 { return caller.first<T>(); }
+    }
+  )");
+  DeclarationId first;
+  {
+    SemanticContext::ScopeSwitchGuard scope(
+        context, context.lookupModuleScope("caller"));
+    first = function("first");
+  }
+  auto& generics = analyzer.generics();
+  const auto callerModule =
+      results->declarationRegistry.getDeclarationRecord(first).module;
+  ASSERT_TRUE(callerModule);
+  const auto initialModules = generics.getQueuedSpecializationModules();
+  EXPECT_EQ(initialModules, (std::vector<DeclarationId>{callerModule}));
+  ASSERT_NO_THROW(
+      generics.analyzeQueuedSpecializations(analyzer, callerModule));
+  const auto remainingModules = generics.getQueuedSpecializationModules();
+  ASSERT_EQ(remainingModules.size(), 1u);
+  EXPECT_NE(remainingModules.front(), callerModule);
+  EXPECT_EQ(initialModules, (std::vector<DeclarationId>{callerModule}));
+
+  // Repeating a completed module cannot consume another module's queued work.
+  ASSERT_NO_THROW(
+      generics.analyzeQueuedSpecializations(analyzer, callerModule));
+  EXPECT_EQ(generics.getQueuedSpecializationModules(), remainingModules);
+  ASSERT_NO_THROW(generics.analyzeQueuedSpecializations(
+      analyzer, remainingModules.front()));
+  EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
+}
+
+/** Root and nested modules stay distinct while reopened fragments share work.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, GroupsReopenedModuleBodies) {
+  prepare(R"(
+    /** Supplies a specialization outside any explicit module. */
+    function root<T>() i32 { return 0; }
+    module library {
+      /** Belongs to the first fragment. */
+      function first<T>() i32 { return 1; }
+      module nested {
+        /** Belongs to its own logical module. */
+        function inner<T>() i32 { return 2; }
+      }
+    }
+    module library {
+      /** Belongs to the reopened fragment. */
+      function second<T>() i32 { return 3; }
+    }
+  )");
+  const auto root = function("root");
+  DeclarationId first;
+  DeclarationId second;
+  DeclarationId inner;
+  {
+    SemanticContext::ScopeSwitchGuard scope(
+        context, context.lookupModuleScope("library"));
+    first = function("first");
+    second = function("second");
+    SemanticContext::ScopeSwitchGuard nestedScope(
+        context, context.lookupModuleScope("nested"));
+    inner = function("inner");
+  }
+  const auto& declarations = results->declarationRegistry;
+  const auto rootModule = declarations.getDeclarationRecord(root).module;
+  const auto libraryModule = declarations.getDeclarationRecord(first).module;
+  const auto nestedModule = declarations.getDeclarationRecord(inner).module;
+  EXPECT_EQ(declarations.getDeclarationRecord(second).module, libraryModule);
+  EXPECT_NE(rootModule, libraryModule);
+  EXPECT_NE(nestedModule, libraryModule);
+  auto& generics = analyzer.generics();
+  ASSERT_EQ(generics.getQueuedSpecializationModules().size(), 3u);
+  ASSERT_NO_THROW(
+      generics.analyzeQueuedSpecializations(analyzer, libraryModule));
+  EXPECT_EQ(generics.getQueuedSpecializationModules().size(), 2u);
+  ASSERT_NO_THROW(generics.analyzeQueuedSpecializations(analyzer, rootModule));
+  EXPECT_EQ(generics.getQueuedSpecializationModules(),
+            (std::vector<DeclarationId>{nestedModule}));
+  ASSERT_NO_THROW(generics.analyzeQueuedSpecializations(analyzer));
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** A serial drain preserves request order and fails every remaining module. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreservesBodyFailureAcrossModuleQueues) {
+  prepare(R"(
+    module earlier {
+      /** Must inherit the failure from the body requested first. */
+      function bad<T>() i32 { return missingEarlier; }
+    }
+    module later {
+      /** Is requested first despite its later module declaration. */
+      function bad<T>() i32 { return missingLater; }
+    }
+  )");
+  {
+    SemanticContext::ScopeSwitchGuard scope(context,
+                                            context.lookupModuleScope("later"));
+    function("bad");
+  }
+  {
+    SemanticContext::ScopeSwitchGuard scope(
+        context, context.lookupModuleScope("earlier"));
+    function("bad");
+  }
+  auto& generics = analyzer.generics();
+  ASSERT_EQ(generics.getQueuedSpecializationModules().size(), 2u);
+  EXPECT_SUN_ERROR_WITH_MESSAGE(generics.analyzeQueuedSpecializations(analyzer),
+                                "missingLater");
+  EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
+  SemanticContext::ScopeSwitchGuard scope(context,
+                                          context.lookupModuleScope("earlier"));
+  EXPECT_SUN_ERROR_WITH_MESSAGE(function("bad"), "missingLater");
 }
 
 /** Constructor initialization checks remain deferred along with class bodies.
@@ -1558,9 +1692,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConstructorChecksWaitUntilDrain) {
   )");
   ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
       analyzer, "Box", {Types::Int32()}));
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
+  EXPECT_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer),
                sun::support::SunError);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Nested declaration collection is restored independently of body scheduling.
@@ -1585,10 +1719,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, AnalysisFailureDiscardsPendingJobs) {
     function queued<T>() i32 { return missing; }
   )");
   function("queued");
-  EXPECT_TRUE(analyzer.generics().hasPendingBodies());
+  EXPECT_TRUE(analyzer.generics().hasQueuedSpecializations());
   EXPECT_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')),
                sun::support::SunError);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Compiled instances and symbolic class shapes never enqueue concrete bodies.
@@ -1610,7 +1744,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
           .getTypeParameters()[0]);
   ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
       analyzer, *generic, {parameter}));
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 
   PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
                                            std::string(64, 'a'));
@@ -1625,7 +1759,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
           .encoding());
   ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
       analyzer, *generic, {Types::Int32()}));
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** One drain follows work discovered across every kind of specialization job.
@@ -1647,15 +1781,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsClassFunctionAndMethodChain) {
     }
   )");
   function("start");
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies(analyzer));
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
   function("finish");
   auto box = analyzer.generics().instantiateGenericClass(analyzer, "Box",
                                                          {Types::Int32()});
   auto method = analyzer.generics().instantiateGenericMethod(
       analyzer, box, "answer", {Types::Int32()});
   ASSERT_TRUE(method);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** A callable with unresolved type arguments does not create a concrete body
@@ -1675,7 +1809,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
   auto callable = analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("identity"), {parameter});
   EXPECT_FALSE(callable);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** A free generic function called by a method does not gain a receiver. */
@@ -1692,9 +1826,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, FreeCallableDoesNotInheritThis) {
   )");
   analyzer.generics().instantiateGenericMethod(
       analyzer, context.lookupClass("Owner"), "call", {Types::Int32()});
-  EXPECT_THROW(analyzer.generics().analyzePendingBodies(analyzer),
+  EXPECT_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer),
                sun::support::SunError);
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Signature specializations do not enter bodies until source analysis starts.
@@ -1820,13 +1954,13 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto callable = function("value");
   SemanticContext::CollectDeclarationsGuard collection(context);
   try {
-    analyzer.generics().analyzePendingBodies(analyzer);
+    analyzer.generics().analyzeQueuedSpecializations(analyzer);
     FAIL() << "Expected the specialization drain to reject body entry";
   } catch (const sun::support::SunError& error) {
     EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
               std::string::npos);
   }
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
   EXPECT_FALSE(context.expressionFacts().get(
       *results->getDeclarationSyntax<sun::ast::FunctionAST>(callable)
            ->getBody()
@@ -2050,6 +2184,57 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersUnnamedTypeRequest) {
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
 
+/** Constraint failure retains the first request's identity and diagnostic. */
+TEST_P(TypeAnalysis_SpecializationReservation,
+       ReservesBeforeConstraintFailure) {
+  prepare(GetParam());
+  const auto source =
+      results->declarationRegistry.getDeclarationId(*tree->getBody().front());
+  auto& specializer = analyzer.generics();
+  const SpecializationKey key{source, {}, {Types::Bool()}, std::nullopt};
+  ASSERT_FALSE(specializer.findSpecialization(key));
+  sun::ast::TypeAnnotation annotation("Constrained");
+  annotation.typeArguments.push_back(
+      std::make_unique<sun::ast::TypeAnnotation>("bool"));
+  /** Resolve the written type through the selected nominal specialization path.
+   */
+  const auto request = [&] {
+    analyzer.typeResolver().typeAnnotationToType(annotation);
+  };
+  EXPECT_SUN_ERROR_WITH_MESSAGE(request(), "does not satisfy constraint");
+  DeclarationId reserved;
+  for (const auto id : results->declarationRegistry.getDeclarationIds()) {
+    if (specializer.getSpecialization(id) == key) {
+      EXPECT_FALSE(reserved) << "A request must reserve only one local ID";
+      reserved = id;
+    }
+  }
+  ASSERT_TRUE(reserved);
+  EXPECT_FALSE(specializer.isPreparing(reserved));
+  EXPECT_FALSE(specializer.hasQueuedSpecializations());
+  const auto count = results->declarationRegistry.size();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(request(), "does not satisfy constraint");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(specializer.reserveSpecialization(key),
+                                "does not satisfy constraint");
+  EXPECT_EQ(results->declarationRegistry.size(), count);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NominalKinds, TypeAnalysis_SpecializationReservation,
+    ::testing::Values(
+        R"(
+          /** Rejects a nonnumeric argument before preparing members. */
+          class Constrained<T: _Numeric> { var value: T; }
+        )",
+        R"(
+          /** Rejects a nonnumeric argument before preparing requirements. */
+          interface Constrained<T: _Numeric> { public var value: T; }
+        )",
+        R"(
+          /** Rejects a nonnumeric argument before preparing payloads. */
+          enum Constrained<T: _Numeric> { Some(T), None }
+        )"));
+
 /** Instance snapshots select retained syntax for one template. */
 TEST_F(TypeAnalysis_SpecializationBodies, IndexesRetainedInstancesByTemplate) {
   prepare(R"(
@@ -2155,7 +2340,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsRetainBodyFailure) {
   ASSERT_EQ(instances.size(), 1u);
   std::exception_ptr original;
   try {
-    results->specializer.analyzePendingBodies(analyzer);
+    results->specializer.analyzeQueuedSpecializations(analyzer);
   } catch (const sun::support::SunError&) {
     original = std::current_exception();
   }
@@ -2180,5 +2365,5 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsRetainBodyFailure) {
   for (const auto& failure : failures) {
     EXPECT_EQ(failure, original);
   }
-  EXPECT_FALSE(results->specializer.hasPendingBodies());
+  EXPECT_FALSE(results->specializer.hasQueuedSpecializations());
 }

@@ -1,6 +1,7 @@
 /** @file Session-owned specialization creation and syntax storage. */
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <exception>
 #include <map>
@@ -26,7 +27,8 @@ class SemanticContext;
  * analyzed in the scope the template was declared in, so names inside a
  * template resolve as written at the definition site rather than at the call
  * site that triggered the instantiation. Instantiation returns prepared
- * signatures immediately; bodies are always queued until analyzePendingBodies.
+ * signatures immediately; bodies are always queued until
+ * analyzeQueuedSpecializations.
  * For example, concurrent requests for Box<i32> share one reserved declaration
  * and AST. All service calls are serialized; recursive requests on the same
  * thread can use unfinished signatures. Direct mutation of shared analysis
@@ -34,44 +36,52 @@ class SemanticContext;
  * Worker contexts and defining scopes must outlive their deferred body work.
  */
 class GenericSpecializer {
-  /** A deferred body identified in this context's construction storage.
-   * For example, a method job retains its receiver's type and declaration ID.
-   */
-  struct PendingBody {
-    DeclarationId declaration;
-    std::shared_ptr<sun::types::ClassType> ownerClass;
-    bool isMethod = false;
-  };
-
   /** Progress of a specialization's signature, independent of body checking. */
   enum class PreparationState { Reserved, Preparing, Ready };
 
-  /** One reserved instance or generated member retained by the service. */
-  struct Entry {
+  /** One reserved instance or generated member, including deferred body work.
+   * For example, a method instance retains its receiver until body analysis
+   * claims it. Module queues refer to this record by declaration local ID.
+   */
+  struct SpecializationEntry {
+    /** Original template or member declaration local ID. */
     DeclarationId source;
+    /** Request identity; absent for generated members. */
     std::optional<SpecializationKey> key;
+    /** Generated syntax retained for analysis and diagnostics. */
     std::shared_ptr<sun::ast::ExprAST> syntax;
+    /** Signature preparation progress, independent of body analysis. */
     PreparationState preparation = PreparationState::Reserved;
+    /** Saved failure rethrown on subsequent requests. */
     std::exception_ptr failure;
+    /** Whether body analysis was ever queued; stays true after draining. */
+    bool bodyAnalysisScheduled = false;
+    /** Class context retained until body analysis or queue discard. */
+    std::shared_ptr<sun::types::ClassType> ownerClass;
+    /** Whether deferred callable analysis uses method semantics. */
+    bool isMethod = false;
+    /** Order of body-analysis queue registration, valid only once scheduled. */
+    size_t queueOrder = 0;
   };
 
   /** Restore recursive preparation state and publish successful signatures.
    * For example, a recursive lookup must leave its caller marked Preparing.
    */
-  class SignaturePreparation {
-    Entry &entry_;
+  class SignaturePreparationGuard {
+    SpecializationEntry &entry_;
     PreparationState previous_;
     int exceptionCount_;
 
    public:
     /** Mark an entry Preparing while remembering the enclosing request. */
-    explicit SignaturePreparation(Entry &entry);
+    explicit SignaturePreparationGuard(SpecializationEntry &entry);
     /** Publish success, or restore the enclosing state during unwinding. */
-    ~SignaturePreparation();
+    ~SignaturePreparationGuard();
     /** Keep one guard responsible for completing its entry. */
-    SignaturePreparation(const SignaturePreparation &) = delete;
+    SignaturePreparationGuard(const SignaturePreparationGuard &) = delete;
     /** Prevent transferring responsibility for an active preparation. */
-    SignaturePreparation &operator=(const SignaturePreparation &) = delete;
+    SignaturePreparationGuard &operator=(const SignaturePreparationGuard &) =
+        delete;
     /** Expose a finished signature before constructing its semantic contract.
      */
     void finish();
@@ -84,12 +94,17 @@ class GenericSpecializer {
   mutable std::recursive_mutex mutex_;
   std::unordered_map<SpecializationKey, DeclarationId, SpecializationKeyHash>
       specializations_;
-  std::map<DeclarationId, Entry> entries_;
+  std::map<DeclarationId, SpecializationEntry> entries_;
   /** Retained syntax by template declaration local ID, excluding reservations
    * without syntax. Access is protected by mutex_, like entries_. */
   std::unordered_map<DeclarationId, std::vector<DeclarationId>>
       instancesByTemplate_;
-  std::deque<PendingBody> pendingBodies_;
+  /** Queued specializations grouped by their declaration's module local ID.
+   * An absent module local ID represents declarations at the source root.
+   * Queue order preserves the serial drain's original registration order.
+   */
+  std::map<DeclarationId, std::deque<DeclarationId>> queuedSpecializations_;
+  size_t nextQueueOrder_ = 0;
 
  public:
   /** Use session declarations, which must outlive the specializer. */
@@ -151,17 +166,30 @@ class GenericSpecializer {
   const GenericClassInfo *lookupGenericClassOf(
       SemanticAnalyzer &analyzer,
       const sun::types::ClassType &specialized) const;
-  /** Drain prepared specialization bodies in FIFO order, including new jobs.
-   * Direct instantiation callers must drain before consuming analyzed bodies.
-   * On failure, discard remaining work and preserve the original diagnostic.
+  /** Analyze queued bodies in registration order for all or one module.
+   * For example, selecting a caller's module leaves newly requested bodies
+   * from other modules queued. New work for the selected module is drained.
+   * Analysis remains serialized; failure discards every module's queue.
+   * @param analyzer Analyzer from this compilation session.
+   * @param module Selected module local ID; an absent local ID selects source
+   * root work, while std::nullopt selects all modules.
    */
-  void analyzePendingBodies(SemanticAnalyzer &analyzer);
+  void analyzeQueuedSpecializations(
+      SemanticAnalyzer &analyzer,
+      std::optional<DeclarationId> module = std::nullopt);
 
-  /** Discard pending work without analyzing it after a failed compilation. */
-  void discardPendingBodies();
+  /** Snapshot module local IDs with queued work, without scanning declarations.
+   * The returned local ID order is not a persistent output order. Imported
+   * bodies retain their existing module until synthetic owners are introduced.
+   * @return Independent module list; an absent local ID denotes source root.
+   */
+  std::vector<DeclarationId> getQueuedSpecializationModules() const;
+
+  /** Discard queued work without analyzing it after a failed compilation. */
+  void discardQueuedSpecializations();
 
   /** Whether prepared specializations still require body checking. */
-  bool hasPendingBodies() const;
+  bool hasQueuedSpecializations() const;
 
   // ---- Functions ---------------------------------------------------------
 
@@ -297,6 +325,24 @@ class GenericSpecializer {
       std::optional<sun::support::SourceLocation> loc);
 
  private:
+  /** Register a body once under its declaration's module, while holding mutex_.
+   * For example, repeated method requests share one queue entry.
+   * @param declaration Prepared specialization declaration local ID.
+   * @param ownerClass Receiver context retained until body analysis.
+   * @param isMethod Whether the specialization is a method.
+   */
+  void queueSpecialization(DeclarationId declaration,
+                           std::shared_ptr<sun::types::ClassType> ownerClass,
+                           bool isMethod = false);
+  /** Remove the earliest eligible specialization from the selected queues.
+   * For example, selecting module A leaves B's queued work untouched.
+   * Holds no references into queues after removal. Call while holding mutex_.
+   * @param analyzer Analyzer whose builder decides which bodies are needed.
+   * @param module Selected module local ID, or std::nullopt for all modules.
+   * @return Removed declaration local ID, or absent when no body is eligible.
+   */
+  DeclarationId takeQueuedSpecialization(SemanticAnalyzer &analyzer,
+                                         std::optional<DeclarationId> module);
   /** Copy one template's retained instances of the requested syntax kind.
    * For example, a class query omits function syntax. Holds mutex_ while
    * reading the index and entries.

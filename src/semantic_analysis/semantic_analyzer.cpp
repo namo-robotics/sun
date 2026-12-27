@@ -185,9 +185,9 @@ void SemanticAnalyzer::evaluateConstants() {
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
-  genericSpecializer_.analyzePendingBodies(*this);
+  genericSpecializer_.analyzeQueuedSpecializations(*this);
   passes::BodyAnalysisPass(*this).run(block);
-  genericSpecializer_.analyzePendingBodies(*this);
+  genericSpecializer_.analyzeQueuedSpecializations(*this);
 }
 
 void SemanticAnalyzer::evaluateGlobalInitializers(
@@ -315,7 +315,7 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
   /** Release partial output after success or a diagnostic; do not retry
    * analysis. */
   auto reset = llvm::make_scope_exit([&] {
-    genericSpecializer_.discardPendingBodies();
+    genericSpecializer_.discardQueuedSpecializations();
     builder_ = std::make_unique<program::SemanticUnitBuilder>(ctx_);
   });
   if (partial) {
@@ -335,7 +335,7 @@ std::unique_ptr<const program::SemanticUnit> SemanticAnalyzer::analyzeProgram(
              artifactHash);
     return runPhase(SemanticAnalysisPhase::PublishProgram, block, artifactHash);
   } catch (...) {
-    genericSpecializer_.discardPendingBodies();
+    genericSpecializer_.discardQueuedSpecializations();
     if (partial) {
       *partial = builder().takeConstructionSnapshot();
     }

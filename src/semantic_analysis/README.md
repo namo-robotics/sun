@@ -138,8 +138,8 @@ for each phase in order. Those phases invoke the following methods:
 6. `evaluateConstants()` calls `resolvePendingDeclarations()` to resolve required
    constants and contracts, analyzing prerequisite bodies as needed. It reports an
    error if declarations remain pending.
-7. `analyzeBodies()` calls `analyzePendingBodies()`, runs `BodyAnalysisPass`, then
-   calls `analyzePendingBodies()` again to check newly discovered specializations.
+7. `analyzeBodies()` drains queued specializations, runs `BodyAnalysisPass`, then
+   calls `analyzeQueuedSpecializations()` again for newly discovered work.
 8. `evaluateGlobalInitializers()` runs `GlobalInitializerEvaluationPass` and passes
    its decisions to `SemanticUnitBuilder::constructGlobalInitialization()`.
 9. `checkLibraryAssertions()` visits Moon library scopes and calls `analyzeExpr()`
@@ -154,7 +154,7 @@ The builder constructs records throughout these phases, not only at publication.
 Deferred work uses its recorded definition scope and source file, preserving
 visibility, shadowing, and file-local using statements.
 
-On failure, `analyzeProgram()` discards pending specialization bodies, calls
+On failure, `analyzeProgram()` discards queued specializations, calls
 `takeConstructionSnapshot()` if partial output was requested, and rethrows the
 exception. The driver runs borrow checking before code generation after successful
 publication.
@@ -258,8 +258,20 @@ contracts use the richer `DeclarationState` lifecycle described above.
 
 [GenericSpecializer](specialization/generic_specializer.h) owns generated syntax
 and reuses concrete instances requested with the same template and arguments.
-It reserves identities before resolving recursive contracts and retains prepared
-bodies for later analysis in their defining context.
+Requests reserve or reuse their declaration local ID before checking argument
+counts, constraints, or recursive contracts. Nominal requests inspect that
+entry's preparation state to reuse an active or ready instance. Validation
+failures stay attached to the reserved request and are rethrown on reuse.
+Callables without concrete arguments or supplied variadic packs remain deferred.
+
+Queued specializations are registered once under their declaration's module local
+ID. Queues hold declaration local IDs; `SpecializationEntry` retains syntax,
+preparation state, failure, and deferred receiver and scheduling data. Analysis
+uses the defining context and drains either one module or all modules, preserving
+queue order. Module queries snapshot only queue owners. Failure discards all
+remaining work. Analysis remains serial; imported definitions still use their
+recorded module, without synthetic import owners or worker dispatch.
+
 Instance queries use a template-declaration index of retained syntax instead of
 scanning every specialization. They return independent maps under the service
 lock, omit reservations without syntax, and preserve declaration local ID order.

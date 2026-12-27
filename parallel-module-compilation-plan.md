@@ -109,8 +109,8 @@ flowchart TD
     Modules --> Workers[Run synchronous module analysis and borrow checking on workers]
     Workers <-->|reserve and read published contracts| Registries[Thread-safe declaration and type registries]
     Workers <-->|prepare missing contracts on requesting thread| Specializer[Thread-safe specializer]
-    Specializer --> Pending[Pending specialization bodies by owner module]
-    Workers --> Drain[Driver joins the batch and dispatches pending bodies]
+    Specializer --> Pending[Queued specialization bodies by owner module]
+    Workers --> Drain[Driver joins the batch and dispatches queued specializations]
     Pending --> Drain
     Drain -->|more bodies discovered| Workers
     Drain -->|all work complete| Complete[Freeze module definition sets]
@@ -262,8 +262,8 @@ declarations and types, without rebuilding a whole-program contract snapshot.
 
 `Driver` owns the compilation session and one bounded compilation worker pool.
 The session owns published scopes, registries, specialization request records,
-pending body queues, and retained module contexts/results. The driver prepares
-contracts, submits module batches, drains generated work, advances to native
+queues, and retained module contexts/results. The driver prepares contracts,
+submits module batches, drains generated work, advances to native
 compilation, validates results, links, and invokes debug dumping. Workers never
 recursively invoke the driver's whole compilation pipeline.
 
@@ -280,7 +280,7 @@ the producing thread must already be executing contract preparation, not be a
 queued job behind waiting module tasks. Contract preparation never waits for a
 queued body. Record these waits and detect invalid dependency cycles explicitly.
 
-After the initial module batch joins, the driver takes the pending specialization
+After the initial module batch joins, the driver takes the queued specialization
 bodies and submits batches grouped by owner module. At most one body-analysis
 task may use a module context at once. New contracts are still prepared inline;
 newly discovered bodies are recorded for the next batch. Each specialization body
@@ -289,7 +289,7 @@ without saving its call stack or adding resumable analysis.
 
 Use synchronized request/queue accounting: reserve a request before construction,
 register any required body before the request is settled, and join all producers
-before testing for completion. Completion requires an empty pending-body queue,
+before testing for completion. Completion requires an empty specialization queue,
 no active producers, and no unresolved or failed contract requests. An empty queue
 while workers are active is not completion. Cancelled or failed work cannot count
 as successful completion. `--jobs 1` follows the same algorithm with inline
@@ -312,7 +312,7 @@ cycle detection for synchronous specialization requests.
 ## Implementation sequence
 
 Current progress: phase 1 is in progress. The serial analyzer has timed phases,
-body-entry guards, and an explicit pending specialization-body drain. Module
+body-entry guards, and an explicit queued specialization-body drain. Module
 aliases now resolve during declaration preparation, including forward chains,
 with cycle diagnostics and definition-site lookup. Explicit source-global types
 and bindings with immediately available types are prepared without visiting runtime
@@ -567,8 +567,8 @@ indexes for lookup. Any necessary whole-registry traversal must exclude concurre
 insertion or use a snapshot created under synchronization.
 
 Build on `GenericSpecializer`'s existing distinction between preparing signatures
-and queuing bodies for `analyzePendingBodies()`. Keep the body analyzer recursive
-and synchronous. Separate the shared request table from private construction
+and queuing bodies for `analyzeQueuedSpecializations()`. Keep the body analyzer
+recursive and synchronous. Separate the shared request table from private construction
 contexts; the service is not one thread or a global lock around all specialization.
 
 Canonical requests include the existing origin, enclosing instance, type arguments,
@@ -604,8 +604,8 @@ of which caller first requests them. For imported generic origins, create a
 synthetic specialization module per imported module identity in this compilation.
 Generated methods, lambdas, and cleanup helpers follow their owning declaration.
 The specializer reserves the owner and records its body once; worker assignment
-never determines ownership. The driver dispatches pending bodies in owner-module
-batches after current tasks join. Module results accept these additions until
+never determines ownership. The driver dispatches queued specializations in
+owner-module batches after current tasks join. Module results accept these additions until
 discovery closure, then become immutable.
 
 A reservation loser reuses the canonical entry and does not start duplicate
@@ -1064,7 +1064,7 @@ syntax for diagnostics. Results preserve declaration local ID ordering.
 Regression coverage checks template and syntax-kind filtering, reservations,
 independent snapshots, separate generic method owners, generated interface
 defaults, and retained syntax after body failure. This advances targeted lookup;
-per-module pending body queues, immutable contract publication, concurrent
+per-module specialization queues, immutable contract publication, concurrent
 registries, and module workers remain outstanding. No end-to-end speedup has
 been measured for this change.
 
@@ -1075,3 +1075,43 @@ access outside the sandbox after sandboxed linking failed with `Bad system call`
 Review cleanup shares the indexed traversal and syntax filtering between class
 and function queries. The focused index test omits duplicate class construction,
 request reuse, and body-deferral checks already covered by existing tests.
+
+### Queue specializations by logical module
+
+`GenericSpecializer` registers each deferred body once under its declaration's
+module local ID. Queues hold only declaration local IDs; `SpecializationEntry`
+retains syntax, preparation state, failure, and deferred receiver and scheduling
+data. Analysis selects one module or all modules, preserving queue order and
+leaving other owners' work queued. Queue selection is separate from body analysis.
+Claiming or discarding work releases its retained receiver context; failure
+clears every queue and preserves the original exception for subsequent requests.
+
+Regression coverage checks cross-module discovery and recursion, repeated module
+drains, independent snapshots, reopened fragments, nested modules, root work,
+and failure ordering across modules. Existing checks cover classes, methods,
+constructors, and imported bodies.
+
+Analysis remains serial under the service lock. Imported specializations retain
+their recorded module. Synthetic imported owners, driver-controlled batches,
+private construction contexts, concurrent publication, and module workers remain
+outstanding. Queue emptiness alone is not a concurrent completion barrier.
+No end-to-end speedup has been measured for this change.
+
+### Reserve specialization identities before contract preparation
+
+Nominal specialization requests reserve or reuse a declaration local ID before
+argument validation, constraint resolution, and contract preparation. They
+inspect that entry's state instead of performing a separate initial lookup.
+Class, interface, and enum views exist before constraints can make recursive
+requests. Generic methods also reserve before argument-count validation;
+function requests already did so. Abstract callable requests and missing
+variadic argument packs remain deferred.
+
+Constraint failures retain the reserved request and original diagnostic.
+Regressions exercise the same type-resolution request for class, interface,
+and enum declarations, checking reservation and failed retries. Existing
+recursive-type tests check reuse of the original declaration local ID.
+
+Validation after review cleanup: the full build, ten focused checks, and full
+CTest suite pass, with six tests skipped and two disabled. Builds and full CTest
+used access outside the sandbox; focused semantic checks passed inside it.
