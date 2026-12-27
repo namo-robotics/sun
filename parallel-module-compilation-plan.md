@@ -108,12 +108,13 @@ flowchart TD
     Prerequisites -->|contracts ready| Modules[Assign logical modules and definition owners]
     Modules --> Workers[Run synchronous module analysis and borrow checking on workers]
     Workers <-->|reserve and read published contracts| Registries[Thread-safe declaration and type registries]
-    Workers <-->|prepare missing contracts on requesting thread| Specializer[Thread-safe specializer]
-    Specializer --> Pending[Queued specialization bodies by owner module]
-    Workers --> Drain[Driver joins the batch and dispatches queued specializations]
-    Pending --> Drain
-    Drain -->|more bodies discovered| Workers
-    Drain -->|all work complete| Complete[Freeze module definition sets]
+    Workers <-->|prepare contracts and claim required bodies| Specializer[Thread-safe specializer]
+    Workers --> Specializations[Requesting tasks analyze claimed bodies in private contexts]
+    Specializations -->|nested requests| Specializer
+    Specializations --> Results[Publish bodies under their definition owners]
+    Workers --> Join[Driver joins tasks after their owned work completes]
+    Results --> Join
+    Join --> Complete[Freeze module definition sets]
     Complete --> IR[Emit one LLVM module per logical Sun module in parallel]
     IR --> Summaries[Resolve imports and prepare ThinLTO summaries]
     Summaries --> Native[Optimize and emit one object per module in parallel]
@@ -168,8 +169,9 @@ graphics.text analysis context
 `SemanticContext::currentScope_` always points into its context's private
 subtree, starting at its private module-analysis root. Entering and leaving
 scopes updates only that context. The subtree belongs to the module analysis
-task, not to an operating-system thread. A later body batch for that module may
-run on a different worker, but its context is used by only one task at a time.
+task, not to an operating-system thread. Each private context is used by only
+one task at a time. Specializations checked by another module's task have
+separate private contexts rather than borrowing this module's analysis scopes.
 Function-body analysis runs synchronously without suspension or continuations.
 
 Lookup searches private lexical bindings and then follows a read-only reference
@@ -193,7 +195,9 @@ Build a unified debug view at dump time rather than maintaining a globally
 mutable analysis-scope tree. When dumping is enabled, retain module analysis
 contexts, source mappings, and any separate specialization contexts until the
 dump completes. Each context records its owning module declaration local ID,
-private scope root, source information, and completion/failure status.
+private scope root, source information, and completion/failure status. For a
+specialization checked by B on behalf of A, the module association is A's
+definition ownership, not B's analysis responsibility.
 
 After successful analysis, or after cancellation and joining workers on an
 error, pass the published module hierarchy and retained contexts to the dumper.
@@ -262,10 +266,10 @@ declarations and types, without rebuilding a whole-program contract snapshot.
 
 `Driver` owns the compilation session and one bounded compilation worker pool.
 The session owns published scopes, registries, specialization request records,
-queues, and retained module contexts/results. The driver prepares contracts,
-submits module batches, drains generated work, advances to native
-compilation, validates results, links, and invokes debug dumping. Workers never
-recursively invoke the driver's whole compilation pipeline.
+and retained module and specialization contexts/results. The driver prepares
+contracts, submits module tasks, joins their source and generated work, advances
+to native compilation, validates results, links, and invokes debug dumping.
+Workers never recursively invoke the driver's whole compilation pipeline.
 
 The pool only executes submitted tasks within `--jobs`, affinity, quotas, and
 memory limits, and supports cancellation and joining. It does not suspend body
@@ -280,36 +284,73 @@ the producing thread must already be executing contract preparation, not be a
 queued job behind waiting module tasks. Contract preparation never waits for a
 queued body. Record these waits and detect invalid dependency cycles explicitly.
 
-After the initial module batch joins, the driver takes the queued specialization
-bodies and submits batches grouped by owner module. At most one body-analysis
-task may use a module context at once. New contracts are still prepared inline;
-newly discovered bodies are recorded for the next batch. Each specialization body
-is claimed exactly once. This preserves the existing recursive body analyzer
-without saving its call stack or adding resumable analysis.
+The task that first requests a required specialization body claims responsibility
+for analyzing it. Definition ownership does not determine the executing worker.
+For example, module A defines `Box<T>`. B's worker first requests `A.Box<i32>`,
+reserves its canonical entry, prepares and publishes its type and member
+contracts, and takes responsibility for checking its required bodies. If C then
+requests `A.Box<i32>`, it receives the same declaration local ID and published
+contracts. C neither repeats body analysis nor waits for B's body checking. If
+C arrives before contract publication, it waits only for that contract. A's
+ordinary module task can still be running throughout this sequence.
 
-Use synchronized request/queue accounting: reserve a request before construction,
-register any required body before the request is settled, and join all producers
-before testing for completion. Completion requires an empty specialization queue,
-no active producers, and no unresolved or failed contract requests. An empty queue
-while workers are active is not completion. Cancelled or failed work cannot count
-as successful completion. `--jobs 1` follows the same algorithm with inline
-contract preparation and later body batches, without waiting for itself.
+B analyzes the specialization in its own private construction context rooted
+at A's definition-site scope; it never enters A's mutable module analysis
+context. The completed definition belongs to A for emission. If B's body
+analysis fails after C has reused the contract, the session fails and no final
+artifact is published. Contract reuse does not imply body-checking success.
+
+Publish the contract before checking its body. Other requesters can immediately
+use that contract without waiting for body completion. Recursive requests reuse
+the contract and cannot claim the body a second time. Once B has claimed a
+body, later requests from C leave that responsibility with B, whether the body
+is pending, being analyzed, or complete. The requesting task may
+check the body synchronously after preparation is complete, or retain it in its
+own pending work until its current analysis reaches a safe boundary. It must
+finish all claimed bodies, including nested discoveries, before completing. Do
+not send this work to the defining module's worker or introduce owner-module
+body dispatch rounds. At most one task uses any private context at a time.
+
+Bodies discovered during serial contract preparation remain unclaimed until
+body analysis is allowed. The driver assigns required unclaimed bodies to initial
+worker tasks. An imported body whose contract is available but whose definition
+is not needed stays unclaimed; the task that first needs its definition claims
+it even if another task originally prepared its contract.
+
+Use synchronized request and body accounting: reserve a request before
+construction, record body responsibility before publishing the contract, and
+join all producers before testing for completion. Completion requires no
+unclaimed required bodies, no pending or active claimed bodies, no active
+producers, and no unresolved or failed contract requests. Cancelled or failed
+work cannot count as successful completion. A failed task marks its unfinished
+body claims failed and cancels the session; another requester cannot mistake
+those claims for completed work. `--jobs 1` follows the same algorithm
+with inline contract preparation and task-owned body analysis, without waiting
+for itself.
 
 Freeze module definition sets only after all recursively discovered bodies and
 initializer work finish. This barrier prevents a late specialization request from
-adding a definition to an already emitted module. Body tasks publish results to
-their owner; synchronous contract preparation on another module's worker never
-mutates that owner's private analysis context. On error, the driver cancels work,
+adding a definition to an already emitted module. Tasks publish immutable bodies
+through the session under their definition owners; preparing or checking a
+specialization on another module's worker never mutates that owner's private
+analysis context or builder. On error, the driver cancels work,
 wakes contract waiters, joins workers, and retains valid contexts for a requested
 partial debug dump. No final artifact is published.
 
-Batch boundaries and publication waits may leave workers idle. Measure their
-cost before proposing incremental work dispatch or resumable analysis. A
+Uneven task-owned specialization work and publication waits may leave workers
+idle. Measure their cost before proposing work transfer or resumable analysis. A
 module-call topological sort is unnecessary because ordinary calls consume ready
 contracts. Use dependency ordering for actual contract/layout requirements and
 cycle detection for synchronous specialization requests.
 
 ## Implementation sequence
+
+Scheduling policy: required specialization bodies belong to the requesting
+analysis task, while their generated definitions retain the generic origin's
+module ownership. The existing serial per-module queues and bounded drains
+below describe serial staging. The next steps are private specialization
+contexts and independent contract publication, with body work staying on the
+requesting task.
 
 Current progress: phase 1 is in progress. The serial analyzer has timed phases,
 body-entry guards, and an explicit queued specialization-body drain. Module
@@ -561,9 +602,10 @@ unfinished object. Preserve existing persistent identity recipes, scope lookup,
 and visibility rules.
 Workers may add generated or body-local declarations and types through these
 APIs; body-local names remain in their owner's scope, not global module lookup.
-Schedule discovered bodies through per-module pending queues; do not scan or
-copy the entire declaration registry to discover work for each batch. Use targeted
-indexes for lookup. Any necessary whole-registry traversal must exclude concurrent
+Track claimed bodies in the requesting task's pending work, separately from
+their definition-owner module local IDs. Do not scan or copy the entire
+declaration registry to discover work. Use targeted indexes for lookup. Any
+necessary whole-registry traversal must exclude concurrent
 insertion or use a snapshot created under synchronization.
 
 Build on `GenericSpecializer`'s existing distinction between preparing signatures
@@ -572,18 +614,27 @@ recursive and synchronous. Separate the shared request table from private constr
 contexts; the service is not one thread or a global lock around all specialization.
 
 Canonical requests include the existing origin, enclosing instance, type arguments,
-and variadic arguments. A request follows these rules:
+and variadic arguments. Failed entries rethrow their recorded failure, including
+failures that occurred after contract publication. A request follows these rules:
 
-1. If its contract is ready, return the canonical declaration local ID immediately.
+1. If its contract is ready, return the canonical declaration local ID without
+   waiting for its body. If the caller needs an unclaimed body, atomically assign
+   that body to the requesting task before returning. If another task already
+   owns the body, or its analysis is complete, reuse the contract without
+   waiting for, taking over, or repeating that analysis.
 2. If absent, atomically reserve the entry and become its construction owner.
    Prepare the contract on this same thread in a private context using the
    template's definition-site scope. Release registry locks before construction.
-3. Register its specialized body in the owner's pending queue exactly once and
-   publish the completed immutable contract. Continue analyzing the caller using
-   that contract; do not analyze the specialized body recursively at the call site.
+3. Record the requesting task's responsibility for any required body exactly
+   once, then publish the completed immutable contract. Check the body in a
+   private specialization context after contract preparation has finished, or
+   defer it within that task until a safe analysis boundary. During serial
+   declaration collection, record required body work without checking it.
 4. If another thread owns construction, wait for that entry to become ready or
    failed, releasing locks while waiting. Publication/failure/cancellation wakes
-   all waiters. Never queue contract preparation behind potentially blocked callers.
+   all waiters. After publication, apply the ready-contract rule above; waiting
+   does not give the requester responsibility for an already claimed body.
+   Never queue contract preparation behind potentially blocked callers.
 
 Track active contract-construction dependencies, including same-thread recursion
 and cross-thread waits. A legal recursive reference can use a reserved identity
@@ -603,10 +654,11 @@ Assign source specializations to their generic origin's logical module, regardle
 of which caller first requests them. For imported generic origins, create a
 synthetic specialization module per imported module identity in this compilation.
 Generated methods, lambdas, and cleanup helpers follow their owning declaration.
-The specializer reserves the owner and records its body once; worker assignment
-never determines ownership. The driver dispatches queued specializations in
-owner-module batches after current tasks join. Module results accept these additions until
-discovery closure, then become immutable.
+The specializer records definition ownership and body-analysis responsibility
+separately. The requesting task checks each claimed body; its worker assignment
+never determines the module that owns the generated definition. The session
+accepts immutable body results under that module until discovery closure, then
+freezes its definition set. No handoff to that module's analysis task is needed.
 
 A reservation loser reuses the canonical entry and does not start duplicate
 contract construction or enqueue another body. Type interning likewise discards
@@ -694,8 +746,8 @@ work, not an implied benefit already delivered by separate compilation.
 Implement driver/pool timing with the initial worker infrastructure, before
 performance comparisons. Propagate `TimingBinding` and record logical module
 identity, requested/effective workers, queue delay, contract publication waits,
-inline contract preparation, body analysis, specialization batches, registry
-contention, batch idle time, completion barriers, borrow checking, IR emission,
+inline contract preparation, body analysis, specialization work per task,
+registry contention, worker idle time, completion barriers, borrow checking, IR emission,
 summary/import planning, and object emission.
 Preserve aggregate stage labels and version metadata if needed. Record critical
 path, total CPU work, memory, object counts, and module size distribution.
@@ -727,8 +779,8 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 - Inner-module lookup of outer types while the outer module's body task is
   unfinished, preserving private-name access rules, shadowing, and per-file imports.
 - Private scope ownership and independent `currentScope_` values, including
-  successive module batches on different threads with no concurrent context use
-  and no private children attached to shared scopes.
+  specialization contexts on a different worker from their defining module,
+  with no concurrent context use or private children attached to shared scopes.
 - Deterministic combined scope dumps after workers join, covering nested and
   reopened modules, specialization contexts, and links without duplicate nodes.
 - Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
@@ -736,14 +788,24 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 - No body analysis during top-level preparation, including specializations in
   signatures and fields; pending contracts use an explicit `evaluateConstants` phase.
   Ordinary initializer calls do not trigger prerequisite body checks.
-- Cached specialization contracts return immediately; new contracts are prepared
-  inline and bodies run only in later owner-module batches, including `--jobs 1`.
-- A specialization requested from several modules, recursive and imported
-  generics, nested lambdas, generated methods, and deterministic persistent IDs.
+- Cached specialization contracts return without waiting for bodies; new contracts
+  are prepared inline and required bodies are checked by the requesting task,
+  including `--jobs 1`. A worker requesting B's specialization can complete it
+  while B's ordinary body task is unfinished, without touching B's private context.
+- Competing requests claim a required body exactly once, including a body first
+  prepared during serial collection or an imported body first needed later.
+  Recursive requests reuse contracts without duplicate body analysis.
+- The A/B/C case: B prepares A's type specialization while A is still compiling;
+  C requests it both before and after contract publication. C reuses the same
+  declaration local ID and contracts, with one body analysis by B. Keep B's
+  body checking unfinished while verifying that C's ready-contract lookup returns.
+- Recursive and imported generics, nested lambdas, generated methods, and
+  deterministic persistent IDs regardless of which requester wins reservation.
 - Cross-thread publication waits, same-thread recursion, actual contract cycles,
   and failure/cancellation wakeups without registry locks held while waiting.
-- Driver completion accounting with late body registration and multiple rounds
-  of discovered bodies, with one analysis and emission owner per definition.
+- Driver completion accounting with late body claims and nested discoveries,
+  with one responsible analysis task and one definition-owner module per body.
+  A body failure after contract publication cancels the build and prevents emission.
 - Concurrent registry growth, canonical type interning, contract visibility,
   publication failures waking dependents, and no observation of partial records.
 - Late specialization requests targeting an otherwise completed module; freeze
@@ -783,7 +845,7 @@ full 288-build cross-language suite for milestones.
 
 Report elapsed medians/ranges, CPU time, peak memory, semantic task counts,
 effective workers, serial contract work, specialization requests/deduplication,
-registry contention, contract publication waits, batch idle time, pending declaration and prerequisite body
+registry contention, contract publication waits, worker idle time, pending declaration and prerequisite body
 counts, native-unit counts, preparation time,
 executable size, and runtime checks. Include a large module, many tiny modules,
 and skewed module sizes to expose the limits of module-level concurrency. Include
@@ -1064,7 +1126,7 @@ syntax for diagnostics. Results preserve declaration local ID ordering.
 Regression coverage checks template and syntax-kind filtering, reservations,
 independent snapshots, separate generic method owners, generated interface
 defaults, and retained syntax after body failure. This advances targeted lookup;
-per-module specialization queues, immutable contract publication, concurrent
+requesting-task body responsibility, immutable contract publication, concurrent
 registries, and module workers remain outstanding. No end-to-end speedup has
 been measured for this change.
 
@@ -1092,9 +1154,10 @@ and failure ordering across modules. Existing checks cover classes, methods,
 constructors, and imported bodies.
 
 Analysis remains serial under the service lock. Imported specializations retain
-their recorded module. Synthetic imported owners, driver-controlled batches,
-private construction contexts, concurrent publication, and module workers remain
-outstanding. Queue emptiness alone is not a concurrent completion barrier.
+their recorded module. These queues implement serial staging; the target policy
+assigns required bodies to requesting tasks rather than defining-module workers.
+Synthetic imported owners, private construction contexts, concurrent publication,
+and module workers remain outstanding. Queue emptiness alone is not a concurrent completion barrier.
 No end-to-end speedup has been measured for this change.
 
 ### Reserve specialization identities before contract preparation
@@ -1154,10 +1217,12 @@ contract reuse, failure deferred to the discovered body's batch, module selectio
 and failures affecting both owned and newly pending work. A zero result means no
 selected work was eligible; it is not a session completion barrier.
 
-This provides a bounded operation for future driver dispatch. Analysis still
-uses the service lock and shared frontend state. Driver-controlled module tasks,
-private construction contexts, concurrent publication, and module workers remain
-outstanding. No end-to-end speedup has been measured.
+This provides a bounded serial drain. Under the revised scheduling policy,
+specialization bodies will remain the requesting task's responsibility rather
+than becoming driver-dispatched owner-module batches. Analysis still uses the
+service lock and shared frontend state. Private construction contexts,
+concurrent publication, and module workers remain outstanding. No end-to-end
+speedup has been measured.
 
 Review cleanup names the owned queues `currentBatch` and the waiting work
 `pendingSpecializations_`. The discovery regression uses two mutually recursive
@@ -1168,3 +1233,36 @@ Validation after cleanup: the full build, eight focused checks, and full CTest s
 with six tests skipped and two disabled. Focused checks passed inside the
 sandbox; the build and full suite used access outside it for compiler-cache
 writes and native linking and execution.
+
+### Retain specialization body responsibility with the requester
+
+`SpecializationEntry` now records the requesting analysis context responsible
+for a queued body, independently of its definition-owner module. Later requests
+reuse the canonical specialization without taking over its body. A drain selects
+only that analyzer's bodies or eligible unclaimed bodies; new discoveries retain
+the same requesting context. Declaration collection and unused imported contracts
+leave bodies unclaimed until needed. Existing serial module filters remain
+available without determining which analyzer may check a claimed body.
+
+Additional analyzers in a session reuse its intrinsic declaration local IDs
+instead of registering replacements. Regressions use separate requesting
+analyzers to check A's type specialization prepared by B and reused by C,
+collection-time claims, nested discovery, generated interface defaults, and
+shared failures after contract reuse. Reusing an interface also claims eligible
+default bodies and rethrows any retained failure from those bodies.
+
+This implements requester responsibility in the existing serial service. The
+service lock still covers contract preparation and body analysis; these tests do
+not establish that C can read a contract concurrently with B's body checking.
+Private specialization contexts, synchronized publication, and module workers
+remain outstanding. Contexts and defining scopes must outlive their queued work.
+
+Review cleanup shares intrinsic name binding and queue claiming paths. Cached
+requests claim bodies after selecting their contracts. The existing recursive
+batch regression also covers collection-time claims, replacing the separate
+case while preserving checks for deferred discovery and requester ownership.
+
+Validation after cleanup: the full build, eight focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Focused checks passed inside the
+sandbox; the build and full suite used access outside it for native linking
+and execution. Compiler caching was disabled for the build.

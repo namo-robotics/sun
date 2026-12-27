@@ -239,18 +239,36 @@ GenericSpecializer::getFunctionInstances(
 }
 
 void GenericSpecializer::queueSpecialization(
-    DeclarationId declaration, std::shared_ptr<ClassType> ownerClass,
-    bool isMethod) {
+    SemanticAnalyzer& analyzer, DeclarationId declaration,
+    std::shared_ptr<ClassType> ownerClass, bool isMethod) {
   auto& entry = entries_.at(declaration);
-  if (entry.bodyAnalysisScheduled) {
+  if (!entry.bodyAnalysisScheduled) {
+    const auto module = declarations_.getDeclarationRecord(declaration).module;
+    entry.ownerClass = std::move(ownerClass);
+    entry.isMethod = isMethod;
+    entry.queueOrder = nextQueueOrder_++;
+    pendingSpecializations_[module].push_back(declaration);
+    entry.bodyAnalysisScheduled = true;
+  }
+  claimSpecializationBody(getContext(analyzer), declaration,
+                          analyzer.builder().needsSemanticBody(declaration));
+}
+
+void GenericSpecializer::claimSpecializationBody(const SemanticContext& context,
+                                                 DeclarationId declaration,
+                                                 bool needsBody) {
+  const auto found = entries_.find(declaration);
+  if (found == entries_.end()) {
     return;
   }
-  const auto module = declarations_.getDeclarationRecord(declaration).module;
-  entry.ownerClass = std::move(ownerClass);
-  entry.isMethod = isMethod;
-  entry.queueOrder = nextQueueOrder_++;
-  pendingSpecializations_[module].push_back(declaration);
-  entry.bodyAnalysisScheduled = true;
+  auto& entry = found->second;
+  if (entry.failure) {
+    std::rethrow_exception(entry.failure);
+  }
+  if (entry.bodyAnalysisScheduled && !entry.bodyAnalysisContext &&
+      !context.isCollectingDeclarations() && needsBody) {
+    entry.bodyAnalysisContext = &context;
+  }
 }
 
 std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
@@ -403,6 +421,9 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       if (auto syntax = getClassSyntax(instanceId); syntax && !abstractShape) {
         analyzer.builder().constructClassDefinition(existing, syntax.get());
         analyzer.builder().completeClassContracts(existing->getDeclarationId());
+        claimSpecializationBody(
+            context, instanceId,
+            analyzer.builder().needsSemanticBody(instanceId));
       }
       return existing;
     }
@@ -715,6 +736,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
           context.declarationRegistry().getDeclarationId(*method.function));
     }
     queueSpecialization(
+        analyzer,
         context.declarationRegistry().getDeclarationId(*specializedAST),
         specializedClass);
 
@@ -740,11 +762,13 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
   std::deque<DeclarationId>::iterator selectedSpecialization;
   for (auto owner = queues.begin(); owner != end; ++owner) {
     auto& specializations = owner->second;
-    const auto candidate =
-        std::find_if(specializations.begin(), specializations.end(),
-                     [&](DeclarationId declaration) {
-                       return analyzer.builder().needsSemanticBody(declaration);
-                     });
+    const auto candidate = std::find_if(
+        specializations.begin(), specializations.end(),
+        [&](DeclarationId declaration) {
+          const auto* requester = entries_.at(declaration).bodyAnalysisContext;
+          return (!requester || requester == &analyzer.context()) &&
+                 analyzer.builder().needsSemanticBody(declaration);
+        });
     if (candidate == specializations.end()) {
       continue;
     }
@@ -759,6 +783,7 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
     return {};
   }
   const auto declaration = *selectedSpecialization;
+  entries_.at(declaration).bodyAnalysisContext = &analyzer.context();
   selectedModule->second.erase(selectedSpecialization);
   if (selectedModule->second.empty()) {
     queues.erase(selectedModule);
@@ -795,8 +820,8 @@ size_t GenericSpecializer::analyzeQueuedSpecializationBatch(
       analyzeSpecializationBody(analyzer, declaration);
       ++processedSpecializations;
     }
-    // Keep unused imported bodies ahead of newly requested work. They may
-    // become necessary when a later body references their declarations.
+    // Keep other requesters' bodies and unused imported bodies ahead of new
+    // work. Later requests may make the unclaimed imported bodies necessary.
     for (const auto& [owner, remaining] : currentBatch) {
       auto& pending = pendingSpecializations_[owner];
       pending.insert(pending.begin(), remaining.begin(), remaining.end());
@@ -1101,6 +1126,8 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     if (auto existing = getFunctionSyntax(instanceId)) {
       analyzer.builder().beginFunctionDeclarationConstruction(
           context.declarationRegistry().getDeclarationId(*existing));
+      claimSpecializationBody(context, instanceId,
+                              analyzer.builder().needsSemanticBody(instanceId));
       return instanceId;
     }
 
@@ -1215,7 +1242,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
       }
     }
     if (clonedFunc->hasBody()) {
-      queueSpecialization(instanceId, enclosingClass);
+      queueSpecialization(analyzer, instanceId, enclosingClass);
     }
 
     context.exitScope();  // type parameter scope
@@ -1324,7 +1351,9 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
                           variadicArgTypes};
     instanceId = reserveSpecialization(key);
     SignaturePreparationGuard preparation(entries_.at(instanceId));
-    if (auto existing = getFunctionSyntax(instanceId)) {
+    if (getFunctionSyntax(instanceId)) {
+      claimSpecializationBody(context, instanceId,
+                              analyzer.builder().needsSemanticBody(instanceId));
       return instanceId;
     }
     if (methodTypeArgs.size() != methodTypeParams.size()) {
@@ -1395,7 +1424,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
         context.declarationRegistry().getDeclarationId(*clonedFunc));
 
     if (clonedFunc->hasBody()) {
-      queueSpecialization(instanceId, classType, true);
+      queueSpecialization(analyzer, instanceId, classType, true);
     }
     context.exitScope();  // type parameter scope
 
@@ -1450,6 +1479,11 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
 
       analyzer.builder().constructInterfaceDefinition(existing,
                                                       *genericInfo->AST);
+      for (const auto& method : existing->getMethods()) {
+        claimSpecializationBody(
+            context, method.declarationId,
+            analyzer.builder().needsSemanticBody(method.declarationId));
+      }
       return existing;
     }
     SignaturePreparationGuard preparation(entries_.at(instanceId));
@@ -1638,7 +1672,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           retainSyntax(context.declarationRegistry().getDeclarationId(original),
                        member->declarationId, function);
           if (declaration.hasDefaultImpl && !function->getProto().isGeneric()) {
-            queueSpecialization(member->declarationId, receiver, true);
+            queueSpecialization(analyzer, member->declarationId, receiver,
+                                true);
           }
         }
       }

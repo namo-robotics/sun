@@ -1555,7 +1555,147 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
 }
 
-/** A batch defers same-module discoveries while recursive calls reuse contracts. */
+/** Separate requesters reuse a type contract while only its creator checks
+ * bodies. */
+TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
+  prepare(R"(
+    module A {
+      /** Its contract and body belong to A regardless of the requester. */
+      public class Box<T> {
+        var value: T;
+        /** Supplies a body that B must check exactly once. */
+        method read() T { return this.value; }
+      }
+    }
+    module B {}
+    module C {}
+  )",
+          true);
+  const auto* generic = context.lookupGenericClass("A.Box");
+  ASSERT_NE(generic, nullptr);
+  const auto declarationCount =
+      results->declarationRegistry.getDeclarationCount();
+  SemanticAnalyzer requesterB{results};
+  SemanticAnalyzer requesterC{results};
+  // New contexts must not replace the session's intrinsic identities.
+  ASSERT_EQ(results->declarationRegistry.getDeclarationCount(),
+            declarationCount);
+  requesterB.builder().setConstructionEnabled(true);
+  SemanticContext::ScopeSwitchGuard scopeB(requesterB.context(),
+                                           context.lookupModuleScope("B"));
+  SemanticContext::ScopeSwitchGuard scopeC(requesterC.context(),
+                                           context.lookupModuleScope("C"));
+  auto& generics = analyzer.generics();
+  const auto typeB =
+      generics.instantiateGenericClass(requesterB, *generic, {Types::Int32()});
+  const auto typeC =
+      generics.instantiateGenericClass(requesterC, *generic, {Types::Int32()});
+  ASSERT_EQ(typeB, typeC);
+  const auto instance = typeB->getDeclarationId();
+  EXPECT_EQ(
+      results->declarationRegistry.getDeclarationRecord(instance).module,
+      results->declarationRegistry.getDeclarationRecord(generic->declarationId)
+          .module);
+  const auto* read = typeB->getMethod("read");
+  ASSERT_NE(read, nullptr);
+  const auto method = read->declarationId;
+  EXPECT_FALSE(requesterB.builder().getCallableBody(method));
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
+  ASSERT_EQ(generics.analyzeQueuedSpecializationBatch(requesterB), 1u);
+  ASSERT_TRUE(requesterB.builder().getCallableBody(method));
+  EXPECT_EQ(
+      generics.instantiateGenericClass(requesterC, *generic, {Types::Int32()}),
+      typeB);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** Reusing a collected interface claims its generated default bodies as well.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, ClaimsCollectedInterfaceDefaults) {
+  prepare(R"(
+    /** Supplies a generated body distinct from the interface contract itself. */
+    interface Provider<T> {
+      /** Must remain with the first body requester. */
+      method value() i32 { return 7; }
+    }
+  )");
+  auto& generics = analyzer.generics();
+  const auto* generic = context.lookupGenericInterface("Provider");
+  ASSERT_NE(generic, nullptr);
+  std::shared_ptr<sun::types::InterfaceType> collected;
+  {
+    SemanticContext::CollectDeclarationsGuard collection(context);
+    collected = generics.instantiateGenericInterface(analyzer, *generic,
+                                                     {Types::Int32()});
+  }
+  SemanticAnalyzer requesterB{results};
+  SemanticAnalyzer requesterC{results};
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterB, *generic,
+                                                 {Types::Int32()}),
+            collected);
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, *generic,
+                                                 {Types::Int32()}),
+            collected);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer), 0u);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterB), 1u);
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** A creator's failed body invalidates reuse and other requesters' pending
+ * work. */
+TEST_F(TypeAnalysis_SpecializationBodies, RetainsBodyFailureAcrossRequesters) {
+  prepare(R"(
+    /** Publishes a valid contract before a generated default body fails. */
+    interface Broken<T> {
+      /** Fails only when the requesting analyzer checks its body. */
+      method value() i32 { return missing; }
+    }
+    /** Belongs to another requester when the first body fails. */
+    function waiting<T>() i32 { return 1; }
+  )");
+  auto& generics = analyzer.generics();
+  const auto* brokenTemplate = context.lookupGenericInterface("Broken");
+  ASSERT_NE(brokenTemplate, nullptr);
+  const auto waitingTemplate = context.lookupGenericFunction("waiting");
+  SemanticAnalyzer requesterB{results};
+  SemanticAnalyzer requesterC{results};
+  const auto broken = generics.instantiateGenericInterface(
+      requesterB, *brokenTemplate, {Types::Int32()});
+  ASSERT_TRUE(broken);
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, *brokenTemplate,
+                                                 {Types::Int32()}),
+            broken);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
+  ASSERT_TRUE(generics.instantiateGenericFunction(requesterC, waitingTemplate,
+                                                  {Types::Int32()}));
+  std::exception_ptr failure;
+  try {
+    generics.analyzeQueuedSpecializationBatch(requesterB);
+    FAIL() << "The creator must diagnose the invalid body";
+  } catch (const sun::support::SunError&) {
+    failure = std::current_exception();
+  }
+  ASSERT_NE(failure, nullptr);
+  try {
+    generics.instantiateGenericInterface(requesterC, *brokenTemplate,
+                                         {Types::Int32()});
+    FAIL() << "A cached interface must retain its default body's failure";
+  } catch (const sun::support::SunError&) {
+    EXPECT_EQ(std::current_exception(), failure);
+  }
+  try {
+    generics.instantiateGenericFunction(requesterC, waitingTemplate,
+                                        {Types::Int32()});
+    FAIL() << "Cancelled work must retain the original failure";
+  } catch (const sun::support::SunError&) {
+    EXPECT_EQ(std::current_exception(), failure);
+  }
+  EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** The first body requester keeps collected and recursively discovered work. */
 TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredBodiesToNextBatch) {
   prepare(R"(
     /** Discovers the second specialization while checking its body. */
@@ -1565,20 +1705,32 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredBodiesToNextBatch) {
   )",
           true);
   auto& generics = analyzer.generics();
-  const auto first = function("first");
+  DeclarationId first;
+  {
+    SemanticContext::CollectDeclarationsGuard collection(context);
+    first = function("first");
+  }
+  SemanticAnalyzer requester{results};
+  requester.builder().setConstructionEnabled(true);
+  ASSERT_EQ(
+      generics.instantiateGenericFunction(
+          requester, context.lookupGenericFunction("first"), {Types::Int32()}),
+      first);
   const auto module =
       results->declarationRegistry.getDeclarationRecord(first).module;
-  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 1u);
-  EXPECT_TRUE(analyzer.builder().getCallableBody(first));
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer), 0u);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requester, module), 1u);
+  EXPECT_TRUE(requester.builder().getCallableBody(first));
   const auto instances =
       generics.getFunctionInstances(context.lookupGenericFunction("second"));
   ASSERT_EQ(instances.size(), 1u);
   const auto second = instances.begin()->first;
-  EXPECT_FALSE(analyzer.builder().getCallableBody(second));
+  EXPECT_FALSE(requester.builder().getCallableBody(second));
 
-  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 1u);
-  EXPECT_TRUE(analyzer.builder().getCallableBody(second));
-  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer, module), 0u);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(analyzer), 0u);
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requester, module), 1u);
+  EXPECT_TRUE(requester.builder().getCallableBody(second));
+  EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requester, module), 0u);
   EXPECT_FALSE(generics.hasQueuedSpecializations());
 }
 

@@ -714,27 +714,31 @@ CallableInputs SemanticContext::readCallable(DeclarationId id) const {
 
 void SemanticContext::registerBuiltinFunctions() {
   for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
-    const auto declaration = declarationRegistry().registerDeclaration(
-        DeclarationKind::Function, proto->getName());
-    declarationRegistry().setDeclarationId(*proto, declaration);
-    state().declarations[declaration].intrinsicPrototype = proto;
-    state().registerDeclarationDefinitionScope(declaration, scope());
-    expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
-    if (!proto->getTypeParameters().empty()) {
+    auto declaration = declarationRegistry().getDeclarationId(*proto);
+    const bool isGeneric = !proto->getTypeParameters().empty();
+    if (!declaration) {
+      declaration = declarationRegistry().registerDeclaration(
+          DeclarationKind::Function, proto->getName());
+      declarationRegistry().setDeclarationId(*proto, declaration);
+      state().declarations[declaration].intrinsicPrototype = proto;
+      state().registerDeclarationDefinitionScope(declaration, scope());
+      expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
+      if (!isGeneric) {
+        std::vector<TypePtr> parameters;
+        for (const auto& [name, annotation] : proto->getArgs()) {
+          parameters.push_back(sun::intrinsics::intrinsicType(annotation));
+        }
+        state().setCallableParamTypes(declaration, std::move(parameters));
+        state().setCallableReturnType(
+            declaration,
+            sun::intrinsics::intrinsicType(*proto->getReturnType()));
+      }
+    }
+    if (isGeneric) {
       currentScope().declareGenericIntrinsic(*proto, declaration);
-      continue;
+    } else {
+      currentScope().declareFunction(proto->getName(), declaration);
     }
-    std::vector<TypePtr> parameters;
-    for (const auto& [name, annotation] : proto->getArgs()) {
-      parameters.push_back(sun::intrinsics::intrinsicType(annotation));
-    }
-    state().setCallableParamTypes(
-        state().declarationRegistry.getDeclarationId(*proto),
-        std::move(parameters));
-    state().setCallableReturnType(
-        state().declarationRegistry.getDeclarationId(*proto),
-        sun::intrinsics::intrinsicType(*proto->getReturnType()));
-    currentScope().declareFunction(proto->getName(), declaration);
   }
 }
 

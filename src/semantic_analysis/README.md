@@ -171,7 +171,8 @@ Analyzers share this state; published output retains its own records.
 
 [SemanticContext](semantic_context.h) tracks the active scope, class, source file,
 and diagnostic context. Scope guards restore the enclosing context on success or
-failure.
+failure. Additional analyzers in the same session bind their builtin names to
+existing intrinsic declarations without replacing those declaration local IDs.
 
 ### SemanticScopeBase
 
@@ -264,20 +265,27 @@ entry's preparation state to reuse an active or ready instance. Validation
 failures stay attached to the reserved request and are rethrown on reuse.
 Callables without concrete arguments or supplied variadic packs remain deferred.
 
-Queued specializations are registered once under their declaration's module local
-ID. Queues hold declaration local IDs; `SpecializationEntry` retains syntax,
-preparation state, failure, and deferred receiver and scheduling data. Analysis
-uses the defining context and selects either one module or all modules, preserving
-queue order. `analyzeQueuedSpecializationBatch()` takes ownership of pending
-queues and returns the number of specializations processed. Requests discovered
-during analysis stay pending for a later batch, including requests in the same
-module.
-`analyzeQueuedSpecializations()` repeats batches until no selected body is
-eligible. Unused imported bodies remain pending until needed; a batch that
-processes no bodies does not imply whole-session completion. Module queries
-snapshot only pending queue owners. Failure discards both owned and pending work.
-Analysis remains serial; imported definitions still use their recorded module,
-without synthetic import owners or worker dispatch.
+Specialization queues group declaration local IDs by their definition's module.
+Each `SpecializationEntry` retains syntax, preparation state, failure, receiver
+context, and the requester responsible for its body. Later requesters reuse the
+contract without taking over body analysis. Collection-time bodies and unused
+imported bodies remain unclaimed until needed. Requesting contexts and defining
+scopes must outlive deferred work.
+
+A drain checks only its analyzer's bodies and eligible unclaimed bodies, using
+the definition's scope. An optional module filter selects definition ownership;
+it does not change analysis responsibility. `analyzeQueuedSpecializationBatch()`
+processes one pending batch in registration order. Newly discovered bodies wait
+for the next batch; other requesters' bodies and unused imported bodies remain
+pending. `analyzeQueuedSpecializations()` repeats until no selected work is
+eligible. Module queries include all pending requesters, and queue emptiness
+alone is not a completion barrier. Failure discards owned and pending work
+across requesters.
+
+The service lock still serializes contract requests and body analysis. Private
+specialization contexts and concurrent publication are required before C can read
+a contract while B checks its body. Imported definitions retain their recorded
+module; synthetic import owners and worker dispatch are not implemented.
 
 Instance queries use a template-declaration index of retained syntax instead of
 scanning every specialization. They return independent maps under the service

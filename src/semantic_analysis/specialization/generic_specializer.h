@@ -33,7 +33,9 @@ class SemanticContext;
  * and AST. All service calls are serialized; recursive requests on the same
  * thread can use unfinished signatures. Direct mutation of shared analysis
  * state or returned syntax must not run concurrently with these calls.
- * Worker contexts and defining scopes must outlive their deferred body work.
+ * The first body requester keeps responsibility; later requests reuse its
+ * contract. Collection leaves bodies unclaimed until needed. Requesting
+ * contexts and defining scopes must outlive their deferred work.
  */
 class GenericSpecializer {
   /** Progress of a specialization's signature, independent of body checking. */
@@ -56,6 +58,11 @@ class GenericSpecializer {
     std::exception_ptr failure;
     /** Whether body analysis was ever queued; stays true after draining. */
     bool bodyAnalysisScheduled = false;
+    /** Requesting context responsible for the body, independent of its module.
+     * Null until a body is needed outside declaration collection. Once claimed,
+     * later requests cannot take over or repeat its analysis.
+     */
+    const SemanticContext *bodyAnalysisContext = nullptr;
     /** Class context retained until body analysis or queue discard. */
     std::shared_ptr<sun::types::ClassType> ownerClass;
     /** Whether deferred callable analysis uses method semantics. */
@@ -171,11 +178,11 @@ class GenericSpecializer {
   /** Analyze queued bodies in registration order for all or one module.
    * For example, selecting a caller's module leaves newly requested bodies
    * from other modules queued. New work for the selected module is drained.
-   * Repeats analyzeQueuedSpecializationBatch until no selected body is eligible.
-   * Holds the service lock across batches to preserve serial analysis.
-   * @param analyzer Analyzer from this compilation session.
-   * @param module Selected module local ID; an absent local ID selects source
-   * root work, while std::nullopt selects all modules.
+   * Repeats analyzeQueuedSpecializationBatch under the service lock until
+   * this analyzer has no eligible owned or unclaimed bodies.
+   * @param analyzer Requesting analyzer, whose context must outlive its work.
+   * @param module Selected definition-owner module local ID; an absent local ID
+   * selects source root work, while std::nullopt selects all modules.
    */
   void analyzeQueuedSpecializations(
       SemanticAnalyzer &analyzer,
@@ -187,9 +194,10 @@ class GenericSpecializer {
    * Takes ownership of the selected pending queues and checks eligible bodies
    * in registration order. Unused imported bodies return to pending work.
    * Analysis remains serialized; failure discards owned and pending work.
-   * @param analyzer Analyzer from this compilation session.
-   * @param module Selected module local ID; an absent local ID selects source
-   * root work, while std::nullopt selects all modules.
+   * Only this analyzer's bodies and eligible unclaimed bodies are selected.
+   * @param analyzer Requesting analyzer, whose context must outlive its work.
+   * @param module Selected definition-owner module local ID; an absent local ID
+   * selects source root work, while std::nullopt selects all modules.
    * @return Number of queued specializations processed; a class and its
    * methods count as one entry. Zero means no selected work was eligible,
    * not that every module is complete or every request has settled.
@@ -345,15 +353,29 @@ class GenericSpecializer {
       std::optional<sun::support::SourceLocation> loc);
 
  private:
-  /** Register a body once under its declaration's module, while holding mutex_.
-   * For example, repeated method requests share one queue entry.
+  /** Register a body once and claim it for its requester when already needed.
+   * For example, B prepares A's method while later C requests reuse its
+   * contract. Call while holding mutex_. Collection leaves the body unclaimed.
+   * @param analyzer Analyzer requesting the specialization.
    * @param declaration Prepared specialization declaration local ID.
    * @param ownerClass Receiver context retained until body analysis.
    * @param isMethod Whether the specialization is a method.
    */
-  void queueSpecialization(DeclarationId declaration,
+  void queueSpecialization(SemanticAnalyzer &analyzer,
+                           DeclarationId declaration,
                            std::shared_ptr<sun::types::ClassType> ownerClass,
                            bool isMethod = false);
+  /** Assign an unclaimed body to the requesting context when needed.
+   * For example, a context using a previously collected interface can claim
+   * its default method bodies. Existing claims are preserved. Declarations
+   * without queued bodies are ignored; saved failures are rethrown.
+   * Declaration collection leaves bodies unclaimed. Call while holding mutex_.
+   * @param context Requesting context from this compilation session.
+   * @param declaration Specialization or generated member declaration local ID.
+   * @param needsBody Whether the requester's builder requires this body.
+   */
+  void claimSpecializationBody(const SemanticContext &context,
+                               DeclarationId declaration, bool needsBody);
   /** Remove the earliest eligible specialization from queues owned by a drain.
    * For example, imported bodies remain queued until the builder needs them.
    * Holds no references into queues after removal. Call while holding mutex_.
