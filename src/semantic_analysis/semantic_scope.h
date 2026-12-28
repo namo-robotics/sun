@@ -13,6 +13,7 @@
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/capture.h"
+#include "semantic_analysis/declarations/lifetime_use.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/qualified_name.h"
@@ -164,7 +165,7 @@ enum class ScopeType {
   Interface,  // Interface definition scope
   Function,   // Function or lambda body scope
   Block,      // Block scope (if, while, for, etc.)
-  TypeParams  // Type parameter binding scope (for generic instantiation)
+  Parameters  // Lexical bindings for type and lifetime parameters
 };
 
 /**
@@ -321,7 +322,7 @@ struct FunctionScope;
 struct ClassScope;
 struct InterfaceScope;
 struct BlockScope;
-struct TypeParamsScope;
+struct ParameterScope;
 
 /**
  * Alias for backward compatibility
@@ -415,6 +416,10 @@ struct SemanticScopeBase
   // ===== Transient state (all scopes) =====
   std::map<std::string, VariableInfo> variables;
   std::map<std::string, sun::types::TypePtr> typeParameters;
+  /** Lifetime names bound in this lexical scope, including a member receiver.
+   */
+  std::map<std::string, LifetimeUse> lifetimeParameters;
+
   std::map<std::string, sun::types::TypePtr> typeAliases;
   /** Module aliases reserved before their target types are resolved. */
   std::map<std::string, sun::ast::DeclareTypeAST*> typeAliasDeclarations;
@@ -438,6 +443,20 @@ struct SemanticScopeBase
   std::map<std::string, DeclarationId> nominalDeclarations_;
 
  public:
+  /** Find a lifetime binding in this scope or its lexical parents.
+   * For example, a lambda can use a lifetime declared by its enclosing method.
+   * @param name Lifetime name without the leading apostrophe.
+   * @return Selected binding, or no value when the name is not in scope.
+   */
+  std::optional<LifetimeUse> findLifetime(const std::string& name) const {
+    for (auto* scope = this; scope; scope = scope->parent) {
+      const auto found = scope->lifetimeParameters.find(name);
+      if (found != scope->lifetimeParameters.end()) {
+        return found->second;
+      }
+    }
+    return std::nullopt;
+  }
   /** Read a callable through the analysis context owning this scope tree. */
   CallableInputs readCallable(DeclarationId id) const {
     const auto* context = accessCtx();
@@ -865,14 +884,12 @@ struct BlockScope : SemanticScopeBase {
   ScopeType getType() const override { return ScopeType::Block; }
 };
 
-/**
- * ===================================================================
- * TypeParamsScope - Type parameter binding scope (for generic instantiation)
- * ===================================================================
+/** Holds lexical bindings for type and lifetime parameters.
+ * For example, a declaration's lifetime parameters remain visible in its body.
  */
-struct TypeParamsScope : SemanticScopeBase {
+struct ParameterScope : SemanticScopeBase {
   /** Returns the lexical scope category used for scope-specific lookup. */
-  ScopeType getType() const override { return ScopeType::TypeParams; }
+  ScopeType getType() const override { return ScopeType::Parameters; }
 };
 
 // ===================================================================

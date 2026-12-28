@@ -522,6 +522,8 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
     return;
   }
 
+  checkSignatureLifetimes(proto, func.getLocation());
+
   // Generic and parameter-pack templates were registered before resolution.
   if (ctx_.state().isTemplate(proto)) {
     sema_.builder().beginDeclarationConstruction(func);
@@ -1299,6 +1301,9 @@ CallableInputs DeclarationAnalyzer::resolveCallableInputs(FunctionAST& func) {
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
   SemanticContext::DeclarationScopeGuard definitionScope(ctx_, declaration);
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
+  checkSignatureLifetimes(proto, func.getLocation());
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
 
   // Only declared generic parameters may remain unresolved in a signature.
   if (!proto.getTypeParameters().empty()) {
@@ -1367,7 +1372,7 @@ void DeclarationAnalyzer::checkAnnotationLifetimes(
       return;
     }
     if (name == "this") {
-      if (!ctx_.allowsThisLifetime()) {
+      if (!ctx_.currentScope().findLifetime("this")) {
         logAndThrowError(
             "the 'this lifetime is only usable inside class and interface "
             "members - it names the receiver's lifetime",
@@ -1375,9 +1380,7 @@ void DeclarationAnalyzer::checkAnnotationLifetimes(
       }
       return;
     }
-    if (std::find(ctx_.activeLifetimeNames().begin(),
-                  ctx_.activeLifetimeNames().end(),
-                  name) == ctx_.activeLifetimeNames().end()) {
+    if (!ctx_.currentScope().findLifetime(name)) {
       logAndThrowError("use of undeclared lifetime '" + name +
                            ". Declare it on a function (function f<'" + name +
                            ">) or lambda literal (<'" + name +
@@ -1409,19 +1412,17 @@ void DeclarationAnalyzer::checkAnnotationLifetimes(
 void DeclarationAnalyzer::checkSignatureLifetimes(
     const PrototypeAST& proto, const SourceLocation& location) {
   rejectDuplicateLifetimes(proto.getLifetimeParameters(), "");
+  const auto declaration = ctx_.declarationRegistry().getDeclarationId(proto);
+  SemanticContext::DeclarationScopeGuard definition(ctx_, declaration);
   for (const auto& lp : proto.getLifetimeParameters()) {
-    if (std::find(ctx_.activeLifetimeNames().begin(),
-                  ctx_.activeLifetimeNames().end(),
-                  lp.name) != ctx_.activeLifetimeNames().end()) {
+    if (ctx_.currentScope().findLifetime(lp.name)) {
       logAndThrowError("lifetime '" + lp.name +
                            " is already declared by an enclosing declaration",
                        lp.span);
     }
   }
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-  for (const auto& lp : proto.getLifetimeParameters()) {
-    ctx_.declareLifetime(lp.name);
-  }
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
   for (const auto& [argName, argType] : proto.getArgs()) {
     checkAnnotationLifetimes(argType, location);
   }
@@ -1689,7 +1690,6 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
   SemanticContext::ScopeSwitchGuard scopeSwitch(ctx_, &scope);
   SemanticContext::SourceFileGuard sourceFile(ctx_, global.getSourceFileId());
   auto savedClass = ctx_.getCurrentClass();
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_, false, true);
   ctx_.setCurrentClass(nullptr);
   globalsInProgress_.push_back(&global);
 

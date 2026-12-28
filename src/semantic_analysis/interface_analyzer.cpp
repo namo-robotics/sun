@@ -743,16 +743,13 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                         methodDecl.function->getLocation());
   }
 
-  // Lifetime declarations must be distinct, and every lifetime a member
-  // names must be the builtin 'this or declared on the interface
+  // Validate member lifetimes in the interface's lexical parameter scope.
   rejectDuplicateLifetimes(interfaceDef.getLifetimeParameters(),
                            " on interface '" + interfaceDef.getName() + "'");
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-  for (const auto& lp : interfaceDef.getLifetimeParameters()) {
-    ctx_.declareLifetime(lp.name);
-  }
+  auto* parameterScope = ctx_.state().getDeclarationParameterScope(
+      ctx_.declarationRegistry().getDeclarationId(interfaceDef));
   {
-    SemanticContext::LifetimeScopeGuard receiverLifetime(ctx_, true);
+    SemanticContext::ScopeSwitchGuard parameters(ctx_, parameterScope);
     if (interfaceDef.getParent()) {
       sema_.declarations().checkAnnotationLifetimes(*interfaceDef.getParent(),
                                                     interfaceDef.getLocation());
@@ -764,6 +761,9 @@ void InterfaceAnalyzer::prepareInterfaceShape(
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
     }
     for (const auto& methodDecl : interfaceDef.getMethods()) {
+      ctx_.state().registerDeclarationDefinitionScope(
+          ctx_.declarationRegistry().getDeclarationId(*methodDecl.function),
+          parameterScope);
       sema_.declarations().checkSignatureLifetimes(
           methodDecl.function->getProto(), methodDecl.function->getLocation());
     }
@@ -832,12 +832,6 @@ void InterfaceAnalyzer::prepareInterfaceShape(
             field.name, fieldType,
             ctx_.declarationRegistry().getDeclarationId(field.declaration))
         .visibility = field.visibility;
-  }
-
-  for (const auto& method : interfaceDef.getMethods()) {
-    ctx_.state().registerDeclarationDefinitionScope(
-        ctx_.declarationRegistry().getDeclarationId(*method.function),
-        ctx_.scope());
   }
 
   // Add methods to the interface type, rejecting duplicate signatures.

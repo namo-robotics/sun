@@ -55,6 +55,8 @@ struct DeclarationConstructionData {
   const ast::PrototypeAST* intrinsicPrototype = nullptr;
   /** Lexical context registered before declaration resolution begins. */
   SemanticScopeBase* definitionScope = nullptr;
+  /** Retained declaration parameter scope, owned by the lexical scope tree. */
+  SemanticScopeBase* parameterScope = nullptr;
 };
 
 /** Owns the mutable working data for one semantic analysis session.
@@ -99,6 +101,13 @@ struct SemanticAnalysisState {
    */
   void registerDeclarationDefinitionScope(DeclarationId id,
                                           SemanticScopeBase* definitionScope);
+
+  /** Prepare the lexical lifetime bindings for a declaration.
+   * For example, a method's scope inherits its class's lifetime parameters.
+   * @param id Declaration whose signature or body needs its parameter scope.
+   * @return Retained scope binding existing lifetime declaration local IDs.
+   */
+  SemanticScopeBase* getDeclarationParameterScope(DeclarationId id);
 
   /** Read declaration inputs without creating an entry for an unknown
    * declaration. For example, an unregistered function has no defining scope.

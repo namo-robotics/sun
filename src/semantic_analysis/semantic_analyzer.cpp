@@ -268,7 +268,6 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
       support::timing_stages::SemanticAnalyzePrerequisiteBodies);
   const auto id = ctx_.declarationRegistry().getDeclarationId(function);
   SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_, false, true);
   const auto currentClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(nullptr);
   auto restoreClass =

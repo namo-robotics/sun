@@ -1266,3 +1266,42 @@ Validation after cleanup: the full build, eight focused checks, and full CTest s
 with six tests skipped and two disabled. Focused checks passed inside the
 sandbox; the build and full suite used access outside it for native linking
 and execution. Compiler caching was disabled for the build.
+
+
+### Resolve lifetime parameters through lexical scopes
+
+Lifetime names now bind to declaration local IDs in retained declaration parameter
+scopes. Annotation validation and semantic construction both use scope-parent
+lookup. Signatures and bodies enter the declaration's parameter environment;
+nested lambdas can retain an enclosing lifetime in their published contracts.
+The context-wide lifetime-name list, receiver-permission flag, push/pop guard,
+and specialization drain's ownership-chain reconstruction are removed.
+
+Class and interface members receive an implicit receiver lifetime binding named
+`this`. A nested lambda inherits that binding, while a free function requested
+from a method does not. Receiver and anonymous lifetimes keep their special
+rules, and lifetime binders retain existing duplicate and enclosing-name
+rejection. Naming a receiver lifetime does not capture the receiver value.
+
+Nominal specializations register lifetime declaration local IDs before preparing
+member signatures and scopes. Member lookups therefore select the instance's
+binders rather than the template's. Interface publication reuses those registered
+binders instead of allocating them after member preparation. Canonical type and
+specialization identity continue to exclude lifetime names.
+
+The investigation's nested-lambda example now emits LLVM successfully. Regression
+coverage checks the published enclosing binder local ID, lexical receiver lookup,
+sibling isolation, enclosing-name rejection, specialization ownership, and scope
+restoration after failures. Earlier deferred-body lifetime tests now exercise
+lexical scopes instead of the removed context-wide list.
+
+This completes the lifetime lookup migration in the serial frontend. Retained
+parameter scopes still belong to the existing scope tree. Private specialization
+contexts, immutable contract publication, synchronized registries, and concurrent
+module workers remain outstanding.
+
+Validation: the full build, focused lifetime checks, and full CTest suite
+pass, with six tests skipped and two disabled. Existing generic-method scope
+and declaration-identity regressions also pass. Focused checks ran inside the
+sandbox; the full build and suite used access outside it for native linking
+and execution. Compiler caching was disabled for the build.

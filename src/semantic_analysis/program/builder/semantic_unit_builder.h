@@ -1321,16 +1321,16 @@ class SemanticUnitBuilder {
                                  DeclarationId owner);
   /** Resolve a lifetime name in a callable or class declaration scope. */
   LifetimeUse lifetimeUse(const std::string &name,
-                          const DeclarationRecord &owner) const;
+                          DeclarationId declaration) const;
   /** Preserve lifetime uses independently of representation identity.
    * For example, ref 'a Holder<'this> retains both the reference and class
    * arguments.
    * @param resolved Type selected by the existing resolver.
-   * @param owner Enclosing callable or class lifetime scope.
+   * @param declaration Enclosing callable or class declaration local ID.
    * @return Owned lifetime contract for this type use.
    */
   LifetimeContract lifetimeContract(const sun::types::TypePtr &resolved,
-                                    const DeclarationRecord &owner) const;
+                                    DeclarationId declaration) const;
   /** Copy an evaluated constant into program-owned types and exact values.
    * For example, a matrix retains one nested value for each row.
    * @param value Result supplied by the existing constant evaluator.

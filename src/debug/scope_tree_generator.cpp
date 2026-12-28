@@ -50,8 +50,8 @@ std::string ScopeTreeGenerator::scopeTypeToString(ScopeType type) {
       return "Function";
     case ScopeType::Block:
       return "Block";
-    case ScopeType::TypeParams:
-      return "TypeParams";
+    case ScopeType::Parameters:
+      return "Parameters";
     default:
       return "Unknown";
   }

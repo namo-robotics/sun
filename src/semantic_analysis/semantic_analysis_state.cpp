@@ -111,6 +111,36 @@ SemanticScopeBase* SemanticAnalysisState::getDeclarationDefinitionScope(
   return scope;
 }
 
+SemanticScopeBase* SemanticAnalysisState::getDeclarationParameterScope(
+    DeclarationId id) {
+  const auto& record = declarationRegistry.getDeclarationRecord(id);
+  auto* definition = getDeclarationDefinitionScope(id);
+  auto& construction = declarations.at(id);
+  if (!construction.parameterScope) {
+    auto parameters = std::make_shared<ParameterScope>();
+    parameters->parent = definition;
+    construction.parameterScope = parameters.get();
+    definition->children.push_back(std::move(parameters));
+  }
+  auto* scope = construction.parameterScope;
+  for (const auto parameter : record.getLifetimeParameters()) {
+    scope->lifetimeParameters.insert_or_assign(
+        declarationRegistry.getDeclarationRecord(parameter).name,
+        LifetimeUse{LifetimeKind::Parameter, parameter});
+  }
+  const auto kind = record.getSourceKind();
+  const auto ownerKind = record.owner
+                             ? declarationRegistry.getSourceKind(record.owner)
+                             : DeclarationKind::Module;
+  if (kind == DeclarationKind::Class || kind == DeclarationKind::Interface ||
+      ownerKind == DeclarationKind::Class ||
+      ownerKind == DeclarationKind::Interface) {
+    scope->lifetimeParameters.insert_or_assign(
+        "this", LifetimeUse{LifetimeKind::Receiver, {}});
+  }
+  return scope;
+}
+
 ClassShapePreparationState SemanticAnalysisState::getClassShapePreparationState(
     DeclarationId id) const {
   declarationRegistry.getDeclarationRecord(id);

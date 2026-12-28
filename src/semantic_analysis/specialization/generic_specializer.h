@@ -385,11 +385,20 @@ class GenericSpecializer {
    */
   DeclarationId takeQueuedSpecialization(SemanticAnalyzer &analyzer,
                                          SpecializationQueues &queues);
+  /** Register a nominal instance's lifetime binders before preparing members.
+   * For example, Box<'a, i32> owns a binder distinct from its template's 'a.
+   * @param instance Reserved nominal specialization declaration local ID.
+   * @param origin Template supplying the declared lifetime parameters.
+   */
+  void registerLifetimeParameters(DeclarationId instance, DeclarationId origin);
   /** Analyze one owned body in its defining context and retain any failure.
-   * For example, a method uses its saved receiver class during checking.
-   * Call while holding mutex_.
+   * For example, a method uses its saved receiver class and its definition's
+   * lexical lifetime bindings without inheriting the requester's scope.
+   * Restores the requester's context on success or failure. Call while holding
+   * mutex_.
    * @param analyzer Analyzer from this compilation session.
-   * @param declaration Specialization declaration local ID removed from a queue.
+   * @param declaration Specialization declaration local ID removed from a
+   * queue.
    */
   void analyzeSpecializationBody(SemanticAnalyzer &analyzer,
                                  DeclarationId declaration);

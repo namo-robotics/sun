@@ -238,6 +238,20 @@ GenericSpecializer::getFunctionInstances(
   return getInstances<ast::FunctionAST>(templateDeclaration);
 }
 
+void GenericSpecializer::registerLifetimeParameters(DeclarationId instance,
+                                                    DeclarationId origin) {
+  auto& record =
+      declarations_.getMutableDeclarationRecord<GenericDeclarationRecord>(
+          instance);
+  for (const auto source :
+       declarations_.getDeclarationRecord(origin).getLifetimeParameters()) {
+    const auto& parameter = declarations_.getDeclarationRecord(source);
+    record.lifetimeParameters.push_back(declarations_.registerDeclaration(
+        DeclarationKind::LifetimeParameter, parameter.name, instance,
+        record.module, {}, source));
+  }
+}
+
 void GenericSpecializer::queueSpecialization(
     SemanticAnalyzer& analyzer, DeclarationId declaration,
     std::shared_ptr<ClassType> ownerClass, bool isMethod) {
@@ -456,6 +470,11 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     context.state().registerDeclarationDefinitionScope(instanceId,
                                                        context.scope());
 
+    registerLifetimeParameters(instanceId, genericClassInfo->declarationId);
+    // The private instance scope owns both type and lifetime parameters.
+    context.state().declarations[instanceId].parameterScope = context.scope();
+    context.state().getDeclarationParameterScope(instanceId);
+
     // Layout is a property of the generic definition, so every specialization
     // inherits its packing and explicit alignment requirements.
     specializedClass->setPacked(genericClassInfo->AST->isPacked());
@@ -624,23 +643,6 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       context.currentScope().declareFunction(methodNameForScope,
                                              methodInfo.declarationId,
                                              context.currentLocation());
-    }
-
-    auto& identity =
-        context.declarationRegistry()
-            .getMutableDeclarationRecord<GenericDeclarationRecord>(instanceId);
-    for (auto source : context.declarationRegistry()
-                           .getSourceDeclaration(*(genericClassInfo->AST))
-                           .getLifetimeParameters()) {
-      const auto& parameter =
-          context.state().declarationRegistry.getDeclarationRecord(source);
-      identity.lifetimeParameters.push_back(
-          context.state().declarationRegistry.registerDeclaration(
-              DeclarationKind::LifetimeParameter, parameter.name, instanceId,
-              context.state()
-                  .declarationRegistry.getDeclarationRecord(instanceId)
-                  .module,
-              {}, source));
     }
 
     // Compiled shapes need local signatures, but their bodies and constructor
@@ -852,10 +854,9 @@ void GenericSpecializer::analyzeSpecializationBody(SemanticAnalyzer& analyzer,
     if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
       analyzeClassBody(analyzer, *definition, ownerClass);
     } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
-      const auto owner =
-          context.declarationRegistry().getDeclarationRecord(declaration).owner;
-      if (owner && context.declarationRegistry().getSourceKind(owner) ==
-                       DeclarationKind::Interface) {
+      const auto owner = declarations_.getDeclarationRecord(declaration).owner;
+      if (owner &&
+          declarations_.getSourceKind(owner) == DeclarationKind::Interface) {
         analyzer.analyzeTemplateBody(*function);
       } else {
         analyzeCallableBody(analyzer, *function, ownerClass, entry.isMethod);
@@ -874,6 +875,9 @@ void GenericSpecializer::analyzeClassBody(
     std::shared_ptr<ClassType> classType) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
+  SemanticContext::ScopeSwitchGuard parameters(
+      context, context.state().getDeclarationParameterScope(
+                   context.declarationRegistry().getDeclarationId(ast)));
   for (auto& method : ast.getMutableMethods()) {
     if (method.function->getProto().isGeneric()) {
       continue;
@@ -907,6 +911,8 @@ void GenericSpecializer::analyzeCallableBody(
   analyzer.requireBodyAnalysisAllowed(ast);
   const auto& proto = ast.getProto();
   const auto declaration = context.declarationRegistry().getDeclarationId(ast);
+  SemanticContext::ScopeSwitchGuard parameters(
+      context, context.state().getDeclarationParameterScope(declaration));
   const auto& paramTypes = context.state().getCallableParamTypes(declaration);
   auto returnType = context.state().getCallableReturnType(declaration);
   analyzer.builder().beginFunctionDeclarationConstruction(declaration);
@@ -1519,6 +1525,10 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           typeParameterNames(genericInfo->typeParameters), typeArgs);
       context.state().registerDeclarationDefinitionScope(instanceId,
                                                          context.scope());
+
+      registerLifetimeParameters(instanceId, genericInfo->declarationId);
+      context.state().declarations[instanceId].parameterScope = context.scope();
+      context.state().getDeclarationParameterScope(instanceId);
 
       // Add fields with substituted types
       for (const auto& field : genericInfo->AST->getFields()) {

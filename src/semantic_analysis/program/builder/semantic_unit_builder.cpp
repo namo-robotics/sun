@@ -2788,7 +2788,7 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
       proto.getName() == "init";
   this->prepareLifetimeParameters(record, id);
   record.lifetimes.results.push_back(
-      this->lifetimeContract(resolved.returnType, record));
+      this->lifetimeContract(resolved.returnType, id));
   TypeRecord signature;
   signature.kind = TypeKind::Function;
   signature.requiresUnsafe = resolved.isCExtern || proto.isUnsafeMethod();
@@ -2835,8 +2835,7 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
     parameter.owner = id;
     parameter.module = record.module;
     parameter.type = this->type(resolved.paramTypes.at(i));
-    parameter.lifetimes =
-        this->lifetimeContract(resolved.paramTypes.at(i), record);
+    parameter.lifetimes = this->lifetimeContract(resolved.paramTypes.at(i), id);
     if (ownerClass && !packed && !proto.getArgs()[i].second.isLambda() &&
         resolved.paramTypes[i]->isLambda() &&
         static_cast<const sun::types::LambdaType&>(*resolved.paramTypes[i])
@@ -2915,7 +2914,7 @@ program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
       sourceContext().state().declarationRegistry.getLinkerSymbol(id, "lambda");
   this->prepareLifetimeParameters(record, id);
   record.lifetimes.results.push_back(
-      this->lifetimeContract(signature.returnType, record));
+      this->lifetimeContract(signature.returnType, id));
   std::vector<program::ResolvedCapture> captures;
   for (const auto& capture : signature.captures) {
     const auto mode =
@@ -2969,8 +2968,7 @@ program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
     parameter.module = record.module;
     parameter.type = this->type(signature.paramTypes[i]);
     parameter.origins = record.origins;
-    parameter.lifetimes =
-        this->lifetimeContract(signature.paramTypes[i], record);
+    parameter.lifetimes = this->lifetimeContract(signature.paramTypes[i], id);
     record.lifetimes.parameters.push_back(parameter.lifetimes);
     const auto published = this->reserveSemanticDeclaration(parameterId);
     this->defineDeclaration(published, parameter);
@@ -3096,32 +3094,8 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
     }
     record.specialization = key;
     record.origins.front().instance = owner;
-    for (size_t index = 0; index < definition.getLifetimeParameters().size();
-         ++index) {
-      const auto& name = definition.getLifetimeParameters()[index].name;
-      const auto generated =
-          sourceContext().state().declarationRegistry.registerDeclaration(
-              semantic_analysis::DeclarationKind::LifetimeParameter, name,
-              local, identity.module, {},
-              sourceContext()
-                  .declarationRegistry()
-                  .getSourceDeclaration(definition)
-                  .getLifetimeParameters()
-                  .at(index));
-      LifetimeParameterDeclarationRecord parameter;
-      parameter.name = name;
-      parameter.owner = owner;
-      parameter.module = record.module;
-      parameter.origins = record.origins;
-      const auto id = this->reserveSemanticDeclaration(generated);
-      this->defineDeclaration(id, parameter);
-      record.lifetimeParameters.push_back(id);
-    }
-    registry_->getMutableDeclarationRecord<GenericDeclarationRecord>(local)
-        .lifetimeParameters = record.lifetimeParameters;
-  } else {
-    this->prepareLifetimeParameters(record, owner);
   }
+  this->prepareLifetimeParameters(record, owner);
   for (const auto& field : selected.getFields()) {
     record.fields.push_back(
         this->reserveSemanticDeclaration(field.declarationId));
@@ -3137,7 +3111,7 @@ void SemanticUnitBuilder::constructInterfaceDefinition(
     requirement.owner = owner;
     requirement.module = record.module;
     requirement.origins = record.origins;
-    requirement.lifetimes = this->lifetimeContract(field.type, record);
+    requirement.lifetimes = this->lifetimeContract(field.type, owner);
     this->defineDeclaration(
         this->reserveSemanticDeclaration(field.declarationId), requirement);
   }
@@ -3263,7 +3237,7 @@ void SemanticUnitBuilder::constructClassDefinition(
     member.owner = owner;
     member.module = record.module;
     member.origins = record.origins;
-    member.lifetimes = this->lifetimeContract(field.type, record);
+    member.lifetimes = this->lifetimeContract(field.type, owner);
     this->defineDeclaration(
         this->reserveSemanticDeclaration(field.declarationId), member);
   }
@@ -4449,8 +4423,7 @@ VariableDeclarationRecord SemanticUnitBuilder::resolveSemanticVariable(
       module ? this->reserveSemanticDeclaration(module) : DeclarationId{};
   record.type = this->type(resolvedType);
   if (!global && (!resolvedType->isLambda() || variable.getTypeAnnotation())) {
-    record.lifetimes =
-        this->lifetimeContract(resolvedType, semanticFunction(owner));
+    record.lifetimes = this->lifetimeContract(resolvedType, owner);
   }
   record.origins = {source};
   const auto id = this->reserveSemanticDeclaration(localId);
@@ -5303,70 +5276,50 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   }
 }
 
-LifetimeUse SemanticUnitBuilder::lifetimeUse(
-    const std::string& name, const DeclarationRecord& owner) const {
-  LifetimeUse use;
+LifetimeUse SemanticUnitBuilder::lifetimeUse(const std::string& name,
+                                             DeclarationId declaration) const {
   if (name.empty()) {
-    return use;
+    return {};
   }
   if (name == "_") {
-    use.kind = LifetimeKind::Anonymous;
-    return use;
+    return {LifetimeKind::Anonymous, {}};
   }
   if (name == "static") {
-    use.kind = LifetimeKind::Static;
-    return use;
+    return {LifetimeKind::Static, {}};
   }
-  if (name == "this") {
-    use.kind = LifetimeKind::Receiver;
-    return use;
-  }
-  use.kind = LifetimeKind::Parameter;
-  for (auto parameter : owner.getLifetimeParameters()) {
-    if (registry_->getDeclarationRecord(parameter).name == name) {
-      use.parameter = parameter;
-      return use;
-    }
-  }
-  if (owner.owner) {
-    const auto& parent = registry_->getDeclarationRecord(owner.owner);
-    if (parent.getKind() == DeclarationKind::Class ||
-        parent.getKind() == DeclarationKind::Interface) {
-      for (auto parameter : parent.getLifetimeParameters()) {
-        if (registry_->getDeclarationRecord(parameter).name == name) {
-          use.parameter = parameter;
-          return use;
-        }
-      }
-    }
+  const auto* scope =
+      sourceContext().state().getDeclarationParameterScope(declaration);
+  if (const auto binding = scope->findLifetime(name)) {
+    return *binding;
   }
   support::logAndThrowError("use of undeclared lifetime '" + name);
 }
 
 LifetimeContract SemanticUnitBuilder::lifetimeContract(
-    const sun::types::TypePtr& resolved, const DeclarationRecord& owner) const {
+    const sun::types::TypePtr& resolved, DeclarationId declaration) const {
   LifetimeContract contract;
   if (resolved->isFunction()) {
     const auto& function =
         static_cast<const sun::types::FunctionType&>(*resolved);
     for (const auto& parameter : function.getParamTypes()) {
-      contract.parameters.push_back(lifetimeContract(parameter, owner));
+      contract.parameters.push_back(lifetimeContract(parameter, declaration));
     }
     contract.results.push_back(
-        lifetimeContract(function.getReturnType(), owner));
+        lifetimeContract(function.getReturnType(), declaration));
   } else if (resolved->isLambda()) {
     const auto& lambda = static_cast<const sun::types::LambdaType&>(*resolved);
-    contract.lifetime = lifetimeUse(lambda.getLifetimeName(), owner);
+    contract.lifetime = lifetimeUse(lambda.getLifetimeName(), declaration);
     for (const auto& parameter : lambda.getParamTypes()) {
-      contract.parameters.push_back(lifetimeContract(parameter, owner));
+      contract.parameters.push_back(lifetimeContract(parameter, declaration));
     }
-    contract.results.push_back(lifetimeContract(lambda.getReturnType(), owner));
+    contract.results.push_back(
+        lifetimeContract(lambda.getReturnType(), declaration));
   } else if (resolved->isReference()) {
     const auto& reference =
         static_cast<const sun::types::ReferenceType&>(*resolved);
-    contract.lifetime = lifetimeUse(reference.getLifetimeName(), owner);
+    contract.lifetime = lifetimeUse(reference.getLifetimeName(), declaration);
     for (const auto& name : reference.getClassLifetimeArgs()) {
-      contract.arguments.push_back(lifetimeUse(name, owner));
+      contract.arguments.push_back(lifetimeUse(name, declaration));
     }
   }
   return contract;

@@ -799,15 +799,16 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   }
 
   sema_.requireBodyAnalysisAllowed(func);
-  DefinitionGuard definition(ctx_.declarationRegistry(),
-                             ctx_.declarationRegistry().getDeclarationId(func),
+  const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
+  DefinitionGuard definition(ctx_.declarationRegistry(), declaration,
                              sema_.builder().constructionEnabled());
 
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
       ctx_.expressionFacts().name(proto).display(),
-      ctx_.state().getCallableParamTypes(
-          ctx_.state().declarationRegistry.getDeclarationId(proto)));
+      ctx_.state().getCallableParamTypes(declaration));
 
   const auto scopeReturnType = resolveFunctionBodyReturnType(func);
   ctx_.enterFunctionScope(funcSig, ctx_.expressionFacts().name(proto),
@@ -818,26 +819,12 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   declareGenericParameters(proto);
 
   // Field defaults see the definition scope and this, before parameters exist.
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(
-        ctx_, ctx_.getCurrentClass() != nullptr);
-    analyzeFieldInitializers(func);
-  }
+  analyzeFieldInitializers(func);
 
   declareParameters(proto);
   declareCaptures(proto);
 
-  // Analyze the function body. The signature's lifetime names stay active
-  // so annotations inside the body (locals, lambdas) can use them.
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-    for (const auto& lp : proto.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
-    }
-    SemanticContext::LifetimeScopeGuard receiverLifetime(
-        ctx_, ctx_.getCurrentClass() != nullptr);
-    analyzeFunctionStatements(func);
-  }
+  analyzeFunctionStatements(func);
 
   // No implicit returns: a non-void signature must be met by an explicit
   // return (or throw) on every path. Moon stubs carry no body to check.
@@ -855,12 +842,7 @@ bool BodyAnalyzer::requiresFunctionBodyAnalysis(
   rejectRefEnvReturnType(proto.getReturnType(), func.getLocation(),
                          /*allowNamed=*/true);
 
-  // Lifetime names in the signature must be declared; 'this needs a class
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(
-        ctx_, ctx_.getCurrentClass() != nullptr);
-    sema_.declarations().checkSignatureLifetimes(proto, func.getLocation());
-  }
+  sema_.declarations().checkSignatureLifetimes(proto, func.getLocation());
 
   // For extern functions (no body), just validate and return
   if (func.isExtern()) {
@@ -1025,6 +1007,9 @@ void BodyAnalyzer::analyzeFunctionStatements(
 void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   sema_.requireBodyAnalysisAllowed(lambda);
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(
+                ctx_.declarationRegistry().getDeclarationId(lambda)));
 
   // Enter function scope (empty signature - lambdas are anonymous)
   // Nested functions in lambdas will still get outer function prefixes
@@ -1039,15 +1024,7 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   declareParameters(proto);
   declareCaptures(proto);
 
-  // Keep the lambda's lifetime binders active for annotations nested in
-  // its body, just as a named function does.
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-    for (const auto& lp : proto.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
-    }
-    analyzeBlock(const_cast<BlockExprAST&>(lambda.getBody()));
-  }
+  analyzeBlock(const_cast<BlockExprAST&>(lambda.getBody()));
 
   // Same rule as named functions: no implicit returns
   checkAllPathsReturn(
@@ -1063,6 +1040,9 @@ void BodyAnalyzer::analyzeMethodBody(
     sun::ast::FunctionAST& methodFunc,
     std::shared_ptr<sun::types::ClassType> classType) {
   sema_.requireBodyAnalysisAllowed(methodFunc);
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(
+                ctx_.declarationRegistry().getDeclarationId(methodFunc)));
   SemanticContext::SourceFileGuard sourceFile(ctx_,
                                               methodFunc.getSourceFileId());
   // Set class context for member access through this.
@@ -1121,7 +1101,6 @@ void BodyAnalyzer::analyzeMethodBody(
         methodFunc.getLocation());
   }
 
-  // Analyze the source body after its parameters are in scope.
   analyzeFunctionStatements(methodFunc);
 
   sema_.builder().constructBlock(methodFunc.getBody());

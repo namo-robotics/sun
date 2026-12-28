@@ -523,42 +523,6 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
             1u);
 }
 
-/** Lifetime scopes restore outer bindings and receiver permission after errors.
- */
-TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
-  using sun::semantic_analysis::SemanticAnalysisState;
-  using sun::semantic_analysis::SemanticContext;
-  SemanticContext context(std::make_shared<SemanticAnalysisState>());
-  {
-    SemanticContext::LifetimeScopeGuard outer(context, true);
-    context.declareLifetime("outer");
-    {
-      SemanticContext::LifetimeScopeGuard inner(context, false);
-      context.declareLifetime("inner");
-      EXPECT_EQ(context.activeLifetimeNames(),
-                (std::vector<std::string>{"outer", "inner"}));
-      EXPECT_FALSE(context.allowsThisLifetime());
-    }
-    EXPECT_EQ(context.activeLifetimeNames(),
-              (std::vector<std::string>{"outer"}));
-    EXPECT_TRUE(context.allowsThisLifetime());
-    EXPECT_THROW(
-        {
-          SemanticContext::LifetimeScopeGuard global(context, false, true);
-          EXPECT_TRUE(context.activeLifetimeNames().empty());
-          EXPECT_FALSE(context.allowsThisLifetime());
-          context.declareLifetime("global");
-          sun::support::logAndThrowError("initializer analysis failed");
-        },
-        sun::support::SunError);
-    EXPECT_EQ(context.activeLifetimeNames(),
-              (std::vector<std::string>{"outer"}));
-    EXPECT_TRUE(context.allowsThisLifetime());
-  }
-  EXPECT_TRUE(context.activeLifetimeNames().empty());
-  EXPECT_FALSE(context.allowsThisLifetime());
-}
-
 /** Imported shapes can resolve an alias before import completion visits it. */
 TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
   auto moon = bundle('a');

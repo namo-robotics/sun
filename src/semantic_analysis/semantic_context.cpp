@@ -92,7 +92,7 @@ std::optional<SourceLocation> SemanticContext::currentLocation() const {
 
 void SemanticContext::enterTypeParamScope(
     const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
-  enterScope(ScopeType::TypeParams);
+  enterScope(ScopeType::Parameters);
   currentScope().declareTypeParameters(params, args);
 }
 
@@ -124,8 +124,8 @@ void SemanticContext::enterScope(ScopeType type) {
       child = block;
       break;
     }
-    case ScopeType::TypeParams:
-      child = std::make_shared<TypeParamsScope>();
+    case ScopeType::Parameters:
+      child = std::make_shared<ParameterScope>();
       break;
   }
   child->parent = currentScope_;

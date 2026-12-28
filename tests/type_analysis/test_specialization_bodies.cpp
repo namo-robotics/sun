@@ -118,6 +118,17 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     }
   }
 
+  /** Enter a caller scope with a named lifetime and an implicit receiver. */
+  void enterCallerLifetimeScope() {
+    context.enterScope(ScopeType::Parameters);
+    const auto lifetime = results->declarationRegistry.registerDeclaration(
+        DeclarationKind::LifetimeParameter, "caller");
+    context.currentScope().lifetimeParameters.emplace(
+        "caller", LifetimeUse{LifetimeKind::Parameter, lifetime});
+    context.currentScope().lifetimeParameters.emplace(
+        "this", LifetimeUse{LifetimeKind::Receiver, {}});
+  }
+
   /** Prepare one concrete function specialization without checking its body. */
   DeclarationId function(const std::string& name) {
     const auto generic = context.lookupGenericFunction(name);
@@ -1608,6 +1619,198 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
       typeB);
   EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
   EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** A nested lambda publishes the enclosing binder selected by lexical lookup.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, PublishesEnclosingLambdaLifetime) {
+  parse(R"(
+    /** Supplies the lifetime used by the nested lambda's parameter. */
+    function outer<'a>() i32 {
+      var inner = (callback: <'a>() => i32) => i32 { return callback(); };
+      return 0;
+    }
+  )");
+  const auto unit = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& outer =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  const auto& variable = static_cast<const sun::ast::VariableCreationAST&>(
+      *outer.getBody().getBody()[0]);
+  const auto outerId = results->declarationRegistry.getDeclarationId(outer);
+  const auto lambdaId =
+      results->declarationRegistry.getDeclarationId(*variable.getValue());
+  const auto& outerRecord = unit->declarations().getDeclarationRecord(outerId);
+  const auto& lambdaRecord =
+      unit->declarations().getDeclarationRecord(lambdaId);
+  ASSERT_EQ(outerRecord.getLifetimeParameters().size(), 1u);
+  ASSERT_EQ(lambdaRecord.getLifetimes().parameters.size(), 1u);
+  EXPECT_EQ(lambdaRecord.getLifetimes().parameters[0].lifetime.parameter,
+            outerRecord.getLifetimeParameters()[0]);
+}
+
+/** A lambda inherits the receiver lifetime from its lexical member definition.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, InheritsReceiverLifetimeInLambda) {
+  parse(R"(
+    /** Supplies the implicit receiver lifetime. */
+    class Runner {
+      /** A nested lambda may name this method's receiver lifetime. */
+      method run() i32 {
+        var inner = (callback: <'this>() => i32) => i32 { return callback(); };
+        return 0;
+      }
+    }
+  )");
+  ASSERT_NO_THROW(analyzer.analyzeProgram(*tree, std::string(64, 'f')));
+}
+
+/** A sibling declaration cannot see another method's lifetime parameters. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsSiblingLifetime) {
+  parse(R"(
+    /** Keeps each method's declared lifetime names separate. */
+    class Runner {
+      /** Owns a lifetime unavailable to the next method. */
+      method first<'a>() i32 { return 0; }
+      /** Cannot refer to first's lifetime parameter. */
+      method second(callback: <'a>() => i32) i32 { return callback(); }
+    }
+  )");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+      "undeclared lifetime 'a");
+}
+
+/** Lexical lookup retains the language's rejection of enclosing-name shadowing.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsEnclosingLifetimeShadowing) {
+  parse(R"(
+    /** Owns a binder that cannot be redeclared by a nested lambda. */
+    function outer<'a>() i32 {
+      var inner = <'a>(callback: <'a>() => i32) => i32 { return callback(); };
+      return 0;
+    }
+  )");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')),
+      "already declared by an enclosing declaration");
+}
+
+/** Deferred functions restore their own lifetime binders during body checking.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
+  prepare(R"(
+    /** Uses its signature's lifetime in a body-local annotation. */
+    function apply<'definition, T>() i32 {
+      var callback: <'definition>() => i32 = () => i32 { return 1; };
+      return callback();
+    }
+  )",
+          true);
+  const auto instance = analyzer.generics().instantiateGenericFunction(
+      analyzer, context.lookupGenericFunction("apply"), {Types::Int32()});
+  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  enterCallerLifetimeScope();
+  EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
+  EXPECT_TRUE(analyzer.builder().getCallableBody(instance.value()));
+  EXPECT_TRUE(context.currentScope().findLifetime("caller"));
+  EXPECT_TRUE(context.currentScope().findLifetime("this"));
+}
+
+/** Deferred class methods see both class and method lifetime binders. */
+TEST_F(TypeAnalysis_SpecializationBodies, RestoresClassBodyLifetimes) {
+  prepare(R"(
+    /** Supplies an enclosing lifetime for its specialized methods. */
+    class Box<'owner, T> {
+      /** Uses the enclosing lifetime and its own distinct binder. */
+      method apply<'method>() i32 {
+        var first: <'owner>() => i32 = () => i32 { return 1; };
+        var second: <'method>() => i32 = () => i32 { return 2; };
+        var receiver: <'this>() => i32 = () => i32 { return 3; };
+        return first() + second() + receiver();
+      }
+    }
+  )",
+          true);
+  const auto* generic = context.lookupGenericClass("Box");
+  ASSERT_NE(generic, nullptr);
+  const auto instance = analyzer.generics().instantiateGenericClass(
+      analyzer, *generic, {Types::Int32()});
+  EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
+  const auto method = instance->getMethod("apply")->declarationId;
+  EXPECT_TRUE(analyzer.builder().getCallableBody(method));
+  const auto& ownerRecord = results->declarationRegistry.getDeclarationRecord(
+      instance->getDeclarationId());
+  ASSERT_EQ(ownerRecord.getLifetimeParameters().size(), 1u);
+  const auto selected =
+      results->getDeclarationParameterScope(method)->findLifetime("owner");
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->parameter, ownerRecord.getLifetimeParameters()[0]);
+  EXPECT_FALSE(context.currentScope().findLifetime("owner"));
+  EXPECT_FALSE(context.currentScope().findLifetime("this"));
+}
+
+/** A requester's lifetime cannot make an invalid template body valid. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterBodyLifetime) {
+  prepare(R"(
+    /** Has no declaration for the lifetime used in its body. */
+    function invalid<T>() i32 {
+      var callback: <'caller>() => i32 = () => i32 { return 1; };
+      return callback();
+    }
+  )",
+          true);
+  analyzer.generics().instantiateGenericFunction(
+      analyzer, context.lookupGenericFunction("invalid"), {Types::Int32()});
+  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  enterCallerLifetimeScope();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
+      "undeclared lifetime 'caller");
+  EXPECT_TRUE(context.currentScope().findLifetime("caller"));
+  EXPECT_TRUE(context.currentScope().findLifetime("this"));
+}
+
+/** A free specialization cannot borrow the draining caller's receiver lifetime.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterReceiverLifetime) {
+  prepare(R"(
+    /** Has no receiver even when requested from a method. */
+    function invalid<T>() i32 {
+      var callback: <'this>() => i32 = () => i32 { return 1; };
+      return callback();
+    }
+  )",
+          true);
+  function("invalid");
+  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  enterCallerLifetimeScope();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
+      "the 'this lifetime is only usable inside class and interface members");
+  EXPECT_TRUE(context.currentScope().findLifetime("this"));
+}
+
+/** Generated interface defaults retain their enclosing lifetime environment. */
+TEST_F(TypeAnalysis_SpecializationBodies, RestoresInterfaceDefaultLifetimes) {
+  prepare(R"(
+    /** Declares a lifetime used only inside its default method. */
+    interface Provider<'owner, T> {
+      /** Sees interface and method binders after deferred scheduling. */
+      method value<'method>() i32 {
+        var first: <'owner>() => i32 = () => i32 { return 1; };
+        var second: <'method>() => i32 = () => i32 { return 2; };
+        return first() + second();
+      }
+    }
+  )",
+          true);
+  const auto* generic = context.lookupGenericInterface("Provider");
+  ASSERT_NE(generic, nullptr);
+  analyzer.generics().instantiateGenericInterface(analyzer, *generic,
+                                                  {Types::Int32()});
+  EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
+  EXPECT_FALSE(context.currentScope().findLifetime("owner"));
+  EXPECT_FALSE(context.currentScope().findLifetime("this"));
 }
 
 /** Reusing a collected interface claims its generated default bodies as well.

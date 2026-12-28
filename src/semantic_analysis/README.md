@@ -180,6 +180,14 @@ existing intrinsic declarations without replacing those declaration local IDs.
 including module boundaries, using bindings, and generic bindings. Lookup respects
 visibility and shadowing.
 
+Declaration parameter scopes bind lifetime names to their declaration local IDs
+before signature or body checking. Nested lambdas inherit enclosing bindings;
+siblings and unrelated requesters cannot see them. Class and interface members
+have an implicit receiver lifetime binding named `this`, separate from the
+receiver value. User declarations cannot redeclare that reserved name. Semantic
+construction uses the same lexical lookup, preserving selected local IDs in
+`LifetimeUse` without making lifetimes part of canonical type identity.
+
 | Supporting type | Purpose |
 | --- | --- |
 | [VariableInfo](semantic_scope.h) | A variable binding's type, declaration local ID, mutability, and access rules. |
@@ -273,7 +281,9 @@ imported bodies remain unclaimed until needed. Requesting contexts and defining
 scopes must outlive deferred work.
 
 A drain checks only its analyzer's bodies and eligible unclaimed bodies, using
-the definition's scope. An optional module filter selects definition ownership;
+the definition's lexical parameter scope. Lifetime lookup follows scope parents;
+it does not inherit the requester's binders or reconstruct a context-wide name
+list. An optional module filter selects definition ownership;
 it does not change analysis responsibility. `analyzeQueuedSpecializationBatch()`
 processes one pending batch in registration order. Newly discovered bodies wait
 for the next batch; other requesters' bodies and unused imported bodies remain

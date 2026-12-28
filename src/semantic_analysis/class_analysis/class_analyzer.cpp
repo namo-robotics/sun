@@ -133,20 +133,14 @@ void ClassAnalyzer::analyzeClassDefinition(
   auto savedClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);
 
-  // Enter a Class scope to contain all method scopes in the tree
+  // Member scopes descend from the class's declared parameter environment.
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(
+                ctx_.declarationRegistry().getDeclarationId(classDef)));
   ctx_.enterClassScope(qualifiedClass);
-
-  // The class's lifetime names are usable in every member signature
-  {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-    for (const auto& lp : classDef.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
-    }
-
-    declareClassMethods(classDef, classType);
-    analyzeClassMethods(classDef, classType);
-    checkClassConstructors(classDef, classType);
-  }
+  declareClassMethods(classDef, classType);
+  analyzeClassMethods(classDef, classType);
+  checkClassConstructors(classDef, classType);
   ctx_.exitScope();  // Class scope
 
   // Restore old class context
@@ -224,10 +218,9 @@ void ClassAnalyzer::validateClassDeclaration(
   rejectDuplicateLifetimes(classDef.getLifetimeParameters(),
                            " on class '" + baseName + "'");
   {
-    SemanticContext::LifetimeScopeGuard lifetimes(ctx_, true);
-    for (const auto& lp : classDef.getLifetimeParameters()) {
-      ctx_.declareLifetime(lp.name);
-    }
+    SemanticContext::ScopeSwitchGuard parameters(
+        ctx_, ctx_.state().getDeclarationParameterScope(
+                  ctx_.declarationRegistry().getDeclarationId(classDef)));
     for (const auto& field : classDef.getFields()) {
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
     }
@@ -365,7 +358,10 @@ void ClassAnalyzer::analyzePartialClass(
     auto savedClass = ctx_.getCurrentClass();
     ctx_.setCurrentClass(existingClass);
 
-    // Enter a Class scope to contain extension method scopes
+    // Extension methods retain the primary class's parameter environment.
+    SemanticContext::ScopeSwitchGuard parameters(
+        ctx_, ctx_.state().getDeclarationParameterScope(
+                  existingClass->getDeclarationId()));
     ctx_.enterClassScope(existingClass->getQualifiedName());
 
     for (const auto& method : classDef.getMethods()) {
@@ -482,6 +478,8 @@ void ClassAnalyzer::registerClassShape(
   }
   auto retainFailure = llvm::make_scope_exit(
       [&] { ctx_.state().failClassShapePreparation(declaration); });
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
 
   /** Expose declared lifetimes before resolving member annotations. */
   classType->setLifetimeParams(
@@ -626,11 +624,9 @@ void ClassAnalyzer::completeClassContract(
   ctx_.setCurrentClass(classType);
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
+  SemanticContext::ScopeSwitchGuard parameters(
+      ctx_, ctx_.state().getDeclarationParameterScope(id));
   ctx_.enterClassScope(ctx_.expressionFacts().name(classDef));
-  SemanticContext::LifetimeScopeGuard lifetimes(ctx_);
-  for (const auto& lifetime : classDef.getLifetimeParameters()) {
-    ctx_.declareLifetime(lifetime.name);
-  }
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);
   sema_.builder().constructClassDefinition(classType, &classDef);
   sema_.builder().completeClassContracts(id);

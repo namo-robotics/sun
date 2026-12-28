@@ -190,6 +190,14 @@ declarations, without frontend caches. Stable references do not provide
 synchronization: reservation, completion, and persistent ID assignment remain
 serial operations.
 
+Lifetime contracts retain declaration local IDs selected through lexical scope
+lookup. Declaration parameter scopes supply named binders and the implicit member
+receiver lifetime; a nested lambda can refer to an enclosing binder. Construction
+uses those same retained scopes instead of a separate owner-only name search.
+Nominal specializations register their binders before preparing member scopes.
+Published contracts retain neither the scopes nor a context-wide list of names,
+and lifetime uses remain separate from canonical type identity.
+
 Callable body roots belong to the semantic unit's `callableBodies_` table, keyed
 by declaration local ID. `finishFunctionConstruction` and
 `finishLambdaConstruction` complete declarations and store their roots there.
