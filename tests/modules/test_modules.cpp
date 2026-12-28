@@ -2399,9 +2399,14 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   sun::semantic_analysis::SemanticContext context(state);
   using namespace sun::semantic_analysis;
   GlobalScope program(state->declarationRegistry);
-  program.declareVariable(context, "consumer", nullptr);
+  program.declareVariable(context, "consumer", nullptr, false, false,
+                          state->declarationRegistry.registerDeclaration(
+                              DeclarationKind::Variable, "consumer"));
   auto& library = program.declareModule("$library$");
-  library.declareVariable(context, "libraryValue", nullptr);
+  library.declareVariable(context, "libraryValue", nullptr, false, false,
+                          state->declarationRegistry.registerDeclaration(
+                              DeclarationKind::Variable, "libraryValue",
+                              library.declarationId, library.declarationId));
   auto& module = library.declareModule("api");
   BlockScope body(state->declarationRegistry);
   body.parent = &module;
@@ -2818,7 +2823,8 @@ TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
       .isFunctionParam = false,
       .isConst = true,
       .declarationId = state->declarationRegistry.registerDeclaration(
-          sun::semantic_analysis::DeclarationKind::Variable, "value")};
+          sun::semantic_analysis::DeclarationKind::Variable, "value",
+          scope.declarationId, scope.declarationId)};
   scope.declareImportedVariable(context, "value", info);
   auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
@@ -2842,11 +2848,13 @@ TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
       .isGlobal = true,
       .isFunctionParam = false,
       .declarationId = state->declarationRegistry.registerDeclaration(
-          sun::semantic_analysis::DeclarationKind::Variable, "value")};
+          sun::semantic_analysis::DeclarationKind::Variable, "value",
+          scope.declarationId, scope.declarationId)};
   scope.declareImportedVariable(context, "value", info);
   const auto originalId = info.declarationId;
   info.declarationId = state->declarationRegistry.registerDeclaration(
-      sun::semantic_analysis::DeclarationKind::Variable, "value");
+      sun::semantic_analysis::DeclarationKind::Variable, "value",
+      scope.declarationId, scope.declarationId);
   EXPECT_THROW(scope.declareImportedVariable(context, "value", info),
                sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value")->declarationId, originalId);

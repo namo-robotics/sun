@@ -1657,3 +1657,39 @@ suite pass with
 zero failures, six skipped tests, and two disabled tests. Focused checks ran
 inside the sandbox; the build and full suite used access outside it for native
 linking and execution. Compiler caching was disabled for the build.
+
+
+### Resolve global variable names through registry module bindings
+
+Module and source-root globals now register their declaration local IDs in the
+module binding index. Scope lookup selects prepared variable views by those
+local IDs. Local variables and parameters retain lexical name maps. The shared
+module frontend storage no longer contains variable name tables, and bare and
+qualified global names use one metadata view. Module metadata completion updates
+that binding instead of creating a second namespaced copy.
+
+Imported registration, extern redeclaration checks, pending-global discovery,
+shadowing checks, symbol queries, and scope dumps use the same scope lookup API.
+Published units retain the canonical global bindings and records while excluding
+frontend variable views. Existing source-global prerequisite indexes remain in
+place for initializer dependency discovery before a binding is prepared.
+
+Regressions cover shared module fragments, prepared globals without analyzed
+initializers, duplicate-registration isolation, and published root and module
+bindings. Imported-variable and library-boundary fixtures now register their
+canonical declaration local IDs and module owners. Private construction contexts,
+independent contract publication, synchronized registries, and concurrent workers
+remain outstanding. This is a serial name lookup migration; no compilation speedup has been measured.
+
+Review cleanup removes the repeated imported-variable metadata update and stops
+rewriting prepared types and constness. Source and extern declarations share one
+metadata helper, named for its update operation rather than registration. The
+separate fragment and publication tests are folded into existing cross-file,
+preparation, and publication regressions; duplicate-registration coverage stays
+in the existing module tests.
+
+Validation after cleanup: the full build, seven focused checks, and complete
+CTest suite pass
+with zero failures, six skipped tests, and two disabled tests. Focused checks
+ran inside the sandbox; the build and full suite used access outside it for
+native linking and execution. Compiler caching was disabled for the build.

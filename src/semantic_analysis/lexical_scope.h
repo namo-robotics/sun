@@ -337,8 +337,8 @@ struct AccessContext {
       const sun::semantic_analysis::ItemRef& item) const = 0;
 };
 
-/** Frontend declaration views used while resolving names and signatures.
- * For example, variable bindings retain their checked types. These tables
+/** Frontend nominal views used while resolving names and signatures.
+ * For example, class views retain their checked types. These tables
  * belong either to one lexical scope or to the registry's module storage, never
  * to both.
  */
@@ -349,8 +349,6 @@ struct DeclarationBindings {
   std::map<std::string, GenericInterfaceInfo> genericInterfaces;
   std::map<std::string, std::shared_ptr<sun::types::EnumType>> enums;
   std::map<std::string, GenericEnumInfo> genericEnums;
-  std::map<std::string, VariableInfo> namespacedVariables;
-  std::map<std::string, VariableInfo> variables;
 };
 
 /** Names owned exclusively by one lexical environment.
@@ -359,6 +357,7 @@ struct DeclarationBindings {
  */
 struct LexicalScopeBindings {
   FunctionLookupIndex functions;
+  std::map<std::string, VariableInfo> variables;
   DeclarationBindings declarations;
   /** Module fragments declared in this lexical environment. */
   std::map<std::string, std::shared_ptr<LexicalScope>> modules;
@@ -375,6 +374,8 @@ struct LexicalScopeBindings {
  * names, imports, or children and are excluded from published units.
  */
 struct ModuleFrontendBindings {
+  /** Prepared variable views keyed by local ID; names live in the registry. */
+  std::map<DeclarationId, VariableInfo> variables;
   DeclarationBindings declarations;
   /** All fragments must agree on their module's declared visibility. */
   std::optional<Visibility> visibility;
@@ -403,12 +404,10 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::map<std::string, GenericInterfaceInfo>& genericInterfaces;
   std::map<std::string, std::shared_ptr<sun::types::EnumType>>& enums;
   std::map<std::string, GenericEnumInfo>& genericEnums;
-  std::map<std::string, VariableInfo>& namespacedVariables;
   std::map<std::string, std::shared_ptr<LexicalScope>>& childModules;
   bool catchesExceptions = false;
   bool activeExceptionHandler = false;
   // ===== Transient state (all scopes) =====
-  std::map<std::string, VariableInfo>& variables;
   std::map<std::string, sun::types::TypePtr>& typeParameters;
   /** Lifetime names bound in this lexical scope, including a member receiver.
    */
@@ -575,14 +574,16 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * is checked by the caller using the lexical lookup origin.
    */
   DeclarationId findGenericFunction(const std::string& name) const;
-  /**
-   * Record a module-level variable by source name with its visibility.
+  /** Set module access and storage metadata on a prepared variable.
+   * For example, bare and qualified reads of app.value share its visibility.
+   * @param qualifiedName Qualified source name of the prepared variable.
+   * @param visibility Access rule for the module variable.
+   * @param isCExtern Whether native code owns the storage.
+   * @param declarationId Local ID that must match the prepared binding.
    */
-  void declareModuleVariable(
-      const sun::semantic_analysis::QualifiedName& qualifiedName,
-      sun::types::TypePtr type, sun::semantic_analysis::Visibility visibility,
-      bool isConst = false, bool isCExtern = false,
-      sun::semantic_analysis::DeclarationId declarationId = {});
+  void setModuleVariableMetadata(const QualifiedName& qualifiedName,
+                                 Visibility visibility, bool isCExtern,
+                                 DeclarationId declarationId);
   /**
    * Record a class in the current scope. A repeated registration of the same
    * name is ignored, which is what a diamond import produces.
@@ -633,8 +634,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * @param isConst Whether the binding is read-only. Defaults to false.
    * @param declarationId Existing local ID in the declaration registry, used
    * to retain declaration identity, locate diagnostics, and distinguish a
-   * global's own registration from shadowing. An absent local ID records no
-   * declaration identity; this method does not allocate one.
+   * global's own registration from shadowing. An absent local ID is allowed
+   * only for lexical bindings; this method does not allocate one.
    */
   void declareVariable(
       const AccessContext& context, const std::string& name,
@@ -650,6 +651,18 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   void declareImportedVariable(const AccessContext& context,
                                const std::string& name, VariableInfo info);
+  /** Find a prepared variable here without traversal or access checks.
+   * Module names select registry local IDs; lexical names select local
+   * bindings.
+   * @param name Source name to select.
+   * @return Borrowed frontend view, or null when no variable is prepared.
+   */
+  const VariableInfo* findVariable(const std::string& name) const;
+  /** Borrow a mutable prepared variable view from this scope. */
+  VariableInfo* findVariable(const std::string& name);
+  /** Copy this scope's prepared variable views for diagnostic scope dumps. */
+  std::map<std::string, VariableInfo> getVariables() const;
+
   /** Returns the enclosing variable scope, stopping at a library bundle. */
   LexicalScope* lookupParent() const;
 
@@ -863,6 +876,14 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   const BlockScope* asBlock() const;
 
  private:
+  /** Register a binding after reserved-name, duplicate, and shadowing checks.
+   * @param context Requesting context supplying declaration locations.
+   * @param name Source name to bind.
+   * @param info Prepared metadata with a local ID for module bindings.
+   */
+  void registerVariableBinding(const AccessContext& context,
+                               const std::string& name, VariableInfo info);
+
   /** Select this scope's module binding owner, or no value for lexical scopes.
    * An engaged result with an absent local ID denotes the source root.
    */

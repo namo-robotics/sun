@@ -181,10 +181,11 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Variables
-  if (!scope.variables.empty()) {
+  const auto variables = scope.getVariables();
+  if (!variables.empty()) {
     out << ",\n" << pad2 << "\"variables\": {";
     bool first = true;
-    for (const auto& [name, info] : scope.variables) {
+    for (const auto& [name, info] : variables) {
       if (!first) {
         out << ",";
       }
@@ -194,24 +195,6 @@ std::string ScopeTreeGenerator::generateJson(
           << (info.type ? escapeJson(info.type->toString()) : "unknown") << "\""
           << ", \"isGlobal\": " << (info.isGlobal ? "true" : "false")
           << ", \"isParam\": " << (info.isFunctionParam ? "true" : "false")
-          << "}";
-      first = false;
-    }
-    out << "\n" << pad2 << "}";
-  }
-
-  // Namespaced variables
-  if (!scope.namespacedVariables.empty()) {
-    out << ",\n" << pad2 << "\"namespacedVariables\": {";
-    bool first = true;
-    for (const auto& [name, info] : scope.namespacedVariables) {
-      if (!first) {
-        out << ",";
-      }
-      out << "\n"
-          << pad4 << "\"" << escapeJson(name) << "\": {"
-          << "\"type\": \""
-          << (info.type ? escapeJson(info.type->toString()) : "unknown") << "\""
           << "}";
       first = false;
     }

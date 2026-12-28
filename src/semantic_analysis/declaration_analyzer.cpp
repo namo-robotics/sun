@@ -142,7 +142,7 @@ void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
   // Functions handle their own qualified name registration in FUNCTION case
   for (const auto& bodyExpr : nsDecl.getBody().getBody()) {
     if (bodyExpr->getType() == sun::ast::ASTNodeType::VARIABLE_CREATION) {
-      // Variables need special handling to register in namespacedVariables
+      // Variables retain qualified storage metadata after analysis.
       auto& varCreate = static_cast<sun::ast::VariableCreationAST&>(*bodyExpr);
       if (bodyExpr->isPrecompiled()) {
         // A global imported from a .moon: the storage and its initial
@@ -156,7 +156,7 @@ void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
       const bool tracked = isTrackedGlobal(varCreate);
       sema_.analyzeExpr(*bodyExpr);
       if (!tracked) {
-        registerModuleVariable(varCreate);
+        setModuleVariableMetadata(varCreate);
       }
     } else {
       sema_.analyzeExpr(*bodyExpr);
@@ -1144,7 +1144,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
     return;
   }
   for (auto* scope = ctx_.scope(); scope; scope = scope->lookupParent()) {
-    if (scope->variables.contains(name)) {
+    if (scope->findVariable(name)) {
       return;
     }
     if (completeInScope(scope, name) || !scope->findFunctions(name).empty()) {
@@ -1196,8 +1196,7 @@ void DeclarationAnalyzer::registerImportedVariable(
     }
   }
 
-  // Bare-name lookup goes through `variables`, which body analysis would
-  // normally populate; there is no body to analyze here.
+  // Prepare lookup metadata directly because imported globals have no body.
   const auto declarationId =
       ctx_.declarationRegistry().getDeclarationId(varCreate);
   const auto& qualifiedName = ctx_.expressionFacts().name(varCreate);
@@ -1212,10 +1211,6 @@ void DeclarationAnalyzer::registerImportedVariable(
                    .isCExtern = varCreate.isCExtern(),
                    .declarationId = declarationId});
 
-  // Preserve the bundle-qualified symbol that owns the imported storage.
-  ctx_.currentScope().declareModuleVariable(
-      qualifiedName, type, varCreate.getVisibility(), varCreate.isConst(),
-      varCreate.isCExtern(), declarationId);
   sema_.builder().constructVariable(varCreate, type);
 }
 
@@ -1720,18 +1715,16 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
   const auto& namespaceScope = ctx_.currentScope();
   if (namespaceScope.getType() == ScopeType::Module &&
       !isLibraryScope(namespaceScope.scopeName)) {
-    registerModuleVariable(global);
+    setModuleVariableMetadata(global);
   }
 }
 
-void DeclarationAnalyzer::registerModuleVariable(
-    sun::ast::VariableCreationAST& varCreate) {
-  if (auto type = ctx_.expressionFacts().get(varCreate)) {
-    ctx_.currentScope().declareModuleVariable(
-        ctx_.expressionFacts().name(varCreate), type, varCreate.getVisibility(),
-        varCreate.isConst(), varCreate.isCExtern(),
-        ctx_.declarationRegistry().getDeclarationId(varCreate));
-  }
+void DeclarationAnalyzer::setModuleVariableMetadata(
+    const sun::ast::VariableCreationAST& variable) {
+  ctx_.currentScope().setModuleVariableMetadata(
+      ctx_.expressionFacts().name(variable), variable.getVisibility(),
+      variable.isCExtern(),
+      ctx_.declarationRegistry().getDeclarationId(variable));
 }
 
 void DeclarationAnalyzer::ensureGlobalAnalyzed(const std::string& name) {
@@ -1806,9 +1799,7 @@ void DeclarationAnalyzer::collectSourceVariable(
   const auto localId = ctx_.declarationRegistry().getDeclarationId(variable);
   ctx_.declareVariable(variable.getName(), type, false, variable.isConst(),
                        localId);
-  ctx_.currentScope().declareModuleVariable(
-      ctx_.expressionFacts().name(variable), type, variable.getVisibility(),
-      variable.isConst(), false, localId);
+  setModuleVariableMetadata(variable);
   preparedGlobalTypes_.emplace(&variable, type);
   sema_.builder().beginVariableDeclarationConstruction(variable, type);
 }
@@ -1823,13 +1814,12 @@ void DeclarationAnalyzer::collectExternVariable(
 
   TypePtr type =
       sema_.typeResolver().typeAnnotationToType(*varCreate.getTypeAnnotation());
-  QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
   ctx_.expressionFacts().setExpressionType(varCreate, type);
 
-  auto found = ctx_.currentScope().variables.find(varCreate.getName());
-  if (found != ctx_.currentScope().variables.end()) {
-    if (!found->second.isCExtern || !found->second.type || !type ||
-        !found->second.type->equals(*type)) {
+  if (const auto* found =
+          ctx_.currentScope().findVariable(varCreate.getName())) {
+    if (!found->isCExtern || !found->type || !type ||
+        !found->type->equals(*type)) {
       logAndThrowError("Conflicting declaration of extern variable '" +
                            varCreate.getName() + "'",
                        varCreate.getLocation());
@@ -1839,9 +1829,7 @@ void DeclarationAnalyzer::collectExternVariable(
 
   ctx_.declareVariable(varCreate.getName(), type, false, false,
                        ctx_.declarationRegistry().getDeclarationId(varCreate));
-  ctx_.currentScope().declareModuleVariable(
-      qualified, type, varCreate.getVisibility(), false, true,
-      ctx_.declarationRegistry().getDeclarationId(varCreate));
+  setModuleVariableMetadata(varCreate);
   sema_.builder().constructVariable(varCreate, type);
 }
 

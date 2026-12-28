@@ -66,12 +66,7 @@ LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            : bindings.declarations.enums),
       genericEnums(moduleBindings ? moduleBindings->declarations.genericEnums
                                   : bindings.declarations.genericEnums),
-      namespacedVariables(moduleBindings
-                              ? moduleBindings->declarations.namespacedVariables
-                              : bindings.declarations.namespacedVariables),
       childModules(bindings.modules),
-      variables(moduleBindings ? moduleBindings->declarations.variables
-                               : bindings.declarations.variables),
       typeParameters(bindings.typeParameters),
       lifetimeParameters(bindings.lifetimeParameters),
       declarations_(declarations) {}
@@ -106,8 +101,7 @@ static const LexicalScope* shadowsGlobalVariable(const LexicalScope& scope,
     }
     const auto global =
         declarations.findGlobal(QualifiedName(current->scopePath, name));
-    if (current->variables.contains(name) ||
-        (global && global != declarationId)) {
+    if (current->findVariable(name) || (global && global != declarationId)) {
       return current;
     }
   }
@@ -137,18 +131,9 @@ static std::optional<SourceLocation> findDeclarationLocation(
   return std::nullopt;
 }
 
-/** Registers a new binding after checking its name and scope.
- * For example, source and imported globals use the same shadowing checks.
- * @param scope Scope receiving the binding.
- * @param context Requesting analysis context supplying declarations and
- * diagnostics.
- * @param name Unqualified name used for lookup.
- * @param info Resolved binding metadata; existing bindings are never replaced.
- */
-static void registerVariableBinding(LexicalScope& scope,
-                                    const AccessContext& context,
-                                    const std::string& name,
-                                    VariableInfo info) {
+void LexicalScope::registerVariableBinding(const AccessContext& context,
+                                           const std::string& name,
+                                           VariableInfo info) {
   validateNotReserved(name, "Identifier", {});
 
   const auto declarationId = info.declarationId;
@@ -156,19 +141,24 @@ static void registerVariableBinding(LexicalScope& scope,
       findDeclarationLocation(context, declarationId);
 
   if (const auto* shadowedScope =
-          shadowsGlobalVariable(scope, context, name, declarationId)) {
+          shadowsGlobalVariable(*this, context, name, declarationId)) {
     const std::string scopeKind =
         shadowedScope->getType() == ScopeType::Global ? "global" : "module";
     logAndThrowError("Cannot shadow " + scopeKind + " variable '" + name + "'",
                      declarationLocation);
   }
 
-  const bool inserted =
-      scope.variables.try_emplace(name, std::move(info)).second;
-  if (!inserted) {
+  if (findVariable(name)) {
     logAndThrowError(
         "Variable '" + name + "' is already declared in this scope",
         declarationLocation);
+  }
+  if (const auto module = getModuleBindingOwner()) {
+    declarations_.registerModuleBinding(*module, name, declarationId);
+    declarations_.getModuleFrontendBindings(*module).variables.emplace(
+        declarationId, std::move(info));
+  } else {
+    bindings.variables.emplace(name, std::move(info));
   }
 }
 
@@ -176,7 +166,7 @@ void LexicalScope::declareVariable(
     const AccessContext& context, const std::string& name, TypePtr type,
     bool isParam, bool isConst,
     sun::semantic_analysis::DeclarationId declarationId) {
-  registerVariableBinding(*this, context, name,
+  registerVariableBinding(context, name,
                           VariableInfo{.type = std::move(type),
                                        .isGlobal = isAtModuleLevel(),
                                        .isFunctionParam = isParam,
@@ -190,12 +180,11 @@ void LexicalScope::declareImportedVariable(const AccessContext& context,
   if (!info.declarationId) {
     logAndThrowError("Imported variable requires a declaration identity");
   }
-  if (const auto existing = variables.find(name);
-      existing != variables.end() &&
-      existing->second.declarationId == info.declarationId) {
+  if (const auto* existing = findVariable(name);
+      existing && existing->declarationId == info.declarationId) {
     return;
   }
-  registerVariableBinding(*this, context, name, std::move(info));
+  registerVariableBinding(context, name, std::move(info));
 }
 
 LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
@@ -511,30 +500,54 @@ DeclarationId LexicalScope::findGenericFunction(const std::string& name) const {
   }
   const auto found = bindings.genericFunctions.find(name);
   return found == bindings.genericFunctions.end() ? DeclarationId{}
-                                                   : found->second;
+                                                  : found->second;
 }
 
-void LexicalScope::declareModuleVariable(
-    const QualifiedName& qualifiedName, TypePtr type,
-    sun::semantic_analysis::Visibility visibility, bool isConst, bool isCExtern,
-    sun::semantic_analysis::DeclarationId declarationId) {
-  VariableInfo info{type, true, false};
-  info.declarationId = declarationId;
-  info.visibility = visibility;
-  info.isConst = isConst;
-  info.isCExtern = isCExtern;
-  info.qualifiedName = qualifiedName;
-  const std::string& baseName = qualifiedName.baseName;
-  namespacedVariables[baseName] = info;
-  // The plain-name entry created by declareVariable during body analysis
-  if (auto it = variables.find(baseName); it != variables.end()) {
-    it->second.visibility = visibility;
-    it->second.isConst = isConst;
-    it->second.isCExtern = isCExtern;
-    if (it->second.qualifiedName.empty()) {
-      it->second.qualifiedName = info.qualifiedName;
-    }
+void LexicalScope::setModuleVariableMetadata(const QualifiedName& qualifiedName,
+                                             Visibility visibility,
+                                             bool isCExtern,
+                                             DeclarationId declarationId) {
+  auto* info = findVariable(qualifiedName.baseName);
+  if (!info || info->declarationId != declarationId) {
+    logAndThrowError("Module variable metadata requires its prepared binding");
   }
+  info->visibility = visibility;
+  info->isCExtern = isCExtern;
+  info->qualifiedName = qualifiedName;
+}
+
+const VariableInfo* LexicalScope::findVariable(const std::string& name) const {
+  if (const auto module = getModuleBindingOwner()) {
+    const auto& views =
+        declarations_.getModuleFrontendBindings(*module).variables;
+    for (const auto declaration :
+         declarations_.lookupModuleBindings(*module, name)) {
+      const auto found = views.find(declaration);
+      if (found != views.end()) {
+        return &found->second;
+      }
+    }
+    return nullptr;
+  }
+  const auto found = bindings.variables.find(name);
+  return found == bindings.variables.end() ? nullptr : &found->second;
+}
+
+VariableInfo* LexicalScope::findVariable(const std::string& name) {
+  return const_cast<VariableInfo*>(std::as_const(*this).findVariable(name));
+}
+
+std::map<std::string, VariableInfo> LexicalScope::getVariables() const {
+  if (const auto module = getModuleBindingOwner()) {
+    std::map<std::string, VariableInfo> result;
+    for (const auto& [declaration, info] :
+         declarations_.getModuleFrontendBindings(*module).variables) {
+      result.emplace(declarations_.getDeclarationRecord(declaration).name,
+                     info);
+    }
+    return result;
+  }
+  return bindings.variables;
 }
 
 std::optional<DeclarationId> LexicalScope::getModuleBindingOwner() const {
@@ -813,7 +826,7 @@ bool LexicalScope::hasSymbol(const std::string& name) const {
   if (genericEnums.contains(name)) {
     return true;
   }
-  if (namespacedVariables.contains(name)) {
+  if (findVariable(name)) {
     return true;
   }
 
@@ -846,8 +859,8 @@ bool LexicalScope::hasAccessibleSymbol(const std::string& name,
       it != genericEnums.end() && filter.admit(&it->second)) {
     return true;
   }
-  if (auto it = namespacedVariables.find(name);
-      it != namespacedVariables.end() && filter.admit(&it->second)) {
+  if (const auto* variable = findVariable(name);
+      variable && filter.admit(variable)) {
     return true;
   }
   for (const auto declaration : findFunctions(name)) {
@@ -1140,8 +1153,8 @@ VariableInfo* LexicalScope::lookupVariable(
   /** Probe a candidate's own name, including renamed using bindings. */
   auto probe = [&](LexicalScope* scope,
                    const std::string& localName) -> VariableInfo* {
-    auto found = scope->variables.find(localName);
-    return found == scope->variables.end() ? nullptr : admit(found->second);
+    auto* variable = scope->findVariable(localName);
+    return variable ? admit(*variable) : nullptr;
   };
   if (const auto dotted = splitDotted(name)) {
     // Generated variadic bindings such as args.0 are literal lexical names.
@@ -1151,12 +1164,6 @@ VariableInfo* LexicalScope::lookupVariable(
       }
     }
     if (auto* module = lookupModuleScope(dotted.modulePath)) {
-      auto found = module->namespacedVariables.find(dotted.symbol);
-      if (found != module->namespacedVariables.end()) {
-        if (auto* variable = admit(found->second)) {
-          return variable;
-        }
-      }
       if (auto* variable = probe(module, dotted.symbol)) {
         return variable;
       }
@@ -1210,12 +1217,11 @@ UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
   enum class Probe { Unknown, Declared, Unanalyzed };
   UnanalyzedGlobal unanalyzed;
   auto probe = [&](LexicalScope* scope) {
-    const auto binding = scope->variables.find(name);
+    const auto* binding = scope->findVariable(name);
     // Blocks have no global namespace, even when their scope path is empty.
     if (!scope->getModuleBindingOwner() &&
         scope->getType() != ScopeType::Import) {
-      return binding != scope->variables.end() ? Probe::Declared
-                                               : Probe::Unknown;
+      return binding ? Probe::Declared : Probe::Unknown;
     }
     const auto globalId =
         declarations.findGlobal(QualifiedName(scope->scopePath, name));
@@ -1223,14 +1229,12 @@ UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
     // A prepared global binding exposes its declared type, but only completed
     // initializer analysis records expression facts. Preserve dependency and
     // cycle checks even when the binding already exists.
-    if (binding != scope->variables.end() &&
-        (!global || binding->second.declarationId !=
-                        declarations.getDeclarationId(*global))) {
+    if (binding && (!global || binding->declarationId !=
+                                   declarations.getDeclarationId(*global))) {
       return Probe::Declared;
     }
     if (!global || expressionFacts.get(*global)) {
-      return binding != scope->variables.end() ? Probe::Declared
-                                               : Probe::Unknown;
+      return binding ? Probe::Declared : Probe::Unknown;
     }
     unanalyzed = {const_cast<sun::ast::VariableCreationAST*>(global),
                   analysis.getDeclarationDefinitionScope(globalId)};

@@ -365,11 +365,8 @@ class DeclarationAnalyzer {
    * reported as a duplicate when it is declared.
    */
   bool isTrackedGlobal(const sun::ast::VariableCreationAST &varCreate);
-  /**
-   * Registers an analyzed module variable under the module's qualified
-   * names, so `module.name` finds it.
-   */
-  void registerModuleVariable(sun::ast::VariableCreationAST &varCreate);
+  /** Complete a prepared variable's module access and storage metadata. */
+  void setModuleVariableMetadata(const sun::ast::VariableCreationAST &variable);
   /** Reject incompatible native call signatures across source and imports.
    * Differences confined to ordinary pointer contracts produce a warning. */
   void registerNativeFunction(const sun::ast::PrototypeAST &proto,

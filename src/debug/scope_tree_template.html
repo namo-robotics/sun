@@ -283,18 +283,6 @@
                 html += '</div>';
             }
 
-            // Namespaced variables
-            if (scope.namespacedVariables && Object.keys(scope.namespacedVariables).length > 0) {
-                html += '<div class="details-section"><div class="details-title">Namespaced Variables</div>';
-                for (const [name, info] of Object.entries(scope.namespacedVariables)) {
-                    html += `<div class="detail-row">
-            <span class="detail-name">${escapeHtml(name)}</span>
-            <span class="detail-type">${escapeHtml(info.type)}</span>
-          </div>`;
-                }
-                html += '</div>';
-            }
-
             // Type parameters
             if (scope.typeParameters && Object.keys(scope.typeParameters).length > 0) {
                 html += '<div class="details-section"><div class="details-title">Type Parameters</div>';

@@ -639,7 +639,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
   EXPECT_TRUE(record.persistentId.has_value());
   const auto& variable =
       static_cast<const sun::ast::VariableCreationAST&>(syntax);
-  EXPECT_EQ(context.scope()->variables.at("value").type, Types::Int32());
+  const auto* binding = context.scope()->findVariable("value");
+  ASSERT_NE(binding, nullptr);
+  EXPECT_EQ(binding->type, Types::Int32());
+  EXPECT_EQ(results->declarationRegistry.lookupModuleBindings({}, "value"),
+            std::vector<DeclarationId>{id});
   EXPECT_FALSE(results->expressions.get(*variable.getValue()));
   EXPECT_THROW(analyzer.declarations().analyzeVariableCreation(
                    const_cast<sun::ast::VariableCreationAST&>(variable)),
@@ -966,12 +970,13 @@ TEST_F(TypeAnalysis_SpecializationBodies,
             (std::vector<DeclarationId>{definition, wide}));
 }
 
-/** Publication retains concrete bindings and templates rather than instances.
- */
-TEST_F(TypeAnalysis_SpecializationBodies, PublishesFunctionBindings) {
+/** Publication retains source bindings without exposing generated instances. */
+TEST_F(TypeAnalysis_SpecializationBodies, PublishesModuleBindings) {
   parse(R"(
-    /** Owns a template and the code requesting its concrete body. */
+    var root: i32 = 3;
+    /** Owns a global, a template, and the code requesting its concrete body. */
     module app {
+      var stored: i32 = 7;
       /** Returns the concrete argument. */
       function identity<T>(value: T) T { return value; }
       /** Requests a specialization without exposing a new source name. */
@@ -979,9 +984,17 @@ TEST_F(TypeAnalysis_SpecializationBodies, PublishesFunctionBindings) {
     }
   )");
   const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto* root = context.lookupVariable("root");
+  ASSERT_NE(root, nullptr);
+  EXPECT_EQ(program->declarations().lookupModuleBindings({}, "root"),
+            std::vector<DeclarationId>{root->declarationId});
   auto* scope = context.lookupModuleScope("app");
   ASSERT_NE(scope, nullptr);
   const auto module = static_cast<ModuleScope*>(scope)->declarationId;
+  const auto* value = scope->findVariable("stored");
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(program->declarations().lookupModuleBindings(module, "stored"),
+            std::vector<DeclarationId>{value->declarationId});
   const auto generic = scope->findGenericFunction("identity");
   ASSERT_TRUE(generic);
   EXPECT_EQ(program->declarations().lookupModuleBindings(module, "identity"),
@@ -2008,9 +2021,12 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto* secret = scope->getFileScope(11).lookupVariable("secret");
   ASSERT_NE(secret, nullptr);
   EXPECT_EQ(scope->getFileScope(22).lookupVariable("secret"), secret);
-  const auto* qualified = scope->getFileScope(22).lookupVariable("app.secret");
-  ASSERT_NE(qualified, nullptr);
-  EXPECT_EQ(qualified->declarationId, secret->declarationId);
+  EXPECT_EQ(scope->getFileScope(22).lookupVariable("app.secret"), secret);
+  EXPECT_EQ(declarations.lookupModuleBindings(scope->getEnclosingModuleId(),
+                                              "secret"),
+            std::vector<DeclarationId>{secret->declarationId});
+  EXPECT_EQ(scope->getFileScope(22).getVariables().at("secret").declarationId,
+            secret->declarationId);
   EXPECT_THROW(
       context.rootScope().getFileScope(22).lookupVariable("app.secret"),
       sun::support::SunError);

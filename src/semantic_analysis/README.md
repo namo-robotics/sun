@@ -180,18 +180,21 @@ existing intrinsic declarations without replacing those declaration local IDs.
 including modules, invisible file environments, and generic bindings. Each scope
 borrows its session's `DeclarationRegistry`; the session must outlive the tree.
 Each source file owns a `FileScope`, with its own module fragments beneath it.
-Each scope owns a lexical-only `LexicalScopeBindings`: declaration views,
-module fragments, generic, nominal and alias names, type parameters, and lifetime
-bindings. `childModules` exposes the fragments declared in that lexical scope;
-each fragment retains its parent and canonical module local ID. Scopes cannot
+Each scope owns a lexical-only `LexicalScopeBindings`: variable bindings,
+declaration views, module fragments, generic, nominal and alias names, type
+parameters, and lifetime bindings. `childModules` exposes the fragments declared
+in that lexical scope; each fragment retains its parent and canonical module
+local ID. Scopes cannot
 be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
 registry's `ModuleFrontendBindings` for remaining variable and type views.
-Concrete and generic function names use canonical module bindings; lexical
-overloads remain in their scope's `FunctionLookupIndex`. Lexical and module
-storage use the same `DeclarationBindings` layout for those views, with
-separate ownership. Module storage contains no lexical name maps, imports,
-parents, or children and is excluded from published units. Canonical module
+Concrete and generic function names and global-variable names use canonical
+module bindings. Prepared global views are keyed by declaration local ID;
+locals and parameters stay in lexical name maps. Lexical overloads remain in
+their scope's `FunctionLookupIndex`. Lexical and module storage use the same
+`DeclarationBindings` layout for nominal views, with separate ownership. Module
+storage contains no lexical name maps, imports, parents, or children and is
+excluded from published units. Canonical module
 names continue to use the registry's module-name index. Definitions and
 function scopes retain their defining fragment, including when another analyzer
 performs deferred work. Partial-class members retain their source file while
@@ -235,13 +238,16 @@ construction uses the same lexical lookup, preserving selected local IDs in
 local and persistent identities, and declaration readiness. It connects syntax,
 reopened modules, and imported identities to their registered declarations.
 Explicit module-name bindings map a module local ID and source name to candidate
-declaration local IDs. Nominal, alias, and function registration and
-lookup use this index for module and root names; lexical names stay in scopes.
+declaration local IDs. Nominal, alias, function, and global-variable registration
+and lookup use this index for module and root names; lexical names stay in scopes.
 Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
 local ID, so separate analyzers reuse the same result. Concrete callable lookup
 selects the name's registry candidates and compares prepared parameter types in
 the lexical scope. Replacing a forward declaration preserves its overload
-position. Variable lookup still uses frontend indexes.
+position. Global-variable lookup selects prepared views by declaration local ID
+from the same index. Bare and qualified names share one metadata view, and scope
+dumps copy those views for display. Frontend views remain excluded from published
+units; publication retains the canonical global bindings and records.
 Generic callable registration marks the declaration as a template before
 contract preparation; generic lookup selects explicitly bound function templates.
 Reserving a record, including a specialization, does not introduce a source-visible

@@ -438,15 +438,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check namespaced variables
     if (matchesFilter(SymbolKind::Variable)) {
-      auto varIt = scope->namespacedVariables.find(name);
-      if (varIt != scope->namespacedVariables.end()) {
+      if (auto* variable = scope->findVariable(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::Variable;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.variableInfo = &varIt->second;
-        if (!accessFilter.admit(&varIt->second)) {
+        match.variableInfo = variable;
+        if (!accessFilter.admit(variable)) {
           return std::nullopt;
         }
         return match;
