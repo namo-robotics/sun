@@ -85,7 +85,8 @@ void DeclarationRegistry::registerModuleAlias(DeclarationId module,
 
 void DeclarationRegistry::registerModuleBinding(DeclarationId module,
                                                 const std::string& name,
-                                                DeclarationId declaration) {
+                                                DeclarationId declaration,
+                                                DeclarationId previous) {
   validateBindingModule(module);
   const auto& record = getDeclarationRecord(declaration);
   if (name.empty()) {
@@ -106,6 +107,25 @@ void DeclarationRegistry::registerModuleBinding(DeclarationId module,
       break;
     default:
       logAndThrowError("Declaration kind cannot introduce a module binding");
+  }
+  if (previous) {
+    const auto found = moduleBindings_.find({module, name});
+    if (found == moduleBindings_.end()) {
+      logAndThrowError("Replaced module binding must already be registered");
+    }
+    auto& candidates = found->second;
+    const auto replaced =
+        std::find(candidates.begin(), candidates.end(), previous);
+    if (replaced == candidates.end()) {
+      logAndThrowError("Replaced module binding must already be registered");
+    }
+    if (previous != declaration &&
+        std::find(candidates.begin(), candidates.end(), declaration) !=
+            candidates.end()) {
+      logAndThrowError("Replacement module binding is already registered");
+    }
+    *replaced = declaration;
+    return;
   }
   auto& candidates = moduleBindings_[{module, name}];
   if (std::find(candidates.begin(), candidates.end(), declaration) ==

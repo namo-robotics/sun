@@ -382,43 +382,41 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check functions
     if (matchesFilter(SymbolKind::Function)) {
-      if (auto* overloads = scope->functions.getOverloads(name)) {
-        if (!overloads->empty()) {
-          auto declaration = overloads->front();
-          // When the caller knows the argument types, pick the overload that
-          // actually matches rather than whichever was registered first.
-          if (argTypes) {
-            std::vector<FunctionArgumentType> lookupTypes;
-            lookupTypes.reserve(argTypes->size());
-            for (const auto& type : *argTypes) {
-              lookupTypes.push_back({type, {}});
-            }
-            auto resolved = scope->lookupFunctionLocal(*this, name, lookupTypes,
-                                                       &accessFilter);
-            if (!resolved) {
-              return std::nullopt;
-            }
-            declaration = *resolved;
-          } else {
-            declaration = {};
-            for (const auto candidate : *overloads) {
-              if (accessFilter.admit(candidate)) {
-                declaration = candidate;
-                break;
-              }
-            }
-            if (!declaration) {
-              return std::nullopt;
+      if (const auto overloads = scope->findFunctions(name);
+          !overloads.empty()) {
+        DeclarationId declaration;
+        // When the caller knows the argument types, pick the overload that
+        // actually matches rather than whichever was registered first.
+        if (argTypes) {
+          std::vector<FunctionArgumentType> lookupTypes;
+          lookupTypes.reserve(argTypes->size());
+          for (const auto& type : *argTypes) {
+            lookupTypes.push_back({type, {}});
+          }
+          auto resolved = scope->lookupFunctionLocal(*this, name, lookupTypes,
+                                                     &accessFilter);
+          if (!resolved) {
+            return std::nullopt;
+          }
+          declaration = *resolved;
+        } else {
+          for (const auto candidate : overloads) {
+            if (accessFilter.admit(candidate)) {
+              declaration = candidate;
+              break;
             }
           }
-          SymbolMatch match;
-          match.kind = SymbolKind::Function;
-          match.name = name;
-          match.modulePath = fullPath;
-          match.libraryHash = libHash;
-          match.function = declaration;
-          return match;
+          if (!declaration) {
+            return std::nullopt;
+          }
         }
+        SymbolMatch match;
+        match.kind = SymbolKind::Function;
+        match.name = name;
+        match.modulePath = fullPath;
+        match.libraryHash = libHash;
+        match.function = declaration;
+        return match;
       }
     }
 

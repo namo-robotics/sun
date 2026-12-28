@@ -186,14 +186,16 @@ bindings. `childModules` exposes the fragments declared in that lexical scope;
 each fragment retains its parent and canonical module local ID. Scopes cannot
 be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
-registry's `ModuleFrontendBindings` for remaining callable, variable, and type
-view lookup. Lexical and module storage use the same `DeclarationBindings`
-layout for those views, with separate ownership. Module storage contains no
-lexical name maps, imports, parents, or children and is excluded from published
-units. Canonical module names continue to use the registry's module-name index.
-Definitions and function scopes retain their defining fragment, including when
-another analyzer performs deferred work. Partial-class members retain their
-source file while preserving the enclosing class and parameter environment.
+registry's `ModuleFrontendBindings` for remaining variable and type views.
+Concrete and generic function names use canonical module bindings; lexical
+overloads remain in their scope's `FunctionLookupIndex`. Lexical and module
+storage use the same `DeclarationBindings` layout for those views, with
+separate ownership. Module storage contains no lexical name maps, imports,
+parents, or children and is excluded from published units. Canonical module
+names continue to use the registry's module-name index. Definitions and
+function scopes retain their defining fragment, including when another analyzer
+performs deferred work. Partial-class members retain their source file while
+preserving the enclosing class and parameter environment.
 
 `currentScope().lookupVariable(name)` derives the requesting module and file from
 its starting scope. It keeps that origin while following imports or resolving a
@@ -224,7 +226,7 @@ construction uses the same lexical lookup, preserving selected local IDs in
 | Supporting type | Purpose |
 | --- | --- |
 | [VariableInfo](lexical_scope.h) | A variable binding's type, declaration local ID, mutability, and access rules. |
-| [FunctionLookupIndex](lexical_scope.h) | Callable declaration local IDs indexed by name and overload signature. |
+| [FunctionLookupIndex](lexical_scope.h) | Lexical callable declaration local IDs indexed by name and overload signature. |
 | [CallableSignature](call_analysis/callable_signature.h) | Parameter types used to distinguish overloads. |
 
 ### DeclarationRegistry
@@ -233,11 +235,13 @@ construction uses the same lexical lookup, preserving selected local IDs in
 local and persistent identities, and declaration readiness. It connects syntax,
 reopened modules, and imported identities to their registered declarations.
 Explicit module-name bindings map a module local ID and source name to candidate
-declaration local IDs. Nominal, alias, and generic function registration and
+declaration local IDs. Nominal, alias, and function registration and
 lookup use this index for module and root names; lexical names stay in scopes.
 Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
-local ID, so separate analyzers reuse the same result. Concrete callable
-overloads and variable lookup still use their existing frontend indexes.
+local ID, so separate analyzers reuse the same result. Concrete callable lookup
+selects the name's registry candidates and compares prepared parameter types in
+the lexical scope. Replacing a forward declaration preserves its overload
+position. Variable lookup still uses frontend indexes.
 Generic callable registration marks the declaration as a template before
 contract preparation; generic lookup selects explicitly bound function templates.
 Reserving a record, including a specialization, does not introduce a source-visible

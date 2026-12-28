@@ -1619,3 +1619,41 @@ Validation after cleanup: the full build, 17 focused checks, and full CTest suit
 zero failures, six skipped tests, and two disabled tests. Focused checks ran
 inside the sandbox; the build and full suite used access outside it for native
 linking and execution. Compiler caching was disabled for the build.
+
+
+### Resolve concrete function names through registry module bindings
+
+Module and source-root concrete functions now register their declaration local IDs
+in the module binding index. Lexical scopes select concrete function candidates
+from that index and compare prepared parameter types for exact overload lookup.
+Generic templates remain separate candidates under the same source-name index.
+Local and member overloads retain a scope-owned `FunctionLookupIndex`; module
+frontend storage no longer contains a concrete callable name or signature table.
+
+Replacing a forward declaration with a definition preserves the candidate's
+position. Repeated registration and later forward declarations preserve the
+selected definition. The registry validates replacements before mutation, while
+scopes retain duplicate-definition and foreign-function rules. Qualified lookup,
+imports, callable-value resolution, and declaration preparation use the same
+scope APIs and retain lexical visibility origins.
+
+Regression coverage checks shared module fragments, exact overload selection,
+forward replacement order, invalid replacement isolation, and published concrete
+bindings alongside template bindings. Global-variable lookup, private construction
+contexts, synchronized publication, and concurrent workers remain outstanding.
+Module exact-signature lookup now compares the selected name's candidates rather
+than using a separate signature hash index. No performance claim is made for this
+serial migration.
+
+Review cleanup removes unused lexical index APIs and exposes exact matches as
+local IDs instead of container iterators. Overload resolution uses a direct loop,
+without a wrapper lambda or empty-list guards. Tests retain the source-level
+forward replacement check and registry failure checks while dropping duplicate
+success assertions and internal-storage checks. Publication coverage names both
+concrete and template bindings.
+
+Validation after cleanup: the full build, ten focused checks, and full CTest
+suite pass with
+zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; the build and full suite used access outside it for native
+linking and execution. Compiler caching was disabled for the build.

@@ -184,7 +184,7 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   EXPECT_NE(context.lookupEnum("State"), nullptr);
   EXPECT_NE(context.lookupGenericEnum("Marker"), nullptr);
   EXPECT_TRUE(context.lookupGenericFunction("identity"));
-  EXPECT_TRUE(context.currentScope().functions.empty());
+  EXPECT_TRUE(context.currentScope().findFunctions("consume").empty());
   context.exitScope();
 
   // Revisiting a prepared tree must preserve the registered type identity.

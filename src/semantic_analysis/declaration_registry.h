@@ -244,9 +244,12 @@ class DeclarationRegistry {
    * @param module Owning module local ID, or absent for the source root.
    * @param name Nonempty source name to expose.
    * @param declaration Direct member local ID belonging to this registry.
+   * @param previous Optional binding to replace in place, preserving overload
+   * order when a definition replaces a forward declaration. Must be bound.
    */
   void registerModuleBinding(DeclarationId module, const std::string& name,
-                             DeclarationId declaration);
+                             DeclarationId declaration,
+                             DeclarationId previous = {});
 
   /** Select module members by source name without requiring ready contracts.
    * For example, a pending class remains discoverable while its layout waits

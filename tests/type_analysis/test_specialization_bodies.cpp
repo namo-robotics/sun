@@ -912,8 +912,63 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
 }
 
-/** Published template bindings retain their origin rather than instances. */
-TEST_F(TypeAnalysis_SpecializationBodies, PublishesGenericFunctionBindings) {
+/** Concrete overloads share registry bindings across retained fragments. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ModuleFragmentsShareConcreteOverloads) {
+  prepare(R"(
+    /** Owns two overloads with the same source name. */
+    module app {
+      /** Accepts a narrow argument. */
+      function read(value: i32) i32 { return value; }
+      /** Accepts a wide argument. */
+      function read(value: i64) i64 { return value; }
+    }
+  )",
+          true);
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  const auto module = static_cast<ModuleScope*>(scope)->declarationId;
+  const auto overloads = scope->findFunctions("read");
+  ASSERT_EQ(overloads.size(), 2u);
+  EXPECT_EQ(results->declarationRegistry.lookupModuleBindings(module, "read"),
+            overloads);
+  ModuleScope fragment(results->declarationRegistry, module, 99);
+  EXPECT_EQ(fragment.findFunctions("read"), overloads);
+  EXPECT_EQ(fragment.findFunction(context, {"read", {Types::Int32()}}),
+            overloads[0]);
+  EXPECT_EQ(fragment.findFunction(context, {"read", {Types::Int64()}}),
+            overloads[1]);
+  fragment.declareFunction(context, "read", overloads[0]);
+  EXPECT_EQ(scope->findFunctions("read"), overloads);
+  EXPECT_TRUE(context.currentScope().findFunctions("read").empty());
+}
+
+/** A definition replaces its promise without reordering sibling overloads. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ConcreteBindingReplacesForwardInPlace) {
+  prepare(R"(
+    /** Promises the narrow implementation. */
+    declare function read(value: i32) i32;
+    /** Supplies a distinct overload between the promise and definition. */
+    function read(value: i64) i64 { return value; }
+    /** Fulfills the narrow promise. */
+    function read(value: i32) i32 { return value; }
+  )",
+          true);
+  auto& registry = results->declarationRegistry;
+  const auto promise = registry.getDeclarationId(*tree->getBody()[0]);
+  const auto wide = registry.getDeclarationId(*tree->getBody()[1]);
+  const auto definition = registry.getDeclarationId(*tree->getBody()[2]);
+  EXPECT_EQ(registry.lookupModuleBindings({}, "read"),
+            (std::vector<DeclarationId>{definition, wide}));
+  context.currentScope().declareFunction(context, "read", promise);
+  EXPECT_EQ(context.currentScope().findFunctions("read"),
+            (std::vector<DeclarationId>{definition, wide}));
+}
+
+/** Publication retains concrete bindings and templates rather than instances.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, PublishesFunctionBindings) {
   parse(R"(
     /** Owns a template and the code requesting its concrete body. */
     module app {
@@ -931,6 +986,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, PublishesGenericFunctionBindings) {
   ASSERT_TRUE(generic);
   EXPECT_EQ(program->declarations().lookupModuleBindings(module, "identity"),
             std::vector<DeclarationId>{generic});
+  const auto concrete = scope->findFunctions("run");
+  ASSERT_EQ(concrete.size(), 1u);
+  EXPECT_EQ(program->declarations().lookupModuleBindings(module, "run"),
+            concrete);
+  EXPECT_TRUE(scope->findFunctions("identity").empty());
   EXPECT_EQ(
       results->declarationRegistry.lookupModuleBindings(module, "identity"),
       std::vector<DeclarationId>{generic});

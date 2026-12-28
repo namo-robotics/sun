@@ -98,11 +98,7 @@ class FunctionLookupIndex {
   std::unordered_map<std::string, std::vector<DeclarationId>> byName_;
 
  public:
-  /** Iterates selected declaration identities and their lookup keys. */
-  using const_iterator = decltype(bySignature_)::const_iterator;
-
-  /** Register or replace a selected declaration without copying its signature.
-   */
+  /** Register an exact signature, preserving its position on replacement. */
   void setDeclaration(const CallableSignature& signature,
                       DeclarationId declaration) {
     auto [found, inserted] = bySignature_.emplace(signature, declaration);
@@ -115,35 +111,10 @@ class FunctionLookupIndex {
     }
   }
 
-  /** Whether an exact overload key has been registered. */
-  bool contains(const CallableSignature& signature) const {
-    return bySignature_.contains(signature);
-  }
-
-  /** Find the declaration selected for an exact overload key. */
-  const_iterator find(const CallableSignature& signature) const {
-    return bySignature_.find(signature);
-  }
-
-  /** Begin traversing the registered overload keys. */
-  const_iterator begin() const { return bySignature_.begin(); }
-
-  /** End traversing the registered overload keys. */
-  const_iterator end() const { return bySignature_.end(); }
-
-  /** Whether the index has any registered declarations. */
-  bool empty() const { return bySignature_.empty(); }
-
-  /** Count registered overload keys. */
-  size_t size() const { return bySignature_.size(); }
-
-  /** Whether any overload has this source name. */
-  bool hasName(const std::string& name) const { return byName_.contains(name); }
-
-  /** Whether a source or qualified spelling names a registered overload. */
-  bool hasNameOrQualified(const std::string& name,
-                          const std::string& qualified) const {
-    return hasName(name) || (!qualified.empty() && hasName(qualified));
+  /** Return the declaration for an exact signature, or an absent local ID. */
+  DeclarationId findDeclaration(const CallableSignature& signature) const {
+    const auto found = bySignature_.find(signature);
+    return found == bySignature_.end() ? DeclarationId{} : found->second;
   }
 
   /** Read overload identities in registration order. */
@@ -367,12 +338,11 @@ struct AccessContext {
 };
 
 /** Frontend declaration views used while resolving names and signatures.
- * For example, callable overloads retain a signature index until their lookup
- * migrates to canonical declaration records. These tables belong either to
- * one lexical scope or to the registry's module storage, never to both.
+ * For example, variable bindings retain their checked types. These tables
+ * belong either to one lexical scope or to the registry's module storage, never
+ * to both.
  */
 struct DeclarationBindings {
-  FunctionLookupIndex functions;
   std::map<std::string, std::shared_ptr<sun::types::ClassType>> classes;
   std::map<std::string, GenericClassInfo> genericClasses;
   std::map<std::string, std::shared_ptr<sun::types::InterfaceType>> interfaces;
@@ -388,6 +358,7 @@ struct DeclarationBindings {
  * in its scope. Shared module member names use registry-owned bindings.
  */
 struct LexicalScopeBindings {
+  FunctionLookupIndex functions;
   DeclarationBindings declarations;
   /** Module fragments declared in this lexical environment. */
   std::map<std::string, std::shared_ptr<LexicalScope>> modules;
@@ -426,7 +397,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
 
   // ===== Symbol tables (used by persistent scopes - Global/Module/Import)
   // =====
-  FunctionLookupIndex& functions;
   std::map<std::string, std::shared_ptr<sun::types::ClassType>>& classes;
   std::map<std::string, GenericClassInfo>& genericClasses;
   std::map<std::string, std::shared_ptr<sun::types::InterfaceType>>& interfaces;
@@ -574,6 +544,19 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
       const AccessContext& context, const std::string& name,
       DeclarationId declaration,
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
+  /** Read concrete overloads in this environment in registration order.
+   * For example, reopened fragments read the same registry bindings.
+   * @param name Source name to select without following imports or parents.
+   * @return Independent list of concrete callable declaration local IDs.
+   */
+  std::vector<DeclarationId> findFunctions(const std::string& name) const;
+  /** Select an exact signature without visibility checks or parent traversal.
+   * @param context Services for reading prepared callable contracts.
+   * @param signature Source name and exact parameter types.
+   * @return Matching declaration local ID, or absent when no match exists.
+   */
+  DeclarationId findFunction(const AccessContext& context,
+                             const CallableSignature& signature) const;
   /** Bind a source template or generic intrinsic in this environment.
    * For example, reopened module fragments reuse the same template local ID;
    * a different template with the same name is rejected. Module bindings live

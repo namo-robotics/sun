@@ -95,16 +95,17 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   if (funcInfo.isForwardDeclaration) {
     const sun::semantic_analysis::CallableSignature signature{
         funcInfo.qualifiedName.baseName, funcInfo.paramTypes};
-    const auto definition = ctx_.currentScope().functions.find(signature);
-    if (definition != ctx_.currentScope().functions.end() &&
-        !ctx_.readCallable(definition->second).isForwardDeclaration) {
-      if (!ctx_.readCallable(definition->second)
-               .returnType->equals(*funcInfo.returnType) ||
-          ctx_.readCallable(definition->second).canThrow != funcInfo.canThrow) {
-        logAndThrowError("Forward declaration does not match its definition",
-                         func.getLocation());
+    const auto definition = ctx_.currentScope().findFunction(ctx_, signature);
+    if (definition) {
+      const auto definitionInfo = ctx_.readCallable(definition);
+      if (!definitionInfo.isForwardDeclaration) {
+        if (!definitionInfo.returnType->equals(*funcInfo.returnType) ||
+            definitionInfo.canThrow != funcInfo.canThrow) {
+          logAndThrowError("Forward declaration does not match its definition",
+                           func.getLocation());
+        }
+        ctx_.expressionFacts().setTarget(func, definition);
       }
-      ctx_.expressionFacts().setTarget(func, definition->second);
     }
   }
 
@@ -1146,7 +1147,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
     if (scope->variables.contains(name)) {
       return;
     }
-    if (completeInScope(scope, name) || scope->functions.hasName(name)) {
+    if (completeInScope(scope, name) || !scope->findFunctions(name).empty()) {
       return;
     }
     bool imported = false;

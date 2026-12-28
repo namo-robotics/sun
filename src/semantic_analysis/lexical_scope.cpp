@@ -52,9 +52,7 @@ using sun::types::TypePtr;
 
 LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            ModuleFrontendBindings* moduleBindings)
-    : functions(moduleBindings ? moduleBindings->declarations.functions
-                               : bindings.declarations.functions),
-      classes(moduleBindings ? moduleBindings->declarations.classes
+    : classes(moduleBindings ? moduleBindings->declarations.classes
                              : bindings.declarations.classes),
       genericClasses(moduleBindings
                          ? moduleBindings->declarations.genericClasses
@@ -426,20 +424,54 @@ void LexicalScope::declareFunction(const AccessContext& context,
                                    std::optional<SourceLocation> loc) {
   const auto info = context.readCallable(declaration);
   const CallableSignature signature{name, info.paramTypes};
-  const auto existing = functions.find(signature);
-  if (existing != functions.end()) {
-    const auto previous = context.readCallable(existing->second);
+  const auto existing = findFunction(context, signature);
+  if (existing) {
+    const auto previous = context.readCallable(existing);
     if (info.isForwardDeclaration && !previous.isForwardDeclaration) {
       return;
     }
-    if (existing->second != declaration && !info.isForwardDeclaration &&
+    if (existing != declaration && !info.isForwardDeclaration &&
         !previous.isForwardDeclaration &&
         !(info.isCExtern && previous.isCExtern)) {
       logAndThrowError(
           "Function '" + name + "' is already defined in this scope", loc);
     }
   }
-  functions.setDeclaration(signature, declaration);
+  if (const auto module = getModuleBindingOwner()) {
+    declarations_.registerModuleBinding(*module, name, declaration, existing);
+  } else {
+    bindings.functions.setDeclaration(signature, declaration);
+  }
+}
+
+std::vector<DeclarationId> LexicalScope::findFunctions(
+    const std::string& name) const {
+  if (const auto module = getModuleBindingOwner()) {
+    auto candidates = declarations_.lookupModuleBindings(*module, name);
+    std::erase_if(candidates, [&](DeclarationId declaration) {
+      const auto& record = declarations_.getDeclarationRecord(declaration);
+      return record.getSourceKind() != DeclarationKind::Function ||
+             record.definition == DefinitionKind::Template;
+    });
+    return candidates;
+  }
+  const auto* overloads = bindings.functions.getOverloads(name);
+  return overloads ? *overloads : std::vector<DeclarationId>{};
+}
+
+DeclarationId LexicalScope::findFunction(
+    const AccessContext& context, const CallableSignature& signature) const {
+  if (!getModuleBindingOwner()) {
+    return bindings.functions.findDeclaration(signature);
+  }
+  for (const auto declaration : findFunctions(signature.name)) {
+    if (sun::types::sameTypeArguments(
+            context.readCallable(declaration).paramTypes,
+            signature.parameters)) {
+      return declaration;
+    }
+  }
+  return {};
 }
 
 void LexicalScope::declareGenericFunction(
@@ -785,12 +817,7 @@ bool LexicalScope::hasSymbol(const std::string& name) const {
     return true;
   }
 
-  // Check functions by name (O(1) via FunctionLookupIndex)
-  if (functions.hasName(name)) {
-    return true;
-  }
-
-  return false;
+  return !findFunctions(name).empty();
 }
 
 bool LexicalScope::hasAccessibleSymbol(const std::string& name,
@@ -823,11 +850,9 @@ bool LexicalScope::hasAccessibleSymbol(const std::string& name,
       it != namespacedVariables.end() && filter.admit(&it->second)) {
     return true;
   }
-  if (auto* overloads = functions.getOverloads(name)) {
-    for (const auto info : *overloads) {
-      if (filter.admit(info)) {
-        return true;
-      }
+  for (const auto declaration : findFunctions(name)) {
+    if (filter.admit(declaration)) {
+      return true;
     }
   }
   return false;
@@ -889,11 +914,8 @@ const GenericEnumInfo* LexicalScope::findGenericEnum(
 
 void LexicalScope::collectFunctions(const std::string& name,
                                     std::vector<DeclarationId>& results) const {
-  if (auto* overloads = functions.getOverloads(name)) {
-    for (const auto id : *overloads) {
-      results.push_back(id);
-    }
-  }
+  const auto overloads = findFunctions(name);
+  results.insert(results.end(), overloads.begin(), overloads.end());
 }
 
 std::optional<TypeDeclarationLookup> LexicalScope::lookupTypeDeclaration(
@@ -1360,93 +1382,81 @@ std::optional<DeclarationId> LexicalScope::lookupFunctionLocal(
     const std::vector<FunctionArgumentType>& argTypes, AccessFilter* filter,
     bool matchAlternatives,
     std::optional<sun::support::SourceLocation> loc) const {
-  const FunctionLookupIndex& funcs = functions;
-  auto admit = [&](DeclarationId info) {
-    return !filter || filter->admit(info);
+  /** Check visibility using the lookup's retained lexical origin. */
+  const auto admit = [&](DeclarationId declaration) {
+    return !filter || filter->admit(declaration);
   };
 
-  CallableSignature sig{name, {}};
+  CallableSignature signature{name, {}};
   for (const auto& argument : argTypes) {
-    sig.parameters.push_back(argument.preferred);
+    signature.parameters.push_back(argument.preferred);
   }
 
-  {
-    // Try exact match first
-    auto it = funcs.find(sig);
-    if (it != funcs.end() && admit(it->second)) {
-      return it->second;
+  // Exact matches take precedence over compatible parameter conversions.
+  const auto exact = findFunction(context, signature);
+  if (exact && admit(exact)) {
+    return exact;
+  }
+
+  std::optional<DeclarationId> alternativeMatch;
+  for (const auto id : findFunctions(name)) {
+    const auto info = context.readCallable(id);
+    // A C-variadic callee only fixes its leading parameters; anything
+    // past them is checked by the C side, not here.
+    if (info.isCVariadic ? argTypes.size() < info.paramTypes.size()
+                         : info.paramTypes.size() != argTypes.size()) {
+      continue;
+    }
+    if (!admit(id)) {
+      continue;
     }
 
-    // Try compatible overload — look up by base name
-    auto checkOverloads =
-        [&](const std::string& baseName) -> std::optional<DeclarationId> {
-      auto* overloads = funcs.getOverloads(baseName);
-      if (!overloads) {
-        return std::nullopt;
+    bool compatible = true;
+    for (size_t i = 0; i < info.paramTypes.size(); ++i) {
+      const auto& argType = argTypes[i].preferred;
+      if (!argType || !info.paramTypes[i]) {
+        compatible = false;
+        break;
       }
-      std::optional<DeclarationId> alternativeMatch;
-      for (const auto id : *overloads) {
-        const auto info = context.readCallable(id);
-        // A C-variadic callee only fixes its leading parameters; anything
-        // past them is checked by the C side, not here.
-        if (info.isCVariadic ? argTypes.size() < info.paramTypes.size()
-                             : info.paramTypes.size() != argTypes.size()) {
+      if (info.paramTypes[i]->equals(*argType)) {
+        continue;
+      }
+
+      // Alternatives were computed by the caller without changing
+      // arguments.
+      if (matchAlternatives) {
+        const auto& alternatives = argTypes[i].alternatives;
+        if (std::any_of(alternatives.begin(), alternatives.end(),
+                        [&](const sun::types::TypePtr& type) {
+                          return type && info.paramTypes[i]->equals(*type);
+                        })) {
           continue;
         }
-        if (!admit(id)) {
-          continue;
-        }
-
-        bool compatible = true;
-        for (size_t i = 0; i < info.paramTypes.size(); ++i) {
-          const auto& argType = argTypes[i].preferred;
-          if (!argType || !info.paramTypes[i]) {
-            compatible = false;
-            break;
-          }
-          if (info.paramTypes[i]->equals(*argType)) {
-            continue;
-          }
-
-          // Alternatives were computed by the caller without changing
-          // arguments.
-          if (matchAlternatives) {
-            const auto& alternatives = argTypes[i].alternatives;
-            if (std::any_of(alternatives.begin(), alternatives.end(),
-                            [&](const sun::types::TypePtr& type) {
-                              return type && info.paramTypes[i]->equals(*type);
-                            })) {
-              continue;
-            }
-          }
-
-          if (sun::types::argumentAccepts(argType, info.paramTypes[i],
-                                          isIntrinsic(baseName))) {
-            continue;
-          }
-
-          compatible = false;
-          break;
-        }
-
-        if (compatible) {
-          if (!matchAlternatives) {
-            return id;
-          }
-          if (alternativeMatch) {
-            sun::support::logAndThrowError(
-                "Ambiguous overload of '" + name +
-                    "' for integer literal arguments; add a type suffix",
-                loc);
-          }
-          alternativeMatch = id;
-        }
       }
-      return alternativeMatch;
-    };
 
-    return checkOverloads(name);
+      if (sun::types::argumentAccepts(argType, info.paramTypes[i],
+                                      isIntrinsic(name))) {
+        continue;
+      }
+
+      compatible = false;
+      break;
+    }
+
+    if (compatible) {
+      if (!matchAlternatives) {
+        return id;
+      }
+      if (alternativeMatch) {
+        sun::support::logAndThrowError(
+            "Ambiguous overload of '" + name +
+                "' for integer literal arguments; add a type suffix",
+            loc);
+      }
+      alternativeMatch = id;
+    }
   }
+  return alternativeMatch;
 }
 
 std::optional<DeclarationId> LexicalScope::lookupFunction(
@@ -1865,10 +1875,12 @@ QualifiedName LexicalScope::resolveNameWithUsings(
     // If the symbol is a unique function in the matched scope, return its
     // source qualified name.
     if (info.second) {
-      if (auto* overloads = info.second->functions.getOverloads(name)) {
-        if (overloads->size() == 1 &&
-            !context.readCallable((*overloads)[0]).qualifiedName.empty()) {
-          return context.readCallable((*overloads)[0]).qualifiedName;
+      if (const auto overloads = info.second->findFunctions(name);
+          overloads.size() == 1) {
+        const auto qualifiedName =
+            context.readCallable(overloads.front()).qualifiedName;
+        if (!qualifiedName.empty()) {
+          return qualifiedName;
         }
       }
     }
@@ -1899,11 +1911,9 @@ DeclarationId LexicalScope::lookupQualifiedFunction(
 
   // Search for function by name in the module scope
   AccessFilter filter(context, *this);
-  if (auto* overloads = modScope->functions.getOverloads(dotted.symbol)) {
-    for (const auto info : *overloads) {
-      if (filter.admit(info)) {
-        return info;
-      }
+  for (const auto declaration : modScope->findFunctions(dotted.symbol)) {
+    if (filter.admit(declaration)) {
+      return declaration;
     }
   }
 

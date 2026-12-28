@@ -1456,6 +1456,27 @@ TEST(Tooling_Frontend_DeclarationIdentity, module_bindings_are_explicit) {
             std::vector<DeclarationId>{root});
 }
 
+/** Invalid replacements leave the registered overload candidates unchanged. */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     rejects_invalid_module_binding_replacements) {
+  DeclarationRegistry registry;
+  const auto first =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  const auto second =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  const auto replacement =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  registry.registerModuleBinding({}, "read", first);
+  registry.registerModuleBinding({}, "read", second);
+  EXPECT_THROW(
+      registry.registerModuleBinding({}, "read", replacement, replacement),
+      sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding({}, "read", second, first),
+               sun::support::SunError);
+  EXPECT_EQ(registry.lookupModuleBindings({}, "read"),
+            (std::vector<DeclarationId>{first, second}));
+}
+
 /** Equal module names under different parents have independent member bindings.
  */
 TEST(Tooling_Frontend_DeclarationIdentity,
