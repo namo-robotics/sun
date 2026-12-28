@@ -458,7 +458,7 @@ class SemanticContext : public AccessContext {
 
   /** The file whose using statements are visible during the current operation.
    */
-  SourceFileId currentSourceFileId() const override { return sourceFileId_; }
+  SourceFileId currentSourceFileId() const { return sourceFileId_; }
 
   /** The innermost location a LocationGuard recorded, if any. */
   std::optional<sun::support::SourceLocation> currentLocation() const;
@@ -494,7 +494,7 @@ class SemanticContext : public AccessContext {
   // ScopeSwitchGuard), so no override is needed.
 
   /** The module asking for access: the nearest module scope on the stack. */
-  sun::semantic_analysis::DeclarationId currentModuleId() const override;
+  sun::semantic_analysis::DeclarationId currentModuleId() const;
 
   /** Declaration ownership for visibility checks in this session. */
   /** Access declaration bindings while resolving source and generated syntax.

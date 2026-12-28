@@ -280,7 +280,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
   // Access filtering: private symbols of other modules are skipped; if that
   // leaves nothing, the denial is reported instead of "unknown member".
-  AccessFilter accessFilter(*this);
+  AccessFilter accessFilter(*this, *currentScope_);
 
   // Helper to search a single scope for all symbol types
   auto searchInScope = [&](SemanticScope* scope) -> std::optional<SymbolMatch> {

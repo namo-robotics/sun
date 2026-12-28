@@ -678,8 +678,7 @@ Result findInScopeChain(Scope* start, const std::string& name, Probe probe) {
 /** Find an accessible type using the common scope traversal.
  * For example, a class lookup filters private candidates before returning.
  * @param start First lexical scope to inspect.
- * @param context Requesting analysis context supplying visibility and
- * diagnostics.
+ * @param context Analysis services for contract reads and diagnostics.
  * @param name Source type name.
  * @param finder Function reading one scope's binding for a supplied name.
  * @return The first accessible binding, or an empty result; denied access
@@ -689,7 +688,7 @@ template <typename Result, typename Finder>
 Result lookupVisibleInScopeChain(const SemanticScopeBase* start,
                                  const AccessContext& context,
                                  const std::string& name, Finder finder) {
-  AccessFilter filter(context);
+  AccessFilter filter(context, *start);
   /** Apply access checks to one candidate without resolving its type. */
   auto probe = [&](const SemanticScopeBase* scope,
                    const std::string& localName) -> Result {
@@ -703,14 +702,19 @@ Result lookupVisibleInScopeChain(const SemanticScopeBase* start,
   return result;
 }
 
-/**
- * Check the enum and every module in its qualified path before returning it.
+/** Check qualified enum access without changing the lexical lookup origin.
+ * For example, looking up another module's enum does not grant private access.
+ * @param context Analysis services for declaration reads and diagnostics.
+ * @param origin Lexical scope where lookup began.
+ * @param module Module fragment containing the enum.
+ * @param found Enum candidate whose visibility must be checked.
  */
 template <typename Enum>
 void requireQualifiedEnumAccess(const AccessContext& context,
+                                const SemanticScopeBase& origin,
                                 const SemanticScopeBase* module,
                                 const Enum& found) {
-  AccessFilter filter(context);
+  AccessFilter filter(context, origin);
   for (auto* scope = module; scope && scope->getType() == ScopeType::Module;
        scope = scope->parent) {
     if (isLibraryScope(scope->scopeName)) {
@@ -869,7 +873,7 @@ std::optional<TypeDeclarationLookup> SemanticScopeBase::lookupTypeDeclaration(
     const AccessContext& context, const std::string& name,
     const SemanticAnalysisState& analysis) {
   const auto& declarations = analysis.declarationRegistry;
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
   /** Inspect one scope's binding without following its parent or resolving it.
    */
   auto probe = [&](SemanticScope* scope, const std::string& localName)
@@ -1030,7 +1034,7 @@ std::shared_ptr<EnumType> SemanticScopeBase::lookupEnum(
   if (auto dotted = splitDotted(name)) {
     if (auto* modScope = lookupModuleScope(dotted.modulePath)) {
       if (auto found = modScope->findEnum(dotted.symbol)) {
-        requireQualifiedEnumAccess(context, modScope, found);
+        requireQualifiedEnumAccess(context, *this, modScope, found);
         return found;
       }
     }
@@ -1050,7 +1054,7 @@ const GenericEnumInfo* SemanticScopeBase::lookupGenericEnum(
   if (auto dotted = splitDotted(name)) {
     if (auto* modScope = lookupModuleScope(dotted.modulePath)) {
       if (auto* found = modScope->findGenericEnum(dotted.symbol)) {
-        requireQualifiedEnumAccess(context, modScope, found);
+        requireQualifiedEnumAccess(context, *this, modScope, found);
         return found;
       }
     }
@@ -1214,7 +1218,7 @@ UnanalyzedGlobal SemanticScopeBase::findUnanalyzedGlobal(
 // -------------------------------------------------------------------
 DeclarationId SemanticScopeBase::lookupGenericFunction(
     const AccessContext& context, const std::string& name) const {
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
   auto probe = [&](const SemanticScopeBase* scope,
                    const std::string& sourceName) -> DeclarationId {
     auto found = scope->genericFunctions.find(sourceName);
@@ -1306,7 +1310,7 @@ std::vector<DeclarationId> SemanticScopeBase::getAllFunctions(
     collectFrom(s);
   }
 
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
   for (const auto& info : allResults) {
     if (filter.admit(info)) {
       addIfUnique(info);
@@ -1424,31 +1428,32 @@ std::optional<DeclarationId> SemanticScopeBase::lookupFunction(
     const AccessContext& context, const std::string& name,
     const std::vector<FunctionArgumentType>& argTypes,
     std::optional<sun::support::SourceLocation> loc) const {
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
   bool matchAlternatives = false;
   auto findInScope =
-      [&](const SemanticScopeBase* scope) -> std::optional<DeclarationId> {
-    return scope->lookupFunctionLocal(context, name, argTypes, &filter,
+      [&](const SemanticScopeBase* scope,
+          const std::string& sourceName) -> std::optional<DeclarationId> {
+    return scope->lookupFunctionLocal(context, sourceName, argTypes, &filter,
                                       matchAlternatives, loc);
   };
 
   // One scope plus its import children and using bindings
   auto searchScope =
       [&](const SemanticScopeBase* s) -> std::optional<DeclarationId> {
-    auto result = findInScope(s);
+    auto result = findInScope(s, name);
     if (result) {
       return result;
     }
     for (const auto& [childName, child] : s->getModuleChildren()) {
       if (child && !child->isEmbeddedDependency &&
           child->getType() == ScopeType::Import) {
-        result = findInScope(child.get());
+        result = findInScope(child.get(), name);
         if (result) {
           return result;
         }
         for (const auto& [modName, modChild] : child->getModuleChildren()) {
           if (modChild && modChild->getType() == ScopeType::Module) {
-            result = findInScope(modChild.get());
+            result = findInScope(modChild.get(), name);
             if (result) {
               return result;
             }
@@ -1461,7 +1466,8 @@ std::optional<DeclarationId> SemanticScopeBase::lookupFunction(
           (!binding.isWildcard && binding.localName != name)) {
         continue;
       }
-      result = findInScope(binding.sourceScope);
+      result = findInScope(binding.sourceScope,
+                           binding.isWildcard ? name : binding.sourceName);
       if (result) {
         return result;
       }
@@ -1747,14 +1753,14 @@ QualifiedName SemanticScopeBase::resolveNameWithUsings(
   // Handle qualified (dotted) names like "std.String"
   if (auto dotted = splitDotted(name)) {
     if (auto* modScope = lookupModuleScope(dotted.modulePath)) {
-      AccessFilter qualifiedFilter(context);
+      AccessFilter qualifiedFilter(context, *this);
       if (modScope->hasAccessibleSymbol(dotted.symbol, qualifiedFilter)) {
         return QualifiedName(modScope->scopePath, dotted.symbol);
       }
       qualifiedFilter.finish();
     }
   }
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
 
   // Collect ALL candidate matches
   std::map<std::vector<std::string>,
@@ -1870,7 +1876,7 @@ DeclarationId SemanticScopeBase::lookupQualifiedFunction(
   }
 
   // Search for function by name in the module scope
-  AccessFilter filter(context);
+  AccessFilter filter(context, *this);
   if (auto* overloads = modScope->functions.getOverloads(dotted.symbol)) {
     for (const auto info : *overloads) {
       if (filter.admit(info)) {

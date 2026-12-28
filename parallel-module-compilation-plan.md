@@ -1511,3 +1511,33 @@ includes conflicting imports in primary and partial-class files, imported module
 aliases that change namespace depth, cross-file private access, and independent
 module fragment parents and imports. Parallel execution remains unimplemented;
 this validation establishes serial behavior, not a compilation speedup.
+
+### Retain lexical access origins for callable and type lookup
+
+Callable and type lookup visibility filters now retain the module local ID of
+their starting lexical scope. Traversing imports, overload candidates, or
+qualified names does not replace that origin with the supplied analyzer's active
+module. `AccessContext` still supplies callable contracts, syntax, and diagnostic
+locations. The filter requires an explicit origin; the former context-only
+constructor and unused module/file access methods on `AccessContext` are removed.
+`SemanticContext` retains its module and file queries for other analysis work.
+
+Renamed callable imports now resolve overloads using the binding's source name,
+including the alternative-argument matching pass. Separate retained file fragments
+continue to select their own imports even while a different file is active.
+
+Regressions exercise a retained fragment with an unrelated active context and
+an unrelated fragment with a privileged active context. They cover ordinary and
+generic callables, overload lists, nominal and enum lookup, declaration lookup,
+and qualified-name resolution. The renamed-import regression checks exact and
+alternative argument matching against different overloads. Existing file-import
+regressions retain coverage of independent fragment environments.
+
+Task-private construction state, immutable contract publication, synchronized
+registries, and concurrent module workers remain outstanding. No compilation
+speedup has been measured for this change.
+
+Validation after cleanup: the full build, 17 focused checks, and full CTest suite
+pass with zero failures, six skipped tests, and two disabled tests. Focused checks
+ran inside the sandbox; the build and full suite used access outside it for native
+linking and execution. Compiler caching was disabled for the build.

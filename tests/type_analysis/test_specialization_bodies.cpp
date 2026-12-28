@@ -1699,6 +1699,94 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
   }
 }
 
+/** Retained lexical lookup keeps privacy independent of the service context. */
+TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
+  prepare(R"(
+    /** Owns private contracts shared by its file fragments. */
+    public module A {
+      /** Private callable. */
+      function hidden() i32 { return 7; }
+      /** Private template. */
+      function identity<T>(value: T) T { return value; }
+      /** Private nominal contract. */
+      class Secret {}
+      /** Private enum contract. */
+      enum Choice { Value }
+    }
+    /** Unrelated lookup origin. */
+    module B {}
+  )",
+          true);
+  auto* scopeA = context.lookupModuleScope("A");
+  auto* scopeB = context.lookupModuleScope("B");
+  ASSERT_NE(scopeA, nullptr);
+  ASSERT_NE(scopeB, nullptr);
+  auto& retained = scopeA->getFileScope(22);
+  SemanticContext::ScopeSwitchGuard services(context, scopeB);
+  const auto function = retained.lookupFunction(context, "hidden", {});
+  ASSERT_TRUE(function);
+  EXPECT_EQ(retained.lookupQualifiedFunction(context, "A.hidden"), *function);
+  EXPECT_EQ(retained.getAllFunctions(context, "hidden"),
+            std::vector<DeclarationId>{*function});
+  EXPECT_TRUE(retained.lookupGenericFunction(context, "identity"));
+  EXPECT_TRUE(retained.lookupClass(context, "Secret"));
+  EXPECT_TRUE(retained.lookupEnum(context, "A.Choice"));
+  EXPECT_TRUE(retained.lookupTypeDeclaration(context, "A.Secret", *results));
+  EXPECT_EQ(retained.resolveNameWithUsings(context, "hidden").display(),
+            "A.hidden");
+  {
+    SemanticContext::ScopeSwitchGuard privilegedServices(context, scopeA);
+    scopeB->usingBindings.push_back(UsingBinding::wildcard(scopeA));
+    scopeB->usingStatements.emplace_back("A", "*");
+    EXPECT_THROW(scopeB->lookupFunction(context, "hidden", {}),
+                 sun::support::SunError);
+    EXPECT_THROW(scopeB->lookupQualifiedFunction(context, "A.hidden"),
+                 sun::support::SunError);
+    EXPECT_THROW(scopeB->getAllFunctions(context, "hidden"),
+                 sun::support::SunError);
+    EXPECT_THROW(scopeB->lookupGenericFunction(context, "identity"),
+                 sun::support::SunError);
+    EXPECT_THROW(scopeB->lookupClass(context, "Secret"), sun::support::SunError);
+    EXPECT_THROW(scopeB->lookupEnum(context, "A.Choice"), sun::support::SunError);
+    EXPECT_THROW(scopeB->lookupTypeDeclaration(context, "A.Secret", *results),
+                 sun::support::SunError);
+    EXPECT_THROW(scopeB->resolveNameWithUsings(context, "hidden"),
+                 sun::support::SunError);
+  }
+}
+
+/** Renamed imports select overloads by source name in both matching passes. */
+TEST_F(TypeAnalysis_SpecializationBodies, RenamedCallableImportsSelectOverloads) {
+  prepare(R"(
+    /** Supplies the imported overloads. */
+    module Source {
+      /** Exact argument match. */
+      public function value(input: i32) i32 { return input; }
+      /** Alternative argument match. */
+      public function value(input: i16) i16 { return input; }
+    }
+    /** Holds the renamed import. */
+    module Target {}
+  )",
+          true);
+  auto* source = context.lookupModuleScope("Source");
+  auto* target = context.lookupModuleScope("Target");
+  ASSERT_NE(source, nullptr);
+  ASSERT_NE(target, nullptr);
+  target->usingBindings.emplace_back("local", source, "value");
+  const std::vector<FunctionArgumentType> exact{{Types::Int32(), {}}};
+  const std::vector<FunctionArgumentType> alternative{
+      {Types::Int64(), {Types::Int16()}}};
+  const auto exactCall = target->lookupFunction(context, "local", exact);
+  const auto alternativeCall =
+      target->lookupFunction(context, "local", alternative);
+  ASSERT_TRUE(exactCall);
+  ASSERT_TRUE(alternativeCall);
+  EXPECT_EQ(context.readCallable(*exactCall).returnType, Types::Int32());
+  EXPECT_EQ(context.readCallable(*alternativeCall).returnType, Types::Int16());
+  EXPECT_FALSE(target->lookupFunction(context, "value", exact));
+}
+
 /** Reopened module bindings select the requesting analyzer's source file. */
 TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
   prepare(R"(

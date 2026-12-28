@@ -193,7 +193,9 @@ its starting scope. It keeps that origin while following imports or resolving a
 qualified name. A use-site location is optional for diagnostics; the context's
 `lookupVariable` wrapper supplies it. Internal variadic names such as `args.0`
 remain literal lexical bindings. Callable and type APIs still use `AccessContext`
-for their existing contract, syntax, and diagnostic services.
+for contract, syntax, and diagnostic services; their visibility filters retain
+the lexical lookup origin independently of that context. Renamed callable imports
+select overloads using the source name in their retained using binding.
 
 `SemanticContext::currentScope()` and `scope()` return the active lexical scope
 directly. Source-file guards select the file or module fragment at namespace

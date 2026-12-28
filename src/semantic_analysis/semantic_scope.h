@@ -347,16 +347,14 @@ struct TypeDeclarationLookup {
  *
  * Lookups filter out symbols the asking code may not see (see
  * src/semantic_analysis/visibility.h). Each caller supplies its AccessContext
- * for visibility, file-local imports, callable contracts, and diagnostics.
- * For example, two analyzers can read the same module bindings using different
- * active source files. Scopes do not retain either analyzer.
+ * for callable contracts and diagnostics. Scope lookups derive visibility and
+ * imports from their lexical origin. For example, a retained function scope
+ * keeps its definition environment when another analyzer reads it.
  * ===================================================================
  */
 struct AccessContext {
   /** Destroys this object and releases its owned members. */
   virtual ~AccessContext() = default;
-  /** The module whose source is being analyzed. */
-  virtual sun::semantic_analysis::DeclarationId currentModuleId() const = 0;
   /** Declaration ownership for this analysis session. */
   virtual const sun::semantic_analysis::DeclarationRegistry&
   declarationRegistry() const = 0;
@@ -368,9 +366,6 @@ struct AccessContext {
 
   /** Read a callable contract for lookup without retaining a signature copy. */
   virtual CallableInputs readCallable(DeclarationId id) const = 0;
-
-  /** The source unit performing name lookup. */
-  virtual SourceFileId currentSourceFileId() const { return 0; }
 
   /** Reports why the current scope cannot access the supplied declaration. */
   [[noreturn]] virtual void denyAccess(
@@ -1202,12 +1197,13 @@ class AccessFilter {
   std::optional<sun::semantic_analysis::ItemRef> denied_;
 
  public:
-  /** Creates a visibility filter using the requesting analysis context. */
-  explicit AccessFilter(const AccessContext& context)
-      : context_(context), from_(context.currentModuleId()) {}
-
-  /** Returns the scope from which declaration access is being checked. */
-  sun::semantic_analysis::DeclarationId from() const { return from_; }
+  /** Creates a filter retaining the lexical origin throughout lookup.
+   * For example, probing an imported module must not grant its private access.
+   * @param context Analysis services for callable reads and diagnostics.
+   * @param origin Lexical scope where lookup began.
+   */
+  AccessFilter(const AccessContext& context, const SemanticScopeBase& origin)
+      : context_(context), from_(origin.getEnclosingModuleId()) {}
 
   /** Accepts a declaration only if the current scope may access it. */
   bool admitItem(sun::semantic_analysis::ItemRef item) {
@@ -1238,9 +1234,6 @@ class AccessFilter {
   bool admit(const T& result) {
     return admitItem(accessItem(result));
   }
-
-  /** Reports whether this object has denied. */
-  bool hasDenied() const { return denied_.has_value(); }
 
   /**
    * Throws the recorded denial, if any.
