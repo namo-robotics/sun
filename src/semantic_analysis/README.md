@@ -187,14 +187,17 @@ in that lexical scope; each fragment retains its parent and canonical module
 local ID. Scopes cannot
 be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
-registry's `ModuleFrontendBindings` for remaining variable and type views.
+registry's `ModuleFrontendBindings` for variable views and template metadata.
 Concrete and generic function, nominal type, and global-variable names use
-canonical module bindings. Prepared global and nominal views are keyed by
+canonical module bindings. Prepared global views and template metadata are keyed by
 declaration local ID; locals and parameters stay in lexical name maps. Lexical
 overloads remain in their scope's `FunctionLookupIndex`. Lexical and module
-storage use the same `DeclarationBindings` layout for nominal views, with
-separate ownership. Nominal lookup selects the local ID from module or lexical
-bindings before reading its view; symbol queries use the same scope API.
+storage use the same `GenericTemplateBindings` layout for template metadata,
+with separate ownership. Concrete nominal lookup selects the local ID from module
+or lexical bindings, then reads the canonical view from the borrowed `TypeRegistry`.
+Its non-creating reads distinguish identity lookup from resolved declaration
+contracts; scopes retain no concrete nominal view maps. Symbol queries use the
+same scope API.
 Template lookup by local ID reads the declaration's retained definition scope
 directly. Module storage contains no lexical name maps, imports, parents, or
 children and is excluded from published units. Canonical module names continue

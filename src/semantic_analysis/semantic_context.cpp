@@ -51,7 +51,8 @@ using sun::semantic_analysis::moduleRef;
 SemanticContext::SemanticContext(
     std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
     : state_(std::move(state)),
-      rootScope_(std::make_shared<GlobalScope>(state_->declarationRegistry)) {
+      rootScope_(std::make_shared<GlobalScope>(state_->declarationRegistry,
+                                               *state_->types)) {
   currentScope_ = &rootScope_->getFileScope(0);
   registerBuiltinFunctions();
 }
@@ -116,24 +117,25 @@ void SemanticContext::enterScope(ScopeType type) {
   std::shared_ptr<LexicalScope> child;
   switch (type) {
     case ScopeType::Global:
-      child = std::make_shared<GlobalScope>(declarationRegistry());
+      child = std::make_shared<GlobalScope>(declarationRegistry(), *types());
       break;
     case ScopeType::Module:
       logAndThrowError("Module fragments require a named module entry");
     case ScopeType::Import:
-      child = std::make_shared<ImportScope>(declarationRegistry());
+      child = std::make_shared<ImportScope>(declarationRegistry(), *types());
       break;
     case ScopeType::Function:
-      child = std::make_shared<FunctionScope>(declarationRegistry());
+      child = std::make_shared<FunctionScope>(declarationRegistry(), *types());
       break;
     case ScopeType::Class:
-      child = std::make_shared<ClassScope>(declarationRegistry());
+      child = std::make_shared<ClassScope>(declarationRegistry(), *types());
       break;
     case ScopeType::Interface:
-      child = std::make_shared<InterfaceScope>(declarationRegistry());
+      child = std::make_shared<InterfaceScope>(declarationRegistry(), *types());
       break;
     case ScopeType::Block: {
-      auto block = std::make_shared<BlockScope>(declarationRegistry());
+      auto block =
+          std::make_shared<BlockScope>(declarationRegistry(), *types());
       // Inherit unsafe context only for block scopes
       block->inUnsafeContext = currentScope_->inUnsafeContext;
       child = block;
@@ -142,7 +144,7 @@ void SemanticContext::enterScope(ScopeType type) {
     case ScopeType::File:
       logAndThrowError("File scopes are created through getFileScope");
     case ScopeType::Parameters:
-      child = std::make_shared<ParameterScope>(declarationRegistry());
+      child = std::make_shared<ParameterScope>(declarationRegistry(), *types());
       break;
   }
   child->parent = &currentScope();
@@ -155,7 +157,8 @@ void SemanticContext::enterModuleScope(const std::string& moduleName) {
 }
 
 void SemanticContext::enterClassScope(const QualifiedName& className) {
-  auto classScope = std::make_shared<ClassScope>(declarationRegistry());
+  auto classScope =
+      std::make_shared<ClassScope>(declarationRegistry(), *types());
   classScope->classBaseName = className.baseName;
   // Use the class's scope path directly
   classScope->scopePath = className.scopePath;
@@ -166,7 +169,8 @@ void SemanticContext::enterClassScope(const QualifiedName& className) {
 }
 
 void SemanticContext::enterInterfaceScope(const QualifiedName& interfaceName) {
-  auto ifaceScope = std::make_shared<InterfaceScope>(declarationRegistry());
+  auto ifaceScope =
+      std::make_shared<InterfaceScope>(declarationRegistry(), *types());
   ifaceScope->interfaceBaseName = interfaceName.baseName;
   // Use the interface's scope path directly
   ifaceScope->scopePath = interfaceName.scopePath;
@@ -180,7 +184,8 @@ void SemanticContext::enterFunctionScope(const std::string& funcSig,
                                          const QualifiedName& funcName,
                                          bool canThrow, TypePtr returnType,
                                          bool isGenericSpecialization) {
-  auto funcScope = std::make_shared<FunctionScope>(declarationRegistry());
+  auto funcScope =
+      std::make_shared<FunctionScope>(declarationRegistry(), *types());
   funcScope->functionSignature = funcSig;
   funcScope->functionName = funcName;
   funcScope->functionCanThrow = canThrow;

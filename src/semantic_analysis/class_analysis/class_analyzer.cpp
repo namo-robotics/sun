@@ -169,7 +169,6 @@ void ClassAnalyzer::registerClassTemplate(
 
 std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(
     sun::ast::ClassDefinitionAST& classDef) {
-  const auto& baseName = classDef.getName();
   const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
   // Create the class type with the qualified name
   auto classType = ctx_.types()->bindClassName(
@@ -182,10 +181,6 @@ std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(
   classType->setVisibility(classDef.getVisibility());
   classType->setLifetimeParams(
       sun::ast::lifetimeParameterNames(classDef.getLifetimeParameters()));
-
-  // Register the class BEFORE processing fields to allow self-referential
-  // types (e.g., var next: raw_ptr<Node> inside class Node)
-  ctx_.currentScope().declareClass(baseName, classType);
 
   return classType;
 }

@@ -20,14 +20,82 @@
 #include "support/error.h"
 #include "types/type_factory.h"
 
-/** Recreating a type view preserves the definition owned by its declaration. */
-TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
+/** Probing nominal identities never creates views or advances preparation. */
+TEST(TypeAnalysis_TypeRegistration, NominalLookupDoesNotPrepareDeclarations) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  DeclarationRegistry foreign;
+  const auto foreignId =
+      foreign.registerDeclaration(DeclarationKind::Class, "Foreign");
+  const auto classId =
+      declarations.registerDeclaration(DeclarationKind::Class, "Item");
+  const auto interfaceId =
+      declarations.registerDeclaration(DeclarationKind::Interface, "View");
+  const auto enumId =
+      declarations.registerDeclaration(DeclarationKind::Enum, "Color");
+  EXPECT_EQ(types.findClass({}, DeclarationState::Registered), nullptr);
+  EXPECT_EQ(types.findClass(foreignId, DeclarationState::Registered), nullptr);
+  EXPECT_EQ(types.findClass(classId, DeclarationState::Registered), nullptr);
+  EXPECT_EQ(types.findInterface(interfaceId, DeclarationState::Registered),
+            nullptr);
+  EXPECT_EQ(types.findEnum(enumId, DeclarationState::Registered), nullptr);
+  EXPECT_FALSE(
+      declarations.getDeclarationRecord<ClassDeclarationRecord>(classId)
+          .frontend);
+  EXPECT_FALSE(
+      declarations.getDeclarationRecord<InterfaceDeclarationRecord>(interfaceId)
+          .frontend);
+  EXPECT_FALSE(declarations.getDeclarationRecord<EnumDeclarationRecord>(enumId)
+                   .frontend);
+  for (auto id : {classId, interfaceId, enumId}) {
+    EXPECT_EQ(declarations.getDeclarationState(id),
+              DeclarationState::Registered);
+    declarations.setDeclarationState(id, DeclarationState::Declared);
+  }
+  EXPECT_EQ(types.findClass(classId, DeclarationState::Declared), nullptr);
+  EXPECT_EQ(types.findInterface(interfaceId, DeclarationState::Declared),
+            nullptr);
+  EXPECT_EQ(types.findEnum(enumId, DeclarationState::Declared), nullptr);
+}
+
+/** Nominal lookup requires the requested contract state and rejects failures.
+ */
+TEST(TypeAnalysis_TypeRegistration, NominalLookupChecksReadiness) {
   using namespace sun::semantic_analysis;
   DeclarationRegistry declarations;
   TypeRegistry types(declarations);
   const auto id =
       declarations.registerDeclaration(DeclarationKind::Class, "Item");
   const auto item = types.getClass(id);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Registered), item);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Declared), nullptr);
+  EXPECT_EQ(types.findInterface(id, DeclarationState::Registered), nullptr);
+  EXPECT_EQ(types.findEnum(id, DeclarationState::Registered), nullptr);
+
+  declarations.setDeclarationState(id, DeclarationState::Declared);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Declared), item);
+  declarations.setDeclarationState(id, DeclarationState::Defining);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Declared), item);
+  declarations.setDeclarationState(id, DeclarationState::Failed);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Registered), nullptr);
+  EXPECT_EQ(types.findClass(id, DeclarationState::Declared), nullptr);
+  EXPECT_THROW(types.findClass(id, DeclarationState::Resolving),
+               sun::support::SunError);
+}
+
+/** Recreating a type view preserves the definition owned by its declaration. */
+TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry declarations;
+  TypeRegistry types(declarations);
+  GlobalScope scope(declarations, types);
+  const auto id =
+      declarations.registerDeclaration(DeclarationKind::Class, "Item");
+  scope.registerTypeDeclaration("Item", id, "class", std::nullopt);
+  EXPECT_EQ(scope.findClass("Item"), nullptr);
+  const auto item = types.getClass(id);
+  EXPECT_EQ(scope.findClass("Item"), item);
   item->addField("value", sun::types::Types::Int32());
   item->addMethod("read", sun::types::Types::Int32(), {});
   const auto& declaration =
@@ -38,8 +106,10 @@ TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
   EXPECT_EQ(&item->getMethods(), &declaration.frontend->methods);
 
   types.clearFrontendViews();
+  EXPECT_EQ(scope.findClass("Item"), nullptr);
   const auto replacement = types.getClass(id);
   EXPECT_NE(replacement, item);
+  EXPECT_EQ(scope.findClass("Item"), replacement);
   EXPECT_EQ(&replacement->getFields(), &item->getFields());
   EXPECT_NE(replacement->getMethod("read"), nullptr);
 }
@@ -65,9 +135,14 @@ TEST(TypeAnalysis_TypeRegistration, InterfaceDefinitionSurvivesTypeCacheReset) {
   EXPECT_EQ(&child->getFields(), &declaration.frontend->fields);
   EXPECT_EQ(&child->getMethods(), &declaration.frontend->methods);
 
+  EXPECT_EQ(types.findInterface(childId, DeclarationState::Registered), child);
   types.clearFrontendViews();
+  EXPECT_EQ(types.findInterface(childId, DeclarationState::Registered),
+            nullptr);
   const auto replacement = types.getInterface(childId);
   EXPECT_NE(replacement, child);
+  EXPECT_EQ(types.findInterface(childId, DeclarationState::Registered),
+            replacement);
   EXPECT_EQ(&replacement->getMethods(), &child->getMethods());
   EXPECT_EQ(replacement->getParent(), parent);
   EXPECT_TRUE(replacement->extendsInterface(*parent));
@@ -92,9 +167,12 @@ TEST(TypeAnalysis_TypeRegistration, EnumDefinitionSurvivesTypeCacheReset) {
   ASSERT_TRUE(declaration.frontend);
   EXPECT_EQ(&option->getVariants(), &declaration.frontend->variants);
 
+  EXPECT_EQ(types.findEnum(id, DeclarationState::Registered), option);
   types.clearFrontendViews();
+  EXPECT_EQ(types.findEnum(id, DeclarationState::Registered), nullptr);
   const auto replacement = types.getEnum(id);
   EXPECT_NE(replacement, option);
+  EXPECT_EQ(types.findEnum(id, DeclarationState::Registered), replacement);
   EXPECT_EQ(&replacement->getVariants(), &option->getVariants());
   EXPECT_TRUE(replacement->hasPayload());
   EXPECT_EQ(replacement->getUnderlyingType(), sun::types::Types::Int64());
@@ -235,9 +313,9 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
 TEST_F(TypeAnalysis_TypeDeclarationLookup,
        LexicalGenericBindingsStayInTheirSubtree) {
   auto& registry = results->declarationRegistry;
-  BlockScope outer(registry);
-  BlockScope nested(registry);
-  BlockScope sibling(registry);
+  BlockScope outer(registry, *results->types);
+  BlockScope nested(registry, *results->types);
+  BlockScope sibling(registry, *results->types);
   outer.parent = context.scope();
   nested.parent = &outer;
   sibling.parent = context.scope();

@@ -125,7 +125,8 @@ LexicalScope* SemanticAnalysisState::getDeclarationParameterScope(
   auto* definition = getDeclarationDefinitionScope(id);
   auto& construction = declarations.at(id);
   if (!construction.parameterScope) {
-    auto parameters = std::make_shared<ParameterScope>(declarationRegistry);
+    auto parameters =
+        std::make_shared<ParameterScope>(declarationRegistry, *types);
     parameters->parent = definition;
     construction.parameterScope = parameters.get();
     definition->children.push_back(std::move(parameters));

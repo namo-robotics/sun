@@ -83,7 +83,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
             Types::fromString(enumDef.getUnderlyingTypeName()));
         enumType->setVisibility(enumDef.getVisibility());
         enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
-        ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
         break;
       }
       case ASTNodeType::INTERFACE_DEFINITION: {
@@ -119,8 +118,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           }
           interfaceType->setVisibility(interfaceDef.getVisibility());
           interfaceType->setQualifiedName(qualifiedInterface);
-          ctx_.currentScope().declareInterface(interfaceDef.getName(),
-                                               interfaceType);
         }
         break;
       }
@@ -155,7 +152,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           classType->setPacked(classDef.isPacked());
           classType->setAlignment(classDef.getAlignment());
           classType->setVisibility(classDef.getVisibility());
-          ctx_.currentScope().declareClass(classDef.getName(), classType);
         }
         break;
       }

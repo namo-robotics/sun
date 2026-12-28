@@ -2398,7 +2398,7 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
       std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticContext context(state);
   using namespace sun::semantic_analysis;
-  GlobalScope program(state->declarationRegistry);
+  GlobalScope program(state->declarationRegistry, *state->types);
   program.declareVariable(context, "consumer", nullptr, false, false,
                           state->declarationRegistry.registerDeclaration(
                               DeclarationKind::Variable, "consumer"));
@@ -2408,7 +2408,7 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
                               DeclarationKind::Variable, "libraryValue",
                               library.declarationId, library.declarationId));
   auto& module = library.declareModule("api");
-  BlockScope body(state->declarationRegistry);
+  BlockScope body(state->declarationRegistry, *state->types);
   body.parent = &module;
   EXPECT_EQ(body.lookupVariable("consumer"), nullptr);
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
@@ -2430,7 +2430,7 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   EXPECT_THROW(body.declareVariable(context, "libraryValue", nullptr),
                sun::support::SunError);
 
-  ImportScope importedFile(state->declarationRegistry);
+  ImportScope importedFile(state->declarationRegistry, *state->types);
   importedFile.scopeName = "$import_file$";
   importedFile.parent = &program;
   EXPECT_NE(importedFile.lookupVariable("consumer"), nullptr);
@@ -2782,7 +2782,8 @@ TEST(Modules, duplicate_registration_preserves_existing_binding) {
   auto state =
       std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticContext context(state);
-  sun::semantic_analysis::BlockScope scope(state->declarationRegistry);
+  sun::semantic_analysis::BlockScope scope(state->declarationRegistry,
+                                           *state->types);
   const auto id = state->declarationRegistry.registerDeclaration(
       sun::semantic_analysis::DeclarationKind::Variable, "value");
   scope.declareVariable(context, "value", nullptr, true, true, id);
@@ -2815,7 +2816,7 @@ TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
       std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticContext context(state);
   sun::semantic_analysis::ModuleScope scope(
-      state->declarationRegistry,
+      state->declarationRegistry, *state->types,
       state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,
@@ -2841,7 +2842,7 @@ TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
       std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
   sun::semantic_analysis::SemanticContext context(state);
   sun::semantic_analysis::ModuleScope scope(
-      state->declarationRegistry,
+      state->declarationRegistry, *state->types,
       state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,

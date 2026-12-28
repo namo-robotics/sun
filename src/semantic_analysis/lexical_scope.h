@@ -23,6 +23,7 @@
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 struct SemanticAnalysisState;
+class TypeRegistry;
 using sun::ast::ClassDefinitionAST;
 using sun::ast::FunctionAST;
 using sun::support::SourceFileId;
@@ -337,18 +338,14 @@ struct AccessContext {
       const sun::semantic_analysis::ItemRef& item) const = 0;
 };
 
-/** Frontend nominal views keyed by declaration local ID.
- * For example, class views retain their checked types. These tables
- * belong either to one lexical scope or to the registry's module storage, never
- * to both.
+/** Generic template metadata keyed by declaration local ID.
+ * For example, class templates retain their syntax and type parameters. These
+ * tables belong either to one lexical scope or to the registry's module
+ * storage, never to both.
  */
-struct DeclarationBindings {
-  std::map<DeclarationId, std::shared_ptr<sun::types::ClassType>> classes;
+struct GenericTemplateBindings {
   std::map<DeclarationId, GenericClassInfo> genericClasses;
-  std::map<DeclarationId, std::shared_ptr<sun::types::InterfaceType>>
-      interfaces;
   std::map<DeclarationId, GenericInterfaceInfo> genericInterfaces;
-  std::map<DeclarationId, std::shared_ptr<sun::types::EnumType>> enums;
   std::map<DeclarationId, GenericEnumInfo> genericEnums;
 };
 
@@ -359,7 +356,7 @@ struct DeclarationBindings {
 struct LexicalScopeBindings {
   FunctionLookupIndex functions;
   std::map<std::string, VariableInfo> variables;
-  DeclarationBindings declarations;
+  GenericTemplateBindings genericTemplates;
   /** Module fragments declared in this lexical environment. */
   std::map<std::string, std::shared_ptr<LexicalScope>> modules;
   std::map<std::string, DeclarationId> genericFunctions;
@@ -377,7 +374,7 @@ struct LexicalScopeBindings {
 struct ModuleFrontendBindings {
   /** Prepared variable views keyed by local ID; names live in the registry. */
   std::map<DeclarationId, VariableInfo> variables;
-  DeclarationBindings declarations;
+  GenericTemplateBindings genericTemplates;
   /** All fragments must agree on their module's declared visibility. */
   std::optional<Visibility> visibility;
 };
@@ -420,8 +417,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
-  /** Borrowed nominal views; source names are resolved before reading them. */
-  DeclarationBindings& nominalViews_;
+  /** Borrowed generic template metadata selected by declaration local ID. */
+  GenericTemplateBindings& genericTemplates_;
   /** Non-owning indexes on the root; lexical parents own the fragments. */
   std::map<std::string, LexicalScope*> namedModuleFragments_;
   std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
@@ -431,15 +428,19 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::map<SourceFileId, std::shared_ptr<LexicalScope>> fileScopes_;
   /** Borrowed session registry; its owner must outlive this scope tree. */
   DeclarationRegistry& declarations_;
+  /** Borrowed canonical type views; the registry outlives this scope tree. */
+  const TypeRegistry& types_;
 
  public:
   /** Create a lexical environment borrowing its session registry.
    * For example, module fragments borrow shared declaration views while their
    * lexical bindings stay in the scope.
    * @param declarations Registry that must outlive the scope tree.
+   * @param types Canonical type registry that must outlive the scope tree.
    * @param moduleBindings Borrowed module views, or null for lexical names.
    */
   explicit LexicalScope(DeclarationRegistry& declarations,
+                        const TypeRegistry& types,
                         ModuleFrontendBindings* moduleBindings = nullptr);
 
   /** Preserve scope identity and references to its owned lexical bindings. */
@@ -580,34 +581,16 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
                                  Visibility visibility, bool isCExtern,
                                  DeclarationId declarationId);
   /**
-   * Record a class in the current scope. A repeated registration of the same
-   * name is ignored, which is what a diamond import produces.
-   */
-  void declareClass(
-      const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
-      std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /**
    * Record a generic class template in the current scope, along with the
    * scope it was declared in, so its bodies resolve names as written there.
    */
   void declareGenericClass(
       const std::string& name, const GenericClassInfo& info,
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /**
-   * Record an interface in the current scope. A repeated registration of the
-   * same name is ignored, which is what a diamond import produces.
-   */
-  void declareInterface(
-      const std::string& name,
-      std::shared_ptr<sun::types::InterfaceType> interfaceType,
-      std::optional<sun::support::SourceLocation> loc = std::nullopt);
   /** Record a generic interface template in the current scope. */
   void declareGenericInterface(
       const std::string& name, const GenericInterfaceInfo& info,
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /** Record an enum in the current scope. */
-  void declareEnum(const std::string& name,
-                   std::shared_ptr<sun::types::EnumType> enumType);
   /**
    * Record a generic enum template in the current scope, along with the scope
    * it was declared in.
@@ -911,13 +894,14 @@ struct FileScope : LexicalScope {
 
   /** Borrow the registry and retain the file's identity.
    * @param declarations Session registry that outlives the scope.
+   * @param types Canonical type registry that outlives the scope.
    * @param file Source file local ID.
    * @param moduleBindings Borrowed source-root views, or null for a lexical
    * file.
    */
-  FileScope(DeclarationRegistry& declarations, SourceFileId file,
-            ModuleFrontendBindings* moduleBindings = nullptr)
-      : LexicalScope(declarations, moduleBindings), sourceFileId(file) {}
+  FileScope(DeclarationRegistry& declarations, const TypeRegistry& types,
+            SourceFileId file, ModuleFrontendBindings* moduleBindings = nullptr)
+      : LexicalScope(declarations, types, moduleBindings), sourceFileId(file) {}
 
   /** Report this environment's invisible lexical scope category. */
   ScopeType getType() const override { return ScopeType::File; }
@@ -930,7 +914,8 @@ struct FileScope : LexicalScope {
  */
 struct GlobalScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  explicit GlobalScope(DeclarationRegistry& declarations);
+  explicit GlobalScope(DeclarationRegistry& declarations,
+                       const TypeRegistry& types);
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Global; }
@@ -943,8 +928,8 @@ struct GlobalScope : LexicalScope {
  */
 struct ModuleScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  ModuleScope(DeclarationRegistry& declarations, DeclarationId module,
-              SourceFileId file = 0);
+  ModuleScope(DeclarationRegistry& declarations, const TypeRegistry& types,
+              DeclarationId module, SourceFileId file = 0);
 
   /** Source file containing this module fragment. */
   SourceFileId sourceFileId;

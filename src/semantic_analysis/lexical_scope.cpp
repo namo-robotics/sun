@@ -28,6 +28,7 @@
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/symbol_names.h"
+#include "semantic_analysis/type_registry.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -51,20 +52,25 @@ using sun::types::InterfaceType;
 using sun::types::TypePtr;
 
 LexicalScope::LexicalScope(DeclarationRegistry& declarations,
+                           const TypeRegistry& types,
                            ModuleFrontendBindings* moduleBindings)
     : childModules(bindings.modules),
       typeParameters(bindings.typeParameters),
       lifetimeParameters(bindings.lifetimeParameters),
-      nominalViews_(moduleBindings ? moduleBindings->declarations
-                                   : bindings.declarations),
-      declarations_(declarations) {}
+      genericTemplates_(moduleBindings ? moduleBindings->genericTemplates
+                                       : bindings.genericTemplates),
+      declarations_(declarations),
+      types_(types) {}
 
-GlobalScope::GlobalScope(DeclarationRegistry& declarations)
-    : LexicalScope(declarations, &declarations.getModuleFrontendBindings({})) {}
+GlobalScope::GlobalScope(DeclarationRegistry& declarations,
+                         const TypeRegistry& types)
+    : LexicalScope(declarations, types,
+                   &declarations.getModuleFrontendBindings({})) {}
 
 ModuleScope::ModuleScope(DeclarationRegistry& declarations,
-                         DeclarationId module, SourceFileId file)
-    : LexicalScope(declarations,
+                         const TypeRegistry& types, DeclarationId module,
+                         SourceFileId file)
+    : LexicalScope(declarations, types,
                    &declarations.getModuleFrontendBindings(module)),
       sourceFileId(file),
       declarationId(module),
@@ -206,21 +212,21 @@ LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
     // imports from their own file's namespace fragment.
     switch (getType()) {
       case ScopeType::Class: {
-        auto fragment = std::make_shared<ClassScope>(declarations_);
+        auto fragment = std::make_shared<ClassScope>(declarations_, types_);
         fragment->classBaseName =
             static_cast<const ClassScope&>(*this).classBaseName;
         retained = std::move(fragment);
         break;
       }
       case ScopeType::Interface: {
-        auto fragment = std::make_shared<InterfaceScope>(declarations_);
+        auto fragment = std::make_shared<InterfaceScope>(declarations_, types_);
         fragment->interfaceBaseName =
             static_cast<const InterfaceScope&>(*this).interfaceBaseName;
         retained = std::move(fragment);
         break;
       }
       default:
-        retained = std::make_shared<ParameterScope>(declarations_);
+        retained = std::make_shared<ParameterScope>(declarations_, types_);
         break;
     }
     retained->scopeName = scopeName;
@@ -229,7 +235,7 @@ LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
     retained->parent = &parent->getFileScope(file);
   } else {
     retained = std::make_shared<FileScope>(
-        declarations_, file,
+        declarations_, types_, file,
         getType() == ScopeType::Global
             ? &declarations_.getModuleFrontendBindings({})
             : nullptr);
@@ -310,8 +316,8 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
     } else {
       declarations_.registerModuleAlias(owner, name, id);
     }
-    auto module =
-        std::make_shared<ModuleScope>(declarations_, id, getSourceFileId());
+    auto module = std::make_shared<ModuleScope>(declarations_, types_, id,
+                                                getSourceFileId());
     module->scopeName = name;
     module->parent = this;
     module->scopePath = scopePath;
@@ -586,48 +592,24 @@ void LexicalScope::registerTypeDeclaration(
   }
 }
 
-void LexicalScope::declareClass(
-    const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
-    std::optional<SourceLocation> loc) {
-  registerTypeDeclaration(name, classType->getDeclarationId(), "class", loc);
-  nominalViews_.classes.try_emplace(classType->getDeclarationId(), classType);
-}
-
 void LexicalScope::declareGenericClass(const std::string& name,
                                        const GenericClassInfo& info,
                                        std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, info.declarationId, "class", loc);
-  nominalViews_.genericClasses.try_emplace(info.declarationId, info);
-}
-
-void LexicalScope::declareInterface(
-    const std::string& name,
-    std::shared_ptr<sun::types::InterfaceType> interfaceType,
-    std::optional<SourceLocation> loc) {
-  registerTypeDeclaration(name, interfaceType->getDeclarationId(), "interface",
-                          loc);
-  nominalViews_.interfaces.try_emplace(interfaceType->getDeclarationId(),
-                                       interfaceType);
+  genericTemplates_.genericClasses.try_emplace(info.declarationId, info);
 }
 
 void LexicalScope::declareGenericInterface(const std::string& name,
                                            const GenericInterfaceInfo& info,
                                            std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, info.declarationId, "interface", loc);
-  nominalViews_.genericInterfaces.try_emplace(info.declarationId, info);
-}
-
-void LexicalScope::declareEnum(const std::string& name,
-                               std::shared_ptr<sun::types::EnumType> enumType) {
-  registerTypeDeclaration(name, enumType->getDeclarationId(), "enum",
-                          std::nullopt);
-  nominalViews_.enums[enumType->getDeclarationId()] = enumType;
+  genericTemplates_.genericInterfaces.try_emplace(info.declarationId, info);
 }
 
 void LexicalScope::declareGenericEnum(const std::string& name,
                                       GenericEnumInfo info) {
   registerTypeDeclaration(name, info.declarationId, "enum", std::nullopt);
-  nominalViews_.genericEnums[info.declarationId] = std::move(info);
+  genericTemplates_.genericEnums[info.declarationId] = std::move(info);
 }
 
 void LexicalScope::declareTypeParameters(const std::vector<std::string>& params,
@@ -775,12 +757,12 @@ LexicalScope* LexicalScope::lookupParent() const {
 
 bool LexicalScope::hasSymbol(const std::string& name) const {
   const auto declaration = findNominalDeclaration(name);
-  return nominalViews_.classes.contains(declaration) ||
-         nominalViews_.genericClasses.contains(declaration) ||
-         nominalViews_.interfaces.contains(declaration) ||
-         nominalViews_.genericInterfaces.contains(declaration) ||
-         nominalViews_.enums.contains(declaration) ||
-         nominalViews_.genericEnums.contains(declaration) ||
+  return types_.findClass(declaration, DeclarationState::Registered) ||
+         genericTemplates_.genericClasses.contains(declaration) ||
+         types_.findInterface(declaration, DeclarationState::Registered) ||
+         genericTemplates_.genericInterfaces.contains(declaration) ||
+         types_.findEnum(declaration, DeclarationState::Registered) ||
+         genericTemplates_.genericEnums.contains(declaration) ||
          findVariable(name) || !findFunctions(name).empty();
 }
 
@@ -824,8 +806,15 @@ bool LexicalScope::hasAccessibleSymbol(const std::string& name,
 
 std::shared_ptr<ClassType> LexicalScope::findClass(
     const std::string& name) const {
-  const auto found = nominalViews_.classes.find(findNominalDeclaration(name));
-  return found == nominalViews_.classes.end() ? nullptr : found->second;
+  const auto declaration = findNominalDeclaration(name);
+  // Template identity views can exist while checking generic signatures. They
+  // must not take precedence over the template in source-name lookup.
+  if (declaration && !declarations_.getDeclarationRecord(declaration)
+                          .getTypeParameters()
+                          .empty()) {
+    return nullptr;
+  }
+  return types_.findClass(declaration, DeclarationState::Registered);
 }
 
 const GenericClassInfo* LexicalScope::findGenericClass(
@@ -835,15 +824,15 @@ const GenericClassInfo* LexicalScope::findGenericClass(
 
 const GenericClassInfo* LexicalScope::findGenericClass(
     DeclarationId declaration) const {
-  const auto found = nominalViews_.genericClasses.find(declaration);
-  return found == nominalViews_.genericClasses.end() ? nullptr : &found->second;
+  const auto found = genericTemplates_.genericClasses.find(declaration);
+  return found == genericTemplates_.genericClasses.end() ? nullptr
+                                                         : &found->second;
 }
 
 std::shared_ptr<InterfaceType> LexicalScope::findInterface(
     const std::string& name) const {
-  const auto found =
-      nominalViews_.interfaces.find(findNominalDeclaration(name));
-  return found == nominalViews_.interfaces.end() ? nullptr : found->second;
+  return types_.findInterface(findNominalDeclaration(name),
+                              DeclarationState::Registered);
 }
 
 const GenericInterfaceInfo* LexicalScope::findGenericInterface(
@@ -853,15 +842,20 @@ const GenericInterfaceInfo* LexicalScope::findGenericInterface(
 
 const GenericInterfaceInfo* LexicalScope::findGenericInterface(
     DeclarationId declaration) const {
-  const auto found = nominalViews_.genericInterfaces.find(declaration);
-  return found == nominalViews_.genericInterfaces.end() ? nullptr
-                                                        : &found->second;
+  const auto found = genericTemplates_.genericInterfaces.find(declaration);
+  return found == genericTemplates_.genericInterfaces.end() ? nullptr
+                                                            : &found->second;
 }
 
 std::shared_ptr<EnumType> LexicalScope::findEnum(
     const std::string& name) const {
-  const auto found = nominalViews_.enums.find(findNominalDeclaration(name));
-  return found == nominalViews_.enums.end() ? nullptr : found->second;
+  const auto declaration = findNominalDeclaration(name);
+  if (declaration && !declarations_.getDeclarationRecord(declaration)
+                          .getTypeParameters()
+                          .empty()) {
+    return nullptr;
+  }
+  return types_.findEnum(declaration, DeclarationState::Registered);
 }
 
 const GenericEnumInfo* LexicalScope::findGenericEnum(
@@ -871,8 +865,9 @@ const GenericEnumInfo* LexicalScope::findGenericEnum(
 
 const GenericEnumInfo* LexicalScope::findGenericEnum(
     DeclarationId declaration) const {
-  const auto found = nominalViews_.genericEnums.find(declaration);
-  return found == nominalViews_.genericEnums.end() ? nullptr : &found->second;
+  const auto found = genericTemplates_.genericEnums.find(declaration);
+  return found == genericTemplates_.genericEnums.end() ? nullptr
+                                                       : &found->second;
 }
 
 void LexicalScope::collectFunctions(const std::string& name,

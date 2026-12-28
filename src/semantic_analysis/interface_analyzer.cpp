@@ -790,7 +790,6 @@ void InterfaceAnalyzer::prepareInterfaceShape(
         qualifiedInterface, interfaceDef.getTypeParameterNames());
     interfaceType->setVisibility(interfaceDef.getVisibility());
     interfaceType->setQualifiedName(qualifiedInterface);
-    ctx_.currentScope().declareInterface(interfaceDef.getName(), interfaceType);
 
     if (interfaceDef.getParent()) {
       std::vector<TypePtr> arguments;
@@ -880,7 +879,6 @@ void InterfaceAnalyzer::prepareInterfaceShape(
   }
 
   mergeInterfaceParent(*interfaceType, interfaceDef);
-  ctx_.currentScope().declareInterface(interfaceDef.getName(), interfaceType);
 }
 
 void InterfaceAnalyzer::analyzeInterfaceDefinition(

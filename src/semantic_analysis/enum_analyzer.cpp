@@ -159,9 +159,6 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
 
   resolveEnumPayloads(enumDef, enumType);
 
-  // Register the enum in the namespace
-  ctx_.currentScope().declareEnum(enumDef.getName(), enumType);
-
   ctx_.expressionFacts().setExpressionType(enumDef, Types::Void());
   sema_.builder().constructEnumDefinition(enumType);
 }

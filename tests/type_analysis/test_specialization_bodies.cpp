@@ -940,7 +940,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, NominalViewsUseRegistryBindings) {
   ASSERT_NE(scope, nullptr);
   const auto module = scope->getEnclosingModuleId();
   auto& registry = results->declarationRegistry;
-  ModuleScope fragment(registry, module, 99);
+  ModuleScope fragment(registry, *results->types, module, 99);
   for (const auto* name :
        {"Item", "Box", "View", "Reader", "Color", "Choice"}) {
     SCOPED_TRACE(name);
@@ -950,6 +950,18 @@ TEST_F(TypeAnalysis_SpecializationBodies, NominalViewsUseRegistryBindings) {
     registry.registerModuleBinding(module, alias, declarations.front());
     EXPECT_TRUE(fragment.hasSymbol(alias));
   }
+  // Constructing template identity views must not turn them into concrete
+  // candidates when resolving a source name.
+  ASSERT_NE(fragment.findGenericClass("SelectedBox"), nullptr);
+  ASSERT_NE(fragment.findGenericEnum("SelectedChoice"), nullptr);
+  const auto box = fragment.findGenericClass("SelectedBox")->declarationId;
+  const auto choice = fragment.findGenericEnum("SelectedChoice")->declarationId;
+  results->types->getClass(box);
+  results->types->getEnum(choice);
+  EXPECT_EQ(fragment.findClass("SelectedBox"), nullptr);
+  EXPECT_EQ(fragment.findEnum("SelectedChoice"), nullptr);
+  EXPECT_EQ(context.findSymbolInModule("app", "SelectedBox").kind,
+            SymbolKind::GenericClass);
   EXPECT_EQ(fragment.findClass("SelectedItem"), scope->findClass("Item"));
   EXPECT_EQ(fragment.findGenericClass("SelectedBox"),
             scope->findGenericClass("Box"));
@@ -984,7 +996,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_EQ(overloads.size(), 2u);
   EXPECT_EQ(results->declarationRegistry.lookupModuleBindings(module, "read"),
             overloads);
-  ModuleScope fragment(results->declarationRegistry, module, 99);
+  ModuleScope fragment(results->declarationRegistry, *results->types, module,
+                       99);
   EXPECT_EQ(fragment.findFunctions("read"), overloads);
   EXPECT_EQ(fragment.findFunction(context, {"read", {Types::Int32()}}),
             overloads[0]);

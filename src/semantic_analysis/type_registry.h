@@ -145,6 +145,42 @@ class TypeRegistry {
    */
   TypeRegistry& operator=(TypeRegistry&&) = delete;
 
+  /** Find an existing class view without creating or preparing it.
+   * For example, Registered permits a forward reference without claiming that
+   * its layout is ready; Declared requires a resolved declaration contract.
+   * @param id Declaration local ID to probe.
+   * @param requiredState Registered or Declared; other requirements are errors.
+   * @return Canonical view, or null for missing, foreign, wrong-kind, failed,
+   * or insufficiently prepared declarations and uncached views.
+   */
+  std::shared_ptr<sun::types::ClassType> findClass(
+      DeclarationId id, DeclarationState requiredState) const {
+    return findNominalType<sun::types::ClassType>(id, DeclarationKind::Class,
+                                                  requiredState);
+  }
+
+  /** Find an existing interface view under the same read contract as findClass.
+   * @param id Declaration local ID to probe.
+   * @param requiredState Registered for identity, or Declared for a contract.
+   * @return Canonical view, or null when unavailable at the requested state.
+   */
+  std::shared_ptr<sun::types::InterfaceType> findInterface(
+      DeclarationId id, DeclarationState requiredState) const {
+    return findNominalType<sun::types::InterfaceType>(
+        id, DeclarationKind::Interface, requiredState);
+  }
+
+  /** Find an existing enum view under the same read contract as findClass.
+   * @param id Declaration local ID to probe.
+   * @param requiredState Registered for identity, or Declared for a contract.
+   * @return Canonical view, or null when unavailable at the requested state.
+   */
+  std::shared_ptr<sun::types::EnumType> findEnum(
+      DeclarationId id, DeclarationState requiredState) const {
+    return findNominalType<sun::types::EnumType>(id, DeclarationKind::Enum,
+                                                 requiredState);
+  }
+
   /** Get a source class before its source name has been assigned. */
   std::shared_ptr<sun::types::ClassType> getClass(DeclarationId id) {
     return nominalType<sun::types::ClassType, ClassDeclarationRecord>(
@@ -250,6 +286,32 @@ class TypeRegistry {
   void clearFrontendViews() { nominalTypes_.clear(); }
 
  private:
+  /** Probe cached nominal views under an explicit declaration readiness check.
+   * @param id Declaration local ID; absent and foreign IDs return no view.
+   * @param kind Required nominal declaration category.
+   * @param requiredState Registered for identity, or Declared for a contract.
+   * @return Existing view when the declaration meets the requirement.
+   */
+  template <typename T>
+  std::shared_ptr<T> findNominalType(DeclarationId id, DeclarationKind kind,
+                                     DeclarationState requiredState) const {
+    if (requiredState != DeclarationState::Registered &&
+        requiredState != DeclarationState::Declared) {
+      sun::support::logAndThrowError("Invalid nominal type read requirement");
+    }
+    if (!declarations_.contains(id) ||
+        declarations_.getSourceKind(id) != kind ||
+        declarations_.getDeclarationState(id) == DeclarationState::Failed ||
+        (requiredState == DeclarationState::Declared &&
+         !declarations_.isDeclarationDeclared(id))) {
+      return nullptr;
+    }
+    const auto found = nominalTypes_.find(id);
+    return found == nominalTypes_.end()
+               ? nullptr
+               : std::static_pointer_cast<T>(found->second);
+  }
+
   /** Looks up the class, interface, or enum type for a declaration identity. */
   template <typename T, typename Record>
   std::shared_ptr<T> nominalType(DeclarationId id, DeclarationKind kind) {

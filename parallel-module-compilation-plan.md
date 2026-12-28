@@ -196,7 +196,7 @@ visibility rules throughout this migration.
 name maps, parameter bindings, and frontend declaration views. Module fragments
 borrow separate registry-owned `ModuleFrontendBindings` for lookup paths that
 still require frontend views; they never share a `LexicalScopeBindings`. Both storage
-types use the same declaration-view layout without sharing lexical names.
+types use the same generic-template metadata layout without sharing lexical names.
 Remove module frontend indexes as their remaining lookup paths move to canonical
 registry records. This shared frontend storage is an intermediate representation,
 not the final owner of type lookup data.
@@ -1759,6 +1759,50 @@ regression retains all nominal categories while leaving isolation and privacy
 assertions to the existing dedicated tests.
 
 Validation after cleanup: the full build, ten focused regressions, and complete
+CTest suite pass with zero failures, six skipped tests, and two disabled tests.
+Focused checks ran inside the sandbox; the build and full suite used access
+outside it for native linking and execution. Compiler caching was disabled.
+
+
+### Read concrete nominal views directly from the type registry
+
+Scopes now borrow the session's `TypeRegistry` alongside `DeclarationRegistry`.
+Concrete class, interface, and enum lookup resolves the source name to a local
+ID, then probes the canonical type view. Concrete view maps are removed from
+both lexical and module frontend storage. File fragments, declaration parameter
+scopes, and body scopes retain the same registry when they are constructed.
+Symbol queries use the same canonical views. Generic class and enum template
+identities remain separate from concrete source-name candidates even when a
+frontend view has been created while checking a generic signature. Generic
+interface views retain their existing use in interface checking.
+
+The new non-creating reads require an explicit readiness level. `Registered`
+permits an existing identity view without asserting that its layout is ready;
+`Declared` requires a resolved declaration contract. Missing, foreign,
+wrong-kind, failed, unready, and uncached views return no result. Probes neither
+construct views nor advance preparation. Creating views and preparing contracts
+remain separate operations. Clearing frontend views therefore leaves scopes
+with no stale copies; reconstruction makes the new canonical view visible.
+
+Regressions cover unprepared and uncached declarations, all concrete nominal
+categories, contract readiness and failure, wrong-kind and foreign local IDs,
+and scope lookup across cache reset. Existing fragment, visibility, import,
+shadowing, and specialization tests exercise the migrated callers.
+
+Generic template metadata remains in declaration-keyed lexical and module
+analysis tables. Moving it into session construction data remains outstanding,
+as do immutable contract publication, private construction contexts, synchronized
+registries, and concurrent module workers. This is a serial ownership cleanup;
+no compilation speedup has been measured.
+
+Review cleanup removes the obsolete concrete declaration wrappers and their
+repeated registration calls; callers already register names before constructing
+views. Remaining template tables are named `GenericTemplateBindings`, and scopes
+borrow the type registry as const. Readiness coverage uses one nominal category
+for the shared checks, while existing cache-reset tests cover each typed lookup
+and scope view replacement.
+
+Validation after cleanup: the full build, seven focused regressions, and complete
 CTest suite pass with zero failures, six skipped tests, and two disabled tests.
 Focused checks ran inside the sandbox; the build and full suite used access
 outside it for native linking and execution. Compiler caching was disabled.
