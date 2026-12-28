@@ -5,8 +5,8 @@ Agents: Maintain this README using the following structure:
 - High-level flow of operations
 - Core Data Structures
 
-Keep the content concise. Update existing sections instead of appending new ones.
-Do not add implementation details or change history unless explicitly requested.
+Use at most one succinct paragraph per operation or data structure.
+Update existing descriptions; link elsewhere for implementation details and history.
 -->
 
 # Semantic analysis

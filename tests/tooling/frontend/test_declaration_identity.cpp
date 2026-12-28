@@ -671,7 +671,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
           ->first);
   instance->setGenericQualifiedName({{"second"}, "Box"});
   instance->setQualifiedName({{"second"}, "Box"});
-  analyzer.context().enterModuleScope("second");
+  analyzer.context().enterScope(*analyzer.context().lookupModuleScope("second"));
   const auto templateDeclaration =
       analyzer.generics().lookupGenericClassOf(analyzer, *instance);
   ASSERT_TRUE(templateDeclaration);

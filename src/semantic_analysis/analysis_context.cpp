@@ -50,7 +50,7 @@ using sun::semantic_analysis::moduleRef;
 AnalysisContext::AnalysisContext(
     std::shared_ptr<AnalysisState> state)
     : state_(std::move(state)),
-      currentScope_(&state_->rootScope->getFileScope(0)) {
+      currentScope_(&state_->rootScope->getOrCreateFileScope(0)) {
   registerBuiltinFunctions();
 }
 
@@ -98,7 +98,7 @@ void AnalysisContext::selectSourceFile(SourceFileId file) {
       (type == ScopeType::File && currentScope_->parent &&
        (currentScope_->parent->getType() == ScopeType::Global ||
         currentScope_->parent->getType() == ScopeType::Import))) {
-    currentScope_ = &currentScope_->getFileScope(file);
+    currentScope_ = &currentScope_->getOrCreateFileScope(file);
   }
 }
 
@@ -106,7 +106,7 @@ void AnalysisContext::enterScope(LexicalScope& scope) {
   currentScope_ = &scope;
   if (scope.getType() == ScopeType::Global ||
       scope.getType() == ScopeType::Import) {
-    currentScope_ = &scope.getFileScope(sourceFileId_);
+    currentScope_ = &scope.getOrCreateFileScope(sourceFileId_);
   }
 }
 
@@ -139,7 +139,7 @@ void AnalysisContext::enterScope(ScopeType type) {
       break;
     }
     case ScopeType::File:
-      logAndThrowError("File scopes are created through getFileScope");
+      logAndThrowError("File scopes are created through getOrCreateFileScope");
     case ScopeType::Parameters:
       child = std::make_shared<ParameterScope>(declarationRegistry(), *types());
       break;
@@ -150,6 +150,10 @@ void AnalysisContext::enterScope(ScopeType type) {
 }
 
 void AnalysisContext::enterModuleScope(const std::string& moduleName) {
+  enterScope(currentScope().getModuleScope(moduleName));
+}
+
+void AnalysisContext::enterOrCreateModuleScope(const std::string& moduleName) {
   enterScope(currentScope().declareModule(moduleName));
 }
 

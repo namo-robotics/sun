@@ -109,7 +109,7 @@ void AnalysisState::registerDeclarationDefinitionScope(
   if (const auto* syntax = getDeclarationSyntax(id)) {
     const auto file = syntax->getSourceFileId();
     if (file && file != definitionScope->getSourceFileId()) {
-      definitionScope = &definitionScope->getFileScope(file);
+      definitionScope = &definitionScope->getOrCreateFileScope(file);
     }
   }
   declarations[id].definitionScope = definitionScope;

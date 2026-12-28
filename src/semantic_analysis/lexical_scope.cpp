@@ -181,7 +181,39 @@ LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
     if (module.sourceFileId == file) {
       return *this;
     }
-    auto& fragment = parent->getFileScope(file).declareModule(
+    return parent->getFileScope(file).getModuleScope(scopeName);
+  }
+  const bool isMemberEnvironment = getType() == ScopeType::Class ||
+                                   getType() == ScopeType::Interface ||
+                                   getType() == ScopeType::Parameters;
+  if (isMemberEnvironment && getSourceFileId() == file) {
+    return *this;
+  }
+  const auto found = fileScopes_.find(file);
+  if (found == fileScopes_.end() || !found->second) {
+    logAndThrowError("File environment has not been prepared");
+  }
+  return *found->second;
+}
+
+ModuleScope& LexicalScope::getModuleScope(const std::string& name) const {
+  const auto found = childModules.find(name);
+  if (found == childModules.end() || !found->second) {
+    logAndThrowError("Module fragment has not been prepared: " + name);
+  }
+  return static_cast<ModuleScope&>(*found->second);
+}
+
+LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
+  if (getType() == ScopeType::File) {
+    return parent->getOrCreateFileScope(file);
+  }
+  if (getType() == ScopeType::Module) {
+    const auto& module = static_cast<const ModuleScope&>(*this);
+    if (module.sourceFileId == file) {
+      return *this;
+    }
+    auto& fragment = parent->getOrCreateFileScope(file).declareModule(
         scopeName, module.declarationId);
     fragment.scopePath = scopePath;
     fragment.qualifiedName = module.qualifiedName;
@@ -223,7 +255,7 @@ LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
     retained->scopeName = scopeName;
     retained->typeParameters = typeParameters;
     retained->lifetimeParameters = lifetimeParameters;
-    retained->parent = &parent->getFileScope(file);
+    retained->parent = &parent->getOrCreateFileScope(file);
   } else {
     retained = std::make_shared<FileScope>(declarations_, types_, file);
     retained->scopeName = "file " + std::to_string(file);

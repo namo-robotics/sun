@@ -1774,6 +1774,52 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
 }
 
+/** Reading missing environments cannot create scopes or module bindings. */
+TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
+  auto* initial = context.scope();
+  const auto children = context.rootScope().children.size();
+  EXPECT_THROW(context.rootScope().getFileScope(11), sun::support::SunError);
+  EXPECT_THROW(context.enterModuleScope("Missing"), sun::support::SunError);
+  EXPECT_EQ(context.scope(), initial);
+  EXPECT_EQ(context.rootScope().children.size(), children);
+  EXPECT_TRUE(state->declarationRegistry.lookupModuleBindings({}, "Missing")
+                  .empty());
+
+  context.enterOrCreateModuleScope("Outer");
+  auto* outer = context.scope();
+  context.enterOrCreateModuleScope("Inner");
+  auto* inner = context.scope();
+  auto& file = context.rootScope().getOrCreateFileScope(11);
+  EXPECT_THROW(inner->getFileScope(11), sun::support::SunError);
+  EXPECT_TRUE(file.childModules.empty());
+  auto& prepared = inner->getOrCreateFileScope(11);
+  EXPECT_EQ(&inner->getFileScope(11), &prepared);
+  EXPECT_EQ(&prepared.getFileScope(0), inner);
+  EXPECT_EQ(prepared.parent, &outer->getFileScope(11));
+}
+
+/** File lookup retains a partial member's class and parameter environments. */
+TEST(AnalysisContext, ReadsExistingMemberFileEnvironments) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
+  context.enterOrCreateModuleScope("Owner");
+  auto* module = context.scope();
+  context.enterClassScope({{"Owner"}, "Box"});
+  auto* owner = context.scope();
+  context.enterTypeParamScope({"T"}, {Types::Int32()});
+  auto* parameters = context.scope();
+  EXPECT_EQ(&parameters->getFileScope(0), parameters);
+  EXPECT_THROW(parameters->getFileScope(11), sun::support::SunError);
+  auto& member = parameters->getOrCreateFileScope(11);
+  EXPECT_EQ(&parameters->getFileScope(11), &member);
+  EXPECT_EQ(member.parent, &owner->getFileScope(11));
+  EXPECT_EQ(member.parent->parent, &module->getFileScope(11));
+  context.enterScope(member);
+  EXPECT_EQ(context.findTypeParameter("T"), Types::Int32());
+}
+
 /** Session ownership retains definition scopes after their creator exits. */
 TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
   auto state = std::make_shared<AnalysisState>();
@@ -1782,7 +1828,7 @@ TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
   {
     AnalysisContext creator(state);
     AnalysisContext::SourceFileGuard file(creator, 11);
-    creator.enterModuleScope("Retained");
+    creator.enterOrCreateModuleScope("Retained");
     module = creator.currentModuleId();
     creator.enterScope(ScopeType::Parameters);
     creator.currentScope().declareTypeParameters({"T"}, {Types::Int32()});
@@ -1905,7 +1951,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   auto* scopeB = context.lookupModuleScope("B");
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
-  auto& retained = scopeA->getFileScope(22);
+  auto& retained = scopeA->getOrCreateFileScope(22);
   AnalysisContext::ScopeSwitchGuard services(context, scopeB);
   const auto function = retained.lookupFunction(context, "hidden", {});
   ASSERT_TRUE(function);
@@ -2003,8 +2049,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
     context.addUsingStatement(UsingStatementInfo("Second", "*"));
   }
   SemanticAnalyzer requester{results};
-  requester.context().enterModuleScope("Shared");
   AnalysisContext::SourceFileGuard requestingFile(requester.context(), 22);
+  requester.context().enterModuleScope("Shared");
   const auto first = context.lookupFunction("value", {});
   const auto second = requester.context().lookupFunction("value", {});
   ASSERT_TRUE(first);
@@ -2043,26 +2089,28 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(shared, nullptr);
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
+  const auto firstFileId = shared->getSourceFileId() + 1;
+  const auto secondFileId = firstFileId + 1;
   AnalysisContext::ScopeSwitchGuard scope(context, shared);
   LexicalScope* body = nullptr;
   {
-    AnalysisContext::SourceFileGuard file(context, 11);
+    AnalysisContext::SourceFileGuard file(context, firstFileId);
     context.addUsingBinding(UsingBinding("local", first, "value"));
     context.enterScope(ScopeType::Function);
     body = context.scope();
     context.exitScope();
   }
   {
-    AnalysisContext::SourceFileGuard file(context, 22);
+    AnalysisContext::SourceFileGuard file(context, secondFileId);
     context.addUsingBinding(UsingBinding("local", second, "value"));
   }
-  auto& firstFile = shared->getFileScope(11);
-  auto& secondFile = shared->getFileScope(22);
+  auto& firstFile = shared->getFileScope(firstFileId);
+  auto& secondFile = shared->getFileScope(secondFileId);
   EXPECT_NE(&firstFile, &secondFile);
   EXPECT_EQ(firstFile.getType(), ScopeType::Module);
   EXPECT_EQ(secondFile.getType(), ScopeType::Module);
-  EXPECT_EQ(firstFile.parent, &context.rootScope().getFileScope(11));
-  EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(22));
+  EXPECT_EQ(firstFile.parent, &context.rootScope().getFileScope(firstFileId));
+  EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(secondFileId));
   EXPECT_EQ(firstFile.getEnclosingModuleId(),
             secondFile.getEnclosingModuleId());
   EXPECT_EQ(firstFile.parent->childModules.at("Shared").get(), &firstFile);

@@ -7,7 +7,6 @@
 #include "ast/interface_definition_ast.h"
 #include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
-#include "semantic_analysis/passes/import_traversal.h"
 
 /** Registers module scopes, type names, and generic templates before
  * resolution. */
@@ -155,7 +154,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         }
         const std::string& contentHash = moonScope.getContentHash();
         if (!contentHash.empty()) {
-          ctx_.enterModuleScope(contentHash);
+          ctx_.enterOrCreateModuleScope(contentHash);
         }
         run(const_cast<BlockExprAST&>(moonScope.getBody()));
         if (!contentHash.empty()) {
@@ -171,8 +170,15 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
 
 void TypeRegistrationPass::run(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
-  forEachImportedBody(imports, ctx_,
-                      [this](sun::ast::BlockExprAST& body) { run(body); });
+  for (auto* moon : imports) {
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, moon->getSourceFileId());
+    AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+    if (!moon->getContentHash().empty()) {
+      ctx_.enterOrCreateModuleScope(moon->getContentHash());
+      ctx_.currentScope().isEmbeddedDependency = moon->isEmbeddedDependency();
+    }
+    run(const_cast<sun::ast::BlockExprAST&>(moon->getBody()));
+  }
 }
 
 }  // namespace sun::semantic_analysis::passes

@@ -134,9 +134,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
 
 void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
   // Enter the namespace scope
-  ctx_.enterScope(ctx_.currentScope().declareModule(
-      nsDecl, ctx_.expressionFacts().name(nsDecl),
-      ctx_.declarationRegistry().getDeclarationId(nsDecl)));
+  ctx_.enterModuleScope(nsDecl.getName());
 
   // Analyze the body of the namespace
   // Functions handle their own qualified name registration in FUNCTION case

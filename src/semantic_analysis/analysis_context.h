@@ -240,11 +240,10 @@ class AnalysisContext : public AccessContext {
    */
   void enterTypeParamScope(const std::vector<std::string> &params,
                            const std::vector<sun::types::TypePtr> &args);
-  /**
-   * Enter a module's scope, creating it if this is the first time the module
-   * is opened. Re-opening a module returns to the same scope.
-   */
+  /** Enter a prepared module fragment; fail without changing scopes if absent. */
   void enterModuleScope(const std::string &moduleName);
+  /** Enter a module fragment, creating it if absent during registration. */
+  void enterOrCreateModuleScope(const std::string &moduleName);
   /** Enter a class scope with qualified name for proper scope path. */
   void enterClassScope(const sun::semantic_analysis::QualifiedName &className);
   /** Enter an interface scope with qualified name for proper scope path. */

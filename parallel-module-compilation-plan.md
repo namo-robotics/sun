@@ -1958,3 +1958,39 @@ CTest suite pass
 with zero failures, six skipped tests, and two disabled tests. Focused checks ran
 inside the sandbox; native linking and the full suite used access outside it.
 Compiler caching was disabled for the build.
+
+
+### Separate file and module preparation from navigation
+
+`getOrCreateFileScope()` explicitly retains file, module, and partial-member
+environments. `getFileScope()` now requires an existing environment and neither
+creates fragments nor registers module names. Nested modules follow their
+prepared lexical parent fragments, preserving file-specific imports and artifact
+boundaries. `getModuleScope()` reads only direct retained module fragments.
+
+`enterOrCreateModuleScope()` creates and enters modules during registration.
+`enterModuleScope()` requires an existing fragment; declaration collection,
+using binding, partial-class merging, and module body analysis use this read.
+Imported module preparation and dependency metadata assignment happen in type
+registration; later import traversal reuses the prepared module fragment.
+
+Regressions check missing file and module reads without tree or binding
+mutation, nested module selection across files, and partial-member environments
+retaining their type parameters. Existing registration, fragment, and import
+regressions cover repeated module entry and read prepared file environments. Navigation fixtures
+select their source file or retained fragment explicitly before module entry.
+
+This is a serial navigation step within phase 1a. Source-file guards and scope
+switches still explicitly prepare file environments. Freezing those shared
+environments, mutation guards, task-private subtrees and construction data,
+synchronized publication, and concurrent workers remain outstanding. No
+compilation speedup has been measured.
+
+Review cleanup removes the unnecessary const receiver and casts from file
+navigation. Tests omit repeated entry and structural assertions already covered
+by registration and fragment regressions.
+
+Validation after cleanup: the full build, nine focused regressions, and complete
+CTest suite pass with zero failures, six skipped tests, and two disabled tests.
+Focused checks ran inside the sandbox; native linking and the full suite used
+access outside it. Compiler caching was disabled for the build.

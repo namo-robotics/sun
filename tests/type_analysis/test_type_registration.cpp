@@ -251,6 +251,8 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
 
+  AnalysisContext::SourceFileGuard file(
+      context, tree->getBody().front()->getSourceFileId());
   ASSERT_NE(context.lookupModuleScope("declarations"), nullptr);
   context.enterModuleScope("declarations");
   auto holder = context.lookupClass("Holder");
@@ -361,7 +363,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   const auto declaration = original->findGenericFunction("identity");
   ASSERT_TRUE(declaration);
-  auto& another = original->getFileScope(0);
+  auto& another = original->getOrCreateFileScope(0);
   ASSERT_NE(&another, original);
   EXPECT_EQ(another.lookupGenericFunction(context, "identity"), declaration);
   EXPECT_NO_THROW(passes::TypeRegistrationPass(context).run(*tree));
@@ -405,7 +407,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   auto* original = context.lookupModuleScope("app");
   ASSERT_NE(original, nullptr);
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
-  auto& another = original->getFileScope(0);
+  auto& another = original->getOrCreateFileScope(0);
   ASSERT_NE(&another, original);
   AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto binding = lookup("Item");
@@ -437,7 +439,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
   auto* original = context.lookupModuleScope("app");
   ASSERT_NE(original, nullptr);
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
-  auto& another = original->getFileScope(0);
+  auto& another = original->getOrCreateFileScope(0);
   ASSERT_NE(&another, original);
   AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto pending = lookup("Number");
@@ -489,7 +491,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
       /** Inner enum. */ enum Item { Value }
     }
   )");
-  context.enterModuleScope("inner");
+  context.enterScope(*context.lookupModuleScope("inner"));
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Enum);

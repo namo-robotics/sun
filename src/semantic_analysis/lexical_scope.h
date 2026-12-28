@@ -393,14 +393,27 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /** Scopes cannot replace their identity or owned lexical environment. */
   LexicalScope& operator=(const LexicalScope&) = delete;
 
-  /** Select the lexical environment for a source file.
+  /** Return the lexical environment for a source file, creating it if absent.
    * Modules select a peer fragment beneath that file's enclosing fragment.
    * Partial members retain class and parameter environments under the selected
    * file's namespace fragment. Other scopes retain an invisible file child.
    * @param file Source file local ID, including zero for synthetic source.
    * @return Existing or newly retained file scope.
    */
+  LexicalScope& getOrCreateFileScope(SourceFileId file);
+
+  /** Read an already prepared file environment without changing the tree.
+   * For example, a module selects only its fragment in the requested file.
+   * @param file Source file local ID, including zero for synthetic source.
+   * @return Retained environment; throws if preparation has not created it.
+   */
   LexicalScope& getFileScope(SourceFileId file);
+
+  /** Read a direct module fragment without registering names or creating scopes.
+   * @param name Module name in this lexical environment.
+   * @return Retained fragment; throws if it has not been prepared here.
+   */
+  ModuleScope& getModuleScope(const std::string& name) const;
 
   /** Find direct module children through shared identities and retained
    * fragments.
