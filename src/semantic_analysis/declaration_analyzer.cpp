@@ -39,12 +39,12 @@
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/inference_result.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
@@ -108,9 +108,8 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
     }
   }
 
-  // Templates were registered by the type registration pass.
-  // Only register non-template functions in the normal function table.
-  // Templates are looked up via the genericFunctions table instead.
+  // Templates already have source-name bindings from type registration.
+  // Add only concrete callables to the overload index.
   if (!ctx_.state().isTemplate(proto)) {
     ctx_.currentScope().declareFunction(ctx_, funcInfo.qualifiedName.baseName,
                                         funcInfo.declarationId,
@@ -998,7 +997,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
 }
 
 void DeclarationAnalyzer::collectConstantDependenciesInDefinitionScope(
-    const ast::ExprAST& declaration, SemanticScope* definitionScope,
+    const ast::ExprAST& declaration, LexicalScope* definitionScope,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
   SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope);
@@ -1119,8 +1118,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
     return;
   }
   /** Complete the pending overloads owned by a particular lookup scope. */
-  auto completeInScope = [&](SemanticScope* scope,
-                             const std::string& baseName) {
+  auto completeInScope = [&](LexicalScope* scope, const std::string& baseName) {
     bool found = false;
     for (size_t index = 0; index < pendingDeclarationQueue_.size(); ++index) {
       const auto id = pendingDeclarationQueue_[index];
@@ -1669,7 +1667,7 @@ void DeclarationAnalyzer::verifyGlobalVarIsNotRepeated(
 }
 
 void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
-                                        SemanticScope& scope) {
+                                        LexicalScope& scope) {
   const auto id = ctx_.declarationRegistry().getDeclarationId(global);
   if (ctx_.declarationRegistry().getDeclarationState(id) ==
       DeclarationState::Pending) {

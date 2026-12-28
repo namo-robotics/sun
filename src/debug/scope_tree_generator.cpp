@@ -10,9 +10,9 @@
 #include <sstream>
 #include <string>
 
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/sun_path.h"
 
 using sun::semantic_analysis::ScopeType;
@@ -21,7 +21,7 @@ using sun::semantic_analysis::ScopeType;
 namespace sun::debug {
 
 std::string ScopeTreeGenerator::generateHtml(
-    const sun::semantic_analysis::SemanticScope& root,
+    const sun::semantic_analysis::LexicalScope& root,
     const sun::semantic_analysis::SemanticAnalysisState& analysis) {
   AliasViews aliases;
   for (const auto& [declaration, type] : analysis.preparedTypeDeclarations) {
@@ -106,7 +106,7 @@ std::string ScopeTreeGenerator::escapeJson(const std::string& s) {
 }
 
 std::string ScopeTreeGenerator::generateJson(
-    const sun::semantic_analysis::SemanticScope& scope,
+    const sun::semantic_analysis::LexicalScope& scope,
     const AliasViews& aliases, int indent) {
   std::ostringstream out;
   std::string pad(indent, ' ');

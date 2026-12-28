@@ -24,7 +24,7 @@ class DeclarationAnalyzer {
    */
   struct ConstantDependency {
     const sun::ast::ArrayDimension *dimension;
-    SemanticScope *scope;
+    LexicalScope *scope;
     sun::support::SourceFileId sourceFile;
   };
 
@@ -307,7 +307,7 @@ class DeclarationAnalyzer {
    * @param dependencies Destination for unresolved dimensions and their scopes.
    */
   void collectConstantDependenciesInDefinitionScope(
-      const sun::ast::ExprAST &declaration, SemanticScope *definitionScope,
+      const sun::ast::ExprAST &declaration, LexicalScope *definitionScope,
       std::set<const sun::ast::ExprAST *> &visitedDeclarations,
       std::vector<ConstantDependency> &dependencies);
   /** Resolve available contracts and record declarations waiting for constants.
@@ -351,7 +351,7 @@ class DeclarationAnalyzer {
    * when the variable's own initializer leads back to it.
    */
   void analyzeGlobal(sun::ast::VariableCreationAST &global,
-                     SemanticScope &scope);
+                     LexicalScope &scope);
   /**
    * Reports a cycle when `global` is already being analyzed further up the
    * stack, meaning its initializer leads back to itself. The error lists

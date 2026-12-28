@@ -174,16 +174,23 @@ and diagnostic context. Scope guards restore the enclosing context on success or
 failure. Additional analyzers in the same session bind their builtin names to
 existing intrinsic declarations without replacing those declaration local IDs.
 
-### SemanticScopeBase
+### LexicalScope
 
-[SemanticScopeBase](semantic_scope.h) represents lexical names and relationships,
+[LexicalScope](lexical_scope.h) represents lexical names and relationships,
 including modules, invisible file environments, and generic bindings. Each scope
 borrows its session's `DeclarationRegistry`; the session must outlive the tree.
 Each source file owns a `FileScope`, with its own module fragments beneath it.
+Each scope owns a lexical-only `LexicalScopeBindings`: declaration views,
+module fragments, generic, nominal and alias names, type parameters, and lifetime
+bindings. `childModules` exposes the fragments declared in that lexical scope;
+each fragment retains its parent and canonical module local ID. Scopes cannot
+be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
-registry's analysis-time symbol tables. They never share lexical scope objects,
-imports, parents, or children. These mutable frontend tables are separate from
-published declaration records and are not copied into semantic units.
+registry's `ModuleFrontendBindings` for remaining callable, variable, and type
+view lookup. Lexical and module storage use the same `DeclarationBindings`
+layout for those views, with separate ownership. Module storage contains no
+lexical name maps, imports, parents, or children and is excluded from published
+units. Canonical module names continue to use the registry's module-name index.
 Definitions and function scopes retain their defining fragment, including when
 another analyzer performs deferred work. Partial-class members retain their
 source file while preserving the enclosing class and parameter environment.
@@ -216,8 +223,8 @@ construction uses the same lexical lookup, preserving selected local IDs in
 
 | Supporting type | Purpose |
 | --- | --- |
-| [VariableInfo](semantic_scope.h) | A variable binding's type, declaration local ID, mutability, and access rules. |
-| [FunctionLookupIndex](semantic_scope.h) | Callable declaration local IDs indexed by name and overload signature. |
+| [VariableInfo](lexical_scope.h) | A variable binding's type, declaration local ID, mutability, and access rules. |
+| [FunctionLookupIndex](lexical_scope.h) | Callable declaration local IDs indexed by name and overload signature. |
 | [CallableSignature](call_analysis/callable_signature.h) | Parameter types used to distinguish overloads. |
 
 ### DeclarationRegistry
@@ -226,13 +233,16 @@ construction uses the same lexical lookup, preserving selected local IDs in
 local and persistent identities, and declaration readiness. It connects syntax,
 reopened modules, and imported identities to their registered declarations.
 Explicit module-name bindings map a module local ID and source name to candidate
-declaration local IDs. Nominal and alias registration and declaration lookup use
-this index for module and root names; lexical nominal and alias names stay in
-scopes. Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
-local ID, so separate analyzers reuse the same result. Callable and variable lookup
-still use their existing frontend indexes. Reserving a record does not introduce
-a source-visible name. Publication and interrupted snapshots retain independent
-bindings only for records present in their selection.
+declaration local IDs. Nominal, alias, and generic function registration and
+lookup use this index for module and root names; lexical names stay in scopes.
+Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
+local ID, so separate analyzers reuse the same result. Concrete callable
+overloads and variable lookup still use their existing frontend indexes.
+Generic callable registration marks the declaration as a template before
+contract preparation; generic lookup selects explicitly bound function templates.
+Reserving a record, including a specialization, does not introduce a source-visible
+name. Publication and interrupted snapshots retain independent bindings only for
+records present in their selection.
 
 `DeclarationState` distinguishes a usable contract (`Declared`) from a completed
 definition (`Defined`). A function's signature remains readable while its body is
@@ -288,7 +298,7 @@ published output.
 | [DeclarationConstructionData](semantic_analysis_state.h) | Syntax and definition context used by immediate and deferred declaration work. |
 | [ClassConstructionData](semantic_analysis_state.h) | Readiness of class fields and method signatures. |
 | [CallableAnalysisState](callable_analysis_state.h) | Unfinished callable inputs until a canonical contract is prepared. |
-| [CallableInputs](semantic_scope.h) | Temporary signature view used for checking calls and overloads. |
+| [CallableInputs](lexical_scope.h) | Temporary signature view used for checking calls and overloads. |
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |
 | [ExpressionFacts](expression_facts.h) | Checked types, selected declarations, and other decisions associated with syntax. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |

@@ -18,8 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "support/source_location.h"

@@ -11,7 +11,7 @@
 #include "ast/ast_common.h"
 #include "ast/prototype_ast.h"
 #include "ast/type_annotation.h"
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "support/error.h"

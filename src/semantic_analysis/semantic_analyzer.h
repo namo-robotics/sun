@@ -32,12 +32,12 @@ struct SourceLocation;
 #include "semantic_analysis/expression_analysis/expression_analyzer.h"
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analyzer.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -221,7 +221,7 @@ class SemanticAnalyzer {
   CallAnalyzer &calls() { return callAnalyzer_; }
 
   /** The global scope, for debugging and visualization. */
-  const SemanticScope &getRootScope() const { return ctx_.rootScope(); }
+  const LexicalScope &getRootScope() const { return ctx_.rootScope(); }
 
   /**
    * Check an expression after declaration passes have run. Resolve its type

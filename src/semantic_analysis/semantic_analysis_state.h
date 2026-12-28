@@ -26,7 +26,7 @@ class ExprAST;
 /** Resolves source syntax into owned semantic records. */
 namespace sun::semantic_analysis {
 struct CallableInputs;
-struct SemanticScopeBase;
+struct LexicalScope;
 
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
@@ -54,9 +54,9 @@ struct DeclarationConstructionData {
   /** Compiler-owned prototype for an intrinsic without an expression node. */
   const ast::PrototypeAST* intrinsicPrototype = nullptr;
   /** Lexical context registered before declaration resolution begins. */
-  SemanticScopeBase* definitionScope = nullptr;
+  LexicalScope* definitionScope = nullptr;
   /** Retained declaration parameter scope, owned by the lexical scope tree. */
-  SemanticScopeBase* parameterScope = nullptr;
+  LexicalScope* parameterScope = nullptr;
 };
 
 /** Owns the mutable working data for one semantic analysis session.
@@ -105,14 +105,14 @@ struct SemanticAnalysisState {
    * @param definitionScope Borrowed scope owned by this analysis context.
    */
   void registerDeclarationDefinitionScope(DeclarationId id,
-                                          SemanticScopeBase* definitionScope);
+                                          LexicalScope* definitionScope);
 
   /** Prepare the lexical lifetime bindings for a declaration.
    * For example, a method's scope inherits its class's lifetime parameters.
    * @param id Declaration whose signature or body needs its parameter scope.
    * @return Retained scope binding existing lifetime declaration local IDs.
    */
-  SemanticScopeBase* getDeclarationParameterScope(DeclarationId id);
+  LexicalScope* getDeclarationParameterScope(DeclarationId id);
 
   /** Read declaration inputs without creating an entry for an unknown
    * declaration. For example, an unregistered function has no defining scope.
@@ -166,7 +166,7 @@ struct SemanticAnalysisState {
    * @param id Declaration whose frontend scope is required.
    * @return Borrowed defining scope; missing registration reports an error.
    */
-  SemanticScopeBase* getDeclarationDefinitionScope(DeclarationId id) const;
+  LexicalScope* getDeclarationDefinitionScope(DeclarationId id) const;
   /** Read class shape preparation progress without exposing mutable state. */
   ClassShapePreparationState getClassShapePreparationState(
       DeclarationId id) const;

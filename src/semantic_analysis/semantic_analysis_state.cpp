@@ -3,7 +3,7 @@
 
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 
 /** Implements frontend class preparation without publishing mutable work. */
 namespace sun::semantic_analysis {
@@ -93,7 +93,7 @@ sun::types::TypePtr SemanticAnalysisState::getCallableType(
 }
 
 void SemanticAnalysisState::registerDeclarationDefinitionScope(
-    DeclarationId id, SemanticScopeBase* definitionScope) {
+    DeclarationId id, LexicalScope* definitionScope) {
   declarationRegistry.getDeclarationRecord(id);
   if (!definitionScope) {
     logAndThrowError("Declaration scope registration requires a scope");
@@ -109,7 +109,7 @@ void SemanticAnalysisState::registerDeclarationDefinitionScope(
   declarations[id].definitionScope = definitionScope;
 }
 
-SemanticScopeBase* SemanticAnalysisState::getDeclarationDefinitionScope(
+LexicalScope* SemanticAnalysisState::getDeclarationDefinitionScope(
     DeclarationId id) const {
   auto* scope = getDeclarationConstruction(id).definitionScope;
   if (!scope) {
@@ -119,7 +119,7 @@ SemanticScopeBase* SemanticAnalysisState::getDeclarationDefinitionScope(
   return scope;
 }
 
-SemanticScopeBase* SemanticAnalysisState::getDeclarationParameterScope(
+LexicalScope* SemanticAnalysisState::getDeclarationParameterScope(
     DeclarationId id) {
   const auto& record = declarationRegistry.getDeclarationRecord(id);
   auto* definition = getDeclarationDefinitionScope(id);

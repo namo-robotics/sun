@@ -26,6 +26,7 @@
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/declarations/records/interface_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
@@ -36,7 +37,6 @@
 #include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
 #include "support/timing/timing_record.h"
@@ -910,6 +910,30 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int32());
   EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
+}
+
+/** Published template bindings retain their origin rather than instances. */
+TEST_F(TypeAnalysis_SpecializationBodies, PublishesGenericFunctionBindings) {
+  parse(R"(
+    /** Owns a template and the code requesting its concrete body. */
+    module app {
+      /** Returns the concrete argument. */
+      function identity<T>(value: T) T { return value; }
+      /** Requests a specialization without exposing a new source name. */
+      function run() i32 { return identity<i32>(7); }
+    }
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  const auto module = static_cast<ModuleScope*>(scope)->declarationId;
+  const auto generic = scope->findGenericFunction("identity");
+  ASSERT_TRUE(generic);
+  EXPECT_EQ(program->declarations().lookupModuleBindings(module, "identity"),
+            std::vector<DeclarationId>{generic});
+  EXPECT_EQ(
+      results->declarationRegistry.lookupModuleBindings(module, "identity"),
+      std::vector<DeclarationId>{generic});
 }
 
 /** Local alias shadowing leaves the module's source-name binding unchanged. */
@@ -1861,7 +1885,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
   SemanticContext::ScopeSwitchGuard scope(context, shared);
-  SemanticScope* body = nullptr;
+  LexicalScope* body = nullptr;
   {
     SemanticContext::SourceFileGuard file(context, 11);
     context.addUsingBinding(UsingBinding("local", first, "value"));
@@ -1882,6 +1906,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(22));
   EXPECT_EQ(firstFile.getEnclosingModuleId(),
             secondFile.getEnclosingModuleId());
+  EXPECT_EQ(firstFile.parent->childModules.at("Shared").get(), &firstFile);
+  EXPECT_EQ(secondFile.parent->childModules.at("Shared").get(), &secondFile);
+  EXPECT_EQ(results->declarationRegistry.lookupModuleBindings({}, "Shared"),
+            std::vector<DeclarationId>{firstFile.getEnclosingModuleId()});
   EXPECT_EQ(body->parent, &firstFile);
   EXPECT_EQ(firstFile.lookupVariable("local"), first->lookupVariable("value"));
   EXPECT_EQ(secondFile.lookupVariable("local"),

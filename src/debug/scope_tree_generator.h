@@ -6,7 +6,7 @@
 #include <map>
 #include <string>
 
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 
 /** Produces readable views of syntax trees and semantic scopes. */
 namespace sun::debug {
@@ -27,19 +27,19 @@ class ScopeTreeGenerator {
    * @return Interactive HTML; rendering does not modify scopes or bindings.
    */
   std::string generateHtml(
-      const sun::semantic_analysis::SemanticScope& root,
+      const sun::semantic_analysis::LexicalScope& root,
       const sun::semantic_analysis::SemanticAnalysisState& analysis);
 
  private:
   /** Prepared aliases grouped by their retained definition scope for rendering.
    */
-  using AliasViews = std::map<const sun::semantic_analysis::SemanticScope*,
+  using AliasViews = std::map<const sun::semantic_analysis::LexicalScope*,
                               std::map<std::string, sun::types::TypePtr>>;
 
   /**
    * Generate JSON representation of a scope (recursive)
    */
-  std::string generateJson(const sun::semantic_analysis::SemanticScope& scope,
+  std::string generateJson(const sun::semantic_analysis::LexicalScope& scope,
                            const AliasViews& aliases, int indent = 0);
 
   /**

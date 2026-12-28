@@ -151,8 +151,8 @@ modules belong to the synthetic root module described above; preserve imported
 artifact boundaries. The index selects declarations; their records
 supply visibility, ownership, readiness, and contracts.
 
-Do not introduce a separate module-binding tree made of `SemanticScope`
-objects. `SemanticScope` represents lexical environments: files, invisible
+Do not introduce a separate module-binding tree made of `LexicalScope`
+objects. `LexicalScope` represents lexical environments: files, invisible
 module fragments, declaration parameters, functions, and blocks. A fragment
 records its module declaration local ID and refers to registry-owned bindings;
 it does not copy the module's declarations. File-local using environments live
@@ -191,6 +191,14 @@ from `first.sun` does not become visible in `second.sun`. A child module can
 read an outer module's bindings without waiting for the outer task's bodies.
 Preserve current shadowing, import precedence, ambiguity diagnostics, and
 visibility rules throughout this migration.
+
+`LexicalScopeBindings` is lexical-only and owned by one scope. It groups lexical
+name maps, parameter bindings, and frontend declaration views. Module fragments
+borrow separate registry-owned `ModuleFrontendBindings` for lookup paths that
+still require frontend views; they never share a `LexicalScopeBindings`. Both storage
+types use the same declaration-view layout without sharing lexical names.
+Remove module frontend indexes as their remaining lookup paths move to canonical
+registry records.
 
 The session can own one logical lexical tree. Establish the file/fragment
 structure before dispatch; each task exclusively extends the body subtrees it
@@ -649,7 +657,7 @@ Complete this migration serially before enabling concurrent body analysis:
 2. Route module-level name registration and lookup through that index. Remove
    the corresponding authoritative name tables from module scopes once each
    lookup path is migrated; do not keep two independently mutable copies.
-   Keep all name lookup traversal in `SemanticScope`. Scopes borrow the session
+   Keep all name lookup traversal in `LexicalScope`. Scopes borrow the session
    registry at construction and access shared module bindings internally; do not
    introduce a separate name resolver or duplicate module name tables.
    Keep parameters and locals in lexical scope tables. Preserve registry copy,
@@ -657,7 +665,7 @@ Complete this migration serially before enabling concurrent body analysis:
 3. Preserve a lexical environment for each source file/module fragment through
    parsing, reopening, imports, and AST merging. Logical modules remain the
    compilation units; preserving fragments must not duplicate their declarations
-   or change source ordering. Introduce invisible file/fragment `SemanticScope`
+   or change source ordering. Introduce invisible file/fragment `LexicalScope`
    records linked to registry module local IDs, with existing file-local import
    semantics and no additional namespace or visibility boundary.
 4. Bind declaration preparation and bodies to their retained lexical environment.
@@ -1440,7 +1448,7 @@ Reserving a declaration does not bind its name. Distinct parents keep `a.b` and
 Every scope borrows its session registry through a required constructor reference.
 The registry must outlive the scope tree. Nominal and alias registration and
 lookup use that reference internally. Parent and import traversal, candidate
-selection, shadowing, and visibility remain in `SemanticScope`. Requesting access
+selection, shadowing, and visibility remain in `LexicalScope`. Requesting access
 context and retained analysis facts stay explicit where needed.
 
 Module and root nominal and alias bindings use the registry; lexical names stay
@@ -1540,4 +1548,74 @@ speedup has been measured for this change.
 Validation after cleanup: the full build, 17 focused checks, and full CTest suite
 pass with zero failures, six skipped tests, and two disabled tests. Focused checks
 ran inside the sandbox; the build and full suite used access outside it for native
+linking and execution. Compiler caching was disabled for the build.
+
+### Resolve generic function names through registry module bindings
+
+Module and source-root generic functions now register their declaration local IDs
+in the existing module binding index. Registration marks the declaration as a
+template before contract collection, so lookup can select explicitly bound
+function templates without requiring a prepared signature. Generic intrinsics
+use the same path. Repeated registration preserves the binding; conflicting
+generic declarations retain the existing overload diagnostic.
+
+The shared frontend generic-function name table is removed. Lexical generic
+bindings remain private to their scope. Ordinary and qualified generic lookup
+use the same scope-local selection helper while retaining lexical visibility
+and import traversal. Reserving a generated specialization does not introduce
+another source binding, and published units retain the template's binding.
+
+Regressions cover registration before contract collection, reuse across module
+fragments, repeated registration, collision preservation,
+and publication after specialization. Concrete overload and global bindings,
+private construction contexts, synchronized publication, and concurrent workers
+remain outstanding. This is a serial lookup migration; no compilation speedup
+has been measured.
+
+Review cleanup uses one registration API for source templates and intrinsics,
+removing the AST wrappers and assertion-only qualified-name argument. The
+fragment regression omits manual reservation setup already covered by the
+registry's explicit-binding test. Collision preservation and specialization
+publication retain separate regressions.
+
+Validation after cleanup: the full build, 15 focused checks, and full CTest suite pass with
+zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; the build and full suite used access outside it for native
+linking and execution. Compiler caching was disabled for the build.
+
+
+### Separate lexical bindings from module frontend storage
+
+`LexicalScope` (formerly `SemanticScopeBase` and its `SemanticScope` alias)
+now owns its `LexicalScopeBindings` directly. The implementation and header are
+named `lexical_scope.cpp` and `lexical_scope.h`. Enclosing scopes retain module
+fragments in that container through `childModules`; those fragments refer to
+the registry's canonical module identity. Generic function, nominal, and alias
+local-ID maps join type and lifetime parameters in the same container.
+Local declaration views use its `DeclarationBindings` tables. Scope copying is
+disabled because its lookup references and lexical identity cannot be copied.
+
+Module and source-root fragments borrow separate `ModuleFrontendBindings` from
+the registry, including module visibility. These retain the remaining frontend
+callable, variable, and nominal views without owning lexical names. The registry
+returns a borrowed reference rather than sharing ownership with scope objects;
+it must outlive the scope tree. Publication still excludes these frontend tables.
+
+Regression coverage checks lexical subtree inheritance, sibling isolation, and
+separate file-owned module fragments with a shared module identity.
+Existing import, alias-shadowing, lifetime, and publication tests cover
+the surrounding behavior. Concrete module overload and global lookup still use
+frontend tables; their canonical binding migration and concurrent workers remain
+outstanding.
+
+Review cleanup uses one constructor with optional module views and removes a
+redundant scope forward declaration. The existing file-import regression now
+checks lexical ownership of module fragments, replacing a separate fixture with
+the same fragment/parent/identity assertions. The new lexical regression focuses
+on generic-function inheritance and sibling isolation; existing alias,
+type-parameter, and lifetime regressions cover the other binding kinds.
+
+Validation after cleanup: the full build, 17 focused checks, and full CTest suite pass with
+zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; the build and full suite used access outside it for native
 linking and execution. Compiler caching was disabled for the build.

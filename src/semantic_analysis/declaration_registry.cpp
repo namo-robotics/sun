@@ -29,22 +29,22 @@
 #include "semantic_analysis/declarations/records/type_parameter_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
 /** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
 
-std::shared_ptr<ScopeBindings> DeclarationRegistry::getModuleScopeBindings(
+ModuleFrontendBindings& DeclarationRegistry::getModuleFrontendBindings(
     DeclarationId module) {
   validateBindingModule(module);
-  auto& bindings = moduleScopeBindings_[module];
+  auto& bindings = moduleFrontendBindings_[module];
   if (!bindings) {
-    bindings = std::make_shared<ScopeBindings>();
+    bindings = std::make_shared<ModuleFrontendBindings>();
   }
-  return bindings;
+  return *bindings;
 }
 
 std::map<std::string, DeclarationId> DeclarationRegistry::getChildModules(

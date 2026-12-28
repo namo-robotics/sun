@@ -19,11 +19,11 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 #include "types/class_type.h"
@@ -46,7 +46,7 @@ using sun::semantic_analysis::fieldRef;
 using sun::semantic_analysis::methodRef;
 using sun::semantic_analysis::moduleRef;
 
-// isLibraryScope() is provided by semantic_scope.h
+// isLibraryScope() is provided by lexical_scope.h
 
 SemanticContext::SemanticContext(
     std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
@@ -104,7 +104,7 @@ void SemanticContext::selectSourceFile(SourceFileId file) {
   }
 }
 
-void SemanticContext::enterScope(SemanticScope& scope) {
+void SemanticContext::enterScope(LexicalScope& scope) {
   currentScope_ = &scope;
   if (scope.getType() == ScopeType::Global ||
       scope.getType() == ScopeType::Import) {
@@ -113,7 +113,7 @@ void SemanticContext::enterScope(SemanticScope& scope) {
 }
 
 void SemanticContext::enterScope(ScopeType type) {
-  std::shared_ptr<SemanticScopeBase> child;
+  std::shared_ptr<LexicalScope> child;
   switch (type) {
     case ScopeType::Global:
       child = std::make_shared<GlobalScope>(declarationRegistry());
@@ -252,7 +252,7 @@ bool SemanticContext::isModuleName(const std::string& name) const {
   return currentScope_->isModuleName(name);
 }
 
-SemanticScope* SemanticContext::lookupModuleScope(
+LexicalScope* SemanticContext::lookupModuleScope(
     const std::string& dotPath) const {
   if (!currentScope_) {
     return nullptr;
@@ -283,7 +283,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
   AccessFilter accessFilter(*this, *currentScope_);
 
   // Helper to search a single scope for all symbol types
-  auto searchInScope = [&](SemanticScope* scope) -> std::optional<SymbolMatch> {
+  auto searchInScope = [&](LexicalScope* scope) -> std::optional<SymbolMatch> {
     std::string fullPath = QualifiedName::joinPath(scope->scopePath);
     std::string libHash;
     if (!scope->scopePath.empty() &&
@@ -424,15 +424,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check generic functions by source name.
     if (matchesFilter(SymbolKind::GenericFunction)) {
-      auto genFuncIt = scope->genericFunctions.find(name);
-      if (genFuncIt != scope->genericFunctions.end()) {
+      if (const auto declaration = scope->findGenericFunction(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::GenericFunction;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericFunction = genFuncIt->second;
-        if (!accessFilter.admit(genFuncIt->second)) {
+        match.genericFunction = declaration;
+        if (!accessFilter.admit(declaration)) {
           return std::nullopt;
         }
         return match;
@@ -485,7 +484,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
   // Also check the specific full path (for direct lookups)
   std::string fullPath = getFullModulePath(modulePath);
-  SemanticScope* modScope = lookupModuleScope(fullPath);
+  LexicalScope* modScope = lookupModuleScope(fullPath);
   if (modScope) {
     if (auto match = searchInScope(modScope)) {
       // Only add if not already found (avoid duplicate from same scope)
@@ -607,7 +606,7 @@ void SemanticContext::registerBuiltinFunctions() {
       }
     }
     if (isGeneric) {
-      currentScope().declareGenericIntrinsic(*proto, declaration);
+      currentScope().declareGenericFunction(proto->getName(), declaration);
     } else {
       currentScope().declareFunction(*this, proto->getName(), declaration);
     }
@@ -696,7 +695,7 @@ namespace {
 /** Retrieve selected templates, including declarations in closed local scopes.
  */
 template <typename Info, typename Select>
-const Info* findTemplate(const SemanticScopeBase& scope, DeclarationId id,
+const Info* findTemplate(const LexicalScope& scope, DeclarationId id,
                          Select members) {
   for (const auto& [name, info] : members(scope)) {
     if (info.AST && info.declarationId == id) {
@@ -722,7 +721,7 @@ const GenericClassInfo* SemanticContext::lookupGenericClass(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate<GenericClassInfo>(
-      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
         return scope.genericClasses;
       });
 }
@@ -731,7 +730,7 @@ const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate<GenericInterfaceInfo>(
-      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
         return scope.genericInterfaces;
       });
 }
@@ -740,7 +739,7 @@ const GenericEnumInfo* SemanticContext::lookupGenericEnum(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
   return findTemplate<GenericEnumInfo>(
-      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
         return scope.genericEnums;
       });
 }
@@ -849,8 +848,8 @@ const sun::types::InterfaceMethod* SemanticContext::accessibleMethod(
   return m;
 }
 
-void SemanticContext::requireModuleAccessible(
-    const SemanticScopeBase& moduleScope, const SourceLocation& loc) const {
+void SemanticContext::requireModuleAccessible(const LexicalScope& moduleScope,
+                                              const SourceLocation& loc) const {
   for (auto* s = &moduleScope; s && s->getType() == ScopeType::Module;
        s = s->parent) {
     if (isLibraryScope(s->scopeName)) {
@@ -860,7 +859,7 @@ void SemanticContext::requireModuleAccessible(
   }
 }
 
-SemanticScopeBase* SemanticContext::lookupModuleScope(DeclarationId id) const {
+LexicalScope* SemanticContext::lookupModuleScope(DeclarationId id) const {
   if (!id) {
     logAndThrowError(
         "Imported module identity is missing; import the required exact "

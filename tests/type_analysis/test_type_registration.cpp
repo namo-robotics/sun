@@ -231,6 +231,70 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
   }
 };
 
+/** Lexical generic names are inherited by children but hidden from siblings. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       LexicalGenericBindingsStayInTheirSubtree) {
+  auto& registry = results->declarationRegistry;
+  BlockScope outer(registry);
+  BlockScope nested(registry);
+  BlockScope sibling(registry);
+  outer.parent = context.scope();
+  nested.parent = &outer;
+  sibling.parent = context.scope();
+
+  const auto function =
+      registry.registerDeclaration(DeclarationKind::Function, "local");
+  outer.declareGenericFunction("local", function);
+  EXPECT_EQ(nested.lookupGenericFunction(context, "local"), function);
+  EXPECT_FALSE(sibling.lookupGenericFunction(context, "local"));
+  EXPECT_TRUE(registry.lookupModuleBindings({}, "local").empty());
+}
+
+/** Templates are bound before contracts and shared by lexical fragments. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       ModuleFragmentsShareGenericFunctionBindings) {
+  prepare(R"(
+    /** Owns a template whose contract is not collected by this fixture. */
+    module app {
+      /** Returns its argument unchanged. */
+      function identity<T>(value: T) T { return value; }
+    }
+  )");
+  auto* original = context.lookupModuleScope("app");
+  ASSERT_NE(original, nullptr);
+  const auto module = static_cast<ModuleScope*>(original)->declarationId;
+  const auto declaration = original->findGenericFunction("identity");
+  ASSERT_TRUE(declaration);
+  auto& another = original->getFileScope(0);
+  ASSERT_NE(&another, original);
+  EXPECT_EQ(another.lookupGenericFunction(context, "identity"), declaration);
+  EXPECT_NO_THROW(passes::TypeRegistrationPass(context).run(*tree));
+  EXPECT_EQ(
+      results->declarationRegistry.lookupModuleBindings(module, "identity"),
+      std::vector<DeclarationId>{declaration});
+}
+
+/** A second template cannot replace a module's original source binding. */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, RejectsDuplicateGenericBinding) {
+  EXPECT_THROW(prepare(R"(
+    /** Owns conflicting generic declarations. */
+    module app {
+      /** First template. */
+      function identity<T>(value: T) T { return value; }
+      /** Unsupported generic overload. */
+      function identity<T>(value: T, extra: T) T { return extra; }
+    }
+  )"),
+               sun::support::SunError);
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  const auto module = static_cast<ModuleScope*>(scope)->declarationId;
+  const auto bindings =
+      results->declarationRegistry.lookupModuleBindings(module, "identity");
+  ASSERT_EQ(bindings.size(), 1u);
+  EXPECT_EQ(scope->findGenericFunction("identity"), bindings.front());
+}
+
 /** Separate module fragments discover the same registry-owned nominal name.
  */
 TEST_F(TypeAnalysis_TypeDeclarationLookup,

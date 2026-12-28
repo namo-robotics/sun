@@ -7,8 +7,8 @@
 
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program/builder/source_construction_state.h"
-#include "semantic_analysis/semantic_scope.h"
 
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {

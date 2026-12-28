@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "ast/type_annotation.h"
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "support/source_location.h"
 #include "types/types.h"
 

@@ -13,8 +13,8 @@
  * resolution. */
 #include <vector>
 
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
 #include "types/type_factory.h"
 
@@ -165,8 +165,9 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (!prototype.getName().empty() &&
             ctx_.state().isTemplate(prototype)) {
           ctx_.currentScope().declareGenericFunction(
-              function, ctx_.expressionFacts().name(function.getProto()),
-              ctx_.declarationRegistry().getDeclarationId(function));
+              prototype.getName(),
+              ctx_.declarationRegistry().getDeclarationId(function),
+              function.getLocation());
         }
         break;
       }

@@ -1,4 +1,4 @@
-// semantic_scope.h — Scope structures and symbol lookup types
+// lexical_scope.h — Scope structures and symbol lookup types
 
 #pragma once
 #include <map>
@@ -60,7 +60,7 @@ struct VariableInfo {
  */
 struct UnanalyzedGlobal {
   sun::ast::VariableCreationAST* node = nullptr;
-  struct SemanticScopeBase* scope = nullptr;
+  struct LexicalScope* scope = nullptr;
 
   /** True when there is a global to analyze. */
   explicit operator bool() const { return node != nullptr; }
@@ -185,14 +185,14 @@ struct UsingStatementInfo {
 };
 
 // Forward declaration for scope pointer in UsingBinding
-struct SemanticScopeBase;
+struct LexicalScope;
 
 /**
  * A resolved using statement referencing a symbol or all names in another scope
  */
 struct UsingBinding {
   std::string localName;  // How the symbol is referred to locally ("Vec")
-  SemanticScopeBase* sourceScope;  // Scope containing the selected declaration
+  LexicalScope* sourceScope;       // Scope containing the selected declaration
   std::string sourceName;          // Name in the source scope ("Vec")
   bool isWildcard;  // true for "using std;" (localName/sourceName unused)
 
@@ -200,14 +200,14 @@ struct UsingBinding {
   UsingBinding() : sourceScope(nullptr), isWildcard(false) {}
 
   /** Creates a binding from a local name to its source declaration. */
-  UsingBinding(std::string local, SemanticScopeBase* src, std::string srcName)
+  UsingBinding(std::string local, LexicalScope* src, std::string srcName)
       : localName(std::move(local)),
         sourceScope(src),
         sourceName(std::move(srcName)),
         isWildcard(false) {}
 
   /** Creates a using binding that exposes names from the supplied scope. */
-  static UsingBinding wildcard(SemanticScopeBase* src) {
+  static UsingBinding wildcard(LexicalScope* src) {
     UsingBinding b;
     b.sourceScope = src;
     b.isWildcard = true;
@@ -313,7 +313,6 @@ struct GenericEnumInfo {
 };
 
 // Forward declarations
-struct SemanticScopeBase;
 struct GlobalScope;
 struct ModuleScope;
 struct ImportScope;
@@ -322,11 +321,6 @@ struct ClassScope;
 struct InterfaceScope;
 struct BlockScope;
 struct ParameterScope;
-
-/**
- * Alias for backward compatibility
- */
-using SemanticScope = SemanticScopeBase;
 
 /** A type name's binding before its contract is resolved.
  * For example, a pending class exposes its identity and source annotations.
@@ -338,7 +332,7 @@ struct TypeDeclarationLookup {
   DeclarationId declaration;
   DeclarationKind kind;
   const sun::ast::ExprAST* syntax;
-  SemanticScope* definitionScope;
+  LexicalScope* definitionScope;
 };
 
 /**
@@ -372,11 +366,12 @@ struct AccessContext {
       const sun::semantic_analysis::ItemRef& item) const = 0;
 };
 
-/** Analysis-time symbol tables shared by module fragments through the registry.
- * These are frontend views, not published declaration records. Lexical scopes
- * own independent tables; imports and lexical children never belong here.
+/** Frontend declaration views used while resolving names and signatures.
+ * For example, callable overloads retain a signature index until their lookup
+ * migrates to canonical declaration records. These tables belong either to
+ * one lexical scope or to the registry's module storage, never to both.
  */
-struct ScopeBindings {
+struct DeclarationBindings {
   FunctionLookupIndex functions;
   std::map<std::string, std::shared_ptr<sun::types::ClassType>> classes;
   std::map<std::string, GenericClassInfo> genericClasses;
@@ -384,19 +379,43 @@ struct ScopeBindings {
   std::map<std::string, GenericInterfaceInfo> genericInterfaces;
   std::map<std::string, std::shared_ptr<sun::types::EnumType>> enums;
   std::map<std::string, GenericEnumInfo> genericEnums;
-  std::map<std::string, DeclarationId> genericFunctions;
   std::map<std::string, VariableInfo> namespacedVariables;
   std::map<std::string, VariableInfo> variables;
+};
+
+/** Names owned exclusively by one lexical environment.
+ * For example, a function's parameters, local aliases, and lifetime names stay
+ * in its scope. Shared module member names use registry-owned bindings.
+ */
+struct LexicalScopeBindings {
+  DeclarationBindings declarations;
+  /** Module fragments declared in this lexical environment. */
+  std::map<std::string, std::shared_ptr<LexicalScope>> modules;
+  std::map<std::string, DeclarationId> genericFunctions;
+  std::map<std::string, DeclarationId> nominalDeclarations;
+  std::map<std::string, DeclarationId> aliasDeclarations;
+  std::map<std::string, sun::types::TypePtr> typeParameters;
+  std::map<std::string, LifetimeUse> lifetimeParameters;
+};
+
+/** Registry-owned frontend views shared by a module's lexical fragments.
+ * These tables support the remaining frontend lookup paths; canonical name
+ * bindings remain in the registry's module-name index. They contain no lexical
+ * names, imports, or children and are excluded from published units.
+ */
+struct ModuleFrontendBindings {
+  DeclarationBindings declarations;
   /** All fragments must agree on their module's declared visibility. */
-  std::optional<Visibility> moduleVisibility;
+  std::optional<Visibility> visibility;
 };
 
 /** A lexical environment with name lookup and retained child scopes.
  * Module fragments borrow shared registry tables; local scopes own their
  * tables. Parent links and imports always belong to this lexical environment.
  */
-struct SemanticScopeBase
-    : public std::enable_shared_from_this<SemanticScopeBase> {
+struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
+  /** Owned lexical names, constructed before the lookup references below. */
+  LexicalScopeBindings bindings;
   // ===== Identification (for persistent scopes) =====
   bool isEmbeddedDependency = false;
   // Skip this bundle in transparent lookup.
@@ -414,25 +433,24 @@ struct SemanticScopeBase
   std::map<std::string, GenericInterfaceInfo>& genericInterfaces;
   std::map<std::string, std::shared_ptr<sun::types::EnumType>>& enums;
   std::map<std::string, GenericEnumInfo>& genericEnums;
-  std::map<std::string, DeclarationId>& genericFunctions;
   std::map<std::string, VariableInfo>& namespacedVariables;
-  std::map<std::string, std::shared_ptr<SemanticScopeBase>> childModules;
+  std::map<std::string, std::shared_ptr<LexicalScope>>& childModules;
   bool catchesExceptions = false;
   bool activeExceptionHandler = false;
   // ===== Transient state (all scopes) =====
   std::map<std::string, VariableInfo>& variables;
-  std::map<std::string, sun::types::TypePtr> typeParameters;
+  std::map<std::string, sun::types::TypePtr>& typeParameters;
   /** Lifetime names bound in this lexical scope, including a member receiver.
    */
-  std::map<std::string, LifetimeUse> lifetimeParameters;
+  std::map<std::string, LifetimeUse>& lifetimeParameters;
 
   std::map<std::string, sun::types::TypePtr> narrowedTypes;
   std::vector<UsingStatementInfo> usingStatements;
   std::vector<UsingBinding> usingBindings;
   // Parent scope pointer (tree structure)
-  SemanticScopeBase* parent = nullptr;
+  LexicalScope* parent = nullptr;
   // Non-module child scopes (for scope tree traversal)
-  std::vector<std::shared_ptr<SemanticScopeBase>> children;
+  std::vector<std::shared_ptr<LexicalScope>> children;
   // True if this scope was loaded from an external .moon file
   bool isExternal = false;
   // ===== Try/unsafe block tracking (used on any scope) =====
@@ -441,47 +459,29 @@ struct SemanticScopeBase
 
  private:
   /** Non-owning indexes on the root; lexical parents own the fragments. */
-  std::map<std::string, SemanticScopeBase*> namedModuleFragments_;
-  std::map<DeclarationId, std::map<SourceFileId, SemanticScopeBase*>>
+  std::map<std::string, LexicalScope*> namedModuleFragments_;
+  std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
       moduleFragments_;
-  /** Keeps borrowed binding-table references alive. */
-  std::shared_ptr<ScopeBindings> bindings_;
   /** Retained file environments and partial-member counterparts by file local
    * ID. */
-  std::map<SourceFileId, std::shared_ptr<SemanticScopeBase>> fileScopes_;
+  std::map<SourceFileId, std::shared_ptr<LexicalScope>> fileScopes_;
   /** Borrowed session registry; its owner must outlive this scope tree. */
   DeclarationRegistry& declarations_;
-  /** Nominal names in lexical scopes; module names belong to the registry. */
-  std::map<std::string, DeclarationId> lexicalNominalDeclarations_;
-  /** Alias names in lexical scopes; module alias names belong to the registry.
-   */
-  std::map<std::string, DeclarationId> lexicalAliasDeclarations_;
-
-  /** Select this scope's module binding owner, or no value for lexical scopes.
-   * An engaged result with an absent local ID denotes the source root.
-   */
-  std::optional<DeclarationId> getModuleBindingOwner() const;
-
-  /** Find a nominal binding in the registry or this lexical scope.
-   * For example, an unprepared class is discoverable before its type exists.
-   * @param name Source name within this scope.
-   * @return Nominal declaration local ID, or absent when no binding exists.
-   */
-  DeclarationId findNominalDeclaration(const std::string& name) const;
 
  public:
-  /** Create a lexical scope borrowing the session's declaration registry.
-   * For example, child module scopes borrow the same registry as their parent.
-   * @param declarations Registry that must outlive this scope and its children.
+  /** Create a lexical environment borrowing its session registry.
+   * For example, module fragments borrow shared declaration views while their
+   * lexical bindings stay in the scope.
+   * @param declarations Registry that must outlive the scope tree.
+   * @param moduleBindings Borrowed module views, or null for lexical names.
    */
-  explicit SemanticScopeBase(DeclarationRegistry& declarations);
+  explicit LexicalScope(DeclarationRegistry& declarations,
+                        ModuleFrontendBindings* moduleBindings = nullptr);
 
-  /** Construct a fragment borrowing registry-owned symbol tables.
-   * @param declarations Registry that outlives this scope.
-   * @param bindings Shared module tables, or independent lexical tables.
-   */
-  SemanticScopeBase(DeclarationRegistry& declarations,
-                    std::shared_ptr<ScopeBindings> bindings);
+  /** Preserve scope identity and references to its owned lexical bindings. */
+  LexicalScope(const LexicalScope&) = delete;
+  /** Scopes cannot replace their identity or owned lexical environment. */
+  LexicalScope& operator=(const LexicalScope&) = delete;
 
   /** Select the lexical environment for a source file.
    * Modules select a peer fragment beneath that file's enclosing fragment.
@@ -490,14 +490,14 @@ struct SemanticScopeBase
    * @param file Source file local ID, including zero for synthetic source.
    * @return Existing or newly retained file scope.
    */
-  SemanticScopeBase& getFileScope(SourceFileId file);
+  LexicalScope& getFileScope(SourceFileId file);
 
   /** Find direct module children through shared identities and retained
    * fragments.
    * @return Visible module fragments, preferring this source file when
    * available. The returned map does not change lexical ownership.
    */
-  std::map<std::string, std::shared_ptr<SemanticScopeBase>> getModuleChildren()
+  std::map<std::string, std::shared_ptr<LexicalScope>> getModuleChildren()
       const;
 
   /** Read the source-file local ID retained by the nearest fragment. */
@@ -534,7 +534,7 @@ struct SemanticScopeBase
       const std::string& kind,
       std::optional<sun::support::SourceLocation> location = std::nullopt);
   /** Destroys this object and releases its owned members. */
-  virtual ~SemanticScopeBase() = default;
+  virtual ~LexicalScope() = default;
   /**
    * Get the scope type (virtual - each subclass returns its type)
    */
@@ -574,17 +574,24 @@ struct SemanticScopeBase
       const AccessContext& context, const std::string& name,
       DeclarationId declaration,
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /**
-   * Record a generic function template and its declaration scope. Repeated
-   * registration of the same declaration is allowed; another template with
-   * the same name in this scope is rejected.
+  /** Bind a source template or generic intrinsic in this environment.
+   * For example, reopened module fragments reuse the same template local ID;
+   * a different template with the same name is rejected. Module bindings live
+   * in the registry, while lexical bindings stay in the scope.
+   * @param name Source name used for lookup.
+   * @param declaration Function declaration local ID to mark as a template.
+   * @param location Optional source location for collision diagnostics.
    */
-  void declareGenericFunction(FunctionAST& func, const QualifiedName& name,
-                              DeclarationId declarationId);
-  /** Registers a compiler-owned generic signature without a body or emitted
-   * specialization. */
-  void declareGenericIntrinsic(const sun::ast::PrototypeAST& prototype,
-                               DeclarationId declaration);
+  void declareGenericFunction(
+      const std::string& name, DeclarationId declaration,
+      std::optional<sun::support::SourceLocation> location = std::nullopt);
+  /** Find a generic callable in this environment without parent traversal.
+   * For example, two module fragments select the same registered template.
+   * @param name Source name to select.
+   * @return Template declaration local ID, or an absent local ID. Visibility
+   * is checked by the caller using the lexical lookup origin.
+   */
+  DeclarationId findGenericFunction(const std::string& name) const;
   /**
    * Record a module-level variable by source name with its visibility.
    */
@@ -661,7 +668,7 @@ struct SemanticScopeBase
   void declareImportedVariable(const AccessContext& context,
                                const std::string& name, VariableInfo info);
   /** Returns the enclosing variable scope, stopping at a library bundle. */
-  SemanticScopeBase* lookupParent() const;
+  LexicalScope* lookupParent() const;
 
   /** Report whether this scope is outside every function body. */
   bool isAtModuleLevel() const {
@@ -814,13 +821,13 @@ struct SemanticScopeBase
   /**
    * Lookup module scope by dot-separated path
    */
-  SemanticScopeBase* lookupModuleScope(const std::string& dotPath) const;
+  LexicalScope* lookupModuleScope(const std::string& dotPath) const;
   /** Find distinct logical modules matching a path through lexical and imported
    * scopes. For example, A.B also includes A when resolving inherited members.
    * @param dotPath Module path, optionally pinned to a bundle hash.
    * @return One fragment per matching module local ID, in lookup order.
    */
-  std::vector<SemanticScopeBase*> collectModuleScopes(
+  std::vector<LexicalScope*> collectModuleScopes(
       const std::string& dotPath) const;
 
   /** Find a retained module fragment without creating a lexical environment.
@@ -828,8 +835,8 @@ struct SemanticScopeBase
    * @param file Preferred source file local ID.
    * @return A fragment from that file, another retained fragment, or null.
    */
-  SemanticScopeBase* findModuleFragment(DeclarationId module,
-                                        SourceFileId file) const;
+  LexicalScope* findModuleFragment(DeclarationId module,
+                                   SourceFileId file) const;
 
   /**
    * Get all active using statements from all enclosing scopes
@@ -871,6 +878,19 @@ struct SemanticScopeBase
   BlockScope* asBlock();
   /** Accesses this scope as a block scope when its kind matches. */
   const BlockScope* asBlock() const;
+
+ private:
+  /** Select this scope's module binding owner, or no value for lexical scopes.
+   * An engaged result with an absent local ID denotes the source root.
+   */
+  std::optional<DeclarationId> getModuleBindingOwner() const;
+
+  /** Find a nominal binding in the registry or this lexical scope.
+   * For example, an unprepared class is discoverable before its type exists.
+   * @param name Source name within this scope.
+   * @return Nominal declaration local ID, or absent when no binding exists.
+   */
+  DeclarationId findNominalDeclaration(const std::string& name) const;
 };
 
 /** Retains source-file identity without introducing a namespace or access
@@ -878,19 +898,19 @@ struct SemanticScopeBase
  * preserve the source file of partial declarations and inherit their class's
  * lexical bindings.
  */
-struct FileScope : SemanticScopeBase {
+struct FileScope : LexicalScope {
   /** Source file local ID retained independently of an active analyzer. */
   SourceFileId sourceFileId;
 
   /** Borrow the registry and retain the file's identity.
    * @param declarations Session registry that outlives the scope.
    * @param file Source file local ID.
+   * @param moduleBindings Borrowed source-root views, or null for a lexical
+   * file.
    */
   FileScope(DeclarationRegistry& declarations, SourceFileId file,
-            std::shared_ptr<ScopeBindings> bindings =
-                std::make_shared<ScopeBindings>())
-      : SemanticScopeBase(declarations, std::move(bindings)),
-        sourceFileId(file) {}
+            ModuleFrontendBindings* moduleBindings = nullptr)
+      : LexicalScope(declarations, moduleBindings), sourceFileId(file) {}
 
   /** Report this environment's invisible lexical scope category. */
   ScopeType getType() const override { return ScopeType::File; }
@@ -901,7 +921,7 @@ struct FileScope : SemanticScopeBase {
  * GlobalScope - Top-level program scope
  * ===================================================================
  */
-struct GlobalScope : SemanticScopeBase {
+struct GlobalScope : LexicalScope {
   /** Construct this scope with its session registry. */
   explicit GlobalScope(DeclarationRegistry& declarations);
 
@@ -914,7 +934,7 @@ struct GlobalScope : SemanticScopeBase {
  * ModuleScope - File-specific lexical fragment of a logical module
  * ===================================================================
  */
-struct ModuleScope : SemanticScopeBase {
+struct ModuleScope : LexicalScope {
   /** Construct this scope with its session registry. */
   ModuleScope(DeclarationRegistry& declarations, DeclarationId module,
               SourceFileId file = 0);
@@ -938,9 +958,9 @@ struct ModuleScope : SemanticScopeBase {
  * ImportScope - Wraps an imported file's declarations
  * ===================================================================
  */
-struct ImportScope : SemanticScopeBase {
+struct ImportScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Import; }
@@ -951,9 +971,9 @@ struct ImportScope : SemanticScopeBase {
  * FunctionScope - Function or lambda body scope
  * ===================================================================
  */
-struct FunctionScope : SemanticScopeBase {
+struct FunctionScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   std::string functionSignature;
   // e.g., "outer(i32)"
@@ -980,9 +1000,9 @@ struct FunctionScope : SemanticScopeBase {
  * ClassScope - Class definition scope (for method analysis)
  * ===================================================================
  */
-struct ClassScope : SemanticScopeBase {
+struct ClassScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   std::string classBaseName;
 
@@ -997,9 +1017,9 @@ struct ClassScope : SemanticScopeBase {
  * InterfaceScope - Interface definition scope
  * ===================================================================
  */
-struct InterfaceScope : SemanticScopeBase {
+struct InterfaceScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   std::string interfaceBaseName;
 
@@ -1014,9 +1034,9 @@ struct InterfaceScope : SemanticScopeBase {
  * BlockScope - Block scope (if, while, for, etc.)
  * ===================================================================
  */
-struct BlockScope : SemanticScopeBase {
+struct BlockScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Block; }
@@ -1025,9 +1045,9 @@ struct BlockScope : SemanticScopeBase {
 /** Holds lexical bindings for type and lifetime parameters.
  * For example, a declaration's lifetime parameters remain visible in its body.
  */
-struct ParameterScope : SemanticScopeBase {
+struct ParameterScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  using SemanticScopeBase::SemanticScopeBase;
+  using LexicalScope::LexicalScope;
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Parameters; }
@@ -1036,56 +1056,56 @@ struct ParameterScope : SemanticScopeBase {
 // ===================================================================
 // Inline downcasting implementations
 // ===================================================================
-inline FunctionScope* SemanticScopeBase::asFunction() {
+inline FunctionScope* LexicalScope::asFunction() {
   if (getType() == ScopeType::Function) {
     return static_cast<FunctionScope*>(this);
   }
   return nullptr;
 }
 
-inline const FunctionScope* SemanticScopeBase::asFunction() const {
+inline const FunctionScope* LexicalScope::asFunction() const {
   if (getType() == ScopeType::Function) {
     return static_cast<const FunctionScope*>(this);
   }
   return nullptr;
 }
 
-inline ClassScope* SemanticScopeBase::asClass() {
+inline ClassScope* LexicalScope::asClass() {
   if (getType() == ScopeType::Class) {
     return static_cast<ClassScope*>(this);
   }
   return nullptr;
 }
 
-inline const ClassScope* SemanticScopeBase::asClass() const {
+inline const ClassScope* LexicalScope::asClass() const {
   if (getType() == ScopeType::Class) {
     return static_cast<const ClassScope*>(this);
   }
   return nullptr;
 }
 
-inline InterfaceScope* SemanticScopeBase::asInterface() {
+inline InterfaceScope* LexicalScope::asInterface() {
   if (getType() == ScopeType::Interface) {
     return static_cast<InterfaceScope*>(this);
   }
   return nullptr;
 }
 
-inline const InterfaceScope* SemanticScopeBase::asInterface() const {
+inline const InterfaceScope* LexicalScope::asInterface() const {
   if (getType() == ScopeType::Interface) {
     return static_cast<const InterfaceScope*>(this);
   }
   return nullptr;
 }
 
-inline BlockScope* SemanticScopeBase::asBlock() {
+inline BlockScope* LexicalScope::asBlock() {
   if (getType() == ScopeType::Block) {
     return static_cast<BlockScope*>(this);
   }
   return nullptr;
 }
 
-inline const BlockScope* SemanticScopeBase::asBlock() const {
+inline const BlockScope* LexicalScope::asBlock() const {
   if (getType() == ScopeType::Block) {
     return static_cast<const BlockScope*>(this);
   }
@@ -1202,7 +1222,7 @@ class AccessFilter {
    * @param context Analysis services for callable reads and diagnostics.
    * @param origin Lexical scope where lookup began.
    */
-  AccessFilter(const AccessContext& context, const SemanticScopeBase& origin)
+  AccessFilter(const AccessContext& context, const LexicalScope& origin)
       : context_(context), from_(origin.getEnclosingModuleId()) {}
 
   /** Accepts a declaration only if the current scope may access it. */

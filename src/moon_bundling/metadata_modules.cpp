@@ -6,9 +6,9 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
 #include "moon_bundling/metadata_types.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "types.pb.h"
 
 using sun::semantic_analysis::ModuleScope;
@@ -86,7 +86,7 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
       auto& use = *node.mutable_using_stmt();
       auto path = sun::semantic_analysis::QualifiedName::joinPath(
           {use.namespace_path().begin(), use.namespace_path().end()});
-      sun::semantic_analysis::SemanticScopeBase* module = nullptr;
+      sun::semantic_analysis::LexicalScope* module = nullptr;
       if (!use.is_module_import()) {
         auto full = path.empty() ? use.target() : path + "." + use.target();
         module = ctx.lookupModuleScope(full);

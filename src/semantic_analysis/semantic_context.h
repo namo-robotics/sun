@@ -25,8 +25,8 @@ struct SourceLocation;
 #include <vector>
 
 #include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_registry.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -66,7 +66,7 @@ class SemanticContext : public AccessContext {
   struct SourceFileGuard {
     SemanticContext &ctx;
     SourceFileId saved;
-    SemanticScope *savedScope;
+    LexicalScope *savedScope;
 
     /** Changes the active source file and saves the previous source context. */
     SourceFileGuard(SemanticContext &c, SourceFileId id)
@@ -99,10 +99,10 @@ class SemanticContext : public AccessContext {
    */
   struct ScopeSwitchGuard {
     SemanticContext &ctx;
-    SemanticScope *saved;
+    LexicalScope *saved;
 
     /** Temporarily switches semantic lookup to another scope. */
-    ScopeSwitchGuard(SemanticContext &c, SemanticScope *target)
+    ScopeSwitchGuard(SemanticContext &c, LexicalScope *target)
         : ctx(c), saved(c.currentScope_) {
       if (target) {
         ctx.enterScope(*target);
@@ -172,7 +172,7 @@ class SemanticContext : public AccessContext {
   std::shared_ptr<SemanticAnalysisState> state_;
   // Scope tree — rootScope_ is the global scope, currentScope_ walks the tree
   std::shared_ptr<GlobalScope> rootScope_;
-  SemanticScope *currentScope_ = rootScope_.get();
+  LexicalScope *currentScope_ = rootScope_.get();
   // Current class being analyzed (for 'this' resolution)
   std::shared_ptr<sun::types::ClassType> currentClass_ = nullptr;
   // Locations of the expressions being analyzed (innermost last), so denials
@@ -212,24 +212,24 @@ class SemanticContext : public AccessContext {
   const ExpressionFacts &expressionFacts() const { return state_->expressions; }
 
   /** The scope currently being analyzed. */
-  SemanticScope *scope() const { return currentScope_; }
+  LexicalScope *scope() const { return currentScope_; }
 
   /** Access the current lexical environment, including its file-local imports.
    */
-  SemanticScope &currentScope() { return *currentScope_; }
+  LexicalScope &currentScope() { return *currentScope_; }
 
   /** Inspect the current lexical environment. */
-  const SemanticScope &currentScope() const { return *currentScope_; }
+  const LexicalScope &currentScope() const { return *currentScope_; }
 
   /** Look up a variable from the retained lexical origin with use-site
    * diagnostics. */
   VariableInfo *lookupVariable(const std::string &name);
 
   /** The global scope, for debugging and visualization. */
-  SemanticScope &rootScope() { return *rootScope_; }
+  LexicalScope &rootScope() { return *rootScope_; }
 
   /** Returns the outermost scope containing the analyzed program. */
-  const SemanticScope &rootScope() const { return *rootScope_; }
+  const LexicalScope &rootScope() const { return *rootScope_; }
 
   /** Set the class whose body is being analyzed, so `this` resolves to it. */
   void setCurrentClass(std::shared_ptr<sun::types::ClassType> classType);
@@ -241,7 +241,7 @@ class SemanticContext : public AccessContext {
   void enterScope(ScopeType type = ScopeType::Block);
 
   /** Make an existing scope current; exitScope returns to its parent. */
-  void enterScope(SemanticScope &scope);
+  void enterScope(LexicalScope &scope);
 
   /**
    * Enter a parameter scope and populate its type parameter bindings.
@@ -310,7 +310,7 @@ class SemanticContext : public AccessContext {
    * Traverse childModules from global scope to find a module by dot-separated
    * path (e.g., "std" or "std.collections"). Returns nullptr if not found.
    */
-  SemanticScope *lookupModuleScope(const std::string &dotPath) const;
+  LexicalScope *lookupModuleScope(const std::string &dotPath) const;
   /**
    * Get the full module path including library scope hashes.
    * e.g., "b" -> "$hash$.b" if b is inside a library scope.
@@ -438,7 +438,7 @@ class SemanticContext : public AccessContext {
   const GenericEnumInfo *lookupGenericEnum(
       sun::semantic_analysis::DeclarationId id) const;
   /** Retrieve a module already selected by its declaration identity. */
-  SemanticScopeBase *lookupModuleScope(
+  LexicalScope *lookupModuleScope(
       sun::semantic_analysis::DeclarationId id) const;
   /** Require the original nominal declaration, without source-name fallback. */
   sun::semantic_analysis::DeclarationId requireDeclaration(
@@ -487,7 +487,7 @@ class SemanticContext : public AccessContext {
   // ---- Access control ----------------------------------------------------
   //
   // Module-level items are filtered inside the scope lookups (AccessFilter in
-  // semantic_scope.h) via the AccessContext this class implements; class and
+  // lexical_scope.h) via the AccessContext this class implements; class and
   // interface members are checked where they are resolved on the type.
   // "Which module is asking" is always the nearest Module scope on the stack:
   // generic bodies are analyzed inside their definition scope (see
@@ -561,7 +561,7 @@ class SemanticContext : public AccessContext {
    * A module named by user code (`a.b`, `using a.b;`, `b.f()`): every
    * module on its path must be visible from here.
    */
-  void requireModuleAccessible(const SemanticScopeBase &moduleScope,
+  void requireModuleAccessible(const LexicalScope &moduleScope,
                                const sun::support::SourceLocation &loc) const;
 
  private:

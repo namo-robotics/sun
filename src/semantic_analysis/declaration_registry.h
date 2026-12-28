@@ -34,7 +34,7 @@ class SemanticSnapshot;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::support::logAndThrowError;
-struct ScopeBindings;
+struct ModuleFrontendBindings;
 
 /** Tracks a declaration from registration through complete semantic definition.
  * For example, a function becomes Declared when its signature is usable and
@@ -99,7 +99,8 @@ class DeclarationRegistry {
       moduleBindings_;
   /** Frontend module views; publication copies only canonical
    * identities/bindings. */
-  std::map<DeclarationId, std::shared_ptr<ScopeBindings>> moduleScopeBindings_;
+  std::map<DeclarationId, std::shared_ptr<ModuleFrontendBindings>>
+      moduleFrontendBindings_;
   /** Maps artifact identities to their canonical local declaration handles. */
   std::map<PersistentDeclarationId, DeclarationId> byPersistentId_;
   /** Declarations to revisit when an input declaration receives its identity.
@@ -214,10 +215,10 @@ class DeclarationRegistry {
 
   /** Borrow analysis-time tables shared by fragments of a module.
    * @param module Module local ID, or absent for source-root declarations.
-   * @return Shared frontend tables, separate from published declaration
-   * records.
+   * @return Registry-owned frontend tables, separate from lexical bindings
+   * and published declaration records. The registry must outlive borrowers.
    */
-  std::shared_ptr<ScopeBindings> getModuleScopeBindings(DeclarationId module);
+  ModuleFrontendBindings& getModuleFrontendBindings(DeclarationId module);
 
   /** List explicitly bound child modules without exposing lexical scopes.
    * @param module Parent module local ID, or absent for the source root.

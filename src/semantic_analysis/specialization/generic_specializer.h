@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/specialization/specialization_key.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */

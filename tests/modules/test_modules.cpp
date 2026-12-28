@@ -31,8 +31,8 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/content_hash.h"
 #include "support/error.h"
 
