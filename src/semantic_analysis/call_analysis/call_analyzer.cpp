@@ -418,7 +418,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
     const std::vector<TypePtr>& argTypes) {
   CalleeResolution out;
   sema_.declarations().ensureGlobalAnalyzed(varRef.getName());
-  if (ctx_.currentScope().lookupVariable(varRef.getName())) {
+  if (ctx_.lookupVariable(varRef.getName())) {
     sema_.analyzeExpr(varRef);
     return out;
   }
@@ -1038,8 +1038,7 @@ void CallAnalyzer::expandPackArguments(
       for (size_t i = 0; i < types.size(); ++i) {
         auto vref = std::make_unique<VariableReferenceAST>(packName + "." +
                                                            std::to_string(i));
-        const auto* binding =
-            ctx_.currentScope().lookupVariable(vref->getName());
+        const auto* binding = ctx_.lookupVariable(vref->getName());
         if (!binding || !binding->declarationId) {
           logAndThrowError("Variadic element has no declaration identity");
         }
@@ -1632,7 +1631,7 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
   // ThreadContext, which only exists when std.thread has been loaded — and
   // _spawn is only ever written inside std.thread, so it always has.
   if (funcName == "_spawn") {
-    auto context = ctx_.scope()->lookupClass("std.thread.ThreadContext");
+    auto context = ctx_.scope()->lookupClass(ctx_, "std.thread.ThreadContext");
     if (!context) {
       logAndThrowError(
           "_spawn requires the standard library's std.thread module",
@@ -1728,9 +1727,10 @@ bool CallAnalyzer::analyzeSpecialIntrinsicCall(CallExprAST& callExpr) {
                        callExpr.getLocation());
     }
   }
-  const bool userDefined = ctx_.currentScope().lookupVariable(name) ||
-                           !ctx_.currentScope().getAllFunctions(name).empty() ||
-                           ctx_.currentScope().lookupGenericFunction(name);
+  const bool userDefined =
+      ctx_.lookupVariable(name) ||
+      !ctx_.currentScope().getAllFunctions(ctx_, name).empty() ||
+      ctx_.currentScope().lookupGenericFunction(ctx_, name);
   if (userDefined || name != "_division_overflows") {
     return false;
   }

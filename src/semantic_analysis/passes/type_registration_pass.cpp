@@ -38,21 +38,16 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
   for (const auto& expr : block.getBody()) {
     SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
-      ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+      ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
     switch (expr->getType()) {
       case ASTNodeType::DECLARE_TYPE: {
         auto& declaration = static_cast<sun::ast::DeclareTypeAST&>(*expr);
         if (declaration.hasAlias()) {
-          auto [entry, inserted] =
-              ctx_.currentScope().typeAliasDeclarations.emplace(
-                  declaration.getAliasName(), &declaration);
-          if (!inserted && entry->second != &declaration) {
-            sun::support::logAndThrowError(
-                "Type alias '" + declaration.getAliasName() +
-                    "' is already defined in this scope",
-                declaration.getLocation());
-          }
+          ctx_.currentScope().registerTypeAliasDeclaration(
+              declaration.getAliasName(),
+              ctx_.declarationRegistry().getDeclarationId(declaration),
+              declaration.getLocation());
         }
         break;
       }

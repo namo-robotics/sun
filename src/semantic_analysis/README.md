@@ -44,8 +44,8 @@ frontend state is released. Persistent IDs identify declarations and types acros
 artifact boundaries.
 
 Preparation and body checking run serially. Specialization requests are
-serialized through the specializer, but shared scopes and registries do not yet
-support concurrent module analysis.
+serialized through the specializer. Scope construction and registry mutation
+do not yet support concurrent module analysis.
 
 ## High-level flow of operations
 
@@ -177,8 +177,32 @@ existing intrinsic declarations without replacing those declaration local IDs.
 ### SemanticScopeBase
 
 [SemanticScopeBase](semantic_scope.h) represents lexical names and relationships,
-including module boundaries, using bindings, and generic bindings. Lookup respects
-visibility and shadowing.
+including modules, invisible file environments, and generic bindings. Each scope
+borrows its session's `DeclarationRegistry`; the session must outlive the tree.
+Each source file owns a `FileScope`, with its own module fragments beneath it.
+Fragments of the same logical module share a module local ID and borrow the
+registry's analysis-time symbol tables. They never share lexical scope objects,
+imports, parents, or children. These mutable frontend tables are separate from
+published declaration records and are not copied into semantic units.
+Definitions and function scopes retain their defining fragment, including when
+another analyzer performs deferred work. Partial-class members retain their
+source file while preserving the enclosing class and parameter environment.
+
+`currentScope().lookupVariable(name)` derives the requesting module and file from
+its starting scope. It keeps that origin while following imports or resolving a
+qualified name. A use-site location is optional for diagnostics; the context's
+`lookupVariable` wrapper supplies it. Internal variadic names such as `args.0`
+remain literal lexical bindings. Callable and type APIs still use `AccessContext`
+for their existing contract, syntax, and diagnostic services.
+
+`SemanticContext::currentScope()` and `scope()` return the active lexical scope
+directly. Source-file guards select the file or module fragment at namespace
+entry; ordinary scope exit follows the parent link. File nodes do not contribute
+to qualified names or private access rules. Module navigation resolves shared
+module identities through the registry and selects a retained fragment, while
+name lookup reads that module's shared bindings. It never searches another
+fragment's imports or body scopes. Scopes do not retain an analyzer, and name
+lookup remains in scopes.
 
 Declaration parameter scopes bind lifetime names to their declaration local IDs
 before signature or body checking. Nested lambdas inherit enclosing bindings;
@@ -199,6 +223,14 @@ construction uses the same lexical lookup, preserving selected local IDs in
 [DeclarationRegistry](declaration_registry.h) owns canonical declaration records,
 local and persistent identities, and declaration readiness. It connects syntax,
 reopened modules, and imported identities to their registered declarations.
+Explicit module-name bindings map a module local ID and source name to candidate
+declaration local IDs. Nominal and alias registration and declaration lookup use
+this index for module and root names; lexical nominal and alias names stay in
+scopes. Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
+local ID, so separate analyzers reuse the same result. Callable and variable lookup
+still use their existing frontend indexes. Reserving a record does not introduce
+a source-visible name. Publication and interrupted snapshots retain independent
+bindings only for records present in their selection.
 
 `DeclarationState` distinguishes a usable contract (`Declared`) from a completed
 definition (`Defined`). A function's signature remains readable while its body is

@@ -476,8 +476,7 @@ const VariableInfo* BodyAnalyzer::resolveVariableAssignmentTarget(
     sun::ast::VariableAssignmentAST& varAssign) {
   // Look up the variable's type first for expected type propagation
   sema_.declarations().ensureGlobalAnalyzed(varAssign.getName());
-  VariableInfo* varInfo =
-      ctx_.currentScope().lookupVariable(varAssign.getName());
+  VariableInfo* varInfo = ctx_.lookupVariable(varAssign.getName());
   if (varInfo) {
     if (varInfo->isCatchBinding) {
       logAndThrowError(
@@ -527,8 +526,7 @@ void BodyAnalyzer::analyzeCompoundAssignment(
   if (compound.getTarget()->getType() == ASTNodeType::VARIABLE_REFERENCE) {
     const auto& varRef = static_cast<const sun::ast::VariableReferenceAST&>(
         *compound.getTarget());
-    VariableInfo* varInfo =
-        ctx_.currentScope().lookupVariable(varRef.getName());
+    VariableInfo* varInfo = ctx_.lookupVariable(varRef.getName());
     if (varInfo) {
       sema_.expressions().checkCaptureWrite(*varInfo, varRef.getName(),
                                             compound.getLocation());
@@ -959,7 +957,7 @@ void BodyAnalyzer::declareParameters(const PrototypeAST& proto,
        {&parameters, &variadicParameters, &identity.getTypeParameters(),
         &identity.getLifetimeParameters()}) {
     for (const auto id : *ids) {
-      ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+      ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
   }
   // Declare parameters
@@ -980,7 +978,7 @@ void BodyAnalyzer::declareCaptures(const PrototypeAST& proto) {
            ctx_.state().declarationRegistry.getDeclarationId(proto))) {
     ctx_.declareVariable(cap.name, cap.type, false, cap.isConst,
                          cap.declarationId);
-    if (VariableInfo* vi = ctx_.currentScope().lookupVariable(cap.name)) {
+    if (VariableInfo* vi = ctx_.lookupVariable(cap.name)) {
       vi->captureKind = cap.kind;
       vi->isConst = cap.isConst;
     }
@@ -1178,8 +1176,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
       ctx_.declareVariable(
           binding.getName(), type, false, false,
           ctx_.declarationRegistry().getDeclarationId(binding));
-      ctx_.currentScope().lookupVariable(binding.getName())->isCatchBinding =
-          true;
+      ctx_.lookupVariable(binding.getName())->isCatchBinding = true;
     } else {
       catchAll = true;
     }

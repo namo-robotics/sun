@@ -1,7 +1,15 @@
+using primary_dimensions;
+
 /** Supplies a dimension imported only by the extension's source file. */
 public module dimensions {
 
   public const count: i64 = 2;
+}
+
+/** Supplies a conflicting dimension in the primary declaration's file. */
+public module primary_dimensions {
+
+  public const count: i64 = 3;
 }
 
 /** Requires the method supplied by a separate partial declaration. */

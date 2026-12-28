@@ -120,7 +120,8 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
     return;
   }
   ctx_.state().registerDeclarationDefinitionScope(
-      ctx_.declarationRegistry().getDeclarationId(enumDef), ctx_.scope());
+      ctx_.declarationRegistry().getDeclarationId(enumDef),
+      &ctx_.currentScope());
   validateEnumDeclaration(enumDef);
 
   // Generic enums register as templates only; payload annotations are
@@ -185,7 +186,7 @@ void EnumAnalyzer::validateEnumDeclaration(
   for (const auto& variant : enumDef.getVariants()) {
     ctx_.state().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(variant.declaration),
-        ctx_.scope());
+        &ctx_.currentScope());
     validateNotReserved(variant.name, "Enum variant name", variant.location);
     if (seenVariants.count(variant.name)) {
       logAndThrowError("Duplicate enum variant '" + variant.name +
@@ -235,7 +236,7 @@ void EnumAnalyzer::resolveEnumPayloads(
 std::string EnumAnalyzer::enumPathOf(const ExprAST& object) {
   if (auto* variable =
           dynamic_cast<const sun::ast::VariableReferenceAST*>(&object)) {
-    if (ctx_.currentScope().lookupVariable(variable->getName())) {
+    if (ctx_.lookupVariable(variable->getName())) {
       return "";
     }
     return variable->getName();

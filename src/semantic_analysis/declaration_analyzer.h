@@ -46,9 +46,6 @@ class DeclarationAnalyzer {
   std::map<DeclarationId, std::exception_ptr> declarationFailures_;
   /** Dependency chain used to report actual contract cycles. */
   std::vector<const sun::ast::ExprAST *> resolvingDeclarations_;
-  /** Checked alias targets, separate from expression completion facts. */
-  std::map<const sun::ast::DeclareTypeAST *, sun::types::TypePtr>
-      preparedTypeDeclarations_;
   /** Active alias dependency chain used to diagnose cycles. */
   std::vector<const sun::ast::DeclareTypeAST *> typeDeclarationsInProgress_;
   /** Explicit global types whose names are bound before initializer analysis.

@@ -156,7 +156,8 @@ void ClassAnalyzer::analyzeClassDefinition(
 void ClassAnalyzer::registerClassTemplate(
     sun::ast::ClassDefinitionAST& classDef) {
   ctx_.state().registerDeclarationDefinitionScope(
-      ctx_.declarationRegistry().getDeclarationId(classDef), ctx_.scope());
+      ctx_.declarationRegistry().getDeclarationId(classDef),
+      &ctx_.currentScope());
   GenericClassInfo genericInfo;
   genericInfo.declarationId =
       ctx_.declarationRegistry().getDeclarationId(classDef);
@@ -268,8 +269,9 @@ void ClassAnalyzer::declareClassMethods(
     CallableInputs methodInfo{returnType, methodParamTypes, {}};
     methodInfo.declarationId =
         ctx_.declarationRegistry().getDeclarationId(proto);
-    ctx_.currentScope().declareFunction(
-        methodNameForScope, methodInfo.declarationId, ctx_.currentLocation());
+    ctx_.currentScope().declareFunction(ctx_, methodNameForScope,
+                                        methodInfo.declarationId,
+                                        ctx_.currentLocation());
   }
 }
 
@@ -367,7 +369,7 @@ void ClassAnalyzer::analyzePartialClass(
     for (const auto& method : classDef.getMethods()) {
       ctx_.state().registerDeclarationDefinitionScope(
           ctx_.declarationRegistry().getDeclarationId(*method.function),
-          ctx_.scope());
+          &ctx_.currentScope());
     }
 
     // Register all extension methods first
@@ -397,8 +399,9 @@ void ClassAnalyzer::analyzePartialClass(
         methodParamTypes.push_back(pt);
       }
       methodInfo.paramTypes = std::move(methodParamTypes);
-      ctx_.currentScope().declareFunction(
-          methodNameForScope, methodInfo.declarationId, ctx_.currentLocation());
+      ctx_.currentScope().declareFunction(ctx_, methodNameForScope,
+                                          methodInfo.declarationId,
+                                          ctx_.currentLocation());
     }
 
     analyzeClassMethods(classDef, existingClass);
@@ -516,7 +519,7 @@ void ClassAnalyzer::registerClassShape(
   for (const auto& field : classDef.getFields()) {
     ctx_.state().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(field.declaration),
-        ctx_.scope());
+        &ctx_.currentScope());
     if (classType->hasField(field.name)) {
       logAndThrowError("Field '" + field.name + "' already exists in class '" +
                            classDef.getName() + "'",
@@ -573,7 +576,7 @@ void ClassAnalyzer::registerClassShape(
   for (const auto& method : classDef.getMethods()) {
     ctx_.state().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(*method.function),
-        ctx_.scope());
+        &ctx_.currentScope());
   }
 
   // Method signatures ('this' resolves against the class being shaped)

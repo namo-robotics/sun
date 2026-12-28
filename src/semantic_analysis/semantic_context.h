@@ -66,18 +66,22 @@ class SemanticContext : public AccessContext {
   struct SourceFileGuard {
     SemanticContext &ctx;
     SourceFileId saved;
+    SemanticScope *savedScope;
 
     /** Changes the active source file and saves the previous source context. */
     SourceFileGuard(SemanticContext &c, SourceFileId id)
-        : ctx(c), saved(c.sourceFileId_) {
+        : ctx(c), saved(c.sourceFileId_), savedScope(c.currentScope_) {
       if (id) {
         ctx.sourceFileId_ = id;
+        ctx.selectSourceFile(id);
       }
     }
 
-    /** Restores the source file used to resolve using statements and report
-     * errors. */
-    ~SourceFileGuard() { ctx.sourceFileId_ = saved; }
+    /** Restore the lexical entry point and its source file. */
+    ~SourceFileGuard() {
+      ctx.sourceFileId_ = saved;
+      ctx.currentScope_ = savedScope;
+    }
 
     /** Changes the active source file and saves the previous source context. */
     SourceFileGuard(const SourceFileGuard &) = delete;
@@ -101,7 +105,7 @@ class SemanticContext : public AccessContext {
     ScopeSwitchGuard(SemanticContext &c, SemanticScope *target)
         : ctx(c), saved(c.currentScope_) {
       if (target) {
-        ctx.currentScope_ = target;
+        ctx.enterScope(*target);
       }
     }
 
@@ -158,13 +162,16 @@ class SemanticContext : public AccessContext {
   };
 
  private:
+  /** Select the namespace fragment at a source-file boundary. */
+  void selectSourceFile(SourceFileId file);
+
   SourceFileId sourceFileId_ = 0;
   size_t collectDeclarationsDepth_ = 0;
   /** Keep frontend facts and construction data alive for cooperating analyzers.
    */
   std::shared_ptr<SemanticAnalysisState> state_;
   // Scope tree — rootScope_ is the global scope, currentScope_ walks the tree
-  std::shared_ptr<GlobalScope> rootScope_ = std::make_shared<GlobalScope>();
+  std::shared_ptr<GlobalScope> rootScope_;
   SemanticScope *currentScope_ = rootScope_.get();
   // Current class being analyzed (for 'this' resolution)
   std::shared_ptr<sun::types::ClassType> currentClass_ = nullptr;
@@ -207,11 +214,16 @@ class SemanticContext : public AccessContext {
   /** The scope currently being analyzed. */
   SemanticScope *scope() const { return currentScope_; }
 
-  /** Access the scope currently being analyzed. */
+  /** Access the current lexical environment, including its file-local imports.
+   */
   SemanticScope &currentScope() { return *currentScope_; }
 
-  /** Returns the lexical scope used for current semantic lookups. */
+  /** Inspect the current lexical environment. */
   const SemanticScope &currentScope() const { return *currentScope_; }
+
+  /** Look up a variable from the retained lexical origin with use-site
+   * diagnostics. */
+  VariableInfo *lookupVariable(const std::string &name);
 
   /** The global scope, for debugging and visualization. */
   SemanticScope &rootScope() { return *rootScope_; }
@@ -229,7 +241,7 @@ class SemanticContext : public AccessContext {
   void enterScope(ScopeType type = ScopeType::Block);
 
   /** Make an existing scope current; exitScope returns to its parent. */
-  void enterScope(SemanticScope &scope) { currentScope_ = &scope; }
+  void enterScope(SemanticScope &scope);
 
   /**
    * Enter a parameter scope and populate its type parameter bindings.
@@ -439,7 +451,9 @@ class SemanticContext : public AccessContext {
   /** The type a type parameter is bound to, searching outwards (null if none).
    */
   sun::types::TypePtr findTypeParameter(const std::string &name) const;
-  /** The type a `type` alias names, searching outwards (null if none). */
+  /** Read a prepared `declare` alias target, searching lexical parents.
+   * Returns null if the nearest alias is unprepared or no alias is bound.
+   */
   sun::types::TypePtr findTypeAlias(const std::string &name) const;
 
   /** The file whose using statements are visible during the current operation.

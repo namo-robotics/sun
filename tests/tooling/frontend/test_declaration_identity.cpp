@@ -316,12 +316,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
   analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
-  EXPECT_EQ(results
-                ->getDeclarationConstruction(
-                    results->declarationRegistry.getDeclarationId(
-                        function.getProto()))
-                .definitionScope,
-            analyzer.context().scope());
+  EXPECT_EQ(
+      results
+          ->getDeclarationConstruction(
+              results->declarationRegistry.getDeclarationId(
+                  function.getProto()))
+          .definitionScope,
+      &analyzer.context().scope()->getFileScope(function.getSourceFileId()));
   auto id = results->declarationRegistry.getDeclarationId(function);
   ASSERT_TRUE(id);
   auto count = results->declarationRegistry.getDeclarationCount();
@@ -1427,4 +1428,154 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   EXPECT_EQ(record.getSourceKind(), record.getKind());
   EXPECT_NO_THROW(imports.run({&moon}));
   EXPECT_EQ(&registry.getDeclarationRecord(id), &record);
+}
+
+/** Module bindings expose only explicitly registered members in source order.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity, module_bindings_are_explicit) {
+  DeclarationRegistry registry;
+  const auto module = registry.getOrCreateModule("app");
+  const auto first = registry.registerDeclaration(DeclarationKind::Function,
+                                                  "read", module, module);
+  const auto second = registry.registerDeclaration(DeclarationKind::Function,
+                                                   "read", module, module);
+  EXPECT_TRUE(registry.lookupModuleBindings(module, "read").empty());
+  registry.registerModuleBinding(module, "read", first);
+  const auto earlier = registry.lookupModuleBindings(module, "read");
+  registry.registerModuleBinding(module, "read", second);
+  registry.registerModuleBinding(module, "read", first);
+  EXPECT_EQ(earlier, std::vector<DeclarationId>{first});
+  EXPECT_EQ(registry.lookupModuleBindings(module, "read"),
+            (std::vector<DeclarationId>{first, second}));
+  EXPECT_TRUE(registry.lookupModuleBindings({}, "read").empty());
+
+  const auto root =
+      registry.registerDeclaration(DeclarationKind::Class, "Root");
+  registry.registerModuleBinding({}, "Root", root);
+  EXPECT_EQ(registry.lookupModuleBindings({}, "Root"),
+            std::vector<DeclarationId>{root});
+}
+
+/** Equal module names under different parents have independent member bindings.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     module_bindings_distinguish_parent_modules) {
+  DeclarationRegistry registry;
+  const auto a = registry.getOrCreateModule("a");
+  const auto c = registry.getOrCreateModule("c");
+  const auto ab = registry.getOrCreateModule("b", a);
+  const auto cb = registry.getOrCreateModule("b", c);
+  ASSERT_NE(ab, cb);
+  EXPECT_EQ(registry.getOrCreateModule("b", a), ab);
+  EXPECT_EQ(registry.getOrCreateModule("b", c), cb);
+  registry.registerModuleBinding(a, "b", ab);
+  registry.registerModuleBinding(c, "b", cb);
+  const auto first =
+      registry.registerDeclaration(DeclarationKind::Class, "Item", ab, ab);
+  const auto second =
+      registry.registerDeclaration(DeclarationKind::Class, "Item", cb, cb);
+  registry.registerModuleBinding(ab, "Item", first);
+  registry.registerModuleBinding(cb, "Item", second);
+  EXPECT_EQ(registry.lookupModuleBindings(a, "b"),
+            std::vector<DeclarationId>{ab});
+  EXPECT_EQ(registry.lookupModuleBindings(c, "b"),
+            std::vector<DeclarationId>{cb});
+  EXPECT_EQ(registry.lookupModuleBindings(ab, "Item"),
+            std::vector<DeclarationId>{first});
+  EXPECT_EQ(registry.lookupModuleBindings(cb, "Item"),
+            std::vector<DeclarationId>{second});
+}
+
+/** An import alias changes lookup spelling without changing module ownership.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     module_alias_preserves_target_identity_and_parent) {
+  DeclarationRegistry registry;
+  const auto outer = registry.getOrCreateModule("outer");
+  const auto inner = registry.getOrCreateModule("inner", outer);
+  registry.registerModuleAlias({}, "mapped", inner);
+  registry.registerModuleAlias({}, "mapped", inner);
+  EXPECT_EQ(registry.lookupModuleBindings({}, "mapped"),
+            std::vector<DeclarationId>{inner});
+  EXPECT_EQ(registry.getChildModules({}).at("mapped"), inner);
+  EXPECT_EQ(registry.getDeclarationRecord(inner).owner, outer);
+  EXPECT_THROW(registry.registerModuleBinding({}, "mapped", inner),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleAlias({}, "", inner),
+               sun::support::SunError);
+}
+
+/** Invalid registration cannot introduce names into the wrong module. */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     module_bindings_validate_membership) {
+  DeclarationRegistry registry;
+  DeclarationRegistry other;
+  const auto module = registry.getOrCreateModule("app");
+  const auto function = registry.registerDeclaration(DeclarationKind::Function,
+                                                     "run", module, module);
+  const auto local = registry.registerDeclaration(DeclarationKind::Class,
+                                                  "Local", function, module);
+  const auto parameter = registry.registerDeclaration(
+      DeclarationKind::Parameter, "parameter", module, module);
+  const auto foreign =
+      other.registerDeclaration(DeclarationKind::Class, "Foreign");
+  EXPECT_THROW(registry.registerModuleBinding({}, "run", function),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "Local", local),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "parameter", parameter),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "Foreign", foreign),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "", function),
+               sun::support::SunError);
+  EXPECT_THROW(registry.lookupModuleBindings(function, "Local"),
+               sun::support::SunError);
+  EXPECT_THROW(
+      registry.lookupModuleBindings(other.getOrCreateModule("app"), "run"),
+      sun::support::SunError);
+  EXPECT_TRUE(registry.lookupModuleBindings(module, "Local").empty());
+  EXPECT_TRUE(registry.lookupModuleBindings({}, "run").empty());
+}
+
+/** Published bindings are selected copies independent of later frontend work.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     published_module_bindings_are_isolated) {
+  auto syntax = parse(R"(
+    /** Supplies a module with a concrete nominal declaration. */
+    module app {
+      /** A published nominal contract. */
+      class Item {}
+    }
+  )");
+  auto state = std::make_shared<SemanticAnalysisState>();
+  auto& registry = state->declarationRegistry;
+  const auto omitted =
+      registry.registerDeclaration(DeclarationKind::Class, "Omitted");
+  registry.registerModuleBinding({}, "Omitted", omitted);
+  const auto omittedModule = registry.getOrCreateModule("Unused");
+  registry.registerModuleBinding({}, "Unused", omittedModule);
+  const auto omittedMember = registry.registerDeclaration(
+      DeclarationKind::Class, "Member", omittedModule, omittedModule);
+  registry.registerModuleBinding(omittedModule, "Member", omittedMember);
+  SemanticAnalyzer analyzer(state);
+  const auto program = analyzer.analyzeProgram(*syntax, std::string(64, 'b'));
+  const auto module = static_cast<sun::semantic_analysis::ModuleScope*>(
+                          analyzer.context().lookupModuleScope("app"))
+                          ->declarationId;
+  const auto item = registry.lookupModuleBindings(module, "Item");
+  ASSERT_EQ(item.size(), 1u);
+  EXPECT_EQ(program->declarations().lookupModuleBindings(module, "Item"), item);
+  EXPECT_FALSE(program->declarations().contains(omitted));
+  EXPECT_FALSE(program->declarations().contains(omittedModule));
+  EXPECT_TRUE(
+      program->declarations().lookupModuleBindings({}, "Omitted").empty());
+  EXPECT_TRUE(
+      program->declarations().lookupModuleBindings({}, "Unused").empty());
+  const auto later = registry.registerDeclaration(DeclarationKind::Class,
+                                                  "Later", module, module);
+  registry.registerModuleBinding(module, "Later", later);
+  EXPECT_TRUE(
+      program->declarations().lookupModuleBindings(module, "Later").empty());
 }

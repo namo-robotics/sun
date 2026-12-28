@@ -98,6 +98,14 @@ void SemanticAnalysisState::registerDeclarationDefinitionScope(
   if (!definitionScope) {
     logAndThrowError("Declaration scope registration requires a scope");
   }
+  // A partial-class method can originate in a different file from its class.
+  // Retain that file without losing the enclosing class or parameter bindings.
+  if (const auto* syntax = getDeclarationSyntax(id)) {
+    const auto file = syntax->getSourceFileId();
+    if (file && file != definitionScope->getSourceFileId()) {
+      definitionScope = &definitionScope->getFileScope(file);
+    }
+  }
   declarations[id].definitionScope = definitionScope;
 }
 
@@ -117,7 +125,7 @@ SemanticScopeBase* SemanticAnalysisState::getDeclarationParameterScope(
   auto* definition = getDeclarationDefinitionScope(id);
   auto& construction = declarations.at(id);
   if (!construction.parameterScope) {
-    auto parameters = std::make_shared<ParameterScope>();
+    auto parameters = std::make_shared<ParameterScope>(declarationRegistry);
     parameters->parent = definition;
     construction.parameterScope = parameters.get();
     definition->children.push_back(std::move(parameters));

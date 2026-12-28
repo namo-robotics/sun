@@ -6,12 +6,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
-#include <functional>
-#include <map>
 #include <memory>
 #include <optional>
-#include <set>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,8 +50,9 @@ using sun::semantic_analysis::moduleRef;
 
 SemanticContext::SemanticContext(
     std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
-    : state_(std::move(state)) {
-  rootScope_->accessContext = this;  // lookups filter by visibility
+    : state_(std::move(state)),
+      rootScope_(std::make_shared<GlobalScope>(state_->declarationRegistry)) {
+  currentScope_ = &rootScope_->getFileScope(0);
   registerBuiltinFunctions();
 }
 
@@ -71,11 +68,11 @@ SemanticContext::DeclarationScopeGuard::DeclarationScopeGuard(
 void SemanticContext::declareVariable(const std::string& name, TypePtr type,
                                       bool isParam, bool isConst,
                                       DeclarationId declarationId) {
-  currentScope().declareVariable(name, std::move(type), isParam, isConst,
+  currentScope().declareVariable(*this, name, std::move(type), isParam, isConst,
                                  declarationId);
   if (declarationId &&
       !state().getDeclarationConstruction(declarationId).definitionScope) {
-    state().registerDeclarationDefinitionScope(declarationId, scope());
+    state().registerDeclarationDefinitionScope(declarationId, &currentScope());
   }
 }
 
@@ -96,70 +93,86 @@ void SemanticContext::enterTypeParamScope(
   currentScope().declareTypeParameters(params, args);
 }
 
+void SemanticContext::selectSourceFile(SourceFileId file) {
+  const auto type = currentScope_->getType();
+  if (type == ScopeType::Global || type == ScopeType::Module ||
+      type == ScopeType::Import ||
+      (type == ScopeType::File && currentScope_->parent &&
+       (currentScope_->parent->getType() == ScopeType::Global ||
+        currentScope_->parent->getType() == ScopeType::Import))) {
+    currentScope_ = &currentScope_->getFileScope(file);
+  }
+}
+
+void SemanticContext::enterScope(SemanticScope& scope) {
+  currentScope_ = &scope;
+  if (scope.getType() == ScopeType::Global ||
+      scope.getType() == ScopeType::Import) {
+    currentScope_ = &scope.getFileScope(sourceFileId_);
+  }
+}
+
 void SemanticContext::enterScope(ScopeType type) {
   std::shared_ptr<SemanticScopeBase> child;
   switch (type) {
     case ScopeType::Global:
-      child = std::make_shared<GlobalScope>();
+      child = std::make_shared<GlobalScope>(declarationRegistry());
       break;
     case ScopeType::Module:
-      child = std::make_shared<ModuleScope>();
-      break;
+      logAndThrowError("Module fragments require a named module entry");
     case ScopeType::Import:
-      child = std::make_shared<ImportScope>();
+      child = std::make_shared<ImportScope>(declarationRegistry());
       break;
     case ScopeType::Function:
-      child = std::make_shared<FunctionScope>();
+      child = std::make_shared<FunctionScope>(declarationRegistry());
       break;
     case ScopeType::Class:
-      child = std::make_shared<ClassScope>();
+      child = std::make_shared<ClassScope>(declarationRegistry());
       break;
     case ScopeType::Interface:
-      child = std::make_shared<InterfaceScope>();
+      child = std::make_shared<InterfaceScope>(declarationRegistry());
       break;
     case ScopeType::Block: {
-      auto block = std::make_shared<BlockScope>();
+      auto block = std::make_shared<BlockScope>(declarationRegistry());
       // Inherit unsafe context only for block scopes
       block->inUnsafeContext = currentScope_->inUnsafeContext;
       child = block;
       break;
     }
+    case ScopeType::File:
+      logAndThrowError("File scopes are created through getFileScope");
     case ScopeType::Parameters:
-      child = std::make_shared<ParameterScope>();
+      child = std::make_shared<ParameterScope>(declarationRegistry());
       break;
   }
-  child->parent = currentScope_;
-  currentScope_->children.push_back(child);
+  child->parent = &currentScope();
+  child->parent->children.push_back(child);
   currentScope_ = child.get();
 }
 
 void SemanticContext::enterModuleScope(const std::string& moduleName) {
   enterScope(currentScope().declareModule(moduleName));
-  if (isLibraryScope(moduleName)) {
-    static_cast<ModuleScope*>(currentScope_)->declarationId =
-        state_->declarationRegistry.getOrCreateModule(moduleName);
-  }
 }
 
 void SemanticContext::enterClassScope(const QualifiedName& className) {
-  auto classScope = std::make_shared<ClassScope>();
+  auto classScope = std::make_shared<ClassScope>(declarationRegistry());
   classScope->classBaseName = className.baseName;
   // Use the class's scope path directly
   classScope->scopePath = className.scopePath;
   classScope->scopePath.push_back(className.baseName);
-  classScope->parent = currentScope_;
-  currentScope_->children.push_back(classScope);
+  classScope->parent = &currentScope();
+  classScope->parent->children.push_back(classScope);
   currentScope_ = classScope.get();
 }
 
 void SemanticContext::enterInterfaceScope(const QualifiedName& interfaceName) {
-  auto ifaceScope = std::make_shared<InterfaceScope>();
+  auto ifaceScope = std::make_shared<InterfaceScope>(declarationRegistry());
   ifaceScope->interfaceBaseName = interfaceName.baseName;
   // Use the interface's scope path directly
   ifaceScope->scopePath = interfaceName.scopePath;
   ifaceScope->scopePath.push_back(interfaceName.baseName);
-  ifaceScope->parent = currentScope_;
-  currentScope_->children.push_back(ifaceScope);
+  ifaceScope->parent = &currentScope();
+  ifaceScope->parent->children.push_back(ifaceScope);
   currentScope_ = ifaceScope.get();
 }
 
@@ -167,13 +180,13 @@ void SemanticContext::enterFunctionScope(const std::string& funcSig,
                                          const QualifiedName& funcName,
                                          bool canThrow, TypePtr returnType,
                                          bool isGenericSpecialization) {
-  auto funcScope = std::make_shared<FunctionScope>();
+  auto funcScope = std::make_shared<FunctionScope>(declarationRegistry());
   funcScope->functionSignature = funcSig;
   funcScope->functionName = funcName;
   funcScope->functionCanThrow = canThrow;
   funcScope->isGenericSpecialization = isGenericSpecialization;
   funcScope->functionReturnType = std::move(returnType);
-  funcScope->parent = currentScope_;
+  funcScope->parent = &currentScope();
 
   // Nested declarations inherit the source spelling; IDs distinguish overloads.
   funcScope->scopePath = funcName.scopePath;
@@ -181,7 +194,7 @@ void SemanticContext::enterFunctionScope(const std::string& funcSig,
     funcScope->scopePath.push_back(funcName.baseName);
   }
 
-  currentScope_->children.push_back(funcScope);
+  funcScope->parent->children.push_back(funcScope);
   currentScope_ = funcScope.get();
 }
 
@@ -196,10 +209,7 @@ TypePtr SemanticContext::currentFunctionReturnType() const {
 
 void SemanticContext::exitScope() {
   if (currentScope_->parent) {
-    auto* parent = currentScope_->parent;
-    // Keep all scopes in the tree for debugging/visualization.
-    // Symbol lookups already don't descend into Function scopes.
-    currentScope_ = parent;
+    currentScope_ = currentScope_->parent;
   }
 }
 
@@ -261,144 +271,6 @@ std::vector<UsingStatementInfo> SemanticContext::getActiveUsingStatements()
 // Throws on ambiguity (same name in multiple library scopes)
 // -------------------------------------------------------------------
 
-/**
- * Helper: collect ALL module scopes matching a path across import scopes
- * and using statements. This handles the case where two .sun imports define
- * the same module name, or where a module is brought in via `using`.
- * Also collects parent module scopes (e.g., for path "A.B", also collects "A").
- */
-static std::vector<SemanticScope*> collectAllModuleScopes(
-    const SemanticScope* startScope, const std::string& dotPath) {
-  std::vector<SemanticScope*> state;
-  if (dotPath.empty() || !startScope) {
-    return state;
-  }
-  bool pinned = dotPath.starts_with("$");
-  if (pinned) {
-    if (auto* scope = startScope->lookupModuleScope(dotPath)) {
-      state.push_back(scope);
-    }
-    return state;
-  }
-
-  // Helper to add a scope if not already present
-  auto addUnique = [&state](SemanticScope* scope) {
-    if (std::find(state.begin(), state.end(), scope) == state.end()) {
-      state.push_back(scope);
-    }
-  };
-
-  // Track visited scopes to prevent infinite recursion
-  std::set<const SemanticScope*> visitedScopes;
-
-  // Helper lambda to find ALL scopes for a segment (not just the first)
-  std::function<void(const SemanticScope&, const std::string&,
-                     std::vector<SemanticScope*>&)>
-      findAllInScope = [&](const SemanticScope& scope,
-                           const std::string& segment,
-                           std::vector<SemanticScope*>& out) {
-        // Skip function signatures (segments with parentheses)
-        if (segment.find('(') != std::string::npos) {
-          return;
-        }
-        // Prevent infinite recursion by tracking visited scopes
-        if (visitedScopes.count(&scope)) {
-          return;
-        }
-        visitedScopes.insert(&scope);
-
-        // Direct child lookup
-        auto it = scope.childModules.find(segment);
-        if (it != scope.childModules.end() && !isLibraryScope(segment)) {
-          out.push_back(it->second.get());
-        }
-
-        // Search inside library/import scopes
-        for (const auto& [modName, child] : scope.childModules) {
-          if (!child || child->isEmbeddedDependency ||
-              !isLibraryScope(modName)) {
-            continue;
-          }
-          auto childIt = child->childModules.find(segment);
-          if (childIt != child->childModules.end()) {
-            out.push_back(childIt->second.get());
-          }
-          // Recursively check nested library scopes
-          findAllInScope(*child, segment, out);
-        }
-      };
-
-  // Helper to collect scopes for a given path
-  auto collectForPath = [&](const std::string& path) {
-    std::vector<SemanticScope*> currentScopes;
-
-    // Start from each ancestor scope
-    for (auto* s = startScope; s != nullptr; s = s->parent) {
-      std::string segment;
-      std::istringstream stream(path);
-      bool firstSegment = true;
-      std::vector<SemanticScope*> segScopes;
-
-      while (std::getline(stream, segment, '.')) {
-        segScopes.clear();
-        if (firstSegment) {
-          findAllInScope(*s, segment, segScopes);
-          firstSegment = false;
-        } else {
-          // For subsequent segments, search within previously found scopes
-          std::vector<SemanticScope*> nextScopes;
-          for (auto* prevScope : currentScopes) {
-            auto it2 = prevScope->childModules.find(segment);
-            if (it2 != prevScope->childModules.end()) {
-              nextScopes.push_back(it2->second.get());
-            }
-          }
-          segScopes = std::move(nextScopes);
-        }
-        currentScopes = segScopes;
-      }
-
-      if (!currentScopes.empty()) {
-        for (auto* scope : currentScopes) {
-          addUnique(scope);
-        }
-      }
-
-      // Also check UsingBindings for matching module scopes (from using
-      // statements) Compare the binding's source scope's scopeName against
-      // path
-      for (const auto& binding : s->usingBindings) {
-        if (!s->admitsUsingStatement(binding.sourceFileId)) {
-          continue;
-        }
-        if (!binding.sourceScope || !binding.isWildcard) {
-          continue;
-        }
-        // scopeName is the simple name like "std", not the full path with
-        // import prefixes
-        if (binding.sourceScope->scopeName == path) {
-          addUnique(binding.sourceScope);
-        }
-      }
-    }
-  };
-
-  // Collect scopes for the full path
-  collectForPath(dotPath);
-
-  // Also collect parent module scopes (e.g., for "A.B", also collect "A")
-  // This handles nested modules where a symbol is defined in a parent module
-  std::string parentPath = dotPath;
-  size_t lastDot = parentPath.rfind('.');
-  while (lastDot != std::string::npos) {
-    parentPath = parentPath.substr(0, lastDot);
-    collectForPath(parentPath);
-    lastDot = parentPath.rfind('.');
-  }
-
-  return state;
-}
-
 SymbolMatch SemanticContext::findSymbolInModule(
     const std::string& modulePath, const std::string& name,
     SymbolKind filterKind, const std::vector<TypePtr>* argTypes) const {
@@ -408,7 +280,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
   // Access filtering: private symbols of other modules are skipped; if that
   // leaves nothing, the denial is reported instead of "unknown member".
-  AccessFilter accessFilter(currentScope_);
+  AccessFilter accessFilter(*this);
 
   // Helper to search a single scope for all symbol types
   auto searchInScope = [&](SemanticScope* scope) -> std::optional<SymbolMatch> {
@@ -521,8 +393,8 @@ SymbolMatch SemanticContext::findSymbolInModule(
             for (const auto& type : *argTypes) {
               lookupTypes.push_back({type, {}});
             }
-            auto resolved =
-                scope->lookupFunctionLocal(name, lookupTypes, &accessFilter);
+            auto resolved = scope->lookupFunctionLocal(*this, name, lookupTypes,
+                                                       &accessFilter);
             if (!resolved) {
               return std::nullopt;
             }
@@ -603,7 +475,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
   // scopes)
   std::vector<SymbolMatch> allMatches;
   if (!visiblePath.empty()) {
-    auto allScopes = collectAllModuleScopes(currentScope_, visiblePath);
+    auto allScopes = currentScope_->collectModuleScopes(visiblePath);
     for (auto* scope : allScopes) {
       if (auto match = searchInScope(scope)) {
         allMatches.push_back(*match);
@@ -683,18 +555,18 @@ TypePtr SemanticContext::getNarrowedType(const std::string& varName,
 
 DeclarationId SemanticContext::lookupGenericFunction(
     const std::string& name) const {
-  return currentScope_->lookupGenericFunction(name);
+  return currentScope_->lookupGenericFunction(*this, name);
 }
 
 std::vector<DeclarationId> SemanticContext::getAllFunctions(
     const std::string& name) const {
-  return currentScope_->getAllFunctions(name);
+  return currentScope_->getAllFunctions(*this, name);
 }
 
 std::optional<DeclarationId> SemanticContext::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
     std::optional<SourceLocation> loc) const {
-  return currentScope_->lookupFunction(name, argTypes, loc);
+  return currentScope_->lookupFunction(*this, name, argTypes, loc);
 }
 
 // -------------------------------------------------------------------
@@ -721,7 +593,7 @@ void SemanticContext::registerBuiltinFunctions() {
           DeclarationKind::Function, proto->getName());
       declarationRegistry().setDeclarationId(*proto, declaration);
       state().declarations[declaration].intrinsicPrototype = proto;
-      state().registerDeclarationDefinitionScope(declaration, scope());
+      state().registerDeclarationDefinitionScope(declaration, &currentScope());
       expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
       if (!isGeneric) {
         std::vector<TypePtr> parameters;
@@ -737,7 +609,7 @@ void SemanticContext::registerBuiltinFunctions() {
     if (isGeneric) {
       currentScope().declareGenericIntrinsic(*proto, declaration);
     } else {
-      currentScope().declareFunction(proto->getName(), declaration);
+      currentScope().declareFunction(*this, proto->getName(), declaration);
     }
   }
 }
@@ -746,9 +618,13 @@ void SemanticContext::registerBuiltinFunctions() {
 // Namespace-qualified symbols (separate from scope-based lookup)
 // -------------------------------------------------------------------
 
+VariableInfo* SemanticContext::lookupVariable(const std::string& name) {
+  return currentScope().lookupVariable(name, currentLocation());
+}
+
 VariableInfo* SemanticContext::lookupQualifiedVariable(
     const std::string& qualifiedName) {
-  return currentScope_->lookupQualifiedVariable(qualifiedName);
+  return lookupVariable(qualifiedName);
 }
 
 // Helper: Get the full module path including library scope hashes
@@ -763,47 +639,41 @@ std::string SemanticContext::getFullModulePath(
 
 DeclarationId SemanticContext::lookupQualifiedFunction(
     const std::string& qualifiedName) const {
-  return currentScope_->lookupQualifiedFunction(qualifiedName);
+  return currentScope_->lookupQualifiedFunction(*this, qualifiedName);
 }
 
 QualifiedName SemanticContext::resolveNameWithUsings(
     const std::string& name) const {
-  return currentScope_->resolveNameWithUsings(name);
+  return currentScope_->resolveNameWithUsings(*this, name);
 }
 
 void SemanticContext::addUsingStatement(const UsingStatementInfo& statement) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope_->usingStatements) {
-    if (existing.sourceFileId == currentSourceFileId() &&
-        existing.namespacePath == statement.namespacePath &&
+  for (const auto& existing : currentScope().usingStatements) {
+    if (existing.namespacePath == statement.namespacePath &&
         existing.target == statement.target) {
       return;
     }
   }
-  auto scopedStatement = statement;
-  scopedStatement.sourceFileId = currentSourceFileId();
-  currentScope_->usingStatements.push_back(std::move(scopedStatement));
+  currentScope().usingStatements.push_back(statement);
 }
 
 void SemanticContext::addUsingBinding(const UsingBinding& binding) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope_->usingBindings) {
-    if (existing.sourceFileId == currentSourceFileId() &&
-        existing.sourceScope == binding.sourceScope &&
+  for (const auto& existing : currentScope().usingBindings) {
+    if (existing.sourceScope == binding.sourceScope &&
         existing.isWildcard == binding.isWildcard &&
         existing.localName == binding.localName &&
         existing.sourceName == binding.sourceName) {
       return;
     }
   }
-  auto scopedBinding = binding;
-  scopedBinding.sourceFileId = currentSourceFileId();
-  currentScope_->usingBindings.push_back(std::move(scopedBinding));
+  currentScope().usingBindings.push_back(binding);
 }
 
 std::shared_ptr<ClassType> SemanticContext::lookupClass(
     const std::string& name) const {
-  return currentScope_->lookupClass(name);
+  return currentScope_->lookupClass(*this, name);
 }
 
 void SemanticContext::setCurrentClass(std::shared_ptr<ClassType> classType) {
@@ -816,7 +686,7 @@ std::shared_ptr<ClassType> SemanticContext::getCurrentClass() const {
 
 const GenericClassInfo* SemanticContext::lookupGenericClass(
     const std::string& name) const {
-  return currentScope_->lookupGenericClass(name);
+  return currentScope_->lookupGenericClass(*this, name);
 }
 
 /** Keeps the implementation helpers in this file private to this translation
@@ -825,22 +695,21 @@ namespace {
 
 /** Retrieve selected templates, including declarations in closed local scopes.
  */
-template <typename Info>
-const Info* findTemplate(
-    const SemanticScopeBase& scope, DeclarationId id,
-    std::map<std::string, Info> SemanticScopeBase::* members) {
-  for (const auto& [name, info] : scope.*members) {
+template <typename Info, typename Select>
+const Info* findTemplate(const SemanticScopeBase& scope, DeclarationId id,
+                         Select members) {
+  for (const auto& [name, info] : members(scope)) {
     if (info.AST && info.declarationId == id) {
       return &info;
     }
   }
   for (const auto& [name, child] : scope.childModules) {
-    if (auto* info = findTemplate(*child, id, members)) {
+    if (auto* info = findTemplate<Info>(*child, id, members)) {
       return info;
     }
   }
   for (const auto& child : scope.children) {
-    if (auto* info = findTemplate(*child, id, members)) {
+    if (auto* info = findTemplate<Info>(*child, id, members)) {
       return info;
     }
   }
@@ -852,19 +721,28 @@ const Info* findTemplate(
 const GenericClassInfo* SemanticContext::lookupGenericClass(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate(*rootScope_, id, &SemanticScopeBase::genericClasses);
+  return findTemplate<GenericClassInfo>(
+      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+        return scope.genericClasses;
+      });
 }
 
 const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate(*rootScope_, id, &SemanticScopeBase::genericInterfaces);
+  return findTemplate<GenericInterfaceInfo>(
+      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+        return scope.genericInterfaces;
+      });
 }
 
 const GenericEnumInfo* SemanticContext::lookupGenericEnum(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate(*rootScope_, id, &SemanticScopeBase::genericEnums);
+  return findTemplate<GenericEnumInfo>(
+      *rootScope_, id, [](const SemanticScopeBase& scope) -> const auto& {
+        return scope.genericEnums;
+      });
 }
 
 TypePtr SemanticContext::findTypeParameter(const std::string& name) const {
@@ -881,9 +759,10 @@ TypePtr SemanticContext::findTypeParameter(const std::string& name) const {
 TypePtr SemanticContext::findTypeAlias(const std::string& name) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
-    auto found = s->typeAliases.find(name);
-    if (found != s->typeAliases.end()) {
-      return found->second;
+    if (const auto id = s->findTypeAliasDeclaration(name)) {
+      const auto found = state().preparedTypeDeclarations.find(id);
+      return found == state().preparedTypeDeclarations.end() ? nullptr
+                                                             : found->second;
     }
   }
   return nullptr;
@@ -891,31 +770,26 @@ TypePtr SemanticContext::findTypeAlias(const std::string& name) const {
 
 std::shared_ptr<InterfaceType> SemanticContext::lookupInterface(
     const std::string& name) const {
-  return currentScope_->lookupInterface(name);
+  return currentScope_->lookupInterface(*this, name);
 }
 
 const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
     const std::string& name) const {
-  return currentScope_->lookupGenericInterface(name);
+  return currentScope_->lookupGenericInterface(*this, name);
 }
 
 std::shared_ptr<sun::types::EnumType> SemanticContext::lookupEnum(
     const std::string& name) const {
-  return currentScope_->lookupEnum(name);
+  return currentScope_->lookupEnum(*this, name);
 }
 
 const GenericEnumInfo* SemanticContext::lookupGenericEnum(
     const std::string& name) const {
-  return currentScope_->lookupGenericEnum(name);
+  return currentScope_->lookupGenericEnum(*this, name);
 }
 
 DeclarationId SemanticContext::currentModuleId() const {
-  for (auto* s = currentScope_; s != nullptr; s = s->parent) {
-    if (s->getType() == ScopeType::Module) {
-      return static_cast<const ModuleScope*>(s)->declarationId;
-    }
-  }
-  return {};
+  return currentScope_->getEnclosingModuleId();
 }
 
 void SemanticContext::denyAccess(
@@ -997,26 +871,10 @@ SemanticScopeBase* SemanticContext::lookupModuleScope(DeclarationId id) const {
     logAndThrowError(
         "Imported module reference has the wrong declaration kind");
   }
-  auto find = [&](auto&& self, SemanticScopeBase* scope) -> SemanticScopeBase* {
-    if (auto* module = dynamic_cast<ModuleScope*>(scope);
-        module && module->declarationId == id) {
-      return module;
-    }
-    for (auto& [name, child] : scope->childModules) {
-      if (auto* found = self(self, child.get())) {
-        return found;
-      }
-    }
-    for (auto& child : scope->children) {
-      if (auto* found = self(self, child.get())) {
-        return found;
-      }
-    }
-    return nullptr;
-  };
-  auto* result = find(find, rootScope_.get());
+  auto* result =
+      rootScope_->findModuleFragment(id, currentScope_->getSourceFileId());
   if (!result) {
-    logAndThrowError("Imported module declaration has no registered scope");
+    logAndThrowError("Imported module declaration has no registered fragment");
   }
   return result;
 }

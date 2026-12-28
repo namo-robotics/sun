@@ -95,8 +95,8 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   if (funcInfo.isForwardDeclaration) {
     const sun::semantic_analysis::CallableSignature signature{
         funcInfo.qualifiedName.baseName, funcInfo.paramTypes};
-    const auto definition = ctx_.scope()->functions.find(signature);
-    if (definition != ctx_.scope()->functions.end() &&
+    const auto definition = ctx_.currentScope().functions.find(signature);
+    if (definition != ctx_.currentScope().functions.end() &&
         !ctx_.readCallable(definition->second).isForwardDeclaration) {
       if (!ctx_.readCallable(definition->second)
                .returnType->equals(*funcInfo.returnType) ||
@@ -112,7 +112,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   // Only register non-template functions in the normal function table.
   // Templates are looked up via the genericFunctions table instead.
   if (!ctx_.state().isTemplate(proto)) {
-    ctx_.currentScope().declareFunction(funcInfo.qualifiedName.baseName,
+    ctx_.currentScope().declareFunction(ctx_, funcInfo.qualifiedName.baseName,
                                         funcInfo.declarationId,
                                         ctx_.currentLocation());
   }
@@ -197,15 +197,18 @@ void DeclarationAnalyzer::analyzeMoonScope(sun::ast::ExprAST& expr) {
 
 void DeclarationAnalyzer::analyzeDeclareType(
     sun::ast::DeclareTypeAST& declareExpr) {
-  const auto resolvedType = prepareTypeDeclaration(declareExpr);
+  prepareTypeDeclaration(declareExpr);
   ctx_.expressionFacts().setExpressionType(declareExpr, Types::Void());
-  sema_.builder().constructTypeDeclaration(declareExpr, resolvedType);
 }
 
 TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
     sun::ast::DeclareTypeAST& declaration) {
-  if (auto found = preparedTypeDeclarations_.find(&declaration);
-      found != preparedTypeDeclarations_.end()) {
+  const auto id = ctx_.declarationRegistry().getDeclarationId(declaration);
+  ctx_.declarationRegistry().getDeclarationRecord(id);
+  auto& prepared = ctx_.state().preparedTypeDeclarations;
+  if (auto found = prepared.find(id); found != prepared.end()) {
+    // Preparation may have run before this builder enabled construction.
+    sema_.builder().constructTypeDeclaration(declaration, found->second);
     return found->second;
   }
   const auto repeated =
@@ -230,28 +233,35 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
   const auto resolvedType = sema_.typeResolver().typeAnnotationToType(
       declaration.getTypeAnnotation());
   if (declaration.hasAlias()) {
-    ctx_.currentScope().declareTypeAlias(
-        declaration.getAliasName(), resolvedType, declaration.getLocation());
+    ctx_.currentScope().registerTypeAliasDeclaration(
+        declaration.getAliasName(), id, declaration.getLocation());
+    if (!ctx_.state().getDeclarationConstruction(id).definitionScope) {
+      ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
+    }
   }
-  preparedTypeDeclarations_.emplace(&declaration, resolvedType);
+  prepared.emplace(id, resolvedType);
   sema_.builder().constructTypeDeclaration(declaration, resolvedType);
   return resolvedType;
 }
 
 TypePtr DeclarationAnalyzer::resolveTypeAlias(const std::string& name) {
   for (auto* scope = ctx_.scope(); scope; scope = scope->parent) {
-    if (auto found = scope->typeAliases.find(name);
-        found != scope->typeAliases.end()) {
-      return found->second;
+    const auto id = scope->findTypeAliasDeclaration(name);
+    if (!id) {
+      continue;
     }
-    if (auto found = scope->typeAliasDeclarations.find(name);
-        found != scope->typeAliasDeclarations.end()) {
-      const auto id =
-          ctx_.declarationRegistry().getDeclarationId(*found->second);
-      SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
-      resolvePendingDeclaration(id);
-      return prepareTypeDeclaration(*found->second);
+    const auto prepared = ctx_.state().preparedTypeDeclarations.find(id);
+    if (prepared != ctx_.state().preparedTypeDeclarations.end()) {
+      return prepared->second;
     }
+    SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
+    resolvePendingDeclaration(id);
+    auto* syntax = const_cast<sun::ast::DeclareTypeAST*>(
+        ctx_.state().getDeclarationSyntax<sun::ast::DeclareTypeAST>(id));
+    if (!syntax) {
+      logAndThrowError("Unprepared type alias has no declaration syntax");
+    }
+    return prepareTypeDeclaration(*syntax);
   }
   return nullptr;
 }
@@ -550,7 +560,7 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
   ctx_.state().setCallableParamTypes(declaration, std::move(paramTypes));
   ctx_.state().setCallableReturnType(declaration, returnType);
   sema_.builder().beginFunctionDeclarationConstruction(declaration);
-  ctx_.currentScope().declareFunction(qualifiedName.baseName, declaration,
+  ctx_.currentScope().declareFunction(ctx_, qualifiedName.baseName, declaration,
                                       ctx_.currentLocation());
 }
 
@@ -753,7 +763,7 @@ void DeclarationAnalyzer::collectDeclarations(
 bool DeclarationAnalyzer::tryAnalyzeDeclaration(ExprAST& expr) {
   if (!ctx_.isAtModuleLevel()) {
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(expr)) {
-      ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+      ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
   }
   switch (expr.getType()) {
@@ -853,8 +863,8 @@ void DeclarationAnalyzer::collectConstantDependencies(
   for (const auto& argument : annotation.typeArguments) {
     collectConstantDependencies(*argument, visitedDeclarations, dependencies);
   }
-  const auto declaration =
-      ctx_.scope()->lookupTypeDeclaration(annotation.baseName, ctx_.state());
+  const auto declaration = ctx_.scope()->lookupTypeDeclaration(
+      ctx_, annotation.baseName, ctx_.state());
   if (!declaration || !declaration->syntax) {
     return;
   }
@@ -1144,7 +1154,6 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
     bool imported = false;
     for (const auto& binding : scope->usingBindings) {
       if (binding.sourceScope &&
-          scope->admitsUsingStatement(binding.sourceFileId) &&
           (binding.isWildcard || binding.localName == name)) {
         imported |=
             completeInScope(binding.sourceScope,
@@ -1194,14 +1203,15 @@ void DeclarationAnalyzer::registerImportedVariable(
       ctx_.declarationRegistry().getDeclarationId(varCreate);
   const auto& qualifiedName = ctx_.expressionFacts().name(varCreate);
   ctx_.currentScope().declareImportedVariable(
-      varCreate.getName(), VariableInfo{.type = type,
-                                        .isGlobal = true,
-                                        .isFunctionParam = false,
-                                        .isConst = varCreate.isConst(),
-                                        .qualifiedName = qualifiedName,
-                                        .visibility = varCreate.getVisibility(),
-                                        .isCExtern = varCreate.isCExtern(),
-                                        .declarationId = declarationId});
+      ctx_, varCreate.getName(),
+      VariableInfo{.type = type,
+                   .isGlobal = true,
+                   .isFunctionParam = false,
+                   .isConst = varCreate.isConst(),
+                   .qualifiedName = qualifiedName,
+                   .visibility = varCreate.getVisibility(),
+                   .isCExtern = varCreate.isCExtern(),
+                   .declarationId = declarationId});
 
   // Preserve the bundle-qualified symbol that owns the imported storage.
   ctx_.currentScope().declareModuleVariable(
@@ -1528,7 +1538,7 @@ std::vector<sun::semantic_analysis::Capture> DeclarationAnalyzer::buildCaptures(
                            "' but the lambda body does not use it",
                        lambda.getLocation());
     }
-    VariableInfo* varInfo = ctx_.currentScope().lookupVariable(name);
+    VariableInfo* varInfo = ctx_.lookupVariable(name);
     if (!varInfo || !varInfo->type) {
       logAndThrowError("Unknown variable '" + name + "' in lambda capture list",
                        lambda.getLocation());
@@ -1567,7 +1577,7 @@ std::vector<sun::semantic_analysis::Capture> DeclarationAnalyzer::buildCaptures(
   std::vector<sun::semantic_analysis::Capture> captures;
   for (const auto& var : freeVars) {
     // Look up the variable's type
-    VariableInfo* varInfo = ctx_.currentScope().lookupVariable(var);
+    VariableInfo* varInfo = ctx_.lookupVariable(var);
     if (varInfo && varInfo->type) {
       if (varInfo->isGlobal) {
         continue;  // Skip global variables - they don't need to be captured
@@ -1708,8 +1718,9 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
   analyzeVariableDeclaration(global);
   // Inside a module it is also reachable as `module.name`. A bundle's hash
   // scope is not a module the program can name.
-  if (scope.getType() == ScopeType::Module &&
-      !isLibraryScope(scope.scopeName)) {
+  const auto& namespaceScope = ctx_.currentScope();
+  if (namespaceScope.getType() == ScopeType::Module &&
+      !isLibraryScope(namespaceScope.scopeName)) {
     registerModuleVariable(global);
   }
 }
@@ -1816,8 +1827,8 @@ void DeclarationAnalyzer::collectExternVariable(
   QualifiedName qualified = ctx_.expressionFacts().name(varCreate);
   ctx_.expressionFacts().setExpressionType(varCreate, type);
 
-  auto found = ctx_.scope()->variables.find(varCreate.getName());
-  if (found != ctx_.scope()->variables.end()) {
+  auto found = ctx_.currentScope().variables.find(varCreate.getName());
+  if (found != ctx_.currentScope().variables.end()) {
     if (!found->second.isCExtern || !found->second.type || !type ||
         !found->second.type->equals(*type)) {
       logAndThrowError("Conflicting declaration of extern variable '" +

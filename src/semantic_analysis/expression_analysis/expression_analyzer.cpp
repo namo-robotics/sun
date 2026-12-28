@@ -98,7 +98,7 @@ void ExpressionAnalyzer::rejectBorrowOfByValueCapture(
   }
   const auto& varRef =
       static_cast<const sun::ast::VariableReferenceAST&>(target);
-  VariableInfo* varInfo = ctx_.currentScope().lookupVariable(varRef.getName());
+  VariableInfo* varInfo = ctx_.lookupVariable(varRef.getName());
   if (!varInfo ||
       varInfo->captureKind != sun::semantic_analysis::CaptureKind::ByValue) {
     return;
@@ -421,7 +421,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
       // An expected function-pointer type selects one overload without
       // changing ordinary call-site overload resolution.
       if (expectedType && expectedType->isFunction() &&
-          !ctx_.currentScope().lookupVariable(varRef.getName())) {
+          !ctx_.lookupVariable(varRef.getName())) {
         sun::semantic_analysis::QualifiedName resolved =
             ctx_.resolveNameWithUsings(varRef.getName());
         const auto overloads = ctx_.getAllFunctions(resolved.baseName);
@@ -472,8 +472,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
       sun::semantic_analysis::QualifiedName resolved =
           ctx_.resolveNameWithUsings(varRef.getName());
       ctx_.expressionFacts().setName(varRef, resolved);
-      if (VariableInfo* info =
-              ctx_.currentScope().lookupVariable(varRef.getName())) {
+      if (VariableInfo* info = ctx_.lookupVariable(varRef.getName())) {
         ctx_.expressionFacts().setTarget(varRef, info->declarationId);
         checkExternVariableAccessAllowed(*info, resolved.display(),
                                          varRef.getLocation());
@@ -518,7 +517,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
       ctx_.expressionFacts().setExpressionType(
           expr,
           ctx_.getCurrentClass() ? ctx_.getCurrentClass() : Types::Void());
-      if (const auto* receiver = ctx_.currentScope().lookupVariable("this")) {
+      if (const auto* receiver = ctx_.lookupVariable("this")) {
         sema_.builder().constructRead(expr, receiver->declarationId);
       }
       break;
@@ -1140,7 +1139,7 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
   const std::string& name = varRef.getName();
 
   // Look up as variable
-  VariableInfo* info = ctx_.currentScope().lookupVariable(name);
+  VariableInfo* info = ctx_.lookupVariable(name);
   if (info) {
     ctx_.expressionFacts().setTarget(varRef, info->declarationId);
     // Substitute type parameters to get concrete type (e.g., T -> Box)
@@ -1573,8 +1572,8 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
     // the specialization from context
     const auto& varRef =
         static_cast<const VariableReferenceAST&>(*memberAccess.getObject());
-    if (!ctx_.currentScope().lookupVariable(varRef.getName()) &&
-        ctx_.scope()->lookupGenericEnum(varRef.getName())) {
+    if (!ctx_.lookupVariable(varRef.getName()) &&
+        ctx_.scope()->lookupGenericEnum(ctx_, varRef.getName())) {
       if (auto resolved = ctx_.expressionFacts().get(memberAccess)) {
         return resolved;
       }
@@ -1792,7 +1791,7 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
     }
 
     case ASTNodeType::THIS: {
-      VariableInfo* info = ctx_.currentScope().lookupVariable("this");
+      VariableInfo* info = ctx_.lookupVariable("this");
       if (info && info->isConst) {
         return "'this' inside a const method";
       }
@@ -1801,7 +1800,7 @@ std::string ExpressionAnalyzer::immutableBaseOf(const ExprAST& place) {
 
     case ASTNodeType::VARIABLE_REFERENCE: {
       const auto& ref = static_cast<const VariableReferenceAST&>(place);
-      VariableInfo* info = ctx_.currentScope().lookupVariable(ref.getName());
+      VariableInfo* info = ctx_.lookupVariable(ref.getName());
       if (!info) {
         return "";
       }
@@ -1856,7 +1855,7 @@ void ExpressionAnalyzer::checkMoveSource(const ExprAST& value,
     }
   } else if (source->getType() == ASTNodeType::VARIABLE_REFERENCE) {
     const auto& ref = static_cast<const VariableReferenceAST&>(*source);
-    VariableInfo* info = ctx_.currentScope().lookupVariable(ref.getName());
+    VariableInfo* info = ctx_.lookupVariable(ref.getName());
     if (info && info->isConst && info->isGlobal) {
       logAndThrowError("Cannot move constant global '" + ref.getName() +
                            "'; borrow it with 'const ref' or copy it with "
@@ -1960,7 +1959,8 @@ void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
 
 void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
   ctx_.state().registerDeclarationDefinitionScope(
-      ctx_.declarationRegistry().getDeclarationId(lambda), ctx_.scope());
+      ctx_.declarationRegistry().getDeclarationId(lambda),
+      &ctx_.currentScope());
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
 
   rejectRefEnvReturnType(proto.getReturnType(), lambda.getLocation(),

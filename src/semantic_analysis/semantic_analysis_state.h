@@ -68,6 +68,11 @@ struct DeclarationConstructionData {
 struct SemanticAnalysisState {
   /** Common frontend inputs keyed by reserved declaration identity. */
   std::unordered_map<DeclarationId, DeclarationConstructionData> declarations;
+  /** Prepared declare targets keyed by declaration local ID, including unnamed
+   * requests. Frontend types stay outside published declaration records.
+   */
+  std::unordered_map<DeclarationId, sun::types::TypePtr>
+      preparedTypeDeclarations;
   /** Class preparation work, allocated only when a shape is requested. */
   std::unordered_map<DeclarationId, ClassConstructionData> classConstruction;
   // Who is declared: the identity of every declaration in the program.

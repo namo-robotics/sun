@@ -148,6 +148,10 @@ class SemanticAnalyzer {
   /** Scopes, symbol tables and the type registry of this analysis run. */
   SemanticContext &context() { return ctx_; }
 
+  /** Inspect retained scopes and session facts without changing analysis state.
+   */
+  const SemanticContext &context() const { return ctx_; }
+
   /** Analyze prepared syntax and publish its owned semantic unit.
    * For example, a scalar function produces owned declarations and operations.
    * Frontend facts remain private to the analysis session.

@@ -34,6 +34,7 @@ class SemanticSnapshot;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::support::logAndThrowError;
+struct ScopeBindings;
 
 /** Tracks a declaration from registration through complete semantic definition.
  * For example, a function becomes Declared when its signature is usable and
@@ -90,6 +91,15 @@ class DeclarationRegistry {
   std::shared_ptr<const int> session_ = std::make_shared<const int>(0);
   /** Module handles by owner and name, reused when a module is reopened. */
   std::map<std::pair<DeclarationId, std::string>, DeclarationId> modules_;
+  /** Explicit source-name bindings, separate from declaration reservation.
+   * An absent module local ID selects the source root. Candidate order is
+   * registration order; frontend callers enforce namespace collision rules.
+   */
+  std::map<std::pair<DeclarationId, std::string>, std::vector<DeclarationId>>
+      moduleBindings_;
+  /** Frontend module views; publication copies only canonical
+   * identities/bindings. */
+  std::map<DeclarationId, std::shared_ptr<ScopeBindings>> moduleScopeBindings_;
   /** Maps artifact identities to their canonical local declaration handles. */
   std::map<PersistentDeclarationId, DeclarationId> byPersistentId_;
   /** Declarations to revisit when an input declaration receives its identity.
@@ -201,6 +211,52 @@ class DeclarationRegistry {
     modules_.emplace(std::move(key), id);
     return id;
   }
+
+  /** Borrow analysis-time tables shared by fragments of a module.
+   * @param module Module local ID, or absent for source-root declarations.
+   * @return Shared frontend tables, separate from published declaration
+   * records.
+   */
+  std::shared_ptr<ScopeBindings> getModuleScopeBindings(DeclarationId module);
+
+  /** List explicitly bound child modules without exposing lexical scopes.
+   * @param module Parent module local ID, or absent for the source root.
+   * @return Child module names and their declaration local IDs.
+   */
+  std::map<std::string, DeclarationId> getChildModules(
+      DeclarationId module) const;
+
+  /** Bind an imported module under a different parent or source name.
+   * For example, importing outer.inner as mapped keeps inner's declaration
+   * identity and owner while making mapped visible in the importing namespace.
+   * @param module Namespace receiving the alias, or absent for the source root.
+   * @param name Source name used to resolve the imported module.
+   * @param target Existing module declaration local ID.
+   */
+  void registerModuleAlias(DeclarationId module, const std::string& name,
+                           DeclarationId target);
+
+  /** Make a direct module member available under a source name.
+   * For example, two overloads of app.read share one binding with two local
+   * IDs. Repeating an identical registration is a no-op. Callers validate
+   * language-level collisions before binding; reservation never adds a name.
+   * @param module Owning module local ID, or absent for the source root.
+   * @param name Nonempty source name to expose.
+   * @param declaration Direct member local ID belonging to this registry.
+   */
+  void registerModuleBinding(DeclarationId module, const std::string& name,
+                             DeclarationId declaration);
+
+  /** Select module members by source name without requiring ready contracts.
+   * For example, a pending class remains discoverable while its layout waits
+   * for a constant. This performs no visibility check or overload resolution.
+   * @param module Module local ID, or absent for the source root.
+   * @param name Source name to find.
+   * @return Independent candidate list in registration order; unknown names
+   * return an empty list. Invalid module identities are errors.
+   */
+  std::vector<DeclarationId> lookupModuleBindings(
+      DeclarationId module, const std::string& name) const;
 
   /**
    * Records a global variable under its qualified name, so a use that comes
@@ -476,6 +532,16 @@ class DeclarationRegistry {
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
 
  private:
+  /** Copy explicit bindings whose module and members exist in this selection.
+   * For example, publication omits bindings for unselected generic instances.
+   * @param source Session registry supplying the source-visible bindings.
+   */
+  void retainModuleBindings(const DeclarationRegistry& source);
+
+  /** Reject a foreign or non-module local ID; absent denotes the source root.
+   */
+  void validateBindingModule(DeclarationId module) const;
+
   /** Resolve a declaration identity to this table's private storage position.
    */
   size_t getDeclarationPosition(DeclarationId id) const {

@@ -1063,6 +1063,7 @@ SemanticUnit& SemanticUnitBuilder::active() const {
 
 void SemanticUnitBuilder::retainDeclarationIdentities() {
   auto& p = active();
+  p.declarations_.retainModuleBindings(*registry_);
   for (auto id : p.declarations_.ids()) {
     auto& record =
         p.declarations_.entries_[p.declarations_.getDeclarationPosition(id)]

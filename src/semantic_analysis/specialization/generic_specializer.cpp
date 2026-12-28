@@ -468,7 +468,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     context.currentScope().declareTypeParameters(
         typeParameterNames(genericClassInfo->typeParameters), typeArgs);
     context.state().registerDeclarationDefinitionScope(instanceId,
-                                                       context.scope());
+                                                       &context.currentScope());
 
     registerLifetimeParameters(instanceId, genericClassInfo->declarationId);
     // The private instance scope owns both type and lifetime parameters.
@@ -497,7 +497,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
                 .module,
             {},
             context.declarationRegistry().getDeclarationId(field.declaration));
-        context.state().registerDeclarationDefinitionScope(id, context.scope());
+        context.state().registerDeclarationDefinitionScope(
+            id, &context.currentScope());
         specializedClass->addField(field.name, fieldType, id).visibility =
             field.visibility;
       }
@@ -640,7 +641,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       CallableInputs methodInfo{returnType, methodParamTypes, {}};
       methodInfo.declarationId =
           context.declarationRegistry().getDeclarationId(proto);
-      context.currentScope().declareFunction(methodNameForScope,
+      context.currentScope().declareFunction(context, methodNameForScope,
                                              methodInfo.declarationId,
                                              context.currentLocation());
     }
@@ -1241,7 +1242,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     // A nested function may borrow its definition's receiver, but a free
     // function must never inherit the class of the caller requesting it.
     std::shared_ptr<ClassType> enclosingClass;
-    if (const auto* receiver = context.currentScope().lookupVariable("this")) {
+    if (const auto* receiver = context.lookupVariable("this")) {
       auto receiverType = unwrapRef(receiver->type);
       if (receiverType && receiverType->isClass()) {
         enclosingClass = std::static_pointer_cast<ClassType>(receiverType);
@@ -1523,8 +1524,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       // Push a scope for type parameter bindings
       context.enterTypeParamScope(
           typeParameterNames(genericInfo->typeParameters), typeArgs);
-      context.state().registerDeclarationDefinitionScope(instanceId,
-                                                         context.scope());
+      context.state().registerDeclarationDefinitionScope(
+          instanceId, &context.currentScope());
 
       registerLifetimeParameters(instanceId, genericInfo->declarationId);
       context.state().declarations[instanceId].parameterScope = context.scope();
@@ -1541,7 +1542,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
                 .module,
             {},
             context.declarationRegistry().getDeclarationId(field.declaration));
-        context.state().registerDeclarationDefinitionScope(id, context.scope());
+        context.state().registerDeclarationDefinitionScope(
+            id, &context.currentScope());
         specializedInterface->addField(field.name, fieldType, id).visibility =
             field.visibility;
       }
@@ -1555,8 +1557,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             DeclarationKind::Function, proto.getName(), instanceId,
             declarations.getDeclarationRecord(instanceId).module, {},
             context.declarationRegistry().getDeclarationId(proto));
-        context.state().registerDeclarationDefinitionScope(methodId,
-                                                           context.scope());
+        context.state().registerDeclarationDefinitionScope(
+            methodId, &context.currentScope());
         SemanticContext::ScopeSwitchGuard methodScope(context, context.scope());
         std::vector<TypePtr> methodArguments;
         for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
@@ -1573,8 +1575,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           declarations
               .getMutableDeclarationRecord<GenericDeclarationRecord>(methodId)
               .typeParameters.push_back(binder);
-          context.state().registerDeclarationDefinitionScope(binder,
-                                                             context.scope());
+          context.state().registerDeclarationDefinitionScope(
+              binder, &context.currentScope());
           methodArguments.push_back(sun::semantic_analysis::makeTypeParameter(
               parameter, declarations, binder));
         }
@@ -1627,8 +1629,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
                     .declarationRegistry.getDeclarationRecord(instanceId)
                     .module,
                 {}, instanceId, "interface-receiver");
-        context.state().registerDeclarationDefinitionScope(receiverId,
-                                                           context.scope());
+        context.state().registerDeclarationDefinitionScope(
+            receiverId, &context.currentScope());
         auto receiver = context.types()->getClass(receiverId);
         for (const auto& field : specializedInterface->getFields()) {
           receiver->addField(field.name, field.type, field.declarationId)
@@ -1779,8 +1781,8 @@ GenericSpecializer::instantiateGenericEnum(
           context, genericInfo->declarationId);
       context.enterTypeParamScope(
           typeParameterNames(genericInfo->typeParameters), typeArgs);
-      context.state().registerDeclarationDefinitionScope(instanceId,
-                                                         context.scope());
+      context.state().registerDeclarationDefinitionScope(
+          instanceId, &context.currentScope());
       for (const auto& variant : genericInfo->AST->getVariants()) {
         auto variantId =
             context.state().declarationRegistry.registerDeclaration(
@@ -1791,8 +1793,8 @@ GenericSpecializer::instantiateGenericEnum(
                 {},
                 context.declarationRegistry().getDeclarationId(
                     variant.declaration));
-        context.state().registerDeclarationDefinitionScope(variantId,
-                                                           context.scope());
+        context.state().registerDeclarationDefinitionScope(
+            variantId, &context.currentScope());
         specialized->addVariant(variant.name, variant.value, variantId);
         if (!variant.hasPayload()) {
           continue;

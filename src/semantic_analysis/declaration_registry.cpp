@@ -30,11 +30,115 @@
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/semantic_scope.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
 /** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
+
+std::shared_ptr<ScopeBindings> DeclarationRegistry::getModuleScopeBindings(
+    DeclarationId module) {
+  validateBindingModule(module);
+  auto& bindings = moduleScopeBindings_[module];
+  if (!bindings) {
+    bindings = std::make_shared<ScopeBindings>();
+  }
+  return bindings;
+}
+
+std::map<std::string, DeclarationId> DeclarationRegistry::getChildModules(
+    DeclarationId module) const {
+  std::map<std::string, DeclarationId> children;
+  for (auto it = moduleBindings_.lower_bound({module, ""});
+       it != moduleBindings_.end() && it->first.first == module; ++it) {
+    for (auto declaration : it->second) {
+      if (getSourceKind(declaration) == DeclarationKind::Module) {
+        children.emplace(it->first.second, declaration);
+      }
+    }
+  }
+  return children;
+}
+
+void DeclarationRegistry::validateBindingModule(DeclarationId module) const {
+  if (module && getSourceKind(module) != DeclarationKind::Module) {
+    logAndThrowError("Module binding requires a module declaration local ID");
+  }
+}
+
+void DeclarationRegistry::registerModuleAlias(DeclarationId module,
+                                              const std::string& name,
+                                              DeclarationId target) {
+  validateBindingModule(module);
+  if (!target || getSourceKind(target) != DeclarationKind::Module ||
+      name.empty()) {
+    logAndThrowError(
+        "Module alias requires a source name and a module declaration");
+  }
+  auto& candidates = moduleBindings_[{module, name}];
+  if (std::find(candidates.begin(), candidates.end(), target) ==
+      candidates.end()) {
+    candidates.push_back(target);
+  }
+}
+
+void DeclarationRegistry::registerModuleBinding(DeclarationId module,
+                                                const std::string& name,
+                                                DeclarationId declaration) {
+  validateBindingModule(module);
+  const auto& record = getDeclarationRecord(declaration);
+  if (name.empty()) {
+    logAndThrowError("Module binding requires a nonempty source name");
+  }
+  if (record.owner != module) {
+    logAndThrowError("Module binding requires a direct member of its module");
+  }
+  switch (record.getSourceKind()) {
+    case DeclarationKind::Module:
+    case DeclarationKind::Function:
+    case DeclarationKind::Class:
+    case DeclarationKind::Interface:
+    case DeclarationKind::Enum:
+    case DeclarationKind::Variable:
+    case DeclarationKind::Reference:
+    case DeclarationKind::Alias:
+      break;
+    default:
+      logAndThrowError("Declaration kind cannot introduce a module binding");
+  }
+  auto& candidates = moduleBindings_[{module, name}];
+  if (std::find(candidates.begin(), candidates.end(), declaration) ==
+      candidates.end()) {
+    candidates.push_back(declaration);
+  }
+}
+
+std::vector<DeclarationId> DeclarationRegistry::lookupModuleBindings(
+    DeclarationId module, const std::string& name) const {
+  validateBindingModule(module);
+  const auto found = moduleBindings_.find({module, name});
+  return found == moduleBindings_.end() ? std::vector<DeclarationId>{}
+                                        : found->second;
+}
+
+void DeclarationRegistry::retainModuleBindings(
+    const DeclarationRegistry& source) {
+  moduleBindings_.clear();
+  for (const auto& [key, candidates] : source.moduleBindings_) {
+    if (key.first &&
+        (!contains(key.first) ||
+         !entries_[getDeclarationPosition(key.first)].declaration)) {
+      continue;
+    }
+    for (auto declaration : candidates) {
+      if (contains(declaration) &&
+          entries_[getDeclarationPosition(declaration)].declaration) {
+        moduleBindings_[key].push_back(declaration);
+      }
+    }
+  }
+}
 
 bool DeclarationRegistry::isDeclarationDeclared(DeclarationId id) const {
   const auto state = getDeclarationState(id);

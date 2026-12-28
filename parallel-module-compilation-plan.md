@@ -142,52 +142,91 @@ DAG. Preserve valid recursion and report actual semantic dependency cycles.
 
 ### Scope ownership and name lookup
 
-The compilation session owns the published module hierarchy and top-level
-name bindings. Each module analysis context owns a separate private scope
-subtree rooted at a module-analysis scope. Function, block, and other temporary
-analysis scopes live beneath that private root. Do not attach these private
-scopes to a shared module scope's `children` collection.
+One compilation session is shared by all analysis tasks. Its declaration
+registry owns module records, their parent relationships, and the module name
+binding index. A binding maps `(module declaration local ID, source name)` to
+one or more declaration local IDs, including overloads. Nested modules are
+named declarations in their parent module. Source declarations outside explicit
+modules belong to the synthetic root module described above; preserve imported
+artifact boundaries. The index selects declarations; their records
+supply visibility, ownership, readiness, and contracts.
 
-For example, the `graphics` context owns the scopes for `draw` and `resize`,
-while the separate `graphics.text` context owns the scope for `layout`:
+Do not introduce a separate module-binding tree made of `SemanticScope`
+objects. `SemanticScope` represents lexical environments: files, invisible
+module fragments, declaration parameters, functions, and blocks. A fragment
+records its module declaration local ID and refers to registry-owned bindings;
+it does not copy the module's declarations. File-local using environments live
+in lexical scopes rather than a shared module scope filtered by the current
+analyzer's source-file ID. Preserve the existing import extent for repeated
+fragments in the same file, sharing their immutable file/module import
+environment where required.
+
+For example, `first.sun` defines private `app.secret`, while `second.sun`
+defines `app.run`, which calls `secret`:
 
 ```text
-Shared published module hierarchy
-  graphics: Color, draw, resize, text
-    graphics.text: layout
-
-graphics analysis context
-  private module-analysis scope -> shared graphics scope
-    draw function scope
-    resize function scope
-
-graphics.text analysis context
-  private module-analysis scope -> shared graphics.text scope
-    layout function scope
+Compilation session
+  Declaration registry
+    Module app
+      binding "secret" -> secret declaration local ID (private, owner app)
+      binding "run"    -> run declaration local ID (public, owner app)
+  Lexical scope tree
+    first.sun file scope
+      app fragment (module local ID -> registry)
+        using bindings for this file/module
+        secret function scope
+          body block
+    second.sun file scope
+      app fragment (same module local ID -> registry)
+        using bindings for this file/module
+        run function scope
+          body block
 ```
 
-`SemanticContext::currentScope_` always points into its context's private
-subtree, starting at its private module-analysis root. Entering and leaving
-scopes updates only that context. The subtree belongs to the module analysis
-task, not to an operating-system thread. Each private context is used by only
-one task at a time. Specializations checked by another module's task have
-separate private contexts rather than borrowing this module's analysis scopes.
-Function-body analysis runs synchronously without suspension or continuations.
+Lookup of `secret` from `run` starts with local and parameter bindings, then
+consults the registry's bindings for `app`. Both declarations belong to `app`,
+so private access is allowed even though their files differ. Lookup never
+searches the other fragment's body scopes or imports. A file-local `using`
+from `first.sun` does not become visible in `second.sun`. A child module can
+read an outer module's bindings without waiting for the outer task's bodies.
+Preserve current shadowing, import precedence, ambiguity diagnostics, and
+visibility rules throughout this migration.
 
-Lookup searches private lexical bindings and then follows a read-only reference
-to the published module scope and its enclosing scopes, preserving current
-shadowing, visibility, and import precedence. Scope bindings identify declarations;
-the shared registries supply their ready contracts. A child module can therefore
-look up an outer module's type without accessing the outer context's private
-subtree or waiting for the outer worker to finish its bodies.
+The session can own one logical lexical tree. Establish the file/fragment
+structure before dispatch; each task exclusively extends the body subtrees it
+owns. A logical-module task may own bodies in several files, while a nested
+module is a separate task. No two tasks append to the same parent scope's
+`children` collection. Shared lexical environments and registry module bindings
+are read-only to body workers. Independently constructed specialization scopes
+are retained under their responsible task and reference the definition's
+lexical environment without attaching children to it.
 
-Preserve the lexical/file import context of each reopened module fragment and
-each template definition. Visibility checks receive the requesting context;
-shared scope records must not retain one worker's mutable access context.
-Published module bindings and parent links are read-only to workers. Generated
-declarations/types go through the synchronized publication APIs; publishing a
-registry entry does not automatically add a source-visible name to a module.
-Publish any required synthetic module records through the session before use.
+Each task has a private `SemanticContext` holding its current scope, class,
+source location, and analysis flags, plus private expression facts, temporary
+syntax, and body construction data. Tasks share session registries and the
+specialization service, not the entire mutable `SemanticAnalysisState` as it
+exists today. Contexts and working data belong to tasks, not operating-system
+threads; one worker may execute several tasks over time. Each context is used
+by only one task at a time. Body analysis remains synchronous.
+
+The starting lexical environment identifies the module of the code being
+analyzed and its imports. Preserve that environment's access rules while probing
+qualified names or imported modules; finding a candidate in another module
+must not grant that module's private privileges. A specialization retains its
+definition's file/fragment and parameter environment regardless of the calling
+module. Diagnostics still retain source locations, and contract reads still
+need session registry access. The current explicit `AccessContext` parameter
+is an intermediate compatibility boundary, not a requirement to keep active-file
+import filtering after lexical environments carry that information.
+
+Register source-visible module bindings explicitly during declaration
+preparation and freeze those bindings before body dispatch. Reserving or
+publishing a generated declaration does not automatically expose its name.
+Body-local names remain lexical bindings even when their declarations live in
+the registry. Any required late synthetic module or source-visible binding must
+use a separate synchronized publication path with explicit ownership. Preserve
+canonical identities, overload ordering, duplicate-name checks, and imported
+binding reuse; module-name indexing does not replace contract readiness checks.
 
 ### Debug scope dumps
 
@@ -200,10 +239,10 @@ specialization checked by B on behalf of A, the module association is A's
 definition ownership, not B's analysis responsibility.
 
 After successful analysis, or after cancellation and joining workers on an
-error, pass the published module hierarchy and retained contexts to the dumper.
-Walk modules in stable order, associate contexts by module declaration local ID,
-and render their private scopes beneath the corresponding module. Render nested
-modules from the shared hierarchy once. Render outer-scope and declaration
+error, pass registry module records and the retained lexical scopes and contexts
+to the dumper. Walk modules in stable order, associate file fragments and body
+contexts by module declaration local ID, and render their private scopes beneath
+the corresponding module. Render nested modules from registry ownership once. Render outer-scope and declaration
 references as links, without recursively copying their targets or duplicating
 top-level declarations already represented by a private body scope.
 
@@ -222,7 +261,8 @@ snapshots as a separate feature.
 ### Shared state and publication
 
 Introduce a compilation session that owns concurrent declaration and type
-registries, specialization requests, and module results. Each module task owns
+registries, module name bindings in the declaration registry, specialization
+requests, and module results. Each module task owns
 its scope stack, expression facts, temporary syntax, semantic body construction,
 borrow-checker state, and LLVM state. Do not make the entire existing
 `SemanticAnalysisState` shared by placing a mutex around it.
@@ -265,8 +305,8 @@ declarations and types, without rebuilding a whole-program contract snapshot.
 ### Driver coordination and completion
 
 `Driver` owns the compilation session and one bounded compilation worker pool.
-The session owns published scopes, registries, specialization request records,
-and retained module and specialization contexts/results. The driver prepares
+The session owns registries and module bindings, retained lexical environments,
+specialization request records, and module and specialization contexts/results. The driver prepares
 contracts, submits module tasks, joins their source and generated work, advances
 to native compilation, validates results, links, and invokes debug dumping.
 Workers never recursively invoke the driver's whole compilation pipeline.
@@ -294,9 +334,9 @@ contracts. C neither repeats body analysis nor waits for B's body checking. If
 C arrives before contract publication, it waits only for that contract. A's
 ordinary module task can still be running throughout this sequence.
 
-B analyzes the specialization in its own private construction context rooted
-at A's definition-site scope; it never enters A's mutable module analysis
-context. The completed definition belongs to A for emission. If B's body
+B analyzes the specialization in its own private construction context whose
+scopes reference A's definition-site lexical environment. It never mutates A's
+body scopes or enters A's mutable module analysis context. The completed definition belongs to A for emission. If B's body
 analysis fails after C has reused the contract, the session fails and no final
 artifact is published. Contract reuse does not imply body-checking success.
 
@@ -348,9 +388,11 @@ cycle detection for synchronous specialization requests.
 Scheduling policy: required specialization bodies belong to the requesting
 analysis task, while their generated definitions retain the generic origin's
 module ownership. The existing serial per-module queues and bounded drains
-below describe serial staging. The next steps are private specialization
-contexts and independent contract publication, with body work staying on the
-requesting task.
+below describe serial staging. The next steps are registry-owned module name
+bindings and file/fragment lexical environments, followed by private
+specialization contexts and independent contract publication. Body work stays
+on the requesting task. The explicit-context lookup migration is an intermediate
+fix; the registry and lexical-scope design above is the accepted target.
 
 Current progress: phase 1 is in progress. The serial analyzer has timed phases,
 body-entry guards, and an explicit queued specialization-body drain. Module
@@ -593,6 +635,47 @@ Exercise source, imported, and specialized declarations through it. The mileston
 is a complete usable top-level contract layer, not merely concurrent traversal
 of the current whole-program analyzer.
 
+### 1a. Move module bindings into the registry and preserve lexical fragments
+
+Complete this migration serially before enabling concurrent body analysis:
+
+1. Add explicit module-name registration and lookup to `DeclarationRegistry`,
+   keyed by module declaration local ID and source name. Reuse its module
+   identity and ownership records. Cover overload sets, aliases, nominal types,
+   globals, nested modules, synthetic root bindings, and imported declarations.
+   Repeated registration of the same declaration must not duplicate a binding;
+   conflicting names retain existing diagnostics. Reservation alone must not
+   expose generated or body-local declarations to module lookup.
+2. Route module-level name registration and lookup through that index. Remove
+   the corresponding authoritative name tables from module scopes once each
+   lookup path is migrated; do not keep two independently mutable copies.
+   Keep all name lookup traversal in `SemanticScope`. Scopes borrow the session
+   registry at construction and access shared module bindings internally; do not
+   introduce a separate name resolver or duplicate module name tables.
+   Keep parameters and locals in lexical scope tables. Preserve registry copy,
+   snapshot, and publication behavior for every index that is retained there.
+3. Preserve a lexical environment for each source file/module fragment through
+   parsing, reopening, imports, and AST merging. Logical modules remain the
+   compilation units; preserving fragments must not duplicate their declarations
+   or change source ordering. Introduce invisible file/fragment `SemanticScope`
+   records linked to registry module local IDs, with existing file-local import
+   semantics and no additional namespace or visibility boundary.
+4. Bind declaration preparation and bodies to their retained lexical environment.
+   Specializations reference the definition environment, including parameter and
+   lifetime bindings. Replace active-file import filtering only after equivalent
+   lexical lookup is covered. Retain source information for diagnostics and
+   dumps. Keep private access based on the module of the analyzed code while
+   searching another module's bindings.
+5. Establish the lexical skeleton before dispatch and separate task-owned body
+   scope construction from read-only definition environments. Adapt scope dumps
+   to registry module ownership and retained lexical scopes. Split shared session
+   data from task-private construction data before adding workers.
+
+The first implementation slice is the serial registry module-binding API and its
+registration/lookup callers. Test cross-file private access, file-local import
+isolation, nested and reopened fragments, and definition-site specialization
+lookup before replacing the current scope representation.
+
 ### 2. Implement concurrent registries and specialization coordination
 
 Introduce explicit APIs for `reserve`, `lookup`, `publishContract`, `publishBody`,
@@ -673,11 +756,13 @@ module's syntax, scopes, type descriptions, or body records. Newly discovered
 specializations are requests to the shared service, not direct calls into another
 worker's analyzer. Buffer diagnostics and report them in stable source order.
 
-Refactor scope entry/exit so private scopes are owned by the module analysis
-context, with a read-only lookup boundary to published module scopes. Adapt the
-scope-tree dumper to the retained-context interface above. Keep specialization
-construction scopes private to their task and associate them with the owning
-module for rendering; they never become shared mutable scope-tree branches.
+Build on the registry binding and lexical-fragment migration. Scope entry/exit
+changes only the task context, and body scopes extend only task-owned subtrees
+of the lexical tree. Module lookup reads registry bindings; imports come from
+the retained lexical environment. Keep specialization construction scopes private
+to their task, referencing their definition environment without extending it.
+Use the retained-context dump interface above to associate them with their
+definition-owner module.
 
 Replace the downstream assumption that every consumer needs a complete, immutable
 whole-program `SemanticUnit`. Add an immutable module-body view referencing the
@@ -778,9 +863,16 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
   forward references, mutual calls, and actual type/constant dependency cycles.
 - Inner-module lookup of outer types while the outer module's body task is
   unfinished, preserving private-name access rules, shadowing, and per-file imports.
+- Registry module-binding lookup with overloads, repeated registrations,
+  conflicting names, import reuse, and isolated copies/snapshots. Generated
+  declaration reservation must not create source-visible module names.
+- Private names shared across files in one module, while file-local imports
+  remain isolated. Preserve same-file reopened-fragment import extent and
+  source order when retaining fragments through AST merging.
 - Private scope ownership and independent `currentScope_` values, including
   specialization contexts on a different worker from their defining module,
-  with no concurrent context use or private children attached to shared scopes.
+  with no concurrent context use or mutation of shared lexical environments.
+  Qualified/imported lookup must retain the starting module's access rights.
 - Deterministic combined scope dumps after workers join, covering nested and
   reopened modules, specialization contexts, and links without duplicate nodes.
 - Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
@@ -850,6 +942,10 @@ counts, native-unit counts, preparation time,
 executable size, and runtime checks. Include a large module, many tiny modules,
 and skewed module sizes to expose the limits of module-level concurrency. Include
 small programs, `sun_ui`, `sun_plot`, and the benchmark runner as real-program checks.
+For the scope migration, measure many reopened fragments and many file-local
+imports: count scope allocations, retained memory, and lookup time. Check that
+fragments do not copy module declaration tables or repeatedly search the same
+module through different lookup paths.
 Measure sustained runtime workloads as well as tiny generated checksum programs.
 
 Use these initial engineering gates for promotion to the default; they are
@@ -1305,3 +1401,113 @@ pass, with six tests skipped and two disabled. Existing generic-method scope
 and declaration-identity regressions also pass. Focused checks ran inside the
 sandbox; the full build and suite used access outside it for native linking
 and execution. Compiler caching was disabled for the build.
+
+### Pass the requesting context to scope lookup
+
+Scope lookup and context-dependent registration now receive an explicit
+`AccessContext`. Shared scope records no longer retain an analyzer pointer.
+Visibility checks, file-local using selection, callable reads, and diagnostics
+therefore use the requesting analyzer even when it enters a scope registered by
+another analyzer. Lookup helpers preserve that context while traversing lexical
+parents, imports, and qualified module names.
+
+Regression coverage uses separate analyzers over shared bindings to check
+private access in both directions, different source files in one reopened module,
+and a deferred specialization body calling a private definition-site helper.
+Existing variable-registration tests now supply registered declaration local IDs
+and an explicit context rather than relying on unfiltered standalone scopes.
+
+This removes the scope tree's implicit access-context dependency. Scope ownership
+and specialization construction remain serial and shared; private specialization
+contexts, immutable contract publication, synchronized registries, and module
+workers remain outstanding. No end-to-end speedup has been measured.
+
+Validation: the full build, eight focused checks, and full CTest suite pass,
+with six tests skipped and two disabled. Focused checks ran inside the sandbox;
+the build and full suite used access outside it for native linking and execution.
+Compiler caching was disabled for the build.
+
+
+### Registry-owned module bindings and scope-owned lookup
+
+`DeclarationRegistry` owns explicit bindings from module local ID and source
+name to declaration local IDs, preserving candidate order for overloads.
+Registration validates identities and ownership, ignores repeated registration
+of the same local ID, and leaves language-specific collision checks to scopes.
+Reserving a declaration does not bind its name. Distinct parents keep `a.b` and
+`c.b` separate; an absent module local ID selects the source root.
+
+Every scope borrows its session registry through a required constructor reference.
+The registry must outlive the scope tree. Nominal and alias registration and
+lookup use that reference internally. Parent and import traversal, candidate
+selection, shadowing, and visibility remain in `SemanticScope`. Requesting access
+context and retained analysis facts stay explicit where needed.
+
+Module and root nominal and alias bindings use the registry; lexical names stay
+in scope-owned maps. Prepared targets for named and unnamed `declare` requests
+live in `SemanticAnalysisState`, keyed by declaration local ID. Separate analyzers
+reuse these targets; pending aliases resolve in their definition scope with
+forward-reference and cycle diagnostics. Preparation also constructs the semantic
+record when a builder reuses a target prepared before construction was enabled.
+Scope HTML derives alias entries from prepared targets and definition scopes.
+
+Published units and interrupted snapshots copy only bindings whose module and
+member records are retained. Tests cover explicit registration, candidate order,
+invalid identities and ownership, nested module identity, shared nominal and
+alias lookup, collisions, local alias shadowing, publication isolation, and scope
+dumps. The shared alias test covers pending-to-prepared identity preservation
+without manually populating the prepared-target cache.
+
+Callable and global bindings, module scope navigation, task-private construction
+state, and concurrent workers remain outstanding.
+Candidate lookup still returns an independent list. Registry borrowing does not
+provide synchronization, and no compilation speedup has been measured.
+
+Validation after cleanup: the full build, 23 focused checks, and full CTest suite
+pass, with six tests skipped and two disabled. Build and execution checks used
+access outside the sandbox for native linking and execution; compiler caching
+was disabled.
+
+
+### Retain lexical module fragments and derive variable access from lexical origin
+
+Each source file now owns an invisible `FileScope`, with module fragments below
+it. There is no shared module scope. Fragments of the same module share a local
+ID and borrow registry-owned analysis-time symbol tables for functions, globals,
+and nominal type views. These frontend tables are not published declaration
+records and are excluded from semantic-unit copies. Imports, parent links, and
+lexical children belong exclusively to their fragment. Same-file reopened
+modules reuse the file's fragment, retaining existing import extent.
+
+Declaration preparation retains the defining fragment. Function, class, block,
+and parameter scopes preserve that environment through parent links; partial
+class members retain their source file without losing enclosing type parameters.
+Module navigation uses registry identities, including the parent module local
+ID, so `a.b` and `c.b` remain different modules. Imported module aliases bind
+the target local ID under their source spelling without changing its canonical
+owner, including when a nested module is imported into a different namespace.
+
+Variable lookup accepts a name and optional diagnostic location, without
+`AccessContext`. It derives the requesting module from its lexical origin and
+keeps it while traversing imports and qualified names. The context wrapper only
+supplies the diagnostic location. `currentScope()` and `scope()` expose the
+active lexical scope directly; source-file guards select fragments on namespace
+entry, and ordinary exit follows the lexical parent. Callable and type APIs
+retain their existing context-based contract services.
+
+File nodes do not affect qualified names or module privacy. Literal generated
+variadic names such as `args.0` remain lexical bindings. Focused regressions cover
+separate file imports, renamed variable imports, retained function environments,
+private variables shared across files, and denial from an unrelated module.
+The debug scope tree displays file nodes and aliases at their definition sites.
+
+This remains serial: creating fragments and mutating registry-owned frontend
+views must finish before concurrent readers are introduced. Task-private
+construction state and worker scheduling remain outstanding.
+
+Validation: the full build and complete CTest suite pass after this migration
+(zero failures, six skipped tests, two disabled tests). Regression coverage
+includes conflicting imports in primary and partial-class files, imported module
+aliases that change namespace depth, cross-file private access, and independent
+module fragment parents and imports. Parallel execution remains unimplemented;
+this validation establishes serial behavior, not a compilation speedup.

@@ -333,7 +333,7 @@ size_t TypeResolver::resolveArrayDimension(
     info = ctx_.lookupQualifiedVariable(name);
   } else {
     sema_.declarations().ensureGlobalAnalyzed(name);
-    info = ctx_.currentScope().lookupVariable(name);
+    info = ctx_.lookupVariable(name);
   }
   if (!info) {
     reject("is not the name of a constant that is visible here");

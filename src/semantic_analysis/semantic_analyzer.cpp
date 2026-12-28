@@ -209,7 +209,7 @@ void SemanticAnalyzer::prepareGenerated(const ExprAST& expression,
           owner ? registry.getDeclarationRecord(owner).module : DeclarationId{},
           origin);
   if (const auto id = registry.getDeclarationId(expression)) {
-    ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+    ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
   }
 }
 

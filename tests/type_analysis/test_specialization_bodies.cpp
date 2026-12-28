@@ -15,6 +15,7 @@
 #include "ast/declare_type_ast.h"
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
+#include "ast/module_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
 #include "driver/execution_utils.h"
@@ -201,7 +202,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReadsContractWithoutRetainedSyntax) {
       public declare function convert(value: i32) i64;
     }
   )");
-  const auto id = context.currentScope().lookupQualifiedFunction("api.convert");
+  const auto id =
+      context.currentScope().lookupQualifiedFunction(context, "api.convert");
   ASSERT_TRUE(id);
   results->declarations.erase(id);
   EXPECT_EQ(results->getCallableParamTypes(id),
@@ -385,7 +387,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass(context).run(*tree);
   auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[1]);
-  auto* definitionScope = context.scope();
+  auto* definitionScope =
+      &context.scope()->getFileScope(function.getSourceFileId());
   ASSERT_EQ(results
                 ->getDeclarationConstruction(
                     results->declarationRegistry.getDeclarationId(
@@ -394,7 +397,10 @@ TEST_F(TypeAnalysis_SpecializationBodies,
             definitionScope);
   SemanticContext::ScopeSwitchGuard restore(context, context.scope());
   context.enterScope();
-  context.currentScope().typeAliases["Number"] = Types::Int64();
+  const auto localAlias = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Alias, "Number");
+  context.currentScope().registerTypeAliasDeclaration("Number", localAlias);
+  results->preparedTypeDeclarations.emplace(localAlias, Types::Int64());
   auto* requestingScope = context.scope();
   auto signature = analyzer.declarations().resolveCallableInputs(function);
   ASSERT_EQ(signature.paramTypes.size(), 1u);
@@ -904,6 +910,45 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int32());
   EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
+}
+
+/** Local alias shadowing leaves the module's source-name binding unchanged. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       LocalAliasesDoNotReplaceModuleBindings) {
+  parse(R"(
+    /** Shares one module alias while keeping function aliases lexical. */
+    module app {
+      declare Number = i32;
+      /** A local alias has its own declaration and prepared target. */
+      function run() i32 {
+        declare Number = i64;
+        var value: Number = 1;
+        return 0;
+      }
+    }
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  const auto module = static_cast<ModuleScope*>(scope)->declarationId;
+  const auto aliases =
+      results->declarationRegistry.lookupModuleBindings(module, "Number");
+  ASSERT_EQ(aliases.size(), 1u);
+  EXPECT_EQ(results->preparedTypeDeclarations.at(aliases.front()),
+            Types::Int32());
+  DeclarationId local;
+  for (const auto& [id, type] : results->preparedTypeDeclarations) {
+    if (id != aliases.front()) {
+      ASSERT_FALSE(local);
+      local = id;
+      EXPECT_EQ(type, Types::Int64());
+    }
+  }
+  ASSERT_TRUE(local);
+  EXPECT_NE(results->declarationRegistry.getDeclarationRecord(local).owner,
+            module);
+  EXPECT_EQ(program->declarations().lookupModuleBindings(module, "Number"),
+            aliases);
 }
 
 /** Reserving aliases must still reject distinct declarations of one name. */
@@ -1619,6 +1664,215 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
       typeB);
   EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
   EXPECT_FALSE(generics.hasQueuedSpecializations());
+}
+
+/** Shared bindings use the requesting analyzer's visibility context. */
+TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
+  prepare(R"(
+    module A {
+      /** Visible only from A and its descendants. */
+      function hidden() i32 { return 7; }
+    }
+    module B {}
+  )",
+          true);
+  SemanticAnalyzer requester{results};
+  auto* scopeA = context.lookupModuleScope("A");
+  auto* scopeB = context.lookupModuleScope("B");
+  ASSERT_NE(scopeA, nullptr);
+  ASSERT_NE(scopeB, nullptr);
+  SemanticContext::ScopeSwitchGuard originalScope(context, scopeB);
+  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
+                                                    scopeA);
+  EXPECT_TRUE(requester.context().lookupFunction("hidden", {}));
+  EXPECT_THROW(context.lookupQualifiedFunction("A.hidden"),
+               sun::support::SunError);
+  EXPECT_EQ(context.scope(), scopeB);
+  EXPECT_EQ(requester.context().scope(), scopeA);
+  {
+    SemanticContext::ScopeSwitchGuard originalAccess(context, scopeA);
+    SemanticContext::ScopeSwitchGuard requestingAccess(requester.context(),
+                                                       scopeB);
+    EXPECT_TRUE(context.lookupFunction("hidden", {}));
+    EXPECT_THROW(requester.context().lookupQualifiedFunction("A.hidden"),
+                 sun::support::SunError);
+  }
+}
+
+/** Reopened module bindings select the requesting analyzer's source file. */
+TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
+  prepare(R"(
+    module First {
+      /** First file's imported contract. */
+      public function value() i32 { return 1; }
+      /** First file's nominal type. */
+      public class Value {}
+    }
+    module Second {
+      /** Second file's imported contract. */
+      public function value() i64 { return 2; }
+      /** Second file's nominal type. */
+      public class Value {}
+    }
+    module Shared {}
+  )",
+          true);
+  auto* shared = context.lookupModuleScope("Shared");
+  ASSERT_NE(shared, nullptr);
+  SemanticContext::ScopeSwitchGuard originalScope(context, shared);
+  SemanticContext::SourceFileGuard originalFile(context, 11);
+  context.addUsingBinding(
+      UsingBinding::wildcard(context.lookupModuleScope("First")));
+  context.addUsingStatement(UsingStatementInfo("First", "*"));
+  {
+    SemanticContext::SourceFileGuard secondFile(context, 22);
+    context.addUsingBinding(
+        UsingBinding::wildcard(context.lookupModuleScope("Second")));
+    context.addUsingStatement(UsingStatementInfo("Second", "*"));
+  }
+  SemanticAnalyzer requester{results};
+  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
+                                                    shared);
+  SemanticContext::SourceFileGuard requestingFile(requester.context(), 22);
+  const auto first = context.lookupFunction("value", {});
+  const auto second = requester.context().lookupFunction("value", {});
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  EXPECT_NE(first, second);
+  EXPECT_EQ(context.readCallable(*first).returnType, Types::Int32());
+  EXPECT_EQ(requester.context().readCallable(*second).returnType,
+            Types::Int64());
+  EXPECT_EQ(requester.context().getAllFunctions("value"),
+            std::vector<DeclarationId>{*second});
+  const auto statements = requester.context().getActiveUsingStatements();
+  ASSERT_EQ(statements.size(), 1u);
+  EXPECT_EQ(statements.front().namespacePath, "Second");
+  EXPECT_EQ(requester.context().resolveNameWithUsings("value").display(),
+            "Second.value");
+  EXPECT_EQ(requester.context().lookupClass("Value"),
+            context.lookupClass("Second.Value"));
+  EXPECT_EQ(context.currentSourceFileId(), 11u);
+}
+
+/** Retained file environments select imports without an active access context.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
+  parse(R"(
+    /** First file's imported value. */
+    module First { public var value: i32 = 1; }
+    /** Second file's imported value. */
+    module Second { public var value: i64 = 3; }
+    /** Reopened namespace with file-specific imports. */
+    module Shared {}
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* shared = context.lookupModuleScope("Shared");
+  auto* first = context.lookupModuleScope("First");
+  auto* second = context.lookupModuleScope("Second");
+  ASSERT_NE(shared, nullptr);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  SemanticContext::ScopeSwitchGuard scope(context, shared);
+  SemanticScope* body = nullptr;
+  {
+    SemanticContext::SourceFileGuard file(context, 11);
+    context.addUsingBinding(UsingBinding("local", first, "value"));
+    context.enterScope(ScopeType::Function);
+    body = context.scope();
+    context.exitScope();
+  }
+  {
+    SemanticContext::SourceFileGuard file(context, 22);
+    context.addUsingBinding(UsingBinding("local", second, "value"));
+  }
+  auto& firstFile = shared->getFileScope(11);
+  auto& secondFile = shared->getFileScope(22);
+  EXPECT_NE(&firstFile, &secondFile);
+  EXPECT_EQ(firstFile.getType(), ScopeType::Module);
+  EXPECT_EQ(secondFile.getType(), ScopeType::Module);
+  EXPECT_EQ(firstFile.parent, &context.rootScope().getFileScope(11));
+  EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(22));
+  EXPECT_EQ(firstFile.getEnclosingModuleId(),
+            secondFile.getEnclosingModuleId());
+  EXPECT_EQ(body->parent, &firstFile);
+  EXPECT_EQ(firstFile.lookupVariable("local"), first->lookupVariable("value"));
+  EXPECT_EQ(secondFile.lookupVariable("local"),
+            second->lookupVariable("value"));
+  EXPECT_EQ(body->lookupVariable("local"), first->lookupVariable("value"));
+  EXPECT_TRUE(shared->usingBindings.empty());
+}
+
+/** File boundaries preserve module privacy and retained definition origins. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FileScopesShareModulePrivateVariables) {
+  parse(R"(
+    /** Both declarations belong to this module despite different source files. */
+    module app {
+      var secret: i32 = 7;
+      /** Resolves a private variable from the other file. */
+      function read() i32 { return secret; }
+    }
+  )");
+  const auto& module =
+      static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
+  auto& variable = *module.getBody().getBody()[0];
+  auto& function = *module.getBody().getBody()[1];
+  variable.setSourceFileId(11);
+  function.setSourceFileId(22);
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  auto& declarations = results->declarationRegistry;
+  EXPECT_EQ(results->getDeclarationDefinitionScope(
+                declarations.getDeclarationId(variable)),
+            &scope->getFileScope(11));
+  EXPECT_EQ(results->getDeclarationDefinitionScope(
+                declarations.getDeclarationId(function)),
+            &scope->getFileScope(22));
+  auto* secret = scope->getFileScope(11).lookupVariable("secret");
+  ASSERT_NE(secret, nullptr);
+  EXPECT_EQ(scope->getFileScope(22).lookupVariable("secret"), secret);
+  const auto* qualified = scope->getFileScope(22).lookupVariable("app.secret");
+  ASSERT_NE(qualified, nullptr);
+  EXPECT_EQ(qualified->declarationId, secret->declarationId);
+  EXPECT_THROW(
+      context.rootScope().getFileScope(22).lookupVariable("app.secret"),
+      sun::support::SunError);
+}
+
+/** Deferred bodies use definition-site access even on a different analyzer. */
+TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
+  prepare(R"(
+    module A {
+      /** Private helper used only by the template body. */
+      function hidden() i32 { return 7; }
+      /** Its body is checked by the analyzer requesting the instance. */
+      public function fetch<T>() i32 { return hidden(); }
+    }
+    module B {}
+  )",
+          true);
+  DeclarationId generic;
+  {
+    SemanticContext::ScopeSwitchGuard definitionScope(
+        context, context.lookupModuleScope("A"));
+    generic = context.lookupGenericFunction("fetch");
+  }
+  ASSERT_TRUE(generic);
+  auto* scopeB = context.lookupModuleScope("B");
+  SemanticContext::ScopeSwitchGuard originalScope(context, scopeB);
+  SemanticAnalyzer requester{results};
+  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
+                                                    scopeB);
+  requester.builder().setConstructionEnabled(true);
+  const auto instance = analyzer.generics().instantiateGenericFunction(
+      requester, generic, {Types::Int32()});
+  ASSERT_TRUE(instance);
+  EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(requester),
+            1u);
+  EXPECT_TRUE(requester.builder().getCallableBody(*instance));
+  EXPECT_EQ(context.scope(), scopeB);
+  EXPECT_EQ(requester.context().scope(), scopeB);
 }
 
 /** A nested lambda publishes the enclosing binder selected by lexical lookup.

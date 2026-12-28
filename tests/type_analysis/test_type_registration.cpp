@@ -6,6 +6,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "parsing/parser.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
@@ -13,6 +14,7 @@
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/error.h"
@@ -225,9 +227,78 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
    * @return The accessible binding, if present.
    */
   std::optional<TypeDeclarationLookup> lookup(const std::string& name) {
-    return context.scope()->lookupTypeDeclaration(name, *results);
+    return context.scope()->lookupTypeDeclaration(context, name, *results);
   }
 };
+
+/** Separate module fragments discover the same registry-owned nominal name.
+ */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       ModuleFragmentsShareNominalBindings) {
+  prepare(R"(
+    /** Owns a private type that both fragments may resolve. */
+    module app {
+      /** Its unresolved field must not prevent name registration. */
+      class Item { var field: Missing; }
+    }
+  )");
+  auto* original = context.lookupModuleScope("app");
+  ASSERT_NE(original, nullptr);
+  const auto module = static_cast<ModuleScope*>(original)->declarationId;
+  auto& another = original->getFileScope(0);
+  ASSERT_NE(&another, original);
+  SemanticContext::ScopeSwitchGuard scope(context, &another);
+  const auto binding = lookup("Item");
+  ASSERT_TRUE(binding);
+  EXPECT_EQ(binding->definitionScope,
+            &original->getFileScope(binding->syntax->getSourceFileId()));
+  EXPECT_EQ(results->declarationRegistry.lookupModuleBindings(module, "Item"),
+            std::vector<DeclarationId>{binding->declaration});
+  EXPECT_NO_THROW(
+      another.registerTypeDeclaration("Item", binding->declaration, "class"));
+  const auto conflicting = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Enum, "Item", module, module);
+  EXPECT_THROW(another.registerTypeDeclaration("Item", conflicting, "enum"),
+               sun::support::SunError);
+  EXPECT_EQ(lookup("Item")->declaration, binding->declaration);
+}
+
+/** A separate module fragment resolves forward aliases in their definition
+ * scope.
+ */
+TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
+  prepare(R"(
+    /** Owns the alias environment retained by the declaration. */
+    module app {
+      declare Number = Later;
+      declare Later = i32;
+    }
+  )");
+  auto* original = context.lookupModuleScope("app");
+  ASSERT_NE(original, nullptr);
+  const auto module = static_cast<ModuleScope*>(original)->declarationId;
+  auto& another = original->getFileScope(0);
+  ASSERT_NE(&another, original);
+  SemanticContext::ScopeSwitchGuard scope(context, &another);
+  const auto pending = lookup("Number");
+  ASSERT_TRUE(pending);
+  ASSERT_NE(pending->syntax, nullptr);
+  EXPECT_EQ(pending->definitionScope,
+            &original->getFileScope(pending->syntax->getSourceFileId()));
+  SemanticAnalyzer requester(results);
+  SemanticContext::ScopeSwitchGuard requestScope(requester.context(), &another);
+  EXPECT_EQ(requester.declarations().resolveTypeAlias("Number"),
+            sun::types::Types::Int32());
+  EXPECT_EQ(requester.context().scope(), &another);
+  EXPECT_EQ(context.findTypeAlias("Number"), sun::types::Types::Int32());
+  const auto ready = lookup("Number");
+  ASSERT_TRUE(ready);
+  EXPECT_EQ(ready->declaration, pending->declaration);
+  EXPECT_EQ(ready->kind, DeclarationKind::Alias);
+  EXPECT_EQ(ready->syntax, nullptr);
+  EXPECT_EQ(results->declarationRegistry.lookupModuleBindings(module, "Number"),
+            std::vector<DeclarationId>{pending->declaration});
+}
 
 /** A reserved identity is enough to find a class before creating its type. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup,
@@ -243,7 +314,8 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   EXPECT_EQ(found->declaration, id);
   EXPECT_EQ(found->kind, DeclarationKind::Class);
   EXPECT_EQ(found->syntax, syntax);
-  EXPECT_EQ(found->definitionScope, context.scope());
+  EXPECT_EQ(found->definitionScope,
+            &context.scope()->getFileScope(syntax->getSourceFileId()));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Registered);
   EXPECT_EQ(context.lookupClass("Item"), nullptr);
@@ -261,7 +333,8 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Enum);
-  EXPECT_EQ(found->definitionScope, context.scope());
+  EXPECT_EQ(found->definitionScope,
+            &context.scope()->getFileScope(found->syntax->getSourceFileId()));
 }
 
 /** A bound type parameter prevents lookup from inspecting an outer template. */
@@ -277,21 +350,6 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
   EXPECT_EQ(found->definitionScope, context.scope());
 }
 
-/** A completed source alias keeps its identity without requesting its syntax.
- */
-TEST_F(TypeAnalysis_TypeDeclarationLookup, ResolvedAliasRetainsIdentity) {
-  prepare("declare Number = i32;");
-  const auto unresolved = lookup("Number");
-  ASSERT_TRUE(unresolved);
-  EXPECT_EQ(unresolved->syntax, tree->getBody().front().get());
-  context.currentScope().declareTypeAlias("Number", sun::types::Types::Int32());
-  const auto resolved = lookup("Number");
-  ASSERT_TRUE(resolved);
-  EXPECT_EQ(resolved->declaration, unresolved->declaration);
-  EXPECT_EQ(resolved->kind, DeclarationKind::Alias);
-  EXPECT_EQ(resolved->syntax, nullptr);
-}
-
 /** A renamed import is available only in the file that introduced it. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   prepare(R"(
@@ -301,14 +359,17 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   )");
   auto* source = context.lookupModuleScope("source");
   UsingBinding binding("LocalItem", source, "Item");
-  binding.sourceFileId = 1;
-  context.currentScope().usingBindings.push_back(binding);
+  {
+    SemanticContext::SourceFileGuard file(context, 1);
+    context.addUsingBinding(binding);
+  }
   EXPECT_FALSE(lookup("LocalItem"));
   SemanticContext::SourceFileGuard file(context, 1);
   const auto found = lookup("LocalItem");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Class);
-  EXPECT_EQ(found->definitionScope, source);
+  EXPECT_EQ(found->definitionScope,
+            &source->getFileScope(found->syntax->getSourceFileId()));
   const auto* generic = context.lookupGenericClass("LocalItem");
   ASSERT_TRUE(generic);
   EXPECT_EQ(generic->declarationId, found->declaration);
@@ -347,13 +408,15 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   context.enterScope();
   for (const auto& node : tree->getBody()) {
     const auto id = results->declarationRegistry.getDeclarationId(*node);
-    EXPECT_EQ(results->getDeclarationDefinitionScope(id), definingScope);
+    EXPECT_EQ(results->getDeclarationDefinitionScope(id),
+              &definingScope->getFileScope(node->getSourceFileId()));
     if (node.get() != &module) {
       EXPECT_EQ(results->getDeclarationConstruction(id).syntax, node.get());
     }
   }
   const auto nestedId = results->declarationRegistry.getDeclarationId(nested);
-  EXPECT_EQ(results->getDeclarationDefinitionScope(nestedId), nestedScope);
+  EXPECT_EQ(results->getDeclarationDefinitionScope(nestedId),
+            &nestedScope->getFileScope(nested.getSourceFileId()));
   EXPECT_EQ(results->getDeclarationConstruction(nestedId).syntax, &nested);
 }
 

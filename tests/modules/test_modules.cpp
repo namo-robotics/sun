@@ -2394,17 +2394,20 @@ TEST(Modules, global_shadowing_is_independent_of_order) {
 /** Keeps library lexical lookup inside its bundle while retaining file imports.
  */
 TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
+  auto state =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  sun::semantic_analysis::SemanticContext context(state);
   using namespace sun::semantic_analysis;
-  GlobalScope program;
-  program.declareVariable("consumer", nullptr);
+  GlobalScope program(state->declarationRegistry);
+  program.declareVariable(context, "consumer", nullptr);
   auto& library = program.declareModule("$library$");
-  library.declareVariable("libraryValue", nullptr);
+  library.declareVariable(context, "libraryValue", nullptr);
   auto& module = library.declareModule("api");
-  BlockScope body;
+  BlockScope body(state->declarationRegistry);
   body.parent = &module;
   EXPECT_EQ(body.lookupVariable("consumer"), nullptr);
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
-  SemanticAnalysisState analysis;
+  auto& analysis = *state;
   auto& declarations = analysis.declarationRegistry;
   sun::ast::VariableCreationAST later("later", nullptr);
   const auto laterId =
@@ -2418,11 +2421,11 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
       &later);
   EXPECT_EQ(body.findUnanalyzedGlobal("later", analysis, expressionFacts).node,
             nullptr);
-  EXPECT_NO_THROW(body.declareVariable("consumer", nullptr));
-  EXPECT_THROW(body.declareVariable("libraryValue", nullptr),
+  EXPECT_NO_THROW(body.declareVariable(context, "consumer", nullptr));
+  EXPECT_THROW(body.declareVariable(context, "libraryValue", nullptr),
                sun::support::SunError);
 
-  ImportScope importedFile;
+  ImportScope importedFile(state->declarationRegistry);
   importedFile.scopeName = "$import_file$";
   importedFile.parent = &program;
   EXPECT_NE(importedFile.lookupVariable("consumer"), nullptr);
@@ -2771,13 +2774,18 @@ TEST(Modules, duplicate_parameter_names_are_rejected) {
 
 /** Rejecting a duplicate leaves the original binding and its flags intact. */
 TEST(Modules, duplicate_registration_preserves_existing_binding) {
-  sun::semantic_analysis::BlockScope scope;
-  const auto id = sun::semantic_analysis::createDeclarationId();
-  scope.declareVariable("value", nullptr, true, true, id);
+  auto state =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  sun::semantic_analysis::SemanticContext context(state);
+  sun::semantic_analysis::BlockScope scope(state->declarationRegistry);
+  const auto id = state->declarationRegistry.registerDeclaration(
+      sun::semantic_analysis::DeclarationKind::Variable, "value");
+  scope.declareVariable(context, "value", nullptr, true, true, id);
   const auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
-  EXPECT_THROW(scope.declareVariable("value", nullptr, false, false, id),
-               sun::support::SunError);
+  EXPECT_THROW(
+      scope.declareVariable(context, "value", nullptr, false, false, id),
+      sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value"), original);
   EXPECT_TRUE(original->isFunctionParam);
   EXPECT_TRUE(original->isConst);
@@ -2798,18 +2806,24 @@ TEST(Modules, single_statement_branches_allow_local_shadowing) {
 
 /** Repeated import registration retains the original binding and metadata. */
 TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
-  sun::semantic_analysis::ModuleScope scope;
+  auto state =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  sun::semantic_analysis::SemanticContext context(state);
+  sun::semantic_analysis::ModuleScope scope(
+      state->declarationRegistry,
+      state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,
       .isGlobal = true,
       .isFunctionParam = false,
       .isConst = true,
-      .declarationId = sun::semantic_analysis::createDeclarationId()};
-  scope.declareImportedVariable("value", info);
+      .declarationId = state->declarationRegistry.registerDeclaration(
+          sun::semantic_analysis::DeclarationKind::Variable, "value")};
+  scope.declareImportedVariable(context, "value", info);
   auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
   original->isMoved = true;
-  scope.declareImportedVariable("value", info);
+  scope.declareImportedVariable(context, "value", info);
   EXPECT_EQ(scope.lookupVariable("value"), original);
   EXPECT_TRUE(original->isMoved);
   EXPECT_TRUE(original->isConst);
@@ -2817,16 +2831,23 @@ TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
 
 /** Different imported declarations must not silently overwrite each other. */
 TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
-  sun::semantic_analysis::ModuleScope scope;
+  auto state =
+      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  sun::semantic_analysis::SemanticContext context(state);
+  sun::semantic_analysis::ModuleScope scope(
+      state->declarationRegistry,
+      state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,
       .isGlobal = true,
       .isFunctionParam = false,
-      .declarationId = sun::semantic_analysis::createDeclarationId()};
-  scope.declareImportedVariable("value", info);
+      .declarationId = state->declarationRegistry.registerDeclaration(
+          sun::semantic_analysis::DeclarationKind::Variable, "value")};
+  scope.declareImportedVariable(context, "value", info);
   const auto originalId = info.declarationId;
-  info.declarationId = sun::semantic_analysis::createDeclarationId();
-  EXPECT_THROW(scope.declareImportedVariable("value", info),
+  info.declarationId = state->declarationRegistry.registerDeclaration(
+      sun::semantic_analysis::DeclarationKind::Variable, "value");
+  EXPECT_THROW(scope.declareImportedVariable(context, "value", info),
                sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value")->declarationId, originalId);
 }

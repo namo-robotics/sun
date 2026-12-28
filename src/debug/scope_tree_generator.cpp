@@ -11,6 +11,7 @@
 #include <string>
 
 #include "semantic_analysis/qualified_name.h"
+#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_scope.h"
 #include "support/sun_path.h"
 
@@ -20,8 +21,19 @@ using sun::semantic_analysis::ScopeType;
 namespace sun::debug {
 
 std::string ScopeTreeGenerator::generateHtml(
-    const sun::semantic_analysis::SemanticScope& root) {
-  std::string json = generateJson(root);
+    const sun::semantic_analysis::SemanticScope& root,
+    const sun::semantic_analysis::SemanticAnalysisState& analysis) {
+  AliasViews aliases;
+  for (const auto& [declaration, type] : analysis.preparedTypeDeclarations) {
+    const auto& record =
+        analysis.declarationRegistry.getDeclarationRecord(declaration);
+    const auto* scope =
+        analysis.getDeclarationConstruction(declaration).definitionScope;
+    if (scope && !record.name.empty()) {
+      aliases[scope].emplace(record.name, type);
+    }
+  }
+  std::string json = generateJson(root, aliases);
   std::string html = getHtmlTemplate();
 
   // Replace placeholder with actual JSON data
@@ -36,6 +48,8 @@ std::string ScopeTreeGenerator::generateHtml(
 
 std::string ScopeTreeGenerator::scopeTypeToString(ScopeType type) {
   switch (type) {
+    case ScopeType::File:
+      return "File";
     case ScopeType::Global:
       return "Global";
     case ScopeType::Module:
@@ -92,7 +106,8 @@ std::string ScopeTreeGenerator::escapeJson(const std::string& s) {
 }
 
 std::string ScopeTreeGenerator::generateJson(
-    const sun::semantic_analysis::SemanticScope& scope, int indent) {
+    const sun::semantic_analysis::SemanticScope& scope,
+    const AliasViews& aliases, int indent) {
   std::ostringstream out;
   std::string pad(indent, ' ');
   std::string pad2(indent + 2, ' ');
@@ -224,10 +239,10 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Type aliases
-  if (!scope.typeAliases.empty()) {
+  if (const auto found = aliases.find(&scope); found != aliases.end()) {
     out << ",\n" << pad2 << "\"typeAliases\": {";
     bool first = true;
-    for (const auto& [name, type] : scope.typeAliases) {
+    for (const auto& [name, type] : found->second) {
       if (!first) {
         out << ",";
       }
@@ -252,7 +267,7 @@ std::string ScopeTreeGenerator::generateJson(
       }
       out << "\n" << pad4 << "\"" << escapeJson(name) << "\": ";
       /** Generate JSON representation of a scope (recursive) */
-      out << generateJson(*child, indent + 4);
+      out << generateJson(*child, aliases, indent + 4);
       first = false;
     }
     out << "\n" << pad2 << "}";
@@ -268,7 +283,7 @@ std::string ScopeTreeGenerator::generateJson(
       }
       out << "\n" << pad4;
       /** Generate JSON representation of a scope (recursive) */
-      out << generateJson(*child, indent + 4);
+      out << generateJson(*child, aliases, indent + 4);
       first = false;
     }
     out << "\n" << pad2 << "]";

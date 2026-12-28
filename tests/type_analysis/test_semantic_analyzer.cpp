@@ -213,7 +213,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
         isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
     EXPECT_TRUE(
         session->declarationRegistry.findDeclarationByPersistentId(key('b')));
-    EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
+    EXPECT_EQ(isolated.rootScope().getModuleChildren().size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
       const auto& type = *moon.getBody().getBody()[0];

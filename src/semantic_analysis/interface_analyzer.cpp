@@ -697,7 +697,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
               interfaceMethod.returnType, methodParamTypes, {}};
           methodInfo.declarationId = method.declarationId;
           methodInfo.canThrow = interfaceMethod.canThrow;
-          ctx_.currentScope().declareFunction(methodNameForScope,
+          ctx_.currentScope().declareFunction(ctx_, methodNameForScope,
                                               methodInfo.declarationId,
                                               ctx_.currentLocation());
         } else {
@@ -757,7 +757,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     for (const auto& field : interfaceDef.getFields()) {
       ctx_.state().registerDeclarationDefinitionScope(
           ctx_.declarationRegistry().getDeclarationId(field.declaration),
-          ctx_.scope());
+          &ctx_.currentScope());
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
     }
     for (const auto& methodDecl : interfaceDef.getMethods()) {
@@ -774,7 +774,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
     // Register as generic interface template for later instantiation
     ctx_.state().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(interfaceDef),
-        ctx_.scope());
+        &ctx_.currentScope());
     GenericInterfaceInfo info;
     info.declarationId =
         ctx_.declarationRegistry().getDeclarationId(interfaceDef);
@@ -887,7 +887,7 @@ void InterfaceAnalyzer::analyzeInterfaceDefinition(
     sun::ast::InterfaceDefinitionAST& interfaceDef) {
   auto id = ctx_.declarationRegistry().getDeclarationId(interfaceDef);
   if (!ctx_.state().getDeclarationConstruction(id).definitionScope) {
-    ctx_.state().registerDeclarationDefinitionScope(id, ctx_.scope());
+    ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
   }
   ensureInterfaceShape(id);
   if (!analyzedInterfaceBodies_.insert(id).second) {
