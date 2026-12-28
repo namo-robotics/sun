@@ -126,6 +126,16 @@ LexicalScope* AnalysisState::getDeclarationDefinitionScope(
 }
 
 LexicalScope* AnalysisState::getDeclarationParameterScope(
+    DeclarationId id) const {
+  auto* scope = getDeclarationConstruction(id).parameterScope;
+  if (!scope) {
+    logAndThrowError(
+        "Internal error: declaration parameter scope was not prepared");
+  }
+  return scope;
+}
+
+LexicalScope* AnalysisState::prepareDeclarationParameterScope(
     DeclarationId id) {
   const auto& record = declarationRegistry.getDeclarationRecord(id);
   auto* definition = getDeclarationDefinitionScope(id);

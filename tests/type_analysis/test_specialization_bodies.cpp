@@ -692,6 +692,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectsDefaultMethodContract) {
   const auto* method = item->getMethod("value");
   ASSERT_TRUE(method);
   EXPECT_TRUE(method->defaultImplementation);
+  EXPECT_TRUE(results->getDeclarationParameterScope(method->declarationId)
+                  ->findLifetime("this"));
   const auto& registry = results->declarationRegistry;
   const auto& contract =
       dynamic_cast<const sun::semantic_analysis::ClassDeclarationRecord&>(
@@ -2151,6 +2153,23 @@ TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
   EXPECT_EQ(requester.context().scope(), scopeB);
 }
 
+/** Parameter lookup requires preparation and leaves retained scopes unchanged. */
+TEST_F(TypeAnalysis_SpecializationBodies, ReadsPreparedParameterScope) {
+  const auto declaration = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Function, "apply");
+  auto* definition = context.scope();
+  results->registerDeclarationDefinitionScope(declaration, definition);
+  const auto childCount = definition->children.size();
+  const AnalysisState& session = *results;
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      session.getDeclarationParameterScope(declaration),
+      "declaration parameter scope was not prepared");
+  EXPECT_EQ(definition->children.size(), childCount);
+  auto* parameters = results->prepareDeclarationParameterScope(declaration);
+  EXPECT_EQ(session.getDeclarationParameterScope(declaration), parameters);
+  EXPECT_EQ(definition->children.size(), childCount + 1);
+}
+
 /** A nested lambda publishes the enclosing binder selected by lexical lookup.
  */
 TEST_F(TypeAnalysis_SpecializationBodies, PublishesEnclosingLambdaLifetime) {
@@ -2238,6 +2257,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
           true);
   const auto instance = analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("apply"), {Types::Int32()});
+  ASSERT_TRUE(instance);
+  const AnalysisState& session = *results;
+  EXPECT_TRUE(session.getDeclarationParameterScope(*instance)
+                  ->findLifetime("definition"));
   AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
   enterCallerLifetimeScope();
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);

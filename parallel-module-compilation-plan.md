@@ -1921,3 +1921,40 @@ existing scope-guard and file-import tests cover restoration and shared navigati
 Validation after cleanup: the full build and complete CTest suite pass with
 zero failures, six skipped tests, and two disabled tests. Native linking and
 execution used access outside the sandbox; compiler caching was disabled.
+
+
+### Separate parameter environment preparation from lookup
+
+`AnalysisState::prepareDeclarationParameterScope` explicitly creates declaration
+parameter scopes and populates their lifetime bindings. The const
+`getDeclarationParameterScope` operation requires an existing scope and neither
+creates children nor rewrites bindings. Signature, class-shape, and interface
+preparation use the preparing operation; bodies and semantic lifetime record
+construction use the non-creating read.
+
+Generic functions, methods, and interface defaults now prepare parameter
+environments before exposing their callable contracts and queueing bodies. These
+paths already compute signatures directly and previously relied on body entry to
+create the scope. Nominal specializations explicitly populate lifetime bindings
+in their retained type-parameter environments.
+
+A regression checks that an early read rejects missing preparation without
+changing the lexical tree, then reuses the prepared environment. Deferred-function
+coverage checks the parameter environment before body draining. Default-method
+collection coverage checks the receiver lifetime before body analysis.
+
+This is a serial step within phase 1a. Non-creating file and module navigation,
+scope mutation guards, frozen shared environments, task-owned subtrees,
+independent construction data, synchronized publication, and concurrent workers
+remain outstanding. No compilation speedup has been measured.
+
+Review cleanup removes a redundant registry read and an unused default-method
+local, and uses the selected default declaration local IDs directly. The new
+lookup regression reserves a declaration without parsing syntax; existing
+lifetime tests cover binding identity and inheritance.
+
+Validation after cleanup: the full build, 13 focused regressions, and complete
+CTest suite pass
+with zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; native linking and the full suite used access outside it.
+Compiler caching was disabled for the build.

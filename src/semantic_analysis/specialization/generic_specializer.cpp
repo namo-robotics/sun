@@ -481,7 +481,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     registerLifetimeParameters(instanceId, templateDeclaration);
     // The private instance scope owns both type and lifetime parameters.
     context.state().declarations[instanceId].parameterScope = context.scope();
-    context.state().getDeclarationParameterScope(instanceId);
+    context.state().prepareDeclarationParameterScope(instanceId);
 
     // Layout is a property of the generic definition, so every specialization
     // inherits its packing and explicit alignment requirements.
@@ -1237,6 +1237,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     context.expressionFacts().clearTree(*clonedFunc);
     context.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
     analyzer.prepareGenerated(*clonedFunc, {}, genericFunc);
+    context.state().prepareDeclarationParameterScope(instanceId);
 
     // Publish the prepared callable before recursion can request it again.
     clonedFunc->setPrecompiled(false);
@@ -1423,6 +1424,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
     context.expressionFacts().clearTree(*clonedFunc);
     context.declarationRegistry().setDeclarationId(*(clonedFunc), instanceId);
     analyzer.prepareGenerated(*clonedFunc, {}, genericMethodAST);
+    context.state().prepareDeclarationParameterScope(instanceId);
 
     // Recursive calls must see this same prototype and its prepared binders.
     clonedFunc->setPrecompiled(false);
@@ -1539,7 +1541,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
 
       registerLifetimeParameters(instanceId, templateDeclaration);
       context.state().declarations[instanceId].parameterScope = context.scope();
-      context.state().getDeclarationParameterScope(instanceId);
+      context.state().prepareDeclarationParameterScope(instanceId);
 
       // Add fields with substituted types
       for (const auto& field : templateSyntax->getFields()) {
@@ -1679,6 +1681,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           context.declarationRegistry().setDeclarationId(*(function),
                                                          member->declarationId);
           analyzer.prepareGenerated(*function, instanceId, &original);
+          context.state().prepareDeclarationParameterScope(
+              member->declarationId);
           context.state().bindDeclarationSyntax(member->declarationId,
                                                 function.get());
           auto& proto = const_cast<PrototypeAST&>(function->getProto());

@@ -237,8 +237,12 @@ fragment's imports or body scopes. Scopes do not retain an analyzer, and name
 lookup remains in scopes.
 
 Declaration parameter scopes bind lifetime names to their declaration local IDs
-before signature or body checking. Nested lambdas inherit enclosing bindings;
-siblings and unrelated requesters cannot see them. Class and interface members
+before signature or body checking. `prepareDeclarationParameterScope()` creates
+the environment and populates its bindings; `getDeclarationParameterScope()`
+requires an existing environment and leaves its bindings unchanged. Generated
+callables prepare their environments before exposing contracts or queueing bodies.
+Nested lambdas inherit enclosing bindings; siblings and unrelated requesters
+cannot see them. Class and interface members
 have an implicit receiver lifetime binding named `this`, separate from the
 receiver value. User declarations cannot redeclare that reserved name. Semantic
 construction uses the same lexical lookup, preserving selected local IDs in

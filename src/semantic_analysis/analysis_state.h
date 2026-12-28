@@ -118,7 +118,14 @@ struct AnalysisState {
    * @param id Declaration whose signature or body needs its parameter scope.
    * @return Retained scope binding existing lifetime declaration local IDs.
    */
-  LexicalScope* getDeclarationParameterScope(DeclarationId id);
+  LexicalScope* prepareDeclarationParameterScope(DeclarationId id);
+
+  /** Read an already prepared parameter environment without changing bindings.
+   * For example, body checking reuses the scope prepared for its signature.
+   * @param id Declaration whose parameter environment has been prepared.
+   * @return Retained scope; throws if preparation has not established it.
+   */
+  LexicalScope* getDeclarationParameterScope(DeclarationId id) const;
 
   /** Read declaration inputs without creating an entry for an unknown
    * declaration. For example, an unregistered function has no defining scope.

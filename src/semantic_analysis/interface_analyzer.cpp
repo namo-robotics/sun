@@ -47,7 +47,7 @@ using sun::support::logAndThrowError;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 
-/** Keeps lifetime-contract utilities local to interface checking. */
+/** Keeps contract comparison and dispatch-binding helpers local to this file. */
 namespace {
 /** Rebinds inherited borrow metadata without changing the parent's types. */
 TypePtr rebindInterfaceLifetimes(
@@ -109,6 +109,144 @@ bool sameInterfaceLifetimes(const TypePtr& left, const TypePtr& right) {
     }
   }
   return true;
+}
+
+/** Bind a requirement and its inherited declarations to one implementation.
+ * For example, a child override also satisfies its parent's method slot.
+ * @param classType Class whose dispatch bindings are updated.
+ * @param requirement Interface method and its inherited declaration local IDs.
+ * @param implementation Selected class method's declaration local ID.
+ */
+void bindInterfaceMethodDeclarations(ClassType& classType,
+                                     const InterfaceMethod& requirement,
+                                     DeclarationId implementation) {
+  classType.bindInterfaceMethod(requirement.declarationId, implementation);
+  for (auto inherited : requirement.inheritedDeclarations) {
+    classType.bindInterfaceMethod(inherited, implementation);
+  }
+}
+
+/** Check visibility, receiver constness, and effects of an implementation.
+ * For example, a throwing method cannot implement a non-throwing requirement.
+ * @param classDef Source used for diagnostics.
+ * @param classType Class implementing the interface.
+ * @param interfaceType Interface requiring the method.
+ * @param interfaceMethod Required method contract.
+ * @param implementation Selected class method.
+ */
+void validateInterfaceMethodEffects(
+    const sun::ast::ClassDefinitionAST& classDef, const ClassType& classType,
+    const InterfaceType& interfaceType, const InterfaceMethod& interfaceMethod,
+    const sun::types::ClassMethod& implementation) {
+  const auto interfaceDisplayName = interfaceType.toDisplayString();
+  // A public interface member is reachable through the interface, so
+  // the implementing method must be public too
+  if (interfaceMethod.visibility ==
+          sun::semantic_analysis::Visibility::Public &&
+      implementation.visibility != sun::semantic_analysis::Visibility::Public) {
+    logSemanticError("method '" + interfaceMethod.name + "' of class '" +
+                         classType.getDisplayName() +
+                         "' implements public member '" + interfaceDisplayName +
+                         "." + interfaceMethod.name + "' and must be public",
+                     classDef.getLocation());
+  }
+  // A const interface member may be called on a constant receiver, so
+  // the implementing method must promise the same
+  if (interfaceMethod.isConst && !implementation.isConst) {
+    logSemanticError("method '" + interfaceMethod.name + "' of class '" +
+                         classType.getDisplayName() +
+                         "' implements const member '" + interfaceDisplayName +
+                         "." + interfaceMethod.name +
+                         "' and must be declared 'const method'",
+                     classDef.getLocation());
+  }
+  if (implementation.isUnsafe && !interfaceMethod.isUnsafe) {
+    logSemanticError("unsafe method '" + interfaceMethod.name +
+                         "' cannot implement a safe interface method",
+                     classDef.getLocation());
+  }
+  if (implementation.canThrow && !interfaceMethod.canThrow) {
+    logSemanticError("throwing method '" + interfaceMethod.name +
+                         "' cannot implement a non-throwing interface method",
+                     classDef.getLocation());
+  }
+}
+
+/** Extract the lifetime names promised by an override parameter.
+ * For example, a class reference retains both its borrow and applied lifetimes.
+ * @param type Parameter type whose outer lifetime contract is compared.
+ * @return Lifetime names, or an empty string for types without such a contract.
+ */
+std::string getOverrideLifetimeContract(const TypePtr& type) {
+  if (auto* lambda = sun::types::tryGetType<sun::types::LambdaType>(type)) {
+    return lambda->getLifetimeName();
+  }
+  if (auto* reference =
+          sun::types::tryGetType<sun::types::ReferenceType>(type)) {
+    std::string contract = reference->getLifetimeName();
+    for (const auto& applied : reference->getClassLifetimeArgs()) {
+      contract += "<" + applied + ">";
+    }
+    return contract;
+  }
+  return "";
+}
+
+/** Check parameter types and the lifetime names promised by an override.
+ * For example, an override must retain the requirement's named borrow lifetime.
+ * @param classDef Source used for diagnostics.
+ * @param classType Class implementing the interface.
+ * @param interfaceType Interface requiring the method.
+ * @param interfaceMethod Original method contract, including lifetime names.
+ * @param implementation Selected class method.
+ * @param requiredParamTypes Requirement types rebound to the candidate's
+ * binders.
+ */
+void validateInterfaceMethodParameters(
+    const sun::ast::ClassDefinitionAST& classDef, const ClassType& classType,
+    const InterfaceType& interfaceType, const InterfaceMethod& interfaceMethod,
+    const sun::types::ClassMethod& implementation,
+    const std::vector<TypePtr>& requiredParamTypes) {
+  const auto interfaceDisplayName = interfaceType.toDisplayString();
+  // Verify parameter count matches
+  if (implementation.paramTypes.size() != interfaceMethod.paramTypes.size()) {
+    logAndThrowError("Class '" + classType.getDisplayName() + "' method '" +
+                         interfaceMethod.name + "' has " +
+                         std::to_string(implementation.paramTypes.size()) +
+                         " parameters but interface '" + interfaceDisplayName +
+                         "' requires " +
+                         std::to_string(interfaceMethod.paramTypes.size()) +
+                         " parameters",
+                     classDef.getLocation());
+  }
+  // Lifetime relations are part of the contract: a caller
+  // dispatching through the interface sees only the interface's
+  // names, so the implementation must promise the same ties.
+  // Names match verbatim - 'this is 'this, and declared names
+  // match by spelling.
+  // Verify each parameter type matches
+  for (size_t i = 0; i < implementation.paramTypes.size(); ++i) {
+    if (!implementation.paramTypes[i]->equals(*requiredParamTypes[i])) {
+      logAndThrowError(
+          "Class '" + classType.getDisplayName() + "' method '" +
+              interfaceMethod.name + "' parameter " + std::to_string(i + 1) +
+              " has type '" + implementation.paramTypes[i]->toDisplayString() +
+              "' but interface '" + interfaceDisplayName + "' requires type '" +
+              interfaceMethod.paramTypes[i]->toDisplayString() + "'",
+          classDef.getLocation());
+    }
+    if (getOverrideLifetimeContract(implementation.paramTypes[i]) !=
+        getOverrideLifetimeContract(interfaceMethod.paramTypes[i])) {
+      logAndThrowError("Class '" + classType.getDisplayName() + "' method '" +
+                           interfaceMethod.name + "' parameter " +
+                           std::to_string(i + 1) +
+                           " does not declare the lifetime the interface '" +
+                           interfaceDisplayName +
+                           "' requires - the names must "
+                           "match the interface's exactly",
+                       classDef.getLocation());
+    }
+  }
 }
 }  // namespace
 
@@ -380,340 +518,240 @@ void InterfaceAnalyzer::inheritInterfaceFields(
 void InterfaceAnalyzer::validateInterfaceImplementation(
     const sun::ast::ClassDefinitionAST& classDef,
     std::shared_ptr<ClassType> classType) {
-  std::vector<std::shared_ptr<InterfaceType>> interfaces;
-  for (const auto& reference : classDef.getImplementedInterfaces()) {
-    auto type = resolveImplementedInterface(classDef, reference);
-    if (type) {
-      interfaces.push_back(type);
-    }
-  }
-  for (const auto& interfaceType : interfaces) {
-    bool redundant = false;
-    for (const auto& other : interfaces) {
-      if (!other->equals(*interfaceType) &&
-          other->extendsInterface(*interfaceType)) {
-        redundant = true;
-      }
-    }
-    if (redundant) {
-      continue;
-    }
-    std::string interfaceDisplayName = interfaceType->toDisplayString();
-
-    // Check that class implements all required methods and add default methods
-    for (const auto& interfaceMethod : interfaceType->getMethods()) {
-      const sun::types::ClassMethod* classMethodInfo = nullptr;
-      auto requiredReturnType = interfaceMethod.returnType;
-      auto requiredParamTypes = interfaceMethod.paramTypes;
-      for (const auto& classMethod : classDef.getMethods()) {
-        const auto& proto = classMethod.function->getProto();
-        if (proto.getName() != interfaceMethod.name ||
-            proto.getTypeParameters().size() !=
-                interfaceMethod.typeParameters.size()) {
-          continue;
-        }
-
-        requiredReturnType = interfaceMethod.returnType;
-        requiredParamTypes = interfaceMethod.paramTypes;
-        // Corresponding generic method parameters have different identities.
-        // Compare the requirement after binding its parameters to this
-        // candidate's.
-        AnalysisContext::ScopeSwitchGuard candidateScope(ctx_, ctx_.scope());
-        if (!interfaceMethod.typeParameters.empty()) {
-          std::vector<TypePtr> parameters;
-          for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
-            parameters.push_back(sun::semantic_analysis::makeTypeParameter(
-                proto.getTypeParameters()[i], ctx_.state().declarationRegistry,
-                ctx_.declarationRegistry()
-                    .getSourceDeclaration(proto)
-                    .getTypeParameters()
-                    .at(i)));
-          }
-          ctx_.enterTypeParamScope(interfaceMethod.typeParameters, parameters);
-          requiredReturnType =
-              resolver_.substituteTypeParameters(requiredReturnType);
-          for (auto& type : requiredParamTypes) {
-            type = resolver_.substituteTypeParameters(type);
-          }
-        }
-        auto* candidate = classType->getMethodForArgs(interfaceMethod.name,
-                                                      requiredParamTypes);
-        if (candidate &&
-            candidate->declarationId ==
-                ctx_.declarationRegistry().getDeclarationId(proto)) {
-          classMethodInfo = candidate;
-          break;
-        }
-      }
-
-      if (!classMethodInfo) {
-        auto* previous = classType->getMethodForArgs(interfaceMethod.name,
-                                                     requiredParamTypes);
-        if (previous && previous->defaultImplementation) {
-          if (interfaceMethod.hasDefaultImpl &&
-              previous->defaultImplementation !=
-                  interfaceMethod.declarationId) {
-            logAndThrowError("Conflicting interface defaults for method '" +
-                                 interfaceMethod.name +
-                                 "'; implement it explicitly",
-                             classDef.getLocation());
-          }
-          classMethodInfo = previous;
-        }
-      }
-      if (classMethodInfo && classMethodInfo->defaultImplementation &&
-          interfaceMethod.hasDefaultImpl &&
-          classMethodInfo->defaultImplementation !=
-              interfaceMethod.declarationId) {
-        logAndThrowError("Conflicting interface defaults for method '" +
-                             interfaceMethod.name +
-                             "'; implement it explicitly",
-                         classDef.getLocation());
-      }
-      if (classMethodInfo) {
-        classType->bindInterfaceMethod(interfaceMethod.declarationId,
-                                       classMethodInfo->declarationId);
-        for (auto inherited : interfaceMethod.inheritedDeclarations) {
-          classType->bindInterfaceMethod(inherited,
-                                         classMethodInfo->declarationId);
-        }
-        // A public interface member is reachable through the interface, so
-        // the implementing method must be public too
-        if (interfaceMethod.visibility ==
-                sun::semantic_analysis::Visibility::Public &&
-            classMethodInfo->visibility !=
-                sun::semantic_analysis::Visibility::Public) {
-          logSemanticError("method '" + interfaceMethod.name + "' of class '" +
-                               classType->getDisplayName() +
-                               "' implements public member '" +
-                               interfaceDisplayName + "." +
-                               interfaceMethod.name + "' and must be public",
-                           classDef.getLocation());
-        }
-        // A const interface member may be called on a constant receiver, so
-        // the implementing method must promise the same
-        if (interfaceMethod.isConst && !classMethodInfo->isConst) {
-          logSemanticError(
-              "method '" + interfaceMethod.name + "' of class '" +
-                  classType->getDisplayName() + "' implements const member '" +
-                  interfaceDisplayName + "." + interfaceMethod.name +
-                  "' and must be declared 'const method'",
-              classDef.getLocation());
-        }
-        if (classMethodInfo->isUnsafe && !interfaceMethod.isUnsafe) {
-          logSemanticError("unsafe method '" + interfaceMethod.name +
-                               "' cannot implement a safe interface method",
-                           classDef.getLocation());
-        }
-        if (classMethodInfo->canThrow && !interfaceMethod.canThrow) {
-          logSemanticError(
-              "throwing method '" + interfaceMethod.name +
-                  "' cannot implement a non-throwing interface method",
-              classDef.getLocation());
-        }
-        // Verify return type matches. A class return where the interface
-        // declares an interface type it implements is accepted (IIterable's
-        // iter() returns the concrete iterator), but such a method cannot be
-        // dispatched through a fat pointer, so the class is not convertible
-        // to this interface.
-        bool returnOk =
-            !classMethodInfo->returnType || !requiredReturnType ||
-            classMethodInfo->returnType->equals(*requiredReturnType);
-        if (!returnOk && requiredReturnType->isInterface() &&
-            classMethodInfo->returnType->isClass()) {
-          auto* required =
-              static_cast<const InterfaceType*>(requiredReturnType.get());
-          auto* returned =
-              static_cast<const ClassType*>(classMethodInfo->returnType.get());
-          ensureClassInterfaces(returned->getDeclarationId());
-          if (returned->implementsInterface(*required)) {
-            returnOk = true;
-            classType->markStaticOnlyInterface(*interfaceType);
-            for (auto ancestor = interfaceType->getParent(); ancestor;
-                 ancestor = ancestor->getParent()) {
-              for (const auto& requirement : ancestor->getMethods()) {
-                if (requirement.declarationId ==
-                        interfaceMethod.declarationId ||
-                    std::find(interfaceMethod.inheritedDeclarations.begin(),
-                              interfaceMethod.inheritedDeclarations.end(),
-                              requirement.declarationId) !=
-                        interfaceMethod.inheritedDeclarations.end()) {
-                  classType->markStaticOnlyInterface(*ancestor);
-                }
-              }
-            }
-          }
-        }
-        if (!returnOk) {
-          logAndThrowError("Class '" + classType->getDisplayName() +
-                               "' method '" + interfaceMethod.name +
-                               "' has return type '" +
-                               classMethodInfo->returnType->toDisplayString() +
-                               "' but interface '" + interfaceDisplayName +
-                               "' requires return type '" +
-                               requiredReturnType->toDisplayString() + "'",
-                           classDef.getLocation());
-        }
-        // Verify parameter count matches
-        if (classMethodInfo->paramTypes.size() !=
-            interfaceMethod.paramTypes.size()) {
-          logAndThrowError(
-              "Class '" + classType->getDisplayName() + "' method '" +
-                  interfaceMethod.name + "' has " +
-                  std::to_string(classMethodInfo->paramTypes.size()) +
-                  " parameters but interface '" + interfaceDisplayName +
-                  "' requires " +
-                  std::to_string(interfaceMethod.paramTypes.size()) +
-                  " parameters",
-              classDef.getLocation());
-        } else {
-          // Lifetime relations are part of the contract: a caller
-          // dispatching through the interface sees only the interface's
-          // names, so the implementation must promise the same ties.
-          // Names match verbatim - 'this is 'this, and declared names
-          // match by spelling.
-          /** Extracts the borrow lifetime contract required of an override. */
-          auto lifetimeContractOf = [](const TypePtr& t) -> std::string {
-            if (auto* lt = sun::types::tryGetType<sun::types::LambdaType>(t)) {
-              return lt->getLifetimeName();
-            }
-            if (auto* rt =
-                    sun::types::tryGetType<sun::types::ReferenceType>(t)) {
-              std::string contract = rt->getLifetimeName();
-              for (const auto& applied : rt->getClassLifetimeArgs()) {
-                contract += "<" + applied + ">";
-              }
-              return contract;
-            }
-            return "";
-          };
-          // Verify each parameter type matches
-          for (size_t i = 0; i < classMethodInfo->paramTypes.size(); ++i) {
-            if (!classMethodInfo->paramTypes[i]->equals(
-                    *requiredParamTypes[i])) {
-              logAndThrowError(
-                  "Class '" + classType->getDisplayName() + "' method '" +
-                      interfaceMethod.name + "' parameter " +
-                      std::to_string(i + 1) + " has type '" +
-                      classMethodInfo->paramTypes[i]->toDisplayString() +
-                      "' but interface '" + interfaceDisplayName +
-                      "' requires type '" +
-                      interfaceMethod.paramTypes[i]->toDisplayString() + "'",
-                  classDef.getLocation());
-            }
-            if (lifetimeContractOf(classMethodInfo->paramTypes[i]) !=
-                lifetimeContractOf(interfaceMethod.paramTypes[i])) {
-              logAndThrowError(
-                  "Class '" + classType->getDisplayName() + "' method '" +
-                      interfaceMethod.name + "' parameter " +
-                      std::to_string(i + 1) +
-                      " does not declare the lifetime the interface '" +
-                      interfaceDisplayName +
-                      "' requires - the names must "
-                      "match the interface's exactly",
-                  classDef.getLocation());
-            }
-          }
-        }
-      } else {
-        // No override found
-        if (interfaceMethod.hasDefaultImpl) {
-          // Add the default method to the class type so it can be found during
-          // lookup (preserve generic type parameters)
-          auto& method = classType->addMethod(interfaceMethod.name,
-                                              interfaceMethod.returnType,
-                                              interfaceMethod.paramTypes, false,
-                                              interfaceMethod.typeParameters);
-          method.declarationId =
-              ctx_.state().declarationRegistry.registerDeclaration(
-                  DeclarationKind::Function, interfaceMethod.name,
-                  classType->getDeclarationId(),
-                  ctx_.state()
-                      .declarationRegistry
-                      .getDeclarationRecord(classType->getDeclarationId())
-                      .module,
-                  {}, interfaceMethod.declarationId);
-          if (method.name == "deinit") {
-            classType->setDeinitializer(method.declarationId);
-          }
-          method.defaultImplementation = interfaceMethod.declarationId;
-          // Defaults are checked against the concrete receiver. This keeps
-          // inherited field offsets and calls to overridden methods correct.
-          const auto* original = dynamic_cast<const sun::ast::FunctionAST*>(
-              ctx_.state().getDeclarationSyntax(interfaceMethod.declarationId));
-          if (original && original->hasBody() &&
-              (!classDef.isPrecompiled() || interfaceMethod.isGeneric())) {
-            auto copy = original->clone();
-            auto function = std::unique_ptr<sun::ast::FunctionAST>(
-                static_cast<sun::ast::FunctionAST*>(copy.release()));
-            ctx_.expressionFacts().clearTree(*function);
-            ctx_.declarationRegistry().setDeclarationId(*(function),
-                                                        method.declarationId);
-            sema_.prepareGenerated(*function, classType->getDeclarationId(),
-                                   original);
-            ctx_.state().bindDeclarationSyntax(method.declarationId,
-                                               function.get());
-            auto& proto =
-                const_cast<sun::ast::PrototypeAST&>(function->getProto());
-            ctx_.expressionFacts().setName(
-                proto,
-                ctx_.expressionFacts().name(classDef).memberNamed(method.name));
-            ctx_.state().setCallableParamTypes(
-                ctx_.state().declarationRegistry.getDeclarationId(proto),
-                method.paramTypes);
-            ctx_.state().setCallableReturnType(
-                ctx_.state().declarationRegistry.getDeclarationId(proto),
-                method.returnType);
-            const auto& prototypes = ctx_.state();
-            ctx_.state().registerDeclarationDefinitionScope(
-                ctx_.declarationRegistry().getDeclarationId(proto),
-                ctx_.state().getDeclarationDefinitionScope(
-                    ctx_.declarationRegistry().getDeclarationId(
-                        original->getProto())));
-            function->setPrecompiled(false);
-            const_cast<sun::ast::ClassDefinitionAST&>(classDef)
-                .getMutableMethods()
-                .push_back(
-                    {std::move(function), false, interfaceMethod.isConst});
-          }
-          classType->bindInterfaceMethod(interfaceMethod.declarationId,
-                                         method.declarationId);
-          for (auto inherited : interfaceMethod.inheritedDeclarations) {
-            classType->bindInterfaceMethod(inherited, method.declarationId);
-          }
-          method.visibility = interfaceMethod.visibility;
-          method.isConst = interfaceMethod.isConst;
-          method.isUnsafe = interfaceMethod.isUnsafe;
-          method.canThrow = interfaceMethod.canThrow;
-
-          // Register the source method name as a function
-          std::string methodNameForScope = interfaceMethod.name;
-          std::vector<TypePtr> methodParamTypes;
-          methodParamTypes.push_back(classType);  // this parameter
-          for (const auto& pt : interfaceMethod.paramTypes) {
-            methodParamTypes.push_back(pt);
-          }
-          CallableInputs methodInfo{
-              interfaceMethod.returnType, methodParamTypes, {}};
-          methodInfo.declarationId = method.declarationId;
-          methodInfo.canThrow = interfaceMethod.canThrow;
-          ctx_.currentScope().declareFunction(ctx_, methodNameForScope,
-                                              methodInfo.declarationId,
-                                              ctx_.currentLocation());
-        } else {
-          // Required method not implemented
-          logAndThrowError("Class '" + classType->getDisplayName() +
-                               "' does not implement required method '" +
-                               interfaceMethod.name + "' from interface '" +
-                               interfaceDisplayName + "'",
-                           classDef.getLocation());
-        }
-      }
-    }
-
-    // Retain the resolved interface for conformance and conversion checks.
+  for (const auto& interfaceType : collectImplementedInterfaces(classDef)) {
+    validateInterfaceMethods(classDef, *classType, *interfaceType);
     classType->addImplementedInterface(*interfaceType);
   }
+}
+
+std::vector<std::shared_ptr<InterfaceType>>
+InterfaceAnalyzer::collectImplementedInterfaces(
+    const sun::ast::ClassDefinitionAST& classDef) {
+  std::vector<std::shared_ptr<InterfaceType>> interfaces;
+  for (const auto& reference : classDef.getImplementedInterfaces()) {
+    if (auto type = resolveImplementedInterface(classDef, reference)) {
+      interfaces.push_back(std::move(type));
+    }
+  }
+  std::vector<std::shared_ptr<InterfaceType>> selected;
+  for (const auto& interfaceType : interfaces) {
+    const bool inherited = std::any_of(
+        interfaces.begin(), interfaces.end(),
+        /** Prefer the explicitly implemented child over its ancestor. */
+        [&](const auto& other) {
+          return !other->equals(*interfaceType) &&
+                 other->extendsInterface(*interfaceType);
+        });
+    if (!inherited) {
+      selected.push_back(interfaceType);
+    }
+  }
+  return selected;
+}
+
+void InterfaceAnalyzer::validateInterfaceMethods(
+    const sun::ast::ClassDefinitionAST& classDef, ClassType& classType,
+    const InterfaceType& interfaceType) {
+  for (const auto& requirement : interfaceType.getMethods()) {
+    const auto match =
+        findInterfaceMethodImplementation(classDef, classType, requirement);
+    if (!match.method) {
+      if (!requirement.hasDefaultImpl) {
+        logAndThrowError("Class '" + classType.getDisplayName() +
+                             "' does not implement required method '" +
+                             requirement.name + "' from interface '" +
+                             interfaceType.toDisplayString() + "'",
+                         classDef.getLocation());
+      }
+      addInterfaceDefaultMethod(classDef, classType, requirement);
+      continue;
+    }
+    if (match.method->defaultImplementation && requirement.hasDefaultImpl &&
+        match.method->defaultImplementation != requirement.declarationId) {
+      logAndThrowError("Conflicting interface defaults for method '" +
+                           requirement.name + "'; implement it explicitly",
+                       classDef.getLocation());
+    }
+    bindInterfaceMethodDeclarations(classType, requirement,
+                                    match.method->declarationId);
+    validateInterfaceMethodEffects(classDef, classType, interfaceType,
+                                   requirement, *match.method);
+    validateInterfaceMethodReturnType(classDef, classType, interfaceType,
+                                      requirement, match);
+    validateInterfaceMethodParameters(classDef, classType, interfaceType,
+                                      requirement, *match.method,
+                                      match.requiredParamTypes);
+  }
+}
+
+InterfaceAnalyzer::InterfaceMethodMatch
+InterfaceAnalyzer::findInterfaceMethodImplementation(
+    const sun::ast::ClassDefinitionAST& classDef, const ClassType& classType,
+    const InterfaceMethod& interfaceMethod) {
+  InterfaceMethodMatch match;
+  match.requiredReturnType = interfaceMethod.returnType;
+  match.requiredParamTypes = interfaceMethod.paramTypes;
+  for (const auto& classMethod : classDef.getMethods()) {
+    const auto& proto = classMethod.function->getProto();
+    if (proto.getName() != interfaceMethod.name ||
+        proto.getTypeParameters().size() !=
+            interfaceMethod.typeParameters.size()) {
+      continue;
+    }
+
+    match.requiredReturnType = interfaceMethod.returnType;
+    match.requiredParamTypes = interfaceMethod.paramTypes;
+    // Corresponding generic method parameters have different identities.
+    // Compare the requirement after binding its parameters to this
+    // candidate's.
+    AnalysisContext::ScopeSwitchGuard candidateScope(ctx_, ctx_.scope());
+    if (!interfaceMethod.typeParameters.empty()) {
+      std::vector<TypePtr> parameters;
+      for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
+        parameters.push_back(sun::semantic_analysis::makeTypeParameter(
+            proto.getTypeParameters()[i], ctx_.state().declarationRegistry,
+            ctx_.declarationRegistry()
+                .getSourceDeclaration(proto)
+                .getTypeParameters()
+                .at(i)));
+      }
+      ctx_.enterTypeParamScope(interfaceMethod.typeParameters, parameters);
+      match.requiredReturnType =
+          resolver_.substituteTypeParameters(match.requiredReturnType);
+      for (auto& type : match.requiredParamTypes) {
+        type = resolver_.substituteTypeParameters(type);
+      }
+    }
+    auto* candidate = classType.getMethodForArgs(interfaceMethod.name,
+                                                 match.requiredParamTypes);
+    if (candidate && candidate->declarationId ==
+                         ctx_.declarationRegistry().getDeclarationId(proto)) {
+      match.method = candidate;
+      break;
+    }
+  }
+  if (!match.method) {
+    const auto* previous = classType.getMethodForArgs(interfaceMethod.name,
+                                                      match.requiredParamTypes);
+    if (previous && previous->defaultImplementation) {
+      match.method = previous;
+    }
+  }
+  return match;
+}
+
+void InterfaceAnalyzer::validateInterfaceMethodReturnType(
+    const sun::ast::ClassDefinitionAST& classDef, ClassType& classType,
+    const InterfaceType& interfaceType, const InterfaceMethod& interfaceMethod,
+    const InterfaceMethodMatch& match) {
+  const auto interfaceDisplayName = interfaceType.toDisplayString();
+  // Verify return type matches. A class return where the interface
+  // declares an interface type it implements is accepted (IIterable's
+  // iter() returns the concrete iterator), but such a method cannot be
+  // dispatched through a fat pointer, so the class is not convertible
+  // to this interface.
+  bool isReturnCompatible =
+      !match.method->returnType || !match.requiredReturnType ||
+      match.method->returnType->equals(*match.requiredReturnType);
+  if (!isReturnCompatible && match.requiredReturnType->isInterface() &&
+      match.method->returnType->isClass()) {
+    auto* required =
+        static_cast<const InterfaceType*>(match.requiredReturnType.get());
+    auto* returned =
+        static_cast<const ClassType*>(match.method->returnType.get());
+    ensureClassInterfaces(returned->getDeclarationId());
+    if (returned->implementsInterface(*required)) {
+      isReturnCompatible = true;
+      classType.markStaticOnlyInterface(interfaceType);
+      for (auto ancestor = interfaceType.getParent(); ancestor;
+           ancestor = ancestor->getParent()) {
+        for (const auto& requirement : ancestor->getMethods()) {
+          if (requirement.declarationId == interfaceMethod.declarationId ||
+              std::find(interfaceMethod.inheritedDeclarations.begin(),
+                        interfaceMethod.inheritedDeclarations.end(),
+                        requirement.declarationId) !=
+                  interfaceMethod.inheritedDeclarations.end()) {
+            classType.markStaticOnlyInterface(*ancestor);
+          }
+        }
+      }
+    }
+  }
+  if (!isReturnCompatible) {
+    logAndThrowError("Class '" + classType.getDisplayName() + "' method '" +
+                         interfaceMethod.name + "' has return type '" +
+                         match.method->returnType->toDisplayString() +
+                         "' but interface '" + interfaceDisplayName +
+                         "' requires return type '" +
+                         match.requiredReturnType->toDisplayString() + "'",
+                     classDef.getLocation());
+  }
+}
+
+void InterfaceAnalyzer::addInterfaceDefaultMethod(
+    const sun::ast::ClassDefinitionAST& classDef, ClassType& classType,
+    const InterfaceMethod& interfaceMethod) {
+  // Add the default method to the class type so it can be found during
+  // lookup (preserve generic type parameters)
+  auto& method = classType.addMethod(
+      interfaceMethod.name, interfaceMethod.returnType,
+      interfaceMethod.paramTypes, false, interfaceMethod.typeParameters);
+  method.declarationId = ctx_.state().declarationRegistry.registerDeclaration(
+      DeclarationKind::Function, interfaceMethod.name,
+      classType.getDeclarationId(),
+      ctx_.state()
+          .declarationRegistry
+          .getDeclarationRecord(classType.getDeclarationId())
+          .module,
+      {}, interfaceMethod.declarationId);
+  if (method.name == "deinit") {
+    classType.setDeinitializer(method.declarationId);
+  }
+  method.defaultImplementation = interfaceMethod.declarationId;
+  prepareInterfaceDefaultBody(classDef, classType, interfaceMethod, method);
+  bindInterfaceMethodDeclarations(classType, interfaceMethod,
+                                  method.declarationId);
+  method.visibility = interfaceMethod.visibility;
+  method.isConst = interfaceMethod.isConst;
+  method.isUnsafe = interfaceMethod.isUnsafe;
+  method.canThrow = interfaceMethod.canThrow;
+  ctx_.currentScope().declareFunction(
+      ctx_, interfaceMethod.name, method.declarationId, ctx_.currentLocation());
+}
+
+void InterfaceAnalyzer::prepareInterfaceDefaultBody(
+    const sun::ast::ClassDefinitionAST& classDef, const ClassType& classType,
+    const InterfaceMethod& interfaceMethod,
+    const sun::types::ClassMethod& method) {
+  // Defaults are checked against the concrete receiver. This keeps
+  // inherited field offsets and calls to overridden methods correct.
+  const auto* original =
+      ctx_.state().getDeclarationSyntax<sun::ast::FunctionAST>(
+          interfaceMethod.declarationId);
+  if (!original || !original->hasBody() ||
+      (classDef.isPrecompiled() && !interfaceMethod.isGeneric())) {
+    return;
+  }
+  auto copy = original->clone();
+  auto function = std::unique_ptr<sun::ast::FunctionAST>(
+      static_cast<sun::ast::FunctionAST*>(copy.release()));
+  ctx_.expressionFacts().clearTree(*function);
+  ctx_.declarationRegistry().setDeclarationId(*function, method.declarationId);
+  sema_.prepareGenerated(*function, classType.getDeclarationId(), original);
+  ctx_.state().bindDeclarationSyntax(method.declarationId, function.get());
+  auto& proto = const_cast<sun::ast::PrototypeAST&>(function->getProto());
+  ctx_.expressionFacts().setName(
+      proto, ctx_.expressionFacts().name(classDef).memberNamed(method.name));
+  ctx_.state().setCallableParamTypes(method.declarationId, method.paramTypes);
+  ctx_.state().setCallableReturnType(method.declarationId, method.returnType);
+  ctx_.state().registerDeclarationDefinitionScope(
+      method.declarationId, ctx_.state().getDeclarationDefinitionScope(
+                                interfaceMethod.declarationId));
+  ctx_.state().prepareDeclarationParameterScope(method.declarationId);
+  function->setPrecompiled(false);
+  const_cast<sun::ast::ClassDefinitionAST&>(classDef)
+      .getMutableMethods()
+      .push_back({std::move(function), false, interfaceMethod.isConst});
 }
 
 void InterfaceAnalyzer::prepareInterfaceShape(
@@ -746,7 +784,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
   // Validate member lifetimes in the interface's lexical parameter scope.
   rejectDuplicateLifetimes(interfaceDef.getLifetimeParameters(),
                            " on interface '" + interfaceDef.getName() + "'");
-  auto* parameterScope = ctx_.state().getDeclarationParameterScope(
+  auto* parameterScope = ctx_.state().prepareDeclarationParameterScope(
       ctx_.declarationRegistry().getDeclarationId(interfaceDef));
   {
     AnalysisContext::ScopeSwitchGuard parameters(ctx_, parameterScope);

@@ -1426,7 +1426,7 @@ void DeclarationAnalyzer::checkSignatureLifetimes(
     }
   }
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
+      ctx_, ctx_.state().prepareDeclarationParameterScope(declaration));
   for (const auto& [argName, argType] : proto.getArgs()) {
     checkAnnotationLifetimes(argType, location);
   }

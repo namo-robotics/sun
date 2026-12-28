@@ -202,7 +202,7 @@ void ClassAnalyzer::validateClassDeclaration(
                            " on class '" + baseName + "'");
   {
     AnalysisContext::ScopeSwitchGuard parameters(
-        ctx_, ctx_.state().getDeclarationParameterScope(
+        ctx_, ctx_.state().prepareDeclarationParameterScope(
                   ctx_.declarationRegistry().getDeclarationId(classDef)));
     for (const auto& field : classDef.getFields()) {
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
@@ -464,7 +464,7 @@ void ClassAnalyzer::registerClassShape(
   auto retainFailure = llvm::make_scope_exit(
       [&] { ctx_.state().failClassShapePreparation(declaration); });
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.state().getDeclarationParameterScope(declaration));
+      ctx_, ctx_.state().prepareDeclarationParameterScope(declaration));
 
   /** Expose declared lifetimes before resolving member annotations. */
   classType->setLifetimeParams(
