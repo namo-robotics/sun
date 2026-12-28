@@ -82,13 +82,6 @@ class ClassAnalyzer {
    */
   sun::ast::ClassDefinitionAST &resolvePartialClassTarget(
       const sun::ast::ClassDefinitionAST &extension);
-  /** Retain class templates needed by later class or method specialization.
-   * For example, a concrete class with generic methods still registers its
-   * source. The caller decides whether concrete class analysis continues.
-   * @param classDef Generic class or class with generic methods, registered in
-   * its definition scope.
-   */
-  void registerClassTemplate(sun::ast::ClassDefinitionAST &classDef);
   /** Register a class's type and storage properties before resolving members.
    * For example, binding Node first lets its fields refer to Node itself.
    * @param classDef Definition supplying storage properties and member syntax.

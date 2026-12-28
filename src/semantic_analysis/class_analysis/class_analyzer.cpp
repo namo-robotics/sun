@@ -46,9 +46,9 @@ sun::ast::ClassDefinitionAST& ClassAnalyzer::resolvePartialClassTarget(
   DeclarationId classId;
   if (const auto type = ctx_.lookupClass(partialClassAST.getName())) {
     classId = type->getDeclarationId();
-  } else if (const auto* generic =
+  } else if (const auto generic =
                  ctx_.lookupGenericClass(partialClassAST.getName())) {
-    classId = generic->declarationId;
+    classId = generic;
   } else {
     logAndThrowError(
         "Cannot extend unknown class '" + partialClassAST.getName() + "'",
@@ -112,14 +112,15 @@ void ClassAnalyzer::analyzeClassDefinition(
   const QualifiedName& qualifiedClass = ctx_.expressionFacts().name(classDef);
 
   validateClassDeclaration(classDef);
+  // Partial declarations may have added generic methods since registration.
+  ctx_.declarationRegistry()
+      .getMutableDeclarationRecord<ClassDeclarationRecord>(
+          ctx_.declarationRegistry().getDeclarationId(classDef))
+      .hasGenericMethods = classDef.hasGenericMethods();
 
   if (classDef.isGeneric()) {
-    registerClassTemplate(classDef);
     ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
     return;
-  }
-  if (classDef.hasGenericMethods()) {
-    registerClassTemplate(classDef);
   }
 
   const auto classType = registerClassType(classDef);
@@ -151,20 +152,6 @@ void ClassAnalyzer::analyzeClassDefinition(
   ctx_.expressionFacts().setExpressionType(classDef, classType);
   sema_.builder().constructClassDefinition(classType);
   sema_.builder().completeClassContracts(classType->getDeclarationId());
-}
-
-void ClassAnalyzer::registerClassTemplate(
-    sun::ast::ClassDefinitionAST& classDef) {
-  ctx_.state().registerDeclarationDefinitionScope(
-      ctx_.declarationRegistry().getDeclarationId(classDef),
-      &ctx_.currentScope());
-  GenericClassInfo genericInfo;
-  genericInfo.declarationId =
-      ctx_.declarationRegistry().getDeclarationId(classDef);
-  genericInfo.AST = &classDef;
-  genericInfo.typeParameters = classDef.getTypeParameters();
-  genericInfo.qualifiedName = ctx_.expressionFacts().name(classDef);
-  ctx_.currentScope().declareGenericClass(classDef.getName(), genericInfo);
 }
 
 std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(

@@ -169,10 +169,10 @@ class GenericSpecializer {
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** The same when the template has already been looked up. */
   std::shared_ptr<sun::types::ClassType> instantiateGenericClass(
-      SemanticAnalyzer &analyzer, const GenericClassInfo &genericClassInfo,
+      SemanticAnalyzer &analyzer, DeclarationId templateDeclaration,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Retrieve the template or generic-method definition by declaration ID. */
-  const GenericClassInfo *lookupGenericClassOf(
+  DeclarationId lookupGenericClassOf(
       SemanticAnalyzer &analyzer,
       const sun::types::ClassType &specialized) const;
   /** Analyze queued bodies in registration order for all or one module.
@@ -300,7 +300,7 @@ class GenericSpecializer {
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate an already selected template without repeating name lookup. */
   std::shared_ptr<sun::types::InterfaceType> instantiateGenericInterface(
-      SemanticAnalyzer &analyzer, const GenericInterfaceInfo &genericInfo,
+      SemanticAnalyzer &analyzer, DeclarationId templateDeclaration,
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate Option<i32> from a generic enum template (monomorphization).
    */
@@ -309,7 +309,7 @@ class GenericSpecializer {
       const std::vector<sun::types::TypePtr> &typeArgs);
   /** Instantiate an already selected template without repeating name lookup. */
   std::shared_ptr<sun::types::EnumType> instantiateGenericEnum(
-      SemanticAnalyzer &analyzer, const GenericEnumInfo &genericInfo,
+      SemanticAnalyzer &analyzer, DeclarationId templateDeclaration,
       const std::vector<sun::types::TypePtr> &typeArgs);
   // ---- Constraints and variadic packs ------------------------------------
 

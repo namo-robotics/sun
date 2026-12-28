@@ -262,6 +262,16 @@ class DeclarationRegistry {
   std::vector<DeclarationId> lookupModuleBindings(
       DeclarationId module, const std::string& name) const;
 
+  /** Whether a nominal declaration supplies a template of the requested kind.
+   * For example, a class with generic methods retains template syntax even
+   * without class type parameters. An absent local ID returns false; foreign
+   * local IDs are rejected.
+   * @param id Declaration local ID selected by name lookup.
+   * @param kind Requested class, interface, or enum category.
+   * @return Whether the record describes the requested nominal template.
+   */
+  bool isNominalTemplate(DeclarationId id, DeclarationKind kind) const;
+
   /**
    * Records a global variable under its qualified name, so a use that comes
    * before the declaration can find it. Only variables declared in this

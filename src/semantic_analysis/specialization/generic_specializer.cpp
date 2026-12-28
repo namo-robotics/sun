@@ -379,7 +379,7 @@ void GenericSpecializer::checkTypeParameterConstraints(
 
 // -------------------------------------------------------------------
 
-const GenericClassInfo* GenericSpecializer::lookupGenericClassOf(
+DeclarationId GenericSpecializer::lookupGenericClassOf(
     SemanticAnalyzer& analyzer, const ClassType& specialized) const {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
@@ -393,25 +393,36 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
-  auto* genericClassInfo = context.lookupGenericClass(baseName);
-  if (!genericClassInfo || !genericClassInfo->AST) {
+  const auto templateDeclaration = context.lookupGenericClass(baseName);
+  if (!templateDeclaration) {
     logAndThrowError("Unknown generic class '" + baseName + "'");
   }
-  return instantiateGenericClass(analyzer, *genericClassInfo, typeArgs);
+  return instantiateGenericClass(analyzer, templateDeclaration, typeArgs);
 }
 
 std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
-    SemanticAnalyzer& analyzer, const GenericClassInfo& info,
+    SemanticAnalyzer& analyzer, DeclarationId templateDeclaration,
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   DeclarationId instanceId;
   try {
     auto& context = getContext(analyzer);
-    const GenericClassInfo* genericClassInfo = &info;
-    const std::string& baseName = info.qualifiedName.baseName;
+    const auto* templateSyntax =
+        context.state().getDeclarationSyntax<sun::ast::ClassDefinitionAST>(
+            templateDeclaration);
+    if (!templateSyntax) {
+      logAndThrowError("Generic class has no declaration");
+    }
+    const auto& templateName =
+        context.state().getDeclarationName(templateDeclaration);
+    const auto parameterCount = context.declarationRegistry()
+                                    .getDeclarationRecord(templateDeclaration)
+                                    .getTypeParameters()
+                                    .size();
 
-    SpecializationKey key{
-        genericClassInfo->declarationId, {}, typeArgs, std::nullopt};
+    const std::string& baseName = templateName.baseName;
+
+    SpecializationKey key{templateDeclaration, {}, typeArgs, std::nullopt};
     instanceId = reserveSpecialization(key);
 
     /**
@@ -421,10 +432,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
      * dependencies of its module included) and access control sees the
      * template's own module.
      */
-    SemanticContext::DeclarationScopeGuard definitionScope(
-        context, genericClassInfo->declarationId);
-
-    const auto& specializedQName = genericClassInfo->qualifiedName;
+    SemanticContext::DeclarationScopeGuard definitionScope(context,
+                                                           templateDeclaration);
 
     // Resolve members of shapes such as Vec<Sample<T>> for template signatures.
     // Only concrete specializations may have their bodies checked and emitted.
@@ -442,54 +451,53 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       return existing;
     }
     SignaturePreparationGuard preparation(entries_.at(instanceId));
-    if (typeArgs.size() != genericClassInfo->typeParameters.size()) {
+    if (typeArgs.size() != parameterCount) {
       logAndThrowError("Generic class '" + baseName + "' expects " +
-                       std::to_string(genericClassInfo->typeParameters.size()) +
+                       std::to_string(parameterCount) +
                        " type arguments, got " +
                        std::to_string(typeArgs.size()));
     }
     const bool compiledShape =
-        !abstractShape && genericClassInfo->AST->isPrecompiled() &&
-        genericClassInfo->AST->hasCompiledSpecialization(
+        !abstractShape && templateSyntax->isPrecompiled() &&
+        templateSyntax->hasCompiledSpecialization(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 instanceId, context.state().declarationRegistry)
                 .encoding());
     auto specializedClass = context.types()->getSpecializedClass(
-        instanceId, specializedQName, genericClassInfo->qualifiedName,
-        typeArgs);
-    checkTypeParameterConstraints(analyzer, genericClassInfo->typeParameters,
+        instanceId, templateName, templateName, typeArgs);
+    checkTypeParameterConstraints(analyzer, templateSyntax->getTypeParameters(),
                                   typeArgs, "generic class", baseName);
 
     specializedClass->setLifetimeParams(sun::ast::lifetimeParameterNames(
-        genericClassInfo->AST->getLifetimeParameters()));
+        templateSyntax->getLifetimeParameters()));
 
     // Push a scope for class-level type parameter bindings
-    context.enterClassScope(specializedQName);
+    context.enterClassScope(templateName);
     context.currentScope().declareTypeParameters(
-        typeParameterNames(genericClassInfo->typeParameters), typeArgs);
+        typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
     context.state().registerDeclarationDefinitionScope(instanceId,
                                                        &context.currentScope());
 
-    registerLifetimeParameters(instanceId, genericClassInfo->declarationId);
+    registerLifetimeParameters(instanceId, templateDeclaration);
     // The private instance scope owns both type and lifetime parameters.
     context.state().declarations[instanceId].parameterScope = context.scope();
     context.state().getDeclarationParameterScope(instanceId);
 
     // Layout is a property of the generic definition, so every specialization
     // inherits its packing and explicit alignment requirements.
-    specializedClass->setPacked(genericClassInfo->AST->isPacked());
-    specializedClass->setAlignment(genericClassInfo->AST->getAlignment());
-    specializedClass->setVisibility(genericClassInfo->AST->getVisibility());
+    specializedClass->setPacked(templateSyntax->isPacked());
+    specializedClass->setAlignment(templateSyntax->getAlignment());
+    specializedClass->setVisibility(templateSyntax->getVisibility());
 
     // Add fields with substituted types (skip if type already exists or already
     // has fields from a previous instantiation in another scope)
     if (specializedClass->getFields().empty()) {
-      for (const auto& field : genericClassInfo->AST->getFields()) {
+      for (const auto& field : templateSyntax->getFields()) {
         auto fieldType =
             analyzer.typeResolver().typeAnnotationToType(field.type);
         // Checked per specialization: whether a type argument is packable is
         // only knowable once T is substituted
-        checkPackedFieldType(*genericClassInfo->AST, field, fieldType);
+        checkPackedFieldType(*templateSyntax, field, fieldType);
         auto id = context.state().declarationRegistry.registerDeclaration(
             DeclarationKind::Field, field.name, instanceId,
             context.state()
@@ -507,10 +515,9 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // Handle implemented interfaces from the generic class definition
     // Substitute type parameters and add to the specialized class
     std::vector<sun::ast::ImplementedInterfaceAST> interfacesClone;
-    for (const auto& ifaceRef :
-         genericClassInfo->AST->getImplementedInterfaces()) {
+    for (const auto& ifaceRef : templateSyntax->getImplementedInterfaces()) {
       auto interfaceType = analyzer.interfaces().resolveImplementedInterface(
-          *genericClassInfo->AST, ifaceRef);
+          *templateSyntax, ifaceRef);
 
       if (interfaceType) {
         specializedClass->addImplementedInterface(*interfaceType);
@@ -534,7 +541,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // Clone fields for specialized AST (TypeAnnotation as-is - codegen uses
     // ClassType for resolved types)
     std::vector<sun::ast::ClassFieldDecl> fieldsClone;
-    for (const auto& field : genericClassInfo->AST->getFields()) {
+    for (const auto& field : templateSyntax->getFields()) {
       fieldsClone.push_back(
           {field.name, field.type, field.location, field.visibility, field.doc,
            field.initializer && !compiledShape ? field.initializer->clone()
@@ -551,7 +558,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // Clone methods for specialized AST - each specialization gets its own
     // method ASTs so resolved types don't conflict between specializations
     std::vector<sun::ast::ClassMethodDecl> methodsClone;
-    for (const auto& methodDecl : genericClassInfo->AST->getMethods()) {
+    for (const auto& methodDecl : templateSyntax->getMethods()) {
       sun::ast::ClassMethodDecl methodClone;
       if (compiledShape &&
           !context.state().isTemplate(methodDecl.function->getProto())) {
@@ -577,12 +584,12 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
     // Cloning drops analysis metadata. Name the generated methods before
     // resolving signatures, using the specialized class as their scope.
-    auto methodScope = specializedQName.scopePath;
-    methodScope.push_back(specializedQName.baseName);
+    auto methodScope = templateName.scopePath;
+    methodScope.push_back(templateName.baseName);
     for (size_t i = 0; i < methodsClone.size(); ++i) {
-      analyzer.prepareGenerated(
-          *methodsClone[i].function, methodScope, instanceId,
-          genericClassInfo->AST->getMethods()[i].function.get());
+      analyzer.prepareGenerated(*methodsClone[i].function, methodScope,
+                                instanceId,
+                                templateSyntax->getMethods()[i].function.get());
     }
 
     // PASS 1: Register all methods first (so methods can call each other)
@@ -648,25 +655,24 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
     // Compiled shapes need local signatures, but their bodies and constructor
     // checks were completed when the bundle was built.
-    bool needsPass2 = !genericClassInfo->typeParameters.empty();
-    if (compiledShape ||
-        (genericClassInfo->AST->isPrecompiled() && !needsPass2)) {
+    bool needsPass2 = parameterCount != 0;
+    if (compiledShape || (templateSyntax->isPrecompiled() && !needsPass2)) {
       // Create specialized AST even for precompiled classes
       auto specializedAST = std::make_shared<ClassDefinitionAST>(
           baseName, std::vector<sun::ast::TypeParameter>{},
           std::move(interfacesClone), std::move(fieldsClone),
-          std::move(methodsClone), genericClassInfo->AST->isPrecompiled());
+          std::move(methodsClone), templateSyntax->isPrecompiled());
       context.declarationRegistry().setDeclarationId(*specializedAST,
                                                      instanceId);
       specializedAST->setLifetimeParameters(
-          genericClassInfo->AST->getLifetimeParameters());
-      specializedAST->setIsPacked(genericClassInfo->AST->isPacked());
-      specializedAST->setAlignment(genericClassInfo->AST->getAlignment());
-      specializedAST->setVisibility(genericClassInfo->AST->getVisibility());
+          templateSyntax->getLifetimeParameters());
+      specializedAST->setIsPacked(templateSyntax->isPacked());
+      specializedAST->setAlignment(templateSyntax->getAlignment());
+      specializedAST->setVisibility(templateSyntax->getVisibility());
 
       // Keep instantiated syntax in this analysis session until its body is
       // resolved.
-      retainSyntax(genericClassInfo->declarationId, instanceId, specializedAST);
+      retainSyntax(templateDeclaration, instanceId, specializedAST);
       context.state().declarations[instanceId].syntax = specializedAST.get();
 
       // Imported instances still need local requirement-to-method identities.
@@ -700,12 +706,12 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // Lifetime declarations are erased from specialization keys but stay on
     // specialized syntax so construction can publish each class's contracts.
     specializedAST->setLifetimeParameters(
-        genericClassInfo->AST->getLifetimeParameters());
-    specializedAST->setIsPacked(genericClassInfo->AST->isPacked());
-    specializedAST->setAlignment(genericClassInfo->AST->getAlignment());
-    specializedAST->setVisibility(genericClassInfo->AST->getVisibility());
-    specializedAST->setLocation(genericClassInfo->AST->getLocation());
-    specializedAST->inheritSourceFile(genericClassInfo->AST->getSourceFileId());
+        templateSyntax->getLifetimeParameters());
+    specializedAST->setIsPacked(templateSyntax->isPacked());
+    specializedAST->setAlignment(templateSyntax->getAlignment());
+    specializedAST->setVisibility(templateSyntax->getVisibility());
+    specializedAST->setLocation(templateSyntax->getLocation());
+    specializedAST->inheritSourceFile(templateSyntax->getSourceFileId());
 
     // Interface conformance is checked per specialization (signatures are
     // only known once T is substituted)
@@ -715,7 +721,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
     // Keep instantiated syntax in this analysis session until its body is
     // resolved.
-    retainSyntax(genericClassInfo->declarationId, instanceId, specializedAST);
+    retainSyntax(templateDeclaration, instanceId, specializedAST);
     context.state().declarations[instanceId].syntax = specializedAST.get();
 
     // An abstract shape's bodies are never checked here. Only its members are
@@ -1279,19 +1285,15 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
     return nullptr;
   }
 
-  const ClassDefinitionAST* classDef = nullptr;
-  // Resolve methods in the concrete class syntax retained by this session.
-  if (classType->isSpecialized()) {
-    auto* genericInfo = lookupGenericClassOf(analyzer, *classType);
-    if (genericInfo && genericInfo->AST) {
-      auto specAST = getClassSyntax(classType->getDeclarationId());
-      classDef = specAST ? specAST.get() : genericInfo->AST;
-    }
-  } else {
-    // Plain classes can also declare generic methods.
-    auto* genericInfo = lookupGenericClassOf(analyzer, *classType);
-    if (genericInfo) {
-      classDef = genericInfo->AST;
+  const auto templateDeclaration = lookupGenericClassOf(analyzer, *classType);
+  const auto* classDef =
+      context.state().getDeclarationSyntax<ClassDefinitionAST>(
+          templateDeclaration);
+  // Prefer generated member syntax when a concrete specialization exists.
+  if (classDef && classType->isSpecialized()) {
+    if (const auto specialized =
+            getClassSyntax(classType->getDeclarationId())) {
+      classDef = specialized.get();
     }
   }
 
@@ -1457,35 +1459,43 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
-  auto* info = context.lookupGenericInterface(baseName);
-  if (!info) {
+  const auto templateDeclaration = context.lookupGenericInterface(baseName);
+  if (!templateDeclaration) {
     logAndThrowError("Unknown generic interface '" + baseName + "'");
   }
-  return instantiateGenericInterface(analyzer, *info, typeArgs);
+  return instantiateGenericInterface(analyzer, templateDeclaration, typeArgs);
 }
 
 std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
-    SemanticAnalyzer& analyzer, const GenericInterfaceInfo& info,
+    SemanticAnalyzer& analyzer, DeclarationId templateDeclaration,
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   DeclarationId instanceId;
   try {
     auto& context = getContext(analyzer);
-    const auto* genericInfo = &info;
-    if (!genericInfo->AST) {
+    const auto* templateSyntax =
+        context.state().getDeclarationSyntax<sun::ast::InterfaceDefinitionAST>(
+            templateDeclaration);
+    if (!templateSyntax) {
       logAndThrowError("Generic interface has no declaration");
     }
-    const auto baseName = genericInfo->qualifiedName.display();
+    const auto& templateName =
+        context.state().getDeclarationName(templateDeclaration);
+    const auto parameterCount = context.declarationRegistry()
+                                    .getDeclarationRecord(templateDeclaration)
+                                    .getTypeParameters()
+                                    .size();
 
-    SpecializationKey key{
-        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    const auto baseName = templateName.display();
+
+    SpecializationKey key{templateDeclaration, {}, typeArgs, std::nullopt};
     instanceId = reserveSpecialization(key);
 
     if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
       auto existing = context.types()->getInterface(instanceId);
 
       analyzer.builder().constructInterfaceDefinition(existing,
-                                                      *genericInfo->AST);
+                                                      *templateSyntax);
       for (const auto& method : existing->getMethods()) {
         claimSpecializationBody(
             context, method.declarationId,
@@ -1494,25 +1504,25 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       return existing;
     }
     SignaturePreparationGuard preparation(entries_.at(instanceId));
-    if (typeArgs.size() != genericInfo->typeParameters.size()) {
+    if (typeArgs.size() != parameterCount) {
       logAndThrowError("Generic interface '" + baseName + "' expects " +
-                       std::to_string(genericInfo->typeParameters.size()) +
+                       std::to_string(parameterCount) +
                        " type arguments, got " +
                        std::to_string(typeArgs.size()));
     }
-    auto name = genericInfo->qualifiedName;
     auto specializedInterface = context.types()->getSpecializedInterface(
-        instanceId, name, genericInfo->qualifiedName, typeArgs);
+        instanceId, templateName, templateName, typeArgs);
     {
       SemanticContext::DeclarationScopeGuard definitionScope(
-          context, genericInfo->declarationId);
-      checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
+          context, templateDeclaration);
+      checkTypeParameterConstraints(analyzer,
+                                    templateSyntax->getTypeParameters(),
                                     typeArgs, "generic interface", baseName);
     }
 
-    specializedInterface->setVisibility(genericInfo->AST->getVisibility());
+    specializedInterface->setVisibility(templateSyntax->getVisibility());
     specializedInterface->setLifetimeParams(sun::ast::lifetimeParameterNames(
-        genericInfo->AST->getLifetimeParameters()));
+        templateSyntax->getLifetimeParameters()));
 
     {
       /**
@@ -1520,19 +1530,19 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
        * result is registered in the requesting scope below
        */
       SemanticContext::DeclarationScopeGuard definitionScope(
-          context, genericInfo->declarationId);
+          context, templateDeclaration);
       // Push a scope for type parameter bindings
       context.enterTypeParamScope(
-          typeParameterNames(genericInfo->typeParameters), typeArgs);
+          typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
       context.state().registerDeclarationDefinitionScope(
           instanceId, &context.currentScope());
 
-      registerLifetimeParameters(instanceId, genericInfo->declarationId);
+      registerLifetimeParameters(instanceId, templateDeclaration);
       context.state().declarations[instanceId].parameterScope = context.scope();
       context.state().getDeclarationParameterScope(instanceId);
 
       // Add fields with substituted types
-      for (const auto& field : genericInfo->AST->getFields()) {
+      for (const auto& field : templateSyntax->getFields()) {
         auto fieldType =
             analyzer.typeResolver().typeAnnotationToType(field.type);
         auto id = context.state().declarationRegistry.registerDeclaration(
@@ -1549,7 +1559,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       }
 
       // Add methods with substituted types
-      for (const auto& methodDecl : genericInfo->AST->getMethods()) {
+      for (const auto& methodDecl : templateSyntax->getMethods()) {
         const PrototypeAST& proto = methodDecl.function->getProto();
 
         auto& declarations = context.state().declarationRegistry;
@@ -1620,7 +1630,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       }
 
       analyzer.interfaces().mergeInterfaceParent(*specializedInterface,
-                                                 *genericInfo->AST);
+                                                 *templateSyntax);
       if (!mentionsTypeParameter(specializedInterface)) {
         auto receiverId =
             context.state().declarationRegistry.registerDeclaration(
@@ -1646,7 +1656,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           method.isUnsafe = member.isUnsafe;
           method.canThrow = member.canThrow;
         }
-        for (const auto& declaration : genericInfo->AST->getMethods()) {
+        for (const auto& declaration : templateSyntax->getMethods()) {
           const auto& original = *declaration.function;
           const sun::types::InterfaceMethod* member = nullptr;
           for (const auto& candidate : specializedInterface->getMethods()) {
@@ -1695,7 +1705,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     }
 
     analyzer.builder().constructInterfaceDefinition(specializedInterface,
-                                                    *genericInfo->AST);
+                                                    *templateSyntax);
     return specializedInterface;
   } catch (...) {
     if (instanceId) {
@@ -1718,28 +1728,38 @@ GenericSpecializer::instantiateGenericEnum(
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
-  auto* info = context.lookupGenericEnum(baseName);
-  return info ? instantiateGenericEnum(analyzer, *info, typeArgs) : nullptr;
+  const auto templateDeclaration = context.lookupGenericEnum(baseName);
+  return templateDeclaration
+             ? instantiateGenericEnum(analyzer, templateDeclaration, typeArgs)
+             : nullptr;
 }
 
 std::shared_ptr<sun::types::EnumType>
 GenericSpecializer::instantiateGenericEnum(
-    SemanticAnalyzer& analyzer, const GenericEnumInfo& info,
+    SemanticAnalyzer& analyzer, DeclarationId templateDeclaration,
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   DeclarationId instanceId;
   try {
     auto& context = getContext(analyzer);
-    const auto* genericInfo = &info;
-    if (!genericInfo->AST) {
+    const auto* templateSyntax =
+        context.state().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
+            templateDeclaration);
+    if (!templateSyntax) {
       logAndThrowError("Generic enum has no declaration");
     }
-    const auto baseName = genericInfo->qualifiedName.display();
+    const auto& templateName =
+        context.state().getDeclarationName(templateDeclaration);
+    const auto parameterCount = context.declarationRegistry()
+                                    .getDeclarationRecord(templateDeclaration)
+                                    .getTypeParameters()
+                                    .size();
 
-    SpecializationKey key{
-        genericInfo->declarationId, {}, typeArgs, std::nullopt};
+    const auto baseName = templateName.display();
+
+    SpecializationKey key{templateDeclaration, {}, typeArgs, std::nullopt};
     instanceId = reserveSpecialization(key);
-    const auto& templateName = genericInfo->qualifiedName.baseName;
+    const auto& templateBaseName = templateName.baseName;
 
     // Resolve unresolved payloads for template signatures, but only record
     // concrete enum specializations for code generation.
@@ -1749,28 +1769,28 @@ GenericSpecializer::instantiateGenericEnum(
       return context.types()->getEnum(instanceId);
     }
     SignaturePreparationGuard preparation(entries_.at(instanceId));
-    if (typeArgs.size() != genericInfo->typeParameters.size()) {
+    if (typeArgs.size() != parameterCount) {
       logAndThrowError("Generic enum '" + baseName + "' expects " +
-                       std::to_string(genericInfo->typeParameters.size()) +
+                       std::to_string(parameterCount) +
                        " type argument(s), got " +
                        std::to_string(typeArgs.size()));
     }
-    auto specialized =
-        context.types()->getEnum(instanceId, genericInfo->qualifiedName);
+    auto specialized = context.types()->getEnum(instanceId, templateName);
     {
       SemanticContext::DeclarationScopeGuard definitionScope(
-          context, genericInfo->declarationId);
-      checkTypeParameterConstraints(analyzer, genericInfo->typeParameters,
+          context, templateDeclaration);
+      checkTypeParameterConstraints(analyzer,
+                                    templateSyntax->getTypeParameters(),
                                     typeArgs, "generic enum", baseName);
     }
 
     specialized->setUnderlyingType(
-        Types::fromString(genericInfo->AST->getUnderlyingTypeName()));
-    specialized->setGenericQualifiedName(genericInfo->qualifiedName);
-    specialized->setBaseName(templateName);
-    specialized->setGenericOrigin(templateName, typeArgs);
-    specialized->setVisibility(genericInfo->AST->getVisibility());
-    specialized->setQualifiedName(genericInfo->qualifiedName);
+        Types::fromString(templateSyntax->getUnderlyingTypeName()));
+    specialized->setGenericQualifiedName(templateName);
+    specialized->setBaseName(templateBaseName);
+    specialized->setGenericOrigin(templateBaseName, typeArgs);
+    specialized->setVisibility(templateSyntax->getVisibility());
+    specialized->setQualifiedName(templateName);
 
     {
       /**
@@ -1778,12 +1798,12 @@ GenericSpecializer::instantiateGenericEnum(
        * is registered in the requesting scope below
        */
       SemanticContext::DeclarationScopeGuard definitionScope(
-          context, genericInfo->declarationId);
+          context, templateDeclaration);
       context.enterTypeParamScope(
-          typeParameterNames(genericInfo->typeParameters), typeArgs);
+          typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
       context.state().registerDeclarationDefinitionScope(
           instanceId, &context.currentScope());
-      for (const auto& variant : genericInfo->AST->getVariants()) {
+      for (const auto& variant : templateSyntax->getVariants()) {
         auto variantId =
             context.state().declarationRegistry.registerDeclaration(
                 DeclarationKind::Variant, variant.name, instanceId,
@@ -1805,7 +1825,7 @@ GenericSpecializer::instantiateGenericEnum(
               analyzer.typeResolver().typeAnnotationToType(annot);
           // A generic enum's sole first-variant payload becomes unit for void.
           if (payloadType->isVoid() && variant.payloadTypes.size() == 1 &&
-              &variant == &genericInfo->AST->getVariants().front()) {
+              &variant == &templateSyntax->getVariants().front()) {
             continue;
           }
           if (!abstractShape) {

@@ -264,7 +264,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, UnusedGenericRequirement) {
   moon.requiredDeclarations.push_back(
       {key('b'), "Value", sun::types::Type::Kind::Interface});
   expectDependencyError();
-  EXPECT_EQ(context.lookupGenericClass("Value"), nullptr);
+  EXPECT_FALSE(context.lookupGenericClass("Value"));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(
       *(moon.getBody().getBody()[0])));
 }
@@ -324,10 +324,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 4)));
   EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
   EXPECT_TRUE(context.expressionFacts().get(type));
-  const auto* generic = context.lookupGenericClass(expected);
+  const auto generic = context.lookupGenericClass(expected);
   ASSERT_TRUE(generic);
   auto specialized = analyzer.generics().instantiateGenericClass(
-      analyzer, *generic, {sun::types::Types::Int32()});
+      analyzer, generic, {sun::types::Types::Int32()});
   ASSERT_NE(specialized->getField("value"), nullptr);
   EXPECT_EQ(specialized->getField("value")->type, sun::types::Types::Int32());
   ASSERT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));

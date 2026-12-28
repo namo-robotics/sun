@@ -58,13 +58,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
             ctx_.declarationRegistry().getDeclarationId(enumDef), "enum",
             enumDef.getLocation());
         if (enumDef.isGeneric()) {
-          if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
-            ctx_.currentScope().declareGenericEnum(
-                enumDef.getName(),
-                {&enumDef, enumDef.getTypeParameters(),
-                 ctx_.expressionFacts().name(enumDef),
-                 ctx_.declarationRegistry().getDeclarationId(enumDef)});
-          }
           break;
         }
         if (ctx_.lookupEnum(enumDef.getName())) {
@@ -95,18 +88,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (ctx_.lookupInterface(interfaceDef.getName())) {
           break;
         }
-        if (interfaceDef.isGeneric()) {
-          if (!ctx_.lookupGenericInterface(interfaceDef.getName())) {
-            GenericInterfaceInfo info;
-            info.declarationId =
-                ctx_.declarationRegistry().getDeclarationId(interfaceDef);
-            info.AST = &interfaceDef;
-            info.typeParameters = interfaceDef.getTypeParameters();
-            info.qualifiedName = ctx_.expressionFacts().name(interfaceDef);
-            ctx_.currentScope().declareGenericInterface(interfaceDef.getName(),
-                                                        info);
-          }
-        } else {
+        if (!interfaceDef.isGeneric()) {
           QualifiedName qualifiedInterface =
               ctx_.expressionFacts().name(interfaceDef);
           std::string interfaceName = qualifiedInterface.lookupName();
@@ -134,16 +116,6 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
           break;
         }
         QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
-        if (classDef.isGeneric() || classDef.hasGenericMethods()) {
-          GenericClassInfo genericInfo;
-          genericInfo.declarationId =
-              ctx_.declarationRegistry().getDeclarationId(classDef);
-          genericInfo.AST = &classDef;
-          genericInfo.typeParameters = classDef.getTypeParameters();
-          genericInfo.qualifiedName = qualifiedClass;
-          ctx_.currentScope().declareGenericClass(classDef.getName(),
-                                                  genericInfo);
-        }
         if (!classDef.isGeneric()) {
           auto classType = ctx_.types()->bindClassName(
               ctx_.declarationRegistry().getDeclarationId(classDef),

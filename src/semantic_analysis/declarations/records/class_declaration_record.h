@@ -13,6 +13,9 @@ namespace sun::semantic_analysis {
 /** Resolved metadata for a class declaration. */
 class ClassDeclarationRecord final : public GenericDeclarationRecord {
  public:
+  /** Whether source methods require retained template syntax for
+   * specialization. */
+  bool hasGenericMethods = false;
   /** Stores the mutable definition inline during analysis. ClassType borrows
    * this record; publication keeps only the resolved ID-based metadata below.
    */

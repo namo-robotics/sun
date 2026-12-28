@@ -18,6 +18,7 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declarations/records/callable_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/module_path.h"
 #include "support/error.h"
 
@@ -243,6 +244,8 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
     case ASTNodeType::CLASS_DEFINITION: {
       const auto& node = static_cast<const ClassDefinitionAST&>(root);
       owner = declare(DeclarationKind::Class, node.getName());
+      table_.getMutableDeclarationRecord<ClassDeclarationRecord>(owner)
+          .hasGenericMethods = node.hasGenericMethods();
       registerTypeParameters(
           node,
           table_.getMutableDeclarationRecord<GenericDeclarationRecord>(

@@ -24,7 +24,6 @@
 namespace sun::semantic_analysis {
 struct SemanticAnalysisState;
 class TypeRegistry;
-using sun::ast::ClassDefinitionAST;
 using sun::ast::FunctionAST;
 using sun::support::SourceFileId;
 
@@ -209,10 +208,6 @@ enum class SymbolKind {
   Variable
 };
 
-// Forward declarations for SymbolMatch
-struct GenericClassInfo;
-struct GenericInterfaceInfo;
-
 /**
  * Result of a symbol lookup - contains the symbol and where it was found
  */
@@ -227,8 +222,8 @@ struct SymbolMatch {
   std::shared_ptr<sun::types::ClassType> classType;
   std::shared_ptr<sun::types::InterfaceType> interfaceType;
   std::shared_ptr<sun::types::EnumType> enumType;
-  const GenericClassInfo* genericClassInfo = nullptr;
-  const GenericInterfaceInfo* genericInterfaceInfo = nullptr;
+  DeclarationId genericClass;
+  DeclarationId genericInterface;
   DeclarationId genericFunction;
   DeclarationId function;
   const VariableInfo* variableInfo = nullptr;
@@ -249,39 +244,6 @@ struct SymbolMatch {
     }
     return displayPath + "." + name;
   }
-};
-
-/**
- * Information about a generic class definition (template)
- */
-struct GenericClassInfo {
-  const ClassDefinitionAST* AST;                        // Original AST node
-  std::vector<sun::ast::TypeParameter> typeParameters;  // <T, U: Trait>
-  sun::semantic_analysis::QualifiedName
-      qualifiedName;  // Captured at registration
-  DeclarationId declarationId;
-};
-
-/**
- * Information about a generic interface definition (template)
- */
-struct GenericInterfaceInfo {
-  const sun::ast::InterfaceDefinitionAST* AST;          // Original AST node
-  std::vector<sun::ast::TypeParameter> typeParameters;  // <T, U: Trait>
-  sun::semantic_analysis::QualifiedName
-      qualifiedName;  // Captured at registration
-  DeclarationId declarationId;
-};
-
-/**
- * Information about a generic enum definition (template)
- */
-struct GenericEnumInfo {
-  const sun::ast::EnumDefinitionAST* AST;               // Original AST node
-  std::vector<sun::ast::TypeParameter> typeParameters;  // <T, U: Trait>
-  sun::semantic_analysis::QualifiedName
-      qualifiedName;  // Captured at registration
-  DeclarationId declarationId;
 };
 
 // Forward declarations
@@ -338,17 +300,6 @@ struct AccessContext {
       const sun::semantic_analysis::ItemRef& item) const = 0;
 };
 
-/** Generic template metadata keyed by declaration local ID.
- * For example, class templates retain their syntax and type parameters. These
- * tables belong either to one lexical scope or to the registry's module
- * storage, never to both.
- */
-struct GenericTemplateBindings {
-  std::map<DeclarationId, GenericClassInfo> genericClasses;
-  std::map<DeclarationId, GenericInterfaceInfo> genericInterfaces;
-  std::map<DeclarationId, GenericEnumInfo> genericEnums;
-};
-
 /** Names owned exclusively by one lexical environment.
  * For example, a function's parameters, local aliases, and lifetime names stay
  * in its scope. Shared module member names use registry-owned bindings.
@@ -356,7 +307,6 @@ struct GenericTemplateBindings {
 struct LexicalScopeBindings {
   FunctionLookupIndex functions;
   std::map<std::string, VariableInfo> variables;
-  GenericTemplateBindings genericTemplates;
   /** Module fragments declared in this lexical environment. */
   std::map<std::string, std::shared_ptr<LexicalScope>> modules;
   std::map<std::string, DeclarationId> genericFunctions;
@@ -374,7 +324,6 @@ struct LexicalScopeBindings {
 struct ModuleFrontendBindings {
   /** Prepared variable views keyed by local ID; names live in the registry. */
   std::map<DeclarationId, VariableInfo> variables;
-  GenericTemplateBindings genericTemplates;
   /** All fragments must agree on their module's declared visibility. */
   std::optional<Visibility> visibility;
 };
@@ -417,8 +366,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
-  /** Borrowed generic template metadata selected by declaration local ID. */
-  GenericTemplateBindings& genericTemplates_;
   /** Non-owning indexes on the root; lexical parents own the fragments. */
   std::map<std::string, LexicalScope*> namedModuleFragments_;
   std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
@@ -437,11 +384,9 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * lexical bindings stay in the scope.
    * @param declarations Registry that must outlive the scope tree.
    * @param types Canonical type registry that must outlive the scope tree.
-   * @param moduleBindings Borrowed module views, or null for lexical names.
    */
   explicit LexicalScope(DeclarationRegistry& declarations,
-                        const TypeRegistry& types,
-                        ModuleFrontendBindings* moduleBindings = nullptr);
+                        const TypeRegistry& types);
 
   /** Preserve scope identity and references to its owned lexical bindings. */
   LexicalScope(const LexicalScope&) = delete;
@@ -580,22 +525,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   void setModuleVariableMetadata(const QualifiedName& qualifiedName,
                                  Visibility visibility, bool isCExtern,
                                  DeclarationId declarationId);
-  /**
-   * Record a generic class template in the current scope, along with the
-   * scope it was declared in, so its bodies resolve names as written there.
-   */
-  void declareGenericClass(
-      const std::string& name, const GenericClassInfo& info,
-      std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /** Record a generic interface template in the current scope. */
-  void declareGenericInterface(
-      const std::string& name, const GenericInterfaceInfo& info,
-      std::optional<sun::support::SourceLocation> loc = std::nullopt);
-  /**
-   * Record a generic enum template in the current scope, along with the scope
-   * it was declared in.
-   */
-  void declareGenericEnum(const std::string& name, GenericEnumInfo info);
   /** Bind type parameter names to concrete types in the current scope. */
   void declareTypeParameters(const std::vector<std::string>& params,
                              const std::vector<sun::types::TypePtr>& args);
@@ -681,27 +610,19 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /** Find a prepared class in this scope without checking visibility. */
   std::shared_ptr<sun::types::ClassType> findClass(
       const std::string& name) const;
-  /** Find a prepared generic class in this scope without checking visibility.
-   */
-  const GenericClassInfo* findGenericClass(const std::string& name) const;
-  /** Read a retained class template by its declaration local ID. */
-  const GenericClassInfo* findGenericClass(DeclarationId declaration) const;
+  /** Select a class template local ID in this scope without checking
+   * visibility. */
+  DeclarationId findGenericClass(const std::string& name) const;
   /** Find a prepared interface in this scope without checking visibility. */
   std::shared_ptr<sun::types::InterfaceType> findInterface(
       const std::string& name) const;
-  /** Find a prepared generic interface in this scope without checking
-   * visibility. */
-  const GenericInterfaceInfo* findGenericInterface(
-      const std::string& name) const;
-  /** Read a retained interface template by its declaration local ID. */
-  const GenericInterfaceInfo* findGenericInterface(
-      DeclarationId declaration) const;
+  /** Select an interface template local ID without checking visibility. */
+  DeclarationId findGenericInterface(const std::string& name) const;
   /** Find a prepared enum in this scope without checking visibility. */
   std::shared_ptr<sun::types::EnumType> findEnum(const std::string& name) const;
-  /** Find a prepared generic enum in this scope without checking visibility. */
-  const GenericEnumInfo* findGenericEnum(const std::string& name) const;
-  /** Read a retained enum template by its declaration local ID. */
-  const GenericEnumInfo* findGenericEnum(DeclarationId declaration) const;
+  /** Select an enum template local ID in this scope without checking
+   * visibility. */
+  DeclarationId findGenericEnum(const std::string& name) const;
   /** Appends the visible overloads matching the requested function name. */
   void collectFunctions(const std::string& name,
                         std::vector<DeclarationId>& results) const;
@@ -733,8 +654,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /**
    * Lookup a generic class by name in the scope chain
    */
-  const GenericClassInfo* lookupGenericClass(const AccessContext& context,
-                                             const std::string& name) const;
+  DeclarationId lookupGenericClass(const AccessContext& context,
+                                   const std::string& name) const;
   /**
    * Lookup an interface by name in the scope chain
    */
@@ -743,8 +664,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /**
    * Lookup a generic interface by name in the scope chain
    */
-  const GenericInterfaceInfo* lookupGenericInterface(
-      const AccessContext& context, const std::string& name) const;
+  DeclarationId lookupGenericInterface(const AccessContext& context,
+                                       const std::string& name) const;
   /**
    * Lookup an enum by name in the scope chain
    */
@@ -753,8 +674,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /**
    * Lookup a generic enum by name in the scope chain
    */
-  const GenericEnumInfo* lookupGenericEnum(const AccessContext& context,
-                                           const std::string& name) const;
+  DeclarationId lookupGenericEnum(const AccessContext& context,
+                                  const std::string& name) const;
   /** Look up a variable from this lexical environment, preserving its origin.
    * For example, B's lookup of A.secret checks visibility from B.
    * @param name Unqualified or module-qualified source name.
@@ -896,12 +817,10 @@ struct FileScope : LexicalScope {
    * @param declarations Session registry that outlives the scope.
    * @param types Canonical type registry that outlives the scope.
    * @param file Source file local ID.
-   * @param moduleBindings Borrowed source-root views, or null for a lexical
-   * file.
    */
   FileScope(DeclarationRegistry& declarations, const TypeRegistry& types,
-            SourceFileId file, ModuleFrontendBindings* moduleBindings = nullptr)
-      : LexicalScope(declarations, types, moduleBindings), sourceFileId(file) {}
+            SourceFileId file)
+      : LexicalScope(declarations, types), sourceFileId(file) {}
 
   /** Report this environment's invisible lexical scope category. */
   ScopeType getType() const override { return ScopeType::File; }
@@ -914,8 +833,7 @@ struct FileScope : LexicalScope {
  */
 struct GlobalScope : LexicalScope {
   /** Construct this scope with its session registry. */
-  explicit GlobalScope(DeclarationRegistry& declarations,
-                       const TypeRegistry& types);
+  using LexicalScope::LexicalScope;
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Global; }
@@ -1127,15 +1045,6 @@ inline sun::semantic_analysis::ItemRef accessItem(
 
 /** Wraps a declaration in the common representation used for visibility checks.
  */
-inline sun::semantic_analysis::ItemRef accessItem(const GenericClassInfo* g) {
-  return {"class", g->qualifiedName.baseName, "",
-          g->AST ? g->AST->getVisibility()
-                 : sun::semantic_analysis::Visibility::Private,
-          g->declarationId};
-}
-
-/** Wraps a declaration in the common representation used for visibility checks.
- */
 inline sun::semantic_analysis::ItemRef accessItem(
     const std::shared_ptr<sun::types::InterfaceType>& i) {
   return {"interface", i->getBaseName(), "", i->getVisibility(),
@@ -1145,28 +1054,9 @@ inline sun::semantic_analysis::ItemRef accessItem(
 /** Wraps a declaration in the common representation used for visibility checks.
  */
 inline sun::semantic_analysis::ItemRef accessItem(
-    const GenericInterfaceInfo* g) {
-  return {"interface", g->qualifiedName.baseName, "",
-          g->AST ? g->AST->getVisibility()
-                 : sun::semantic_analysis::Visibility::Private,
-          g->declarationId};
-}
-
-/** Wraps a declaration in the common representation used for visibility checks.
- */
-inline sun::semantic_analysis::ItemRef accessItem(
     const std::shared_ptr<sun::types::EnumType>& e) {
   return {"enum", e->getBaseName(), "", e->getVisibility(),
           e->getDeclarationId()};
-}
-
-/** Wraps a declaration in the common representation used for visibility checks.
- */
-inline sun::semantic_analysis::ItemRef accessItem(const GenericEnumInfo* g) {
-  return {"enum", g->qualifiedName.baseName, "",
-          g->AST ? g->AST->getVisibility()
-                 : sun::semantic_analysis::Visibility::Private,
-          g->declarationId};
 }
 
 /** Wraps a declaration in the common representation used for visibility checks.
@@ -1229,16 +1119,30 @@ class AccessFilter {
     return false;
   }
 
-  /** Filter a callable identity using its registered source declaration. */
+  /** Filter a selected declaration using its retained source visibility. */
   bool admit(DeclarationId declaration) {
     const auto& record =
         context_.declarationRegistry().getDeclarationRecord(declaration);
-    const auto* function = dynamic_cast<const FunctionAST*>(
-        context_.getDeclarationSyntax(declaration));
-    return admitItem(
-        {"function", record.name, "",
-         function ? function->getVisibility() : Visibility::Private,
-         declaration});
+    const auto* syntax = context_.getDeclarationSyntax(declaration);
+    Visibility visibility = Visibility::Private;
+    const char* kind = "function";
+    if (const auto* function = dynamic_cast<const FunctionAST*>(syntax)) {
+      visibility = function->getVisibility();
+    } else if (const auto* type =
+                   dynamic_cast<const sun::ast::ClassDefinitionAST*>(syntax)) {
+      kind = "class";
+      visibility = type->getVisibility();
+    } else if (const auto* type =
+                   dynamic_cast<const sun::ast::InterfaceDefinitionAST*>(
+                       syntax)) {
+      kind = "interface";
+      visibility = type->getVisibility();
+    } else if (const auto* type =
+                   dynamic_cast<const sun::ast::EnumDefinitionAST*>(syntax)) {
+      kind = "enum";
+      visibility = type->getVisibility();
+    }
+    return admitItem({kind, record.name, "", visibility, declaration});
   }
 
   /** Filters a lookup result according to the current scope's access rights. */

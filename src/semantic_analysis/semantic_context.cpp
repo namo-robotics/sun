@@ -324,7 +324,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericClassInfo = candidate;
+        match.genericClass = candidate;
         if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
@@ -356,7 +356,7 @@ SymbolMatch SemanticContext::findSymbolInModule(
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericInterfaceInfo = candidate;
+        match.genericInterface = candidate;
         if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
@@ -680,30 +680,30 @@ std::shared_ptr<ClassType> SemanticContext::getCurrentClass() const {
   return currentClass_;
 }
 
-const GenericClassInfo* SemanticContext::lookupGenericClass(
+DeclarationId SemanticContext::lookupGenericClass(
     const std::string& name) const {
   return currentScope_->lookupGenericClass(*this, name);
 }
 
-const GenericClassInfo* SemanticContext::lookupGenericClass(
-    DeclarationId id) const {
-  state_->declarationRegistry.getDeclarationRecord(id);
-  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
-  return scope ? scope->findGenericClass(id) : nullptr;
+DeclarationId SemanticContext::lookupGenericClass(DeclarationId id) const {
+  return state_->declarationRegistry.isNominalTemplate(id,
+                                                       DeclarationKind::Class)
+             ? id
+             : DeclarationId{};
 }
 
-const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
-    DeclarationId id) const {
-  state_->declarationRegistry.getDeclarationRecord(id);
-  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
-  return scope ? scope->findGenericInterface(id) : nullptr;
+DeclarationId SemanticContext::lookupGenericInterface(DeclarationId id) const {
+  return state_->declarationRegistry.isNominalTemplate(
+             id, DeclarationKind::Interface)
+             ? id
+             : DeclarationId{};
 }
 
-const GenericEnumInfo* SemanticContext::lookupGenericEnum(
-    DeclarationId id) const {
-  state_->declarationRegistry.getDeclarationRecord(id);
-  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
-  return scope ? scope->findGenericEnum(id) : nullptr;
+DeclarationId SemanticContext::lookupGenericEnum(DeclarationId id) const {
+  return state_->declarationRegistry.isNominalTemplate(id,
+                                                       DeclarationKind::Enum)
+             ? id
+             : DeclarationId{};
 }
 
 TypePtr SemanticContext::findTypeParameter(const std::string& name) const {
@@ -734,7 +734,7 @@ std::shared_ptr<InterfaceType> SemanticContext::lookupInterface(
   return currentScope_->lookupInterface(*this, name);
 }
 
-const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
+DeclarationId SemanticContext::lookupGenericInterface(
     const std::string& name) const {
   return currentScope_->lookupGenericInterface(*this, name);
 }
@@ -744,7 +744,7 @@ std::shared_ptr<sun::types::EnumType> SemanticContext::lookupEnum(
   return currentScope_->lookupEnum(*this, name);
 }
 
-const GenericEnumInfo* SemanticContext::lookupGenericEnum(
+DeclarationId SemanticContext::lookupGenericEnum(
     const std::string& name) const {
   return currentScope_->lookupGenericEnum(*this, name);
 }

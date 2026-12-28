@@ -87,12 +87,12 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         name != "static_ptr" && name != "array" && name != "fn" &&
         name != "lambda") {
       sun::semantic_analysis::DeclarationId ref;
-      if (auto* generic = ctx.lookupGenericClass(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
-      } else if (auto* generic = ctx.lookupGenericInterface(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
-      } else if (auto* generic = ctx.lookupGenericEnum(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
+      if (const auto generic = ctx.lookupGenericClass(name)) {
+        ref = generic;
+      } else if (const auto generic = ctx.lookupGenericInterface(name)) {
+        ref = generic;
+      } else if (const auto generic = ctx.lookupGenericEnum(name)) {
+        ref = generic;
       } else if (auto type = ctx.findTypeAlias(name)) {
         auto expanded = exportType(type, ctx.state().declarationRegistry);
         expanded.set_can_error(annotation.can_error() || expanded.can_error());

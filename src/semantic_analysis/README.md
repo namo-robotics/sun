@@ -187,19 +187,24 @@ in that lexical scope; each fragment retains its parent and canonical module
 local ID. Scopes cannot
 be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
-registry's `ModuleFrontendBindings` for variable views and template metadata.
+registry's `ModuleFrontendBindings` for variable views.
 Concrete and generic function, nominal type, and global-variable names use
-canonical module bindings. Prepared global views and template metadata are keyed by
-declaration local ID; locals and parameters stay in lexical name maps. Lexical
-overloads remain in their scope's `FunctionLookupIndex`. Lexical and module
-storage use the same `GenericTemplateBindings` layout for template metadata,
-with separate ownership. Concrete nominal lookup selects the local ID from module
-or lexical bindings, then reads the canonical view from the borrowed `TypeRegistry`.
-Its non-creating reads distinguish identity lookup from resolved declaration
-contracts; scopes retain no concrete nominal view maps. Symbol queries use the
-same scope API.
-Template lookup by local ID reads the declaration's retained definition scope
-directly. Module storage contains no lexical name maps, imports, parents, or
+canonical module bindings. Prepared global views are keyed by declaration local
+ID; locals and parameters stay in lexical name maps. Lexical overloads remain in
+their scope's `FunctionLookupIndex`. Concrete nominal lookup selects the local ID
+from module or lexical bindings, then reads the canonical view from the borrowed
+`TypeRegistry`. Its non-creating reads distinguish identity lookup from resolved
+declaration contracts; scopes retain no concrete nominal view maps.
+
+Generic nominal lookup returns declaration local IDs, selected using the record's
+kind and type binders. Concrete classes with generic methods retain that fact on
+the class record. There are no separate `Generic*Info` views or template tables.
+Specialization reads borrowed syntax and retained definition scopes from
+`SemanticAnalysisState::declarations`, whose `DeclarationConstructionData` already
+owns those references. Source constraints come from that syntax, and source names
+use the existing declaration naming facts. These frontend inputs stay outside
+published declaration records. Symbol queries use the same scope lookup APIs.
+Module storage contains no lexical name maps, imports, parents, or
 children and is excluded from published units. Canonical module names continue
 to use the registry's module-name index. Definitions and function scopes retain
 their defining fragment, including when another analyzer performs deferred work.

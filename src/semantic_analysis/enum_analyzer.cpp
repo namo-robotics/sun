@@ -127,13 +127,9 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   // Generic enums register as templates only; payload annotations are
   // resolved per instantiation with the type arguments bound
   if (enumDef.isGeneric()) {
-    if (!ctx_.scope()->findGenericEnum(enumDef.getName())) {
-      ctx_.currentScope().declareGenericEnum(
-          enumDef.getName(),
-          {&enumDef, enumDef.getTypeParameters(),
-           ctx_.expressionFacts().name(enumDef),
-           ctx_.declarationRegistry().getDeclarationId(enumDef)});
-    }
+    ctx_.currentScope().registerTypeDeclaration(
+        enumDef.getName(), ctx_.declarationRegistry().getDeclarationId(enumDef),
+        "enum", enumDef.getLocation());
 
     ctx_.expressionFacts().setExpressionType(enumDef, Types::Void());
     return;
@@ -268,9 +264,9 @@ bool EnumAnalyzer::tryAnalyzeEnumConstruction(CallExprAST& callExpr,
     analyzeEnumVariantConstruction(callExpr, memberAccess, enumType);
     return true;
   }
-  if (const auto* genericEnum = ctx_.lookupGenericEnum(enumName)) {
+  if (const auto genericEnum = ctx_.lookupGenericEnum(enumName)) {
     analyzeGenericEnumConstruction(callExpr, memberAccess, enumName,
-                                   *genericEnum, expectedType);
+                                   genericEnum, expectedType);
     return true;
   }
   return false;
@@ -338,11 +334,17 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
 
 void EnumAnalyzer::analyzeGenericEnumConstruction(
     CallExprAST& callExpr, MemberAccessAST& memberAccess,
-    const std::string& genericName, const GenericEnumInfo& genericInfo,
+    const std::string& genericName, DeclarationId templateDeclaration,
     TypePtr expectedType) {
+  const auto* templateSyntax =
+      ctx_.state().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
+          templateDeclaration);
+  if (!templateSyntax) {
+    logAndThrowError("Generic enum has no declaration");
+  }
   const std::string& variantName = memberAccess.getMemberName();
   const sun::ast::EnumVariantDecl* variant =
-      genericInfo.AST->getVariant(variantName);
+      templateSyntax->getVariant(variantName);
   if (!variant) {
     logAndThrowError(
         "Unknown variant '" + variantName + "' in enum '" + genericName + "'",
@@ -370,7 +372,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
           std::dynamic_pointer_cast<EnumType>(unwrapRef(expectedType));
       expected &&
       expected->sourceDeclaration(ctx_.state().declarationRegistry) ==
-          ctx_.declarationRegistry().getDeclarationId(*(genericInfo.AST))) {
+          templateDeclaration) {
     ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
                                              expected);
     analyzeEnumVariantConstruction(callExpr, memberAccess, expected);
@@ -387,8 +389,8 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
     std::string conflictParam;
     if (!unifyPayloadTypeParam(
             variant->payloadTypes[i], ctx_.expressionFacts().get(*(args[i])),
-            sun::ast::typeParameterNames(genericInfo.typeParameters), bindings,
-            conflictParam)) {
+            sun::ast::typeParameterNames(templateSyntax->getTypeParameters()),
+            bindings, conflictParam)) {
       logAndThrowError("Conflicting types inferred for type parameter '" +
                            conflictParam + "' of '" + genericName + "." +
                            variantName + "'",
@@ -397,7 +399,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   }
 
   std::vector<TypePtr> typeArgs;
-  for (const auto& parameter : genericInfo.typeParameters) {
+  for (const auto& parameter : templateSyntax->getTypeParameters()) {
     const std::string& param = parameter.name;
     auto it = bindings.find(param);
     if (it != bindings.end()) {
@@ -411,7 +413,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   }
 
   auto specialized =
-      specializer_.instantiateGenericEnum(sema_, genericInfo, typeArgs);
+      specializer_.instantiateGenericEnum(sema_, templateDeclaration, typeArgs);
   if (!specialized) {
     logAndThrowError("Failed to instantiate generic enum '" + genericName + "'",
                      callExpr.getLocation());
@@ -433,7 +435,7 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   if (name.empty()) {
     return false;
   }
-  const auto* genericEnum = ctx_.lookupGenericEnum(name);
+  const auto genericEnum = ctx_.lookupGenericEnum(name);
   if (!genericEnum) {
     return false;
   }
@@ -443,7 +445,7 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   if (expected && expected->isEnum()) {
     auto* et = static_cast<EnumType*>(expected.get());
     if (et->sourceDeclaration(ctx_.state().declarationRegistry) ==
-        ctx_.declarationRegistry().getDeclarationId(*(genericEnum->AST))) {
+        genericEnum) {
       expectedEnum = et;
     }
   }
@@ -605,10 +607,9 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
     if (!enumName.empty()) {
       objectType = ctx_.lookupEnum(enumName);
       if (!objectType) {
-        const auto* genericEnum = ctx_.lookupGenericEnum(enumName);
+        const auto genericEnum = ctx_.lookupGenericEnum(enumName);
         if (genericEnum) {
-          if (ctx_.declarationRegistry().getDeclarationId(
-                  *(genericEnum->AST)) !=
+          if (genericEnum !=
               enumType->sourceDeclaration(ctx_.state().declarationRegistry)) {
             logAndThrowError("Pattern does not match discriminant enum '" +
                                  enumType->getDisplayName() + "'",

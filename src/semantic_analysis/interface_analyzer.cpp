@@ -771,18 +771,6 @@ void InterfaceAnalyzer::prepareInterfaceShape(
 
   // Handle generic interfaces differently
   if (interfaceDef.isGeneric()) {
-    // Register as generic interface template for later instantiation
-    ctx_.state().registerDeclarationDefinitionScope(
-        ctx_.declarationRegistry().getDeclarationId(interfaceDef),
-        &ctx_.currentScope());
-    GenericInterfaceInfo info;
-    info.declarationId =
-        ctx_.declarationRegistry().getDeclarationId(interfaceDef);
-    info.AST = &interfaceDef;
-    info.typeParameters = interfaceDef.getTypeParameters();
-    info.qualifiedName = qualifiedInterface;
-    ctx_.currentScope().declareGenericInterface(interfaceDef.getName(), info);
-
     // Create a generic interface type (for type checking generic
     // references)
     auto interfaceType = ctx_.types()->getGenericInterface(

@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "semantic_analysis/declaration_id.h"
 #include "types/types.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
@@ -22,7 +23,6 @@ namespace sun::semantic_analysis {
 class SemanticAnalyzer;
 class SemanticContext;
 class GenericSpecializer;
-struct GenericEnumInfo;
 
 /** Resolves written types within the semantic session. */
 namespace type_analysis {
@@ -103,7 +103,7 @@ class EnumAnalyzer {
   void analyzeGenericEnumConstruction(sun::ast::CallExprAST &callExpr,
                                       sun::ast::MemberAccessAST &memberAccess,
                                       const std::string &genericName,
-                                      const GenericEnumInfo &genericInfo,
+                                      DeclarationId templateDeclaration,
                                       sun::types::TypePtr expectedType);
 };
 

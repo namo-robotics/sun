@@ -952,10 +952,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, NominalViewsUseRegistryBindings) {
   }
   // Constructing template identity views must not turn them into concrete
   // candidates when resolving a source name.
-  ASSERT_NE(fragment.findGenericClass("SelectedBox"), nullptr);
-  ASSERT_NE(fragment.findGenericEnum("SelectedChoice"), nullptr);
-  const auto box = fragment.findGenericClass("SelectedBox")->declarationId;
-  const auto choice = fragment.findGenericEnum("SelectedChoice")->declarationId;
+  const auto box = fragment.findGenericClass("SelectedBox");
+  const auto choice = fragment.findGenericEnum("SelectedChoice");
+  ASSERT_TRUE(box);
+  ASSERT_TRUE(choice);
   results->types->getClass(box);
   results->types->getEnum(choice);
   EXPECT_EQ(fragment.findClass("SelectedBox"), nullptr);
@@ -1660,10 +1660,13 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto& generics = analyzer.generics();
   auto owner = generics.instantiateGenericClass(analyzer, "consumers.Box",
                                                 {Types::Int32()});
-  const auto* provider = context.lookupGenericInterface("providers.Provider");
-  ASSERT_NE(provider, nullptr);
+  const auto provider = context.lookupGenericInterface("providers.Provider");
+  ASSERT_TRUE(provider);
   const auto sourceMethod = results->declarationRegistry.getDeclarationId(
-      *provider->AST->getMethods().front().function);
+      *results->getDeclarationSyntax<sun::ast::InterfaceDefinitionAST>(provider)
+           ->getMethods()
+           .front()
+           .function);
   const auto defaults = generics.getFunctionInstances(sourceMethod);
   ASSERT_EQ(defaults.size(), 1u);
   EXPECT_EQ(defaults.begin()->second,
@@ -1785,8 +1788,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
     module C {}
   )",
           true);
-  const auto* generic = context.lookupGenericClass("A.Box");
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericClass("A.Box");
+  ASSERT_TRUE(generic);
   const auto declarationCount =
       results->declarationRegistry.getDeclarationCount();
   SemanticAnalyzer requesterB{results};
@@ -1801,15 +1804,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
                                            context.lookupModuleScope("C"));
   auto& generics = analyzer.generics();
   const auto typeB =
-      generics.instantiateGenericClass(requesterB, *generic, {Types::Int32()});
+      generics.instantiateGenericClass(requesterB, generic, {Types::Int32()});
   const auto typeC =
-      generics.instantiateGenericClass(requesterC, *generic, {Types::Int32()});
+      generics.instantiateGenericClass(requesterC, generic, {Types::Int32()});
   ASSERT_EQ(typeB, typeC);
   const auto instance = typeB->getDeclarationId();
-  EXPECT_EQ(
-      results->declarationRegistry.getDeclarationRecord(instance).module,
-      results->declarationRegistry.getDeclarationRecord(generic->declarationId)
-          .module);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationRecord(instance).module,
+            results->declarationRegistry.getDeclarationRecord(generic).module);
   const auto* read = typeB->getMethod("read");
   ASSERT_NE(read, nullptr);
   const auto method = read->declarationId;
@@ -1818,7 +1819,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
   ASSERT_EQ(generics.analyzeQueuedSpecializationBatch(requesterB), 1u);
   ASSERT_TRUE(requesterB.builder().getCallableBody(method));
   EXPECT_EQ(
-      generics.instantiateGenericClass(requesterC, *generic, {Types::Int32()}),
+      generics.instantiateGenericClass(requesterC, generic, {Types::Int32()}),
       typeB);
   EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
   EXPECT_FALSE(generics.hasQueuedSpecializations());
@@ -2238,10 +2239,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresClassBodyLifetimes) {
     }
   )",
           true);
-  const auto* generic = context.lookupGenericClass("Box");
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericClass("Box");
+  ASSERT_TRUE(generic);
   const auto instance = analyzer.generics().instantiateGenericClass(
-      analyzer, *generic, {Types::Int32()});
+      analyzer, generic, {Types::Int32()});
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   const auto method = instance->getMethod("apply")->declarationId;
   EXPECT_TRUE(analyzer.builder().getCallableBody(method));
@@ -2311,9 +2312,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresInterfaceDefaultLifetimes) {
     }
   )",
           true);
-  const auto* generic = context.lookupGenericInterface("Provider");
-  ASSERT_NE(generic, nullptr);
-  analyzer.generics().instantiateGenericInterface(analyzer, *generic,
+  const auto generic = context.lookupGenericInterface("Provider");
+  ASSERT_TRUE(generic);
+  analyzer.generics().instantiateGenericInterface(analyzer, generic,
                                                   {Types::Int32()});
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   EXPECT_FALSE(context.currentScope().findLifetime("owner"));
@@ -2331,20 +2332,20 @@ TEST_F(TypeAnalysis_SpecializationBodies, ClaimsCollectedInterfaceDefaults) {
     }
   )");
   auto& generics = analyzer.generics();
-  const auto* generic = context.lookupGenericInterface("Provider");
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericInterface("Provider");
+  ASSERT_TRUE(generic);
   std::shared_ptr<sun::types::InterfaceType> collected;
   {
     SemanticContext::CollectDeclarationsGuard collection(context);
-    collected = generics.instantiateGenericInterface(analyzer, *generic,
+    collected = generics.instantiateGenericInterface(analyzer, generic,
                                                      {Types::Int32()});
   }
   SemanticAnalyzer requesterB{results};
   SemanticAnalyzer requesterC{results};
-  EXPECT_EQ(generics.instantiateGenericInterface(requesterB, *generic,
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterB, generic,
                                                  {Types::Int32()}),
             collected);
-  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, *generic,
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, generic,
                                                  {Types::Int32()}),
             collected);
   EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
@@ -2366,15 +2367,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsBodyFailureAcrossRequesters) {
     function waiting<T>() i32 { return 1; }
   )");
   auto& generics = analyzer.generics();
-  const auto* brokenTemplate = context.lookupGenericInterface("Broken");
-  ASSERT_NE(brokenTemplate, nullptr);
+  const auto brokenTemplate = context.lookupGenericInterface("Broken");
+  ASSERT_TRUE(brokenTemplate);
   const auto waitingTemplate = context.lookupGenericFunction("waiting");
   SemanticAnalyzer requesterB{results};
   SemanticAnalyzer requesterC{results};
   const auto broken = generics.instantiateGenericInterface(
-      requesterB, *brokenTemplate, {Types::Int32()});
+      requesterB, brokenTemplate, {Types::Int32()});
   ASSERT_TRUE(broken);
-  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, *brokenTemplate,
+  EXPECT_EQ(generics.instantiateGenericInterface(requesterC, brokenTemplate,
                                                  {Types::Int32()}),
             broken);
   EXPECT_EQ(generics.analyzeQueuedSpecializationBatch(requesterC), 0u);
@@ -2389,7 +2390,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsBodyFailureAcrossRequesters) {
   }
   ASSERT_NE(failure, nullptr);
   try {
-    generics.instantiateGenericInterface(requesterC, *brokenTemplate,
+    generics.instantiateGenericInterface(requesterC, brokenTemplate,
                                          {Types::Int32()});
     FAIL() << "A cached interface must retain its default body's failure";
   } catch (const sun::support::SunError&) {
@@ -2662,19 +2663,22 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
       method bad() i32 { return missing; }
     }
   )");
-  auto* generic = context.lookupGenericClass("Box");
+  const auto generic = context.lookupGenericClass("Box");
   ASSERT_TRUE(generic);
+  const auto* syntax =
+      results->getDeclarationSyntax<sun::ast::ClassDefinitionAST>(generic);
+  ASSERT_NE(syntax, nullptr);
   auto parameter = sun::semantic_analysis::makeTypeParameter(
-      generic->typeParameters[0], results->declarationRegistry,
-      results->declarationRegistry.getSourceDeclaration(*(generic->AST))
+      syntax->getTypeParameters()[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationRecord(generic)
           .getTypeParameters()[0]);
-  ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
-      analyzer, *generic, {parameter}));
+  ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(analyzer, generic,
+                                                              {parameter}));
   EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 
   PersistentDeclarationId::assignOriginals(*tree, results->declarationRegistry,
                                            std::string(64, 'a'));
-  auto& ast = const_cast<sun::ast::ClassDefinitionAST&>(*generic->AST);
+  auto& ast = const_cast<sun::ast::ClassDefinitionAST&>(*syntax);
   ast.setPrecompiled(true);
   ast.addCompiledSpecialization(
       PersistentDeclarationId::specialization(
@@ -2684,7 +2688,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompiledAndAbstractShapesSkipBodies) {
           {PersistentTypeId::primitive("i32")})
           .encoding());
   ASSERT_NO_THROW(analyzer.generics().instantiateGenericClass(
-      analyzer, *generic, {Types::Int32()}));
+      analyzer, generic, {Types::Int32()}));
   EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
@@ -2727,10 +2731,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, AbstractCallableWaitsForArguments) {
     /** Remains a template until a concrete argument is supplied. */
     function identity<T>(value: T) T { return value; }
   )");
-  const auto* box = context.lookupGenericClass("Box");
+  const auto box = context.lookupGenericClass("Box");
+  const auto* syntax =
+      results->getDeclarationSyntax<sun::ast::ClassDefinitionAST>(box);
+  ASSERT_NE(syntax, nullptr);
   auto parameter = sun::semantic_analysis::makeTypeParameter(
-      box->typeParameters[0], results->declarationRegistry,
-      results->declarationRegistry.getSourceDeclaration(*(box->AST))
+      syntax->getTypeParameters()[0], results->declarationRegistry,
+      results->declarationRegistry.getDeclarationRecord(box)
           .getTypeParameters()[0]);
   auto callable = analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("identity"), {parameter});
@@ -3208,11 +3215,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsShareClassSyntax) {
       method read() T { return this.value; }
     }
   )");
-  const auto* generic = context.lookupGenericClass("Box");
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericClass("Box");
+  ASSERT_TRUE(generic);
   const auto argument = Types::Int32();
-  const SpecializationKey key{
-      generic->declarationId, {}, {argument}, std::nullopt};
+  const SpecializationKey key{generic, {}, {argument}, std::nullopt};
   constexpr size_t workerCount = 8;
   std::barrier start(static_cast<std::ptrdiff_t>(workerCount));
   std::vector<DeclarationId> ids(workerCount);
@@ -3227,7 +3233,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsShareClassSyntax) {
       try {
         ids[i] = results->specializer.reserveSpecialization(key);
         const auto type = results->specializer.instantiateGenericClass(
-            analyzer, *generic, {argument});
+            analyzer, generic, {argument});
         syntax[i] =
             results->specializer.getClassSyntax(type->getDeclarationId());
       } catch (...) {
@@ -3242,9 +3248,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConcurrentRequestsShareClassSyntax) {
     EXPECT_EQ(syntax[i], syntax.front());
   }
   ASSERT_NE(syntax.front(), nullptr);
-  EXPECT_EQ(
-      results->specializer.getClassInstances(generic->declarationId).size(),
-      1u);
+  EXPECT_EQ(results->specializer.getClassInstances(generic).size(), 1u);
   EXPECT_EQ(results->declarationRegistry.getDeclarationId(*syntax.front()),
             ids.front());
   EXPECT_EQ(results->types->getClass(ids.front())->getFields().size(), 1u);

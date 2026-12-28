@@ -672,9 +672,11 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   instance->setGenericQualifiedName({{"second"}, "Box"});
   instance->setQualifiedName({{"second"}, "Box"});
   analyzer.context().enterModuleScope("second");
-  auto* info = analyzer.generics().lookupGenericClassOf(analyzer, *instance);
-  ASSERT_NE(info, nullptr);
-  EXPECT_EQ(info->AST, &generic);
+  const auto templateDeclaration =
+      analyzer.generics().lookupGenericClassOf(analyzer, *instance);
+  ASSERT_TRUE(templateDeclaration);
+  EXPECT_EQ(templateDeclaration,
+            results->declarationRegistry.getDeclarationId(generic));
   auto* method = analyzer.generics().findGenericMethodAST(
       analyzer, instance.get(), "echo");
   ASSERT_NE(method, nullptr);
@@ -685,13 +687,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
           .definitionScope;
   ASSERT_NE(scope, nullptr);
   EXPECT_EQ(scope->parent,
-            results->getDeclarationDefinitionScope(info->declarationId));
+            results->getDeclarationDefinitionScope(templateDeclaration));
   auto unknown =
       types->getClass(results->declarationRegistry.registerDeclaration(
           DeclarationKind::Class, "Box"));
   unknown->setQualifiedName({{"first"}, "Box"});
-  EXPECT_EQ(analyzer.generics().lookupGenericClassOf(analyzer, *unknown),
-            nullptr);
+  EXPECT_FALSE(analyzer.generics().lookupGenericClassOf(analyzer, *unknown));
   analyzer.context().exitScope();
 }
 
@@ -712,9 +713,11 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     auto type =
         types->getClass(results->declarationRegistry.getDeclarationId(local));
     type->setQualifiedName({{}, "unrelated"});
-    auto* info = analyzer.generics().lookupGenericClassOf(analyzer, *type);
-    ASSERT_NE(info, nullptr);
-    EXPECT_EQ(info->AST, &local);
+    const auto templateDeclaration =
+        analyzer.generics().lookupGenericClassOf(analyzer, *type);
+    ASSERT_TRUE(templateDeclaration);
+    EXPECT_EQ(templateDeclaration,
+              results->declarationRegistry.getDeclarationId(local));
     EXPECT_EQ(
         analyzer.generics().findGenericMethodAST(analyzer, type.get(), "echo"),
         local.getMethods()[0].function.get());
@@ -965,20 +968,20 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   const auto& function = static_cast<const FunctionAST&>(*ast->getBody()[0]);
   const auto& enumeration = *function.getBody().getBody()[0];
   const auto& interface = *function.getBody().getBody()[1];
-  auto* enumInfo = analyzer.context().lookupGenericEnum(
+  const auto enumTemplate = analyzer.context().lookupGenericEnum(
       results->declarationRegistry.getDeclarationId(enumeration));
-  auto* interfaceInfo = analyzer.context().lookupGenericInterface(
+  const auto interfaceTemplate = analyzer.context().lookupGenericInterface(
       results->declarationRegistry.getDeclarationId(interface));
-  ASSERT_NE(enumInfo, nullptr);
-  ASSERT_NE(interfaceInfo, nullptr);
+  ASSERT_TRUE(enumTemplate);
+  ASSERT_TRUE(interfaceTemplate);
   auto binder = results->declarationRegistry.registerDeclaration(
       DeclarationKind::TypeParameter, "U");
   auto argument = Types::TypeParameter(
       "U", {}, binder, results->declarationRegistry.getSessionIdentity());
   auto abstractEnum = analyzer.generics().instantiateGenericEnum(
-      analyzer, *enumInfo, {argument});
+      analyzer, enumTemplate, {argument});
   auto abstractInterface = analyzer.generics().instantiateGenericInterface(
-      analyzer, *interfaceInfo, {argument});
+      analyzer, interfaceTemplate, {argument});
   abstractEnum->setGenericQualifiedName({{}, "unrelated"});
   abstractInterface->setGenericQualifiedName({{}, "unrelated"});
   analyzer.context().enterTypeParamScope({"U"}, {Types::Int32()});
@@ -987,24 +990,24 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto concreteInterface =
       analyzer.typeResolver().substituteTypeParameters(abstractInterface);
   EXPECT_EQ(concreteEnum, analyzer.generics().instantiateGenericEnum(
-                              analyzer, *enumInfo, {Types::Int32()}));
-  EXPECT_EQ(concreteInterface, analyzer.generics().instantiateGenericInterface(
-                                   analyzer, *interfaceInfo, {Types::Int32()}));
+                              analyzer, enumTemplate, {Types::Int32()}));
+  EXPECT_EQ(concreteInterface,
+            analyzer.generics().instantiateGenericInterface(
+                analyzer, interfaceTemplate, {Types::Int32()}));
   analyzer.context().exitScope();
 
   auto borrowed = analyzer.generics().instantiateGenericEnum(
-      analyzer, *enumInfo, {Types::Reference(Types::Int32())});
+      analyzer, enumTemplate, {Types::Reference(Types::Int32())});
   borrowed->setGenericQualifiedName({{}, "unrelated"});
   EXPECT_EQ(
       analyzer.typeResolver().createConstView(borrowed),
       analyzer.generics().instantiateGenericEnum(
-          analyzer, *enumInfo, {Types::Reference(Types::Int32(), false)}));
+          analyzer, enumTemplate, {Types::Reference(Types::Int32(), false)}));
   auto variant = parse("Choice.None;");
   {
     sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
         analyzer.context(),
-        analyzer.context().state().getDeclarationDefinitionScope(
-            enumInfo->declarationId));
+        analyzer.context().state().getDeclarationDefinitionScope(enumTemplate));
     EXPECT_TRUE(analyzer.enums().tryAnalyzeGenericEnumUnitVariant(
         static_cast<sun::ast::MemberAccessAST&>(*variant->getBody()[0]),
         borrowed));

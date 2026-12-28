@@ -1234,8 +1234,8 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         }
         break;
       case SymbolKind::GenericClass:
-        if (match.genericClassInfo) {
-          resolvedName = match.genericClassInfo->qualifiedName;
+        if (match.genericClass) {
+          resolvedName = ctx_.state().getDeclarationName(match.genericClass);
         }
         break;
       case SymbolKind::Interface:
@@ -1265,7 +1265,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         return match.classType;
       case SymbolKind::GenericClass: {
         // If type arguments are provided, instantiate the generic class
-        if (memberAccess.hasTypeArguments() && match.genericClassInfo) {
+        if (memberAccess.hasTypeArguments() && match.genericClass) {
           auto typeArgs = sema_.typeResolver().resolveTypeArguments(
               memberAccess.getTypeArguments(), memberAccess.getLocation(),
               "generic class instantiation");
@@ -1290,7 +1290,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         return match.interfaceType;
       case SymbolKind::GenericInterface: {
         // If type arguments are provided, instantiate the generic interface
-        if (memberAccess.hasTypeArguments() && match.genericInterfaceInfo) {
+        if (memberAccess.hasTypeArguments() && match.genericInterface) {
           auto typeArgs = sema_.typeResolver().resolveTypeArguments(
               memberAccess.getTypeArguments(), memberAccess.getLocation(),
               "generic interface instantiation");

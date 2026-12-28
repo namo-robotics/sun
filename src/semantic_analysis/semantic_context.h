@@ -413,10 +413,10 @@ class SemanticContext : public AccessContext {
   std::shared_ptr<sun::types::ClassType> lookupClass(
       const std::string &name) const;
   /** Find a generic class template by name in the scope chain. */
-  const GenericClassInfo *lookupGenericClass(const std::string &name) const;
-  /** Retrieve an already selected template from its registered definition
-   * scope. */
-  const GenericClassInfo *lookupGenericClass(
+  DeclarationId lookupGenericClass(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericClass(
       sun::semantic_analysis::DeclarationId id) const;
   /**
    * Find an interface by name in the scope chain, falling back to the builtin
@@ -425,20 +425,19 @@ class SemanticContext : public AccessContext {
   std::shared_ptr<sun::types::InterfaceType> lookupInterface(
       const std::string &name) const;
   /** Find a generic interface template by name in the scope chain. */
-  const GenericInterfaceInfo *lookupGenericInterface(
-      const std::string &name) const;
-  /** Retrieve an already selected template from its registered definition
-   * scope. */
-  const GenericInterfaceInfo *lookupGenericInterface(
+  DeclarationId lookupGenericInterface(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericInterface(
       sun::semantic_analysis::DeclarationId id) const;
   /** Find an enum by name in the scope chain (null when there is none). */
   std::shared_ptr<sun::types::EnumType> lookupEnum(
       const std::string &name) const;
   /** Find a generic enum template by name in the scope chain. */
-  const GenericEnumInfo *lookupGenericEnum(const std::string &name) const;
-  /** Retrieve an already selected template from its registered definition
-   * scope. */
-  const GenericEnumInfo *lookupGenericEnum(
+  DeclarationId lookupGenericEnum(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericEnum(
       sun::semantic_analysis::DeclarationId id) const;
   /** Retrieve a module already selected by its declaration identity. */
   LexicalScope *lookupModuleScope(

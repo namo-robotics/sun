@@ -144,9 +144,21 @@ struct SemanticAnalysisState {
    */
   const ast::PrototypeAST& getDeclarationPrototype(DeclarationId id) const;
 
-  /** Read the qualified source name of a registered callable. */
+  /** Read the source name retained during declaration naming.
+   * Callable names belong to their prototypes; nominal names belong to their
+   * definition syntax. The reference belongs to naming facts or imported
+   * syntax.
+   */
   const QualifiedName& getDeclarationName(DeclarationId id) const {
-    return expressions.name(getDeclarationPrototype(id));
+    const auto kind = declarationRegistry.getDeclarationRecord(id).getKind();
+    if (kind == DeclarationKind::Function || kind == DeclarationKind::Lambda) {
+      return expressions.name(getDeclarationPrototype(id));
+    }
+    const auto* syntax = getDeclarationSyntax(id);
+    if (!syntax) {
+      sun::support::logAndThrowError("Declaration has no source name");
+    }
+    return expressions.name(*syntax);
   }
 
   /** Read the prepared callable inputs without retaining another signature.

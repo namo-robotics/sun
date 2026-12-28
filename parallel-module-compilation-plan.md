@@ -195,8 +195,10 @@ visibility rules throughout this migration.
 `LexicalScopeBindings` is lexical-only and owned by one scope. It groups lexical
 name maps, parameter bindings, and frontend declaration views. Module fragments
 borrow separate registry-owned `ModuleFrontendBindings` for lookup paths that
-still require frontend views; they never share a `LexicalScopeBindings`. Both storage
-types use the same generic-template metadata layout without sharing lexical names.
+still require frontend views; they never share a `LexicalScopeBindings`.
+Nominal template identity and binders live on declaration records. Borrowed
+syntax and definition scopes live in declaration-keyed session construction data;
+neither scope storage type owns template inputs.
 Remove module frontend indexes as their remaining lookup paths move to canonical
 registry records. This shared frontend storage is an intermediate representation,
 not the final owner of type lookup data.
@@ -218,9 +220,10 @@ create a view, or advance declaration preparation. Keep reservation and
 construction separate from lookup.
 
 Generic template metadata describes declarations awaiting specialization, not
-concrete types. Retain its syntax, parameters, and definition environment in
-analysis data keyed by declaration local ID, with canonical declaration identity
-in `DeclarationRegistry`. Do not move the generic-info tables into `TypeRegistry`.
+concrete types. Keep canonical identity and binders in declaration records, and
+borrowed syntax and definition environments in analysis construction data keyed
+by declaration local ID. Read source constraints directly from retained syntax;
+do not introduce generic-info tables in `TypeRegistry`.
 Concrete specialized types use the same type-registry lookup as other types.
 
 The session can own one logical lexical tree. Establish the file/fragment
@@ -687,7 +690,9 @@ Complete this migration serially before enabling concurrent body analysis:
    snapshot, and publication behavior for every index that is retained there.
    Finish nominal lookup by adding non-creating, readiness-aware `TypeRegistry`
    reads and removing concrete nominal view maps from lexical and module storage.
-   Retain generic template metadata separately in declaration-keyed analysis data.
+   Identify templates and their binders through canonical declaration records.
+   Retain borrowed syntax and definition scopes in declaration-keyed construction
+   data.
    Test that lookup of reserved or missing types does not create views or complete
    contracts, that ready lookups reuse the registry's canonical view, and that
    shadowing, visibility, imported types, and specialization lookup are preserved.
@@ -1801,6 +1806,48 @@ views. Remaining template tables are named `GenericTemplateBindings`, and scopes
 borrow the type registry as const. Readiness coverage uses one nominal category
 for the shared checks, while existing cache-reset tests cover each typed lookup
 and scope view replacement.
+
+Validation after cleanup: the full build, seven focused regressions, and complete
+CTest suite pass with zero failures, six skipped tests, and two disabled tests.
+Focused checks ran inside the sandbox; the build and full suite used access
+outside it for native linking and execution. Compiler caching was disabled.
+
+
+### Resolve nominal templates through declaration records
+
+Generic class, interface, and enum lookup now returns declaration local IDs.
+Scopes select lexical or canonical module bindings and classify the selected
+record using its kind and type binders. Concrete classes also retain whether
+they have generic methods; completing a class record preserves that fact.
+Both lexical and module frontend storage no longer own nominal template tables.
+The `GenericClassInfo`, `GenericInterfaceInfo`, and `GenericEnumInfo` structs
+are removed rather than moved into another shared metadata table.
+
+Specialization, enum inference, symbol queries, and Moon export use the selected
+local IDs. Specialization reads borrowed syntax and retained definition scopes
+from the existing `SemanticAnalysisState::declarations` construction data.
+Type-argument arity comes from canonical binders; source constraints come from
+the retained syntax. Qualified source names use existing declaration naming facts
+without another copied name in a generic view. Publication continues to retain
+owned template syntax and environments through its existing `TemplateRecord`.
+
+A focused regression checks a local class template alias in a separate context
+sharing the session. The original local name remains hidden while an explicit
+alias selects its declaration local ID. Existing tests cover
+module-fragment aliases, templates retained after local scopes close, classes
+with generic methods, imports, visibility, and specialization identity.
+
+Task-private construction contexts, independent immutable contract publication,
+synchronized registries, and concurrent module workers remain outstanding.
+This is a serial lookup and ownership migration; no compilation speedup has been
+measured.
+
+Review cleanup removes repeated class and interface registration and the empty
+root-scope constructor. Generic-method lookup selects source syntax once before
+preferring a generated specialization. Test setup reads canonical declaration
+local IDs directly and retains syntax only when needed. The new regression focuses
+on local alias lookup; existing closed-scope and module-fragment tests cover the
+other nominal kinds and cross-context specialization.
 
 Validation after cleanup: the full build, seven focused regressions, and complete
 CTest suite pass with zero failures, six skipped tests, and two disabled tests.

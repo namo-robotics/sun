@@ -256,11 +256,11 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   auto holder = context.lookupClass("Holder");
   ASSERT_NE(holder, nullptr);
   EXPECT_FALSE(holder->hasField("value"));
-  EXPECT_NE(context.lookupGenericClass("Box"), nullptr);
+  EXPECT_TRUE(context.lookupGenericClass("Box"));
   EXPECT_NE(context.lookupInterface("Named"), nullptr);
-  EXPECT_NE(context.lookupGenericInterface("Container"), nullptr);
+  EXPECT_TRUE(context.lookupGenericInterface("Container"));
   EXPECT_NE(context.lookupEnum("State"), nullptr);
-  EXPECT_NE(context.lookupGenericEnum("Marker"), nullptr);
+  EXPECT_TRUE(context.lookupGenericEnum("Marker"));
   EXPECT_TRUE(context.lookupGenericFunction("identity"));
   EXPECT_TRUE(context.currentScope().findFunctions("consume").empty());
   context.exitScope();
@@ -308,6 +308,24 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
     return context.scope()->lookupTypeDeclaration(context, name, *results);
   }
 };
+
+/** Local template aliases select the canonical declaration in another context.
+ */
+TEST_F(TypeAnalysis_TypeDeclarationLookup,
+       LocalTemplateAliasesUseDeclarationBindings) {
+  context.enterScope();
+  prepare("/** Local class template. */ class Box<T> {}");
+  const auto box = context.lookupGenericClass("Box");
+  ASSERT_TRUE(box);
+  context.exitScope();
+
+  SemanticContext reader(results);
+  reader.enterScope();
+  EXPECT_FALSE(reader.lookupGenericClass("Box"));
+  reader.currentScope().registerTypeDeclaration("SelectedBox", box, "class",
+                                                std::nullopt);
+  EXPECT_EQ(reader.lookupGenericClass("SelectedBox"), box);
+}
 
 /** Lexical generic names are inherited by children but hidden from siblings. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup,
@@ -512,9 +530,9 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   EXPECT_EQ(found->kind, DeclarationKind::Class);
   EXPECT_EQ(found->definitionScope,
             &source->getFileScope(found->syntax->getSourceFileId()));
-  const auto* generic = context.lookupGenericClass("LocalItem");
+  const auto generic = context.lookupGenericClass("LocalItem");
   ASSERT_TRUE(generic);
-  EXPECT_EQ(generic->declarationId, found->declaration);
+  EXPECT_EQ(generic, found->declaration);
 }
 
 /** Qualified lookup rejects a private declaration before resolving its type. */

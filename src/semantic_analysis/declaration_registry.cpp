@@ -37,6 +37,28 @@
 /** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
 
+bool DeclarationRegistry::isNominalTemplate(DeclarationId id,
+                                            DeclarationKind kind) const {
+  if (!id) {
+    return false;
+  }
+  const auto& record = getDeclarationRecord(id);
+  if (record.getKind() != kind) {
+    return false;
+  }
+  switch (kind) {
+    case DeclarationKind::Class:
+      return !record.getTypeParameters().empty() ||
+             static_cast<const ClassDeclarationRecord&>(record)
+                 .hasGenericMethods;
+    case DeclarationKind::Interface:
+    case DeclarationKind::Enum:
+      return !record.getTypeParameters().empty();
+    default:
+      return false;
+  }
+}
+
 ModuleFrontendBindings& DeclarationRegistry::getModuleFrontendBindings(
     DeclarationId module) {
   validateBindingModule(module);
@@ -858,7 +880,9 @@ void DeclarationRegistry::defineDeclaration(DeclarationId id,
       case DeclarationKind::Class: {
         auto& target = static_cast<ClassDeclarationRecord&>(*entry.declaration);
         auto frontend = std::move(target.frontend);
+        const bool hasGenericMethods = target.hasGenericMethods;
         target = static_cast<const ClassDeclarationRecord&>(record);
+        target.hasGenericMethods |= hasGenericMethods;
         target.frontend = std::move(frontend);
         break;
       }
