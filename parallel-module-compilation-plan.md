@@ -226,19 +226,43 @@ by declaration local ID. Read source constraints directly from retained syntax;
 do not introduce generic-info tables in `TypeRegistry`.
 Concrete specialized types use the same type-registry lookup as other types.
 
-The session can own one logical lexical tree. Establish the file/fragment
-structure before dispatch; each task exclusively extends the body subtrees it
-owns. A logical-module task may own bodies in several files, while a nested
-module is a separate task. No two tasks append to the same parent scope's
-`children` collection. Shared lexical environments and registry module bindings
-are read-only to body workers. Independently constructed specialization scopes
-are retained under their responsible task and reference the definition's
-lexical environment without attaching children to it.
+The session owns the prepared lexical tree and keeps it alive until all tasks
+and requested debug dumps finish. Establish file/module fragments, imports, and
+top-level template definition environments before dispatch, then freeze their
+bindings and structural relationships. Workers borrow these scopes for read-only
+lookup. Keep definition-scope references in frontend construction data; canonical
+declaration records remain free of scope pointers. Use these retained scopes
+directly rather than introducing a second definition-environment representation.
 
-Each task has a private `SemanticContext` holding its current scope, class,
+Each task exclusively owns its body and specialization scope subtrees. Their
+outward lookup links may reference shared scopes, but their roots are retained
+separately by the task, never appended to a shared parent's `children` collection.
+Only task-private parents may receive new children. A logical-module task may own
+bodies in several files, while a nested module is a separate task. The session
+retains task-owned subtrees as needed for borrowed references and debug output;
+retention does not grant another task permission to mutate them.
+
+For example, A specializes `B.Box<i32>` in private scopes linked to B's frozen
+scope. C reuses the same session-wide declaration local ID and contract, waiting
+only if that contract is still being prepared. A checks the body; B owns the
+emitted definition. Neither C nor B accesses A's private construction scopes.
+Body failure fails the compilation, including callers that reused its contract.
+
+A template discovered inside a body retains its task-owned defining scope; any
+environment exposed to another task must first be frozen and safely published.
+Never expose a mutable local scope merely because its owner is alive.
+
+Enforce this boundary in scope APIs before enabling workers. Separate read-only
+navigation from creation, including file/fragment and declaration parameter
+scope lookup. A read must not lazily add children, bindings, imports, or caches
+to a shared scope. Reject mutations of frozen scopes and permit subtree
+construction only through the owning task. Registry-backed lookup still requires
+synchronized contract publication; freezing a scope does not freeze its registry.
+
+Each task has a private `AnalysisContext` holding its current scope, class,
 source location, and analysis flags, plus private expression facts, temporary
 syntax, and body construction data. Tasks share session registries and the
-specialization service, not the entire mutable `SemanticAnalysisState` as it
+specialization service, not the entire mutable `AnalysisState` as it
 exists today. Contexts and working data belong to tasks, not operating-system
 threads; one worker may execute several tasks over time. Each context is used
 by only one task at a time. Body analysis remains synchronous.
@@ -299,7 +323,7 @@ registries, module name bindings in the declaration registry, specialization
 requests, and module results. Each module task owns
 its scope stack, expression facts, temporary syntax, semantic body construction,
 borrow-checker state, and LLVM state. Do not make the entire existing
-`SemanticAnalysisState` shared by placing a mutex around it.
+`AnalysisState` shared by placing a mutex around it.
 
 Registry APIs must separate identity reservation, contract publication, and body
 publication. For executable declarations the lifecycle is:
@@ -708,10 +732,13 @@ Complete this migration serially before enabling concurrent body analysis:
    lexical lookup is covered. Retain source information for diagnostics and
    dumps. Keep private access based on the module of the analyzed code while
    searching another module's bindings.
-5. Establish the lexical skeleton before dispatch and separate task-owned body
-   scope construction from read-only definition environments. Adapt scope dumps
-   to registry module ownership and retained lexical scopes. Split shared session
-   data from task-private construction data before adding workers.
+5. Establish and freeze the shared lexical skeleton before dispatch. Add scope
+   mutation guards and non-creating navigation APIs, then construct task-owned
+   body and specialization subtrees with outward lookup links and separate root
+   retention. Neither kind of subtree may attach children to shared scopes.
+   Adapt scope dumps to registry module ownership and retained lexical scopes.
+   Split shared session data from task-private construction data before adding
+   workers.
 
 The first implementation slice is the serial registry module-binding API and its
 registration/lookup callers. Test cross-file private access, file-local import
@@ -915,6 +942,11 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
   specialization contexts on a different worker from their defining module,
   with no concurrent context use or mutation of shared lexical environments.
   Qualified/imported lookup must retain the starting module's access rights.
+- Frozen scopes reject binding, import, and child mutations. Read-only navigation
+  never creates file fragments or parameter scopes. Private body and specialization
+  construction leaves the defining scope's child collection unchanged.
+- Borrowed definition scopes survive task completion until all dependent work
+  finishes. Late local template environments are frozen before cross-task use.
 - Deterministic combined scope dumps after workers join, covering nested and
   reopened modules, specialization contexts, and links without duplicate nodes.
 - Failed/cancelled analysis dumps that mark incomplete or unstarted work and keep
@@ -1017,7 +1049,7 @@ not a larger thread count or an unverified claim of eightfold scaling.
 ### Callable construction ownership migration
 
 Borrowed syntax and defining scopes now live in
-`SemanticAnalysisState::declarations`, keyed by reserved declaration ID, for all
+`AnalysisState::declarations`, keyed by reserved declaration ID, for all
 declaration kinds. Prototype facts, generic lookup entries, and deferred
 declaration tasks no longer retain separate defining scopes. Class and interface
 preparation use those common entries. Class shape preparation and its
@@ -1487,7 +1519,7 @@ context and retained analysis facts stay explicit where needed.
 
 Module and root nominal and alias bindings use the registry; lexical names stay
 in scope-owned maps. Prepared targets for named and unnamed `declare` requests
-live in `SemanticAnalysisState`, keyed by declaration local ID. Separate analyzers
+live in `AnalysisState`, keyed by declaration local ID. Separate analyzers
 reuse these targets; pending aliases resolve in their definition scope with
 forward-reference and cycle diagnostics. Preparation also constructs the semantic
 record when a builder reuses a target prepared before construction was enabled.
@@ -1562,7 +1594,7 @@ qualified names does not replace that origin with the supplied analyzer's active
 module. `AccessContext` still supplies callable contracts, syntax, and diagnostic
 locations. The filter requires an explicit origin; the former context-only
 constructor and unused module/file access methods on `AccessContext` are removed.
-`SemanticContext` retains its module and file queries for other analysis work.
+`AnalysisContext` retains its module and file queries for other analysis work.
 
 Renamed callable imports now resolve overloads using the binding's source name,
 including the alternative-argument matching pass. Separate retained file fragments
@@ -1825,7 +1857,7 @@ are removed rather than moved into another shared metadata table.
 
 Specialization, enum inference, symbol queries, and Moon export use the selected
 local IDs. Specialization reads borrowed syntax and retained definition scopes
-from the existing `SemanticAnalysisState::declarations` construction data.
+from the existing `AnalysisState::declarations` construction data.
 Type-argument arity comes from canonical binders; source constraints come from
 the retained syntax. Qualified source names use existing declaration naming facts
 without another copied name in a generic view. Publication continues to retain
@@ -1853,3 +1885,39 @@ Validation after cleanup: the full build, seven focused regressions, and complet
 CTest suite pass with zero failures, six skipped tests, and two disabled tests.
 Focused checks ran inside the sandbox; the build and full suite used access
 outside it for native linking and execution. Compiler caching was disabled.
+
+
+### Retain the lexical tree in the analysis session
+
+`AnalysisState` now owns the lexical root and its retained file, module,
+parameter, and body scopes. Cooperating contexts start in the same default file
+and navigate the same file/module fragments. Each context still owns its active
+scope, class, source file, diagnostic stack, and analysis flags. Declaration
+construction inputs therefore retain valid definition and parameter scopes after
+the creating context is destroyed. Scope teardown precedes registry teardown.
+Module lookup by declaration local ID uses the same session-owned root.
+
+A regression checks definition-site lookup and type parameter bindings after the
+creating context exits. The existing separate-file import regression now enters
+the shared module through normal context navigation instead of borrowing another
+context's scope pointer. Its callable and nominal lookups continue to select each
+file's imports independently.
+
+This completes a serial scope-lifetime step within phase 1a. Task-private body and
+specialization subtrees, isolated frontend construction data, independent contract
+publication, synchronized registries, and concurrent workers remain outstanding.
+Scope creation still mutates shared parent collections; this change does not
+permit concurrent analysis or establish a compilation speedup.
+
+The session and context types are named `AnalysisState` and `AnalysisContext`,
+with matching `analysis_state.h/.cpp` and `analysis_context.h/.cpp` files.
+Compiler callers, tests, and documentation use these names directly.
+
+Review cleanup skips builtin registration when the shared session already holds
+that intrinsic, initializes the active scope directly, and restores include order
+after the rename. The lifetime regression focuses on definition-site lookup;
+existing scope-guard and file-import tests cover restoration and shared navigation.
+
+Validation after cleanup: the full build and complete CTest suite pass with
+zero failures, six skipped tests, and two disabled tests. Native linking and
+execution used access outside the sandbox; compiler caching was disabled.

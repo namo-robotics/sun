@@ -20,7 +20,7 @@ namespace sun::semantic_analysis {
 using sun::ast::PrototypeAST;
 
 class SemanticAnalyzer;
-class SemanticContext;
+class AnalysisContext;
 
 /**
  * Builds and caches the specializations a program asks for. Bodies are
@@ -62,7 +62,7 @@ class GenericSpecializer {
      * Null until a body is needed outside declaration collection. Once claimed,
      * later requests cannot take over or repeat its analysis.
      */
-    const SemanticContext *bodyAnalysisContext = nullptr;
+    const AnalysisContext *bodyAnalysisContext = nullptr;
     /** Class context retained until body analysis or queue discard. */
     std::shared_ptr<sun::types::ClassType> ownerClass;
     /** Whether deferred callable analysis uses method semantics. */
@@ -374,7 +374,7 @@ class GenericSpecializer {
    * @param declaration Specialization or generated member declaration local ID.
    * @param needsBody Whether the requester's builder requires this body.
    */
-  void claimSpecializationBody(const SemanticContext &context,
+  void claimSpecializationBody(const AnalysisContext &context,
                                DeclarationId declaration, bool needsBody);
   /** Remove the earliest eligible specialization from queues owned by a drain.
    * For example, imported bodies remain queued until the builder needs them.
@@ -422,7 +422,7 @@ class GenericSpecializer {
    * @param analyzer Worker requesting specialization in this session.
    * @return The worker's mutable analysis context.
    */
-  SemanticContext &getContext(SemanticAnalyzer &analyzer) const;
+  AnalysisContext &getContext(SemanticAnalyzer &analyzer) const;
   /** Retain generated syntax before recursive requests can reuse its body. */
   void retainSyntax(DeclarationId source, DeclarationId instance,
                     std::shared_ptr<sun::ast::ExprAST> syntax);

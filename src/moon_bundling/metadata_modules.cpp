@@ -6,20 +6,20 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
 #include "moon_bundling/metadata_types.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/semantic_context.h"
 #include "types.pb.h"
 
 using sun::semantic_analysis::ModuleScope;
-using sun::semantic_analysis::SemanticContext;
+using sun::semantic_analysis::AnalysisContext;
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
 
 /** Names the guard that restores semantic scope after metadata lookup. */
 using ScopeSwitchGuard =
-    sun::semantic_analysis::SemanticContext::ScopeSwitchGuard;
+    sun::semantic_analysis::AnalysisContext::ScopeSwitchGuard;
 namespace pbc = sun::proto::ast;
 
 /** Keeps the implementation helpers in this file private to this translation
@@ -65,12 +65,12 @@ void addLocal(const pbc::ASTNode& node, Names& locals) {
 /**
  * The traversal follows lexical scopes without instantiating generic types.
  */
-void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
+void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
                  Names locals) {
   const auto* desc = message.GetDescriptor();
   const auto* reflection = message.GetReflection();
   auto source = desc->FindFieldByName("source_file_id");
-  sun::semantic_analysis::SemanticContext::SourceFileGuard file(
+  sun::semantic_analysis::AnalysisContext::SourceFileGuard file(
       ctx, source ? reflection->GetUInt64(message, source) : 0);
 
   if (desc == pbc::TypeAnnotation::descriptor()) {
@@ -237,7 +237,7 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
 
 /** Resolves serialized module references in the active semantic context. */
 void bindMetadataModules(google::protobuf::Message& message,
-                         SemanticContext& context) {
+                         AnalysisContext& context) {
   ScopeSwitchGuard scope(context, context.scope());
   context.enterScope();
   bindModules(message, context, {});

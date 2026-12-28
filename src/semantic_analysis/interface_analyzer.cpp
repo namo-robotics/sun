@@ -1,11 +1,11 @@
 #include "ast/ast_common.h"
 #include "ast/class_definition_ast.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/visibility.h"
 #include "types/class_type.h"
@@ -139,7 +139,7 @@ void InterfaceAnalyzer::ensureClassInterfaces(DeclarationId declaration) {
   preparingTypes_.insert(declaration);
   auto finishPreparation =
       llvm::make_scope_exit([&] { preparingTypes_.erase(declaration); });
-  SemanticContext::DeclarationScopeGuard scope(ctx_, declaration);
+  AnalysisContext::DeclarationScopeGuard scope(ctx_, declaration);
   auto classType = ctx_.types()->getClass(declaration);
   for (const auto& reference : definition->getImplementedInterfaces()) {
     auto interfaceType = resolveImplementedInterface(*definition, reference);
@@ -165,7 +165,7 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
   if (!definition) {
     return;
   }
-  SemanticContext::DeclarationScopeGuard scope(ctx_, declaration);
+  AnalysisContext::DeclarationScopeGuard scope(ctx_, declaration);
   if (ctx_.isCollectingDeclarations()) {
     sema_.declarations().tryResolveDeclarationContract(*definition);
     return;
@@ -188,7 +188,7 @@ void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
   preparingTypes_.insert(declaration);
   auto finishPreparation =
       llvm::make_scope_exit([&] { preparingTypes_.erase(declaration); });
-  SemanticContext::DeclarationScopeGuard scope(ctx_, declaration);
+  AnalysisContext::DeclarationScopeGuard scope(ctx_, declaration);
   prepareInterfaceShape(*definition);
   if (!definition->isGeneric()) {
     sema_.builder().constructInterfaceDefinition(
@@ -269,7 +269,7 @@ void InterfaceAnalyzer::mergeInterfaceParent(
           local.paramTypes.size() != inherited.paramTypes.size()) {
         continue;
       }
-      SemanticContext::ScopeSwitchGuard methodScope(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard methodScope(ctx_, ctx_.scope());
       if (!inherited.typeParameters.empty()) {
         ctx_.enterTypeParamScope(inherited.typeParameters,
                                  local.genericArguments);
@@ -418,7 +418,7 @@ void InterfaceAnalyzer::validateInterfaceImplementation(
         // Corresponding generic method parameters have different identities.
         // Compare the requirement after binding its parameters to this
         // candidate's.
-        SemanticContext::ScopeSwitchGuard candidateScope(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard candidateScope(ctx_, ctx_.scope());
         if (!interfaceMethod.typeParameters.empty()) {
           std::vector<TypePtr> parameters;
           for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
@@ -749,7 +749,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
   auto* parameterScope = ctx_.state().getDeclarationParameterScope(
       ctx_.declarationRegistry().getDeclarationId(interfaceDef));
   {
-    SemanticContext::ScopeSwitchGuard parameters(ctx_, parameterScope);
+    AnalysisContext::ScopeSwitchGuard parameters(ctx_, parameterScope);
     if (interfaceDef.getParent()) {
       sema_.declarations().checkAnnotationLifetimes(*interfaceDef.getParent(),
                                                     interfaceDef.getLocation());
@@ -850,7 +850,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                   .at(i)));
     }
     {
-      SemanticContext::ScopeSwitchGuard constraints(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard constraints(ctx_, ctx_.scope());
       ctx_.enterTypeParamScope(method.typeParameters, method.genericArguments);
       for (const auto& parameter : proto.getTypeParameters()) {
         method.genericConstraints.push_back(

@@ -31,6 +31,8 @@
 #include "driver/driver.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
@@ -41,9 +43,7 @@
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/storage_node.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_registry.h"
 #include "semantic_analysis/visibility.h"
@@ -58,7 +58,7 @@ using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
 using sun::semantic_analysis::PersistentDeclarationId;
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::AnalysisState;
 using sun::semantic_analysis::SpecializationKey;
 using sun::semantic_analysis::TypeRegistry;
 using sun::semantic_analysis::passes::DeclarationIdentityPass;
@@ -73,7 +73,7 @@ using sun::ast::LambdaAST;
 using sun::ast::ModuleAST;
 using sun::driver::Driver;
 using sun::semantic_analysis::SemanticAnalyzer;
-using sun::semantic_analysis::SemanticContext;
+using sun::semantic_analysis::AnalysisContext;
 
 /** Keeps test fixtures and helpers local to this source file. */
 namespace {
@@ -93,7 +93,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     function work(x: i32) void { class Local {} }
     function work(x: bool) void { class Local {} }
   )");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass pass(tableState);
   pass.run(*ast);
@@ -121,13 +121,13 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity,
      independent_sessions_keep_separate_bindings) {
   auto ast = parse("function f(x: i32) i32 { return x; }");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass(tableState).run(*ast);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
   const auto id = table.getDeclarationId(function);
   const auto parameter = table.getSourceParameters(function)[0];
-  sun::semantic_analysis::SemanticAnalysisState nextState;
+  sun::semantic_analysis::AnalysisState nextState;
   auto& next = nextState.declarationRegistry;
   DeclarationIdentityPass(nextState).run(*ast);
   EXPECT_TRUE(next.getDeclarationId(function));
@@ -139,7 +139,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity, cloning_does_not_copy_session_ids) {
   auto ast = parse("function f<T>(x: T) T { class Local {} return x; }");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass pass(tableState);
   pass.run(*ast);
@@ -162,7 +162,7 @@ TEST(Tooling_Frontend_DeclarationIdentity, members_retain_module_ownership) {
       enum Choice { A, B }
     }
   )");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass(tableState).run(*ast);
   const auto& module = static_cast<const ModuleAST&>(*ast->getBody()[0]);
@@ -185,8 +185,8 @@ TEST(Tooling_Frontend_DeclarationIdentity, members_retain_module_ownership) {
 TEST(Tooling_Frontend_DeclarationIdentity,
      reused_tree_supports_independent_sessions) {
   auto ast = parse("function f() void {}");
-  sun::semantic_analysis::SemanticAnalysisState firstState;
-  sun::semantic_analysis::SemanticAnalysisState secondState;
+  sun::semantic_analysis::AnalysisState firstState;
+  sun::semantic_analysis::AnalysisState secondState;
   auto& second = secondState.declarationRegistry;
   DeclarationIdentityPass(firstState).run(*ast);
   second.registerDeclaration(DeclarationKind::Function, "unrelated");
@@ -197,7 +197,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity, reopened_modules_share_identity) {
   auto ast = parse(
       "module m { function a() void {} } module m { function b() void {} }");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass(tableState).run(*ast);
   EXPECT_EQ(table.getDeclarationId(*(ast->getBody()[0])),
@@ -270,7 +270,7 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_precede_names) {
     function work(x: i32) void { class Local {} }
     function work(x: bool) void { class Local {} }
   )");
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   DeclarationIdentityPass(results).run(*ast);
   auto& first = static_cast<FunctionAST&>(*ast->getBody()[0]);
@@ -289,9 +289,9 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_precede_names) {
 }
 
 TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_distinguish_sessions) {
-  SemanticAnalysisState firstResults;
+  AnalysisState firstResults;
   TypeRegistry& first = *firstResults.types;
-  SemanticAnalysisState secondResults;
+  AnalysisState secondResults;
   TypeRegistry& second = *secondResults.types;
   auto a = firstResults.declarationRegistry.registerDeclaration(
       DeclarationKind::Interface, "Local");
@@ -311,7 +311,7 @@ TEST(Tooling_Frontend_DeclarationIdentity, nominal_types_distinguish_sessions) {
 TEST(Tooling_Frontend_DeclarationIdentity,
      generated_function_preparation_belongs_to_pipeline) {
   auto ast = parse("function work(x: i32) i32 { return x; }");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<AnalysisState>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
@@ -393,7 +393,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      specialization_keys_distinguish_nominal_arguments_and_templates) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   auto templateId = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Box");
@@ -421,7 +421,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      specialization_keys_compare_structure_and_variadic_packs) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   auto source = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Function, "work");
@@ -530,7 +530,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      interface_conformance_uses_session_ids) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   auto first =
       types.getInterface(results.declarationRegistry.registerDeclaration(
@@ -549,7 +549,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   implementation->markStaticOnlyInterface(*first);
   EXPECT_FALSE(implementation->convertibleToInterface(*first));
   EXPECT_TRUE(implementation->implementsInterface(*first));
-  SemanticAnalysisState otherResults;
+  AnalysisState otherResults;
   TypeRegistry& other = *otherResults.types;
   auto foreign =
       other.getInterface(otherResults.declarationRegistry.registerDeclaration(
@@ -561,7 +561,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      abstract_arguments_use_binder_identity) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   sun::ast::TypeParameter parameter("T");
   auto a = results.declarationRegistry.registerDeclaration(
@@ -603,7 +603,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       return copy;
     }
   )");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass pass(tableState);
   pass.run(*ast);
@@ -651,7 +651,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     module second { class Box<T> {} }
     function use(value: ref first.Box<i32>) void {}
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<AnalysisState>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   analyzer.analyzeProgram(*ast, std::string(64, 'f'));
@@ -702,7 +702,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     function first() void { class Local { method echo<T>(x: T) T { return x; } } }
     function second() void { class Local { method echo<T>(x: T) T { return x; } } }
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<AnalysisState>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   analyzer.analyzeProgram(*ast, std::string(64, 'f'));
@@ -782,7 +782,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       }
     }
   )");
-  sun::semantic_analysis::SemanticAnalysisState tableState;
+  sun::semantic_analysis::AnalysisState tableState;
   auto& table = tableState.declarationRegistry;
   DeclarationIdentityPass pass(tableState);
   pass.run(*ast);
@@ -961,7 +961,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       interface View<T> { method get() T; }
     }
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<AnalysisState>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   analyzer.analyzeProgram(*ast, std::string(64, 'f'));
@@ -1005,7 +1005,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
           analyzer, enumTemplate, {Types::Reference(Types::Int32(), false)}));
   auto variant = parse("Choice.None;");
   {
-    sun::semantic_analysis::SemanticContext::ScopeSwitchGuard scope(
+    sun::semantic_analysis::AnalysisContext::ScopeSwitchGuard scope(
         analyzer.context(),
         analyzer.context().state().getDeclarationDefinitionScope(enumTemplate));
     EXPECT_TRUE(analyzer.enums().tryAnalyzeGenericEnumUnitVariant(
@@ -1014,7 +1014,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     EXPECT_EQ(analyzer.context().expressionFacts().get(*variant->getBody()[0]),
               borrowed);
   }
-  SemanticAnalysisState foreignResults;
+  AnalysisState foreignResults;
   TypeRegistry& foreign = *foreignResults.types;
   EXPECT_ANY_THROW(
       borrowed->sourceDeclaration(foreignResults.declarationRegistry));
@@ -1055,7 +1055,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     }
   )";
   auto first = parse(source), second = parse(source);
-  sun::semantic_analysis::SemanticAnalysisState aState, bState;
+  sun::semantic_analysis::AnalysisState aState, bState;
   auto& a = aState.declarationRegistry;
   auto& b = bState.declarationRegistry;
   b.registerDeclaration(DeclarationKind::Variable, "unrelated");
@@ -1076,7 +1076,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity,
      imported_declarations_support_independent_sessions_but_not_cloning) {
   auto source = parse("function work<T>(value: T) i32 { return 1; }");
-  sun::semantic_analysis::SemanticAnalysisState originalState;
+  sun::semantic_analysis::AnalysisState originalState;
   auto& original = originalState.declarationRegistry;
   DeclarationIdentityPass(originalState).run(*source);
   PersistentDeclarationId::assignOriginals(*source, original,
@@ -1097,7 +1097,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
                        static_cast<uint32_t>(original.getSourceKind(id)),
                        record.name, key(record.owner), key(record.module)});
   }
-  sun::semantic_analysis::SemanticAnalysisState firstState;
+  sun::semantic_analysis::AnalysisState firstState;
   auto& first = firstState.declarationRegistry;
   first.importLibraryDeclarationRecords(records);
   DeclarationIdentityPass(firstState).run(*imported);
@@ -1107,7 +1107,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       first.getDeclarationId(function), first);
   const auto oldId = first.getDeclarationId(function);
   ASSERT_TRUE(function.sourceDeclaration().imported);
-  sun::semantic_analysis::SemanticAnalysisState secondState;
+  sun::semantic_analysis::AnalysisState secondState;
   auto& second = secondState.declarationRegistry;
   second.registerDeclaration(DeclarationKind::Variable, "unrelated");
   second.importLibraryDeclarationRecords(records);
@@ -1123,7 +1123,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      visibility_follows_module_ids_instead_of_qualified_names) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   auto& table = results.declarationRegistry;
   auto library = table.getOrCreateModule("library");
@@ -1160,7 +1160,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      overload_keys_use_exact_type_identity) {
-  SemanticAnalysisState results;
+  AnalysisState results;
   TypeRegistry& types = *results.types;
   auto firstId = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Same");
@@ -1241,7 +1241,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity,
      records_own_binders_before_signature_resolution) {
   auto syntax = parse("function identity<T>(value: T) T { return value; }");
-  SemanticAnalysisState state;
+  AnalysisState state;
   DeclarationIdentityPass(state).run(*syntax);
   const auto& function = static_cast<const FunctionAST&>(*syntax->getBody()[0]);
   auto& registry = state.declarationRegistry;
@@ -1293,8 +1293,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 TEST(Tooling_Frontend_DeclarationIdentity,
      syntax_bindings_reject_foreign_declaration_ids) {
   auto syntax = parse("function f() void {}");
-  SemanticAnalysisState first;
-  SemanticAnalysisState second;
+  AnalysisState first;
+  AnalysisState second;
   DeclarationIdentityPass(first).run(*syntax);
   const auto& function = *syntax->getBody()[0];
   EXPECT_ANY_THROW(second.declarationRegistry.setDeclarationId(
@@ -1308,7 +1308,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
      pack_expansion_preserves_source_parameter_identity) {
   auto syntax =
       parse("function count(first: i32, rest...) i32 { return first; }");
-  SemanticAnalysisState state;
+  AnalysisState state;
   DeclarationIdentityPass pass(state);
   pass.run(*syntax);
   const auto& function = static_cast<const FunctionAST&>(*syntax->getBody()[0]);
@@ -1346,7 +1346,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       try {} catch (error: Failure) {}
     }
   )");
-  SemanticAnalysisState state;
+  AnalysisState state;
   DeclarationIdentityPass pass(state);
   pass.run(*syntax);
   auto& registry = state.declarationRegistry;
@@ -1387,7 +1387,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     /** Retains a catch declaration in serialized source. */
     function work() void { try {} catch (error: Failure) {} }
   )");
-  SemanticAnalysisState originalState;
+  AnalysisState originalState;
   auto& original = originalState.declarationRegistry;
   DeclarationIdentityPass(originalState).run(*syntax);
   PersistentDeclarationId::assignOriginals(*syntax, original,
@@ -1417,7 +1417,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
                                        : record.getKind()),
          record.name, key(record.owner), key(record.module)});
   }
-  SemanticAnalysisState state;
+  AnalysisState state;
   sun::semantic_analysis::passes::ImportLibraryDeclarationsPass imports(
       state.declarationRegistry);
   imports.run({&moon});
@@ -1573,7 +1573,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       class Item {}
     }
   )");
-  auto state = std::make_shared<SemanticAnalysisState>();
+  auto state = std::make_shared<AnalysisState>();
   auto& registry = state->declarationRegistry;
   const auto omitted =
       registry.registerDeclaration(DeclarationKind::Class, "Omitted");

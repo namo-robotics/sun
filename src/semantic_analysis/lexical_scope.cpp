@@ -18,6 +18,7 @@
 #include "ast/class_definition_ast.h"
 #include "ast/module_ast.h"
 #include "ast/variable_creation_ast.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -26,7 +27,6 @@
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_registry.h"
 #include "semantic_analysis/visibility.h"
@@ -833,7 +833,7 @@ void LexicalScope::collectFunctions(const std::string& name,
 
 std::optional<TypeDeclarationLookup> LexicalScope::lookupTypeDeclaration(
     const AccessContext& context, const std::string& name,
-    const SemanticAnalysisState& analysis) {
+    const AnalysisState& analysis) {
   const auto& declarations = analysis.declarationRegistry;
   AccessFilter filter(context, *this);
   /** Inspect one scope's binding without following its parent or resolving it.
@@ -1104,7 +1104,7 @@ VariableInfo* LexicalScope::lookupVariable(
 // findUnanalyzedGlobal — a global that is used before it is analyzed
 // -------------------------------------------------------------------
 UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
-    const std::string& name, const SemanticAnalysisState& analysis,
+    const std::string& name, const AnalysisState& analysis,
     const ExpressionFacts& expressionFacts) {
   const auto& declarations = analysis.declarationRegistry;
   // Almost every name looked up is a local, a parameter or a function

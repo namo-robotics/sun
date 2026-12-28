@@ -1,7 +1,6 @@
-// semantic_context.cpp — The shared state and scope machinery of a semantic
-// analysis run (see semantic_context.h)
+/** @file Navigates session-owned scopes using context-local analysis state. */
 
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/analysis_context.h"
 
 #include <algorithm>
 #include <cassert>
@@ -15,6 +14,7 @@
 #include "ast/enum_definition_ast.h"
 #include "intrinsics/declarations.h"
 #include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -23,7 +23,6 @@
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 #include "types/class_type.h"
@@ -48,17 +47,15 @@ using sun::semantic_analysis::moduleRef;
 
 // isLibraryScope() is provided by lexical_scope.h
 
-SemanticContext::SemanticContext(
-    std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
+AnalysisContext::AnalysisContext(
+    std::shared_ptr<AnalysisState> state)
     : state_(std::move(state)),
-      rootScope_(std::make_shared<GlobalScope>(state_->declarationRegistry,
-                                               *state_->types)) {
-  currentScope_ = &rootScope_->getFileScope(0);
+      currentScope_(&state_->rootScope->getFileScope(0)) {
   registerBuiltinFunctions();
 }
 
-SemanticContext::DeclarationScopeGuard::DeclarationScopeGuard(
-    SemanticContext& context, DeclarationId declaration)
+AnalysisContext::DeclarationScopeGuard::DeclarationScopeGuard(
+    AnalysisContext& context, DeclarationId declaration)
     : scope_(context,
              context.state().getDeclarationDefinitionScope(declaration)),
       file_(context,
@@ -66,7 +63,7 @@ SemanticContext::DeclarationScopeGuard::DeclarationScopeGuard(
                 ? context.getDeclarationSyntax(declaration)->getSourceFileId()
                 : 0) {}
 
-void SemanticContext::declareVariable(const std::string& name, TypePtr type,
+void AnalysisContext::declareVariable(const std::string& name, TypePtr type,
                                       bool isParam, bool isConst,
                                       DeclarationId declarationId) {
   currentScope().declareVariable(*this, name, std::move(type), isParam, isConst,
@@ -77,7 +74,7 @@ void SemanticContext::declareVariable(const std::string& name, TypePtr type,
   }
 }
 
-std::optional<SourceLocation> SemanticContext::currentLocation() const {
+std::optional<SourceLocation> AnalysisContext::currentLocation() const {
   if (locationStack_.empty()) {
     return std::nullopt;
   }
@@ -88,13 +85,13 @@ std::optional<SourceLocation> SemanticContext::currentLocation() const {
 // Scope navigation
 // -------------------------------------------------------------------
 
-void SemanticContext::enterTypeParamScope(
+void AnalysisContext::enterTypeParamScope(
     const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
   enterScope(ScopeType::Parameters);
   currentScope().declareTypeParameters(params, args);
 }
 
-void SemanticContext::selectSourceFile(SourceFileId file) {
+void AnalysisContext::selectSourceFile(SourceFileId file) {
   const auto type = currentScope_->getType();
   if (type == ScopeType::Global || type == ScopeType::Module ||
       type == ScopeType::Import ||
@@ -105,7 +102,7 @@ void SemanticContext::selectSourceFile(SourceFileId file) {
   }
 }
 
-void SemanticContext::enterScope(LexicalScope& scope) {
+void AnalysisContext::enterScope(LexicalScope& scope) {
   currentScope_ = &scope;
   if (scope.getType() == ScopeType::Global ||
       scope.getType() == ScopeType::Import) {
@@ -113,7 +110,7 @@ void SemanticContext::enterScope(LexicalScope& scope) {
   }
 }
 
-void SemanticContext::enterScope(ScopeType type) {
+void AnalysisContext::enterScope(ScopeType type) {
   std::shared_ptr<LexicalScope> child;
   switch (type) {
     case ScopeType::Global:
@@ -152,11 +149,11 @@ void SemanticContext::enterScope(ScopeType type) {
   currentScope_ = child.get();
 }
 
-void SemanticContext::enterModuleScope(const std::string& moduleName) {
+void AnalysisContext::enterModuleScope(const std::string& moduleName) {
   enterScope(currentScope().declareModule(moduleName));
 }
 
-void SemanticContext::enterClassScope(const QualifiedName& className) {
+void AnalysisContext::enterClassScope(const QualifiedName& className) {
   auto classScope =
       std::make_shared<ClassScope>(declarationRegistry(), *types());
   classScope->classBaseName = className.baseName;
@@ -168,7 +165,7 @@ void SemanticContext::enterClassScope(const QualifiedName& className) {
   currentScope_ = classScope.get();
 }
 
-void SemanticContext::enterInterfaceScope(const QualifiedName& interfaceName) {
+void AnalysisContext::enterInterfaceScope(const QualifiedName& interfaceName) {
   auto ifaceScope =
       std::make_shared<InterfaceScope>(declarationRegistry(), *types());
   ifaceScope->interfaceBaseName = interfaceName.baseName;
@@ -180,7 +177,7 @@ void SemanticContext::enterInterfaceScope(const QualifiedName& interfaceName) {
   currentScope_ = ifaceScope.get();
 }
 
-void SemanticContext::enterFunctionScope(const std::string& funcSig,
+void AnalysisContext::enterFunctionScope(const std::string& funcSig,
                                          const QualifiedName& funcName,
                                          bool canThrow, TypePtr returnType,
                                          bool isGenericSpecialization) {
@@ -203,7 +200,7 @@ void SemanticContext::enterFunctionScope(const std::string& funcSig,
   currentScope_ = funcScope.get();
 }
 
-TypePtr SemanticContext::currentFunctionReturnType() const {
+TypePtr AnalysisContext::currentFunctionReturnType() const {
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (s->getType() == ScopeType::Function) {
       return static_cast<const FunctionScope*>(s)->functionReturnType;
@@ -212,13 +209,13 @@ TypePtr SemanticContext::currentFunctionReturnType() const {
   return nullptr;
 }
 
-void SemanticContext::exitScope() {
+void AnalysisContext::exitScope() {
   if (currentScope_->parent) {
     currentScope_ = currentScope_->parent;
   }
 }
 
-std::vector<std::string> SemanticContext::getCurrentScopePath() const {
+std::vector<std::string> AnalysisContext::getCurrentScopePath() const {
   // Walk up to find the nearest scope with a scopePath (Module or Import).
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (!s->scopePath.empty()) {
@@ -228,18 +225,18 @@ std::vector<std::string> SemanticContext::getCurrentScopePath() const {
   return {};
 }
 
-bool SemanticContext::isInUnsafeBlock() const {
+bool AnalysisContext::isInUnsafeBlock() const {
   return currentScope_ && currentScope_->inUnsafeContext;
 }
 
-void SemanticContext::enterUnsafeBlock() {
+void AnalysisContext::enterUnsafeBlock() {
   if (currentScope_) {
     currentScope_->unsafeBlockDepth++;
     currentScope_->inUnsafeContext = true;
   }
 }
 
-void SemanticContext::exitUnsafeBlock() {
+void AnalysisContext::exitUnsafeBlock() {
   if (currentScope_ && currentScope_->unsafeBlockDepth > 0) {
     currentScope_->unsafeBlockDepth--;
     if (currentScope_->unsafeBlockDepth == 0) {
@@ -253,11 +250,11 @@ void SemanticContext::exitUnsafeBlock() {
   }
 }
 
-bool SemanticContext::isModuleName(const std::string& name) const {
+bool AnalysisContext::isModuleName(const std::string& name) const {
   return currentScope_->isModuleName(name);
 }
 
-LexicalScope* SemanticContext::lookupModuleScope(
+LexicalScope* AnalysisContext::lookupModuleScope(
     const std::string& dotPath) const {
   if (!currentScope_) {
     return nullptr;
@@ -265,7 +262,7 @@ LexicalScope* SemanticContext::lookupModuleScope(
   return currentScope_->lookupModuleScope(dotPath);
 }
 
-std::vector<UsingStatementInfo> SemanticContext::getActiveUsingStatements()
+std::vector<UsingStatementInfo> AnalysisContext::getActiveUsingStatements()
     const {
   return currentScope_->getActiveUsingStatements();
 }
@@ -276,7 +273,7 @@ std::vector<UsingStatementInfo> SemanticContext::getActiveUsingStatements()
 // Throws on ambiguity (same name in multiple library scopes)
 // -------------------------------------------------------------------
 
-SymbolMatch SemanticContext::findSymbolInModule(
+SymbolMatch AnalysisContext::findSymbolInModule(
     const std::string& modulePath, const std::string& name,
     SymbolKind filterKind, const std::vector<TypePtr>* argTypes) const {
   // Get visible module path for searching across all matching scopes
@@ -528,12 +525,12 @@ SymbolMatch SemanticContext::findSymbolInModule(
 // Type narrowing (from _is<T> type guards)
 // -------------------------------------------------------------------
 
-void SemanticContext::narrowVariable(const std::string& varName,
+void AnalysisContext::narrowVariable(const std::string& varName,
                                      TypePtr narrowedType) {
   currentScope_->narrowedTypes[varName] = std::move(narrowedType);
 }
 
-TypePtr SemanticContext::getNarrowedType(const std::string& varName,
+TypePtr AnalysisContext::getNarrowedType(const std::string& varName,
                                          TypePtr originalType) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
@@ -549,17 +546,17 @@ TypePtr SemanticContext::getNarrowedType(const std::string& varName,
 // Function registration
 // -------------------------------------------------------------------
 
-DeclarationId SemanticContext::lookupGenericFunction(
+DeclarationId AnalysisContext::lookupGenericFunction(
     const std::string& name) const {
   return currentScope_->lookupGenericFunction(*this, name);
 }
 
-std::vector<DeclarationId> SemanticContext::getAllFunctions(
+std::vector<DeclarationId> AnalysisContext::getAllFunctions(
     const std::string& name) const {
   return currentScope_->getAllFunctions(*this, name);
 }
 
-std::optional<DeclarationId> SemanticContext::lookupFunction(
+std::optional<DeclarationId> AnalysisContext::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
     std::optional<SourceLocation> loc) const {
   return currentScope_->lookupFunction(*this, name, argTypes, loc);
@@ -569,7 +566,7 @@ std::optional<DeclarationId> SemanticContext::lookupFunction(
 // Builtin function registration
 // -------------------------------------------------------------------
 
-CallableInputs SemanticContext::readCallable(DeclarationId id) const {
+CallableInputs AnalysisContext::readCallable(DeclarationId id) const {
   auto signature = state().getCallableSignature(id);
   const auto owner = declarationRegistry().getDeclarationRecord(id).owner;
   if (owner &&
@@ -580,31 +577,27 @@ CallableInputs SemanticContext::readCallable(DeclarationId id) const {
   return signature;
 }
 
-void SemanticContext::registerBuiltinFunctions() {
+void AnalysisContext::registerBuiltinFunctions() {
   for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
-    auto declaration = declarationRegistry().getDeclarationId(*proto);
-    const bool isGeneric = !proto->getTypeParameters().empty();
-    if (!declaration) {
-      declaration = declarationRegistry().registerDeclaration(
-          DeclarationKind::Function, proto->getName());
-      declarationRegistry().setDeclarationId(*proto, declaration);
-      state().declarations[declaration].intrinsicPrototype = proto;
-      state().registerDeclarationDefinitionScope(declaration, &currentScope());
-      expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
-      if (!isGeneric) {
-        std::vector<TypePtr> parameters;
-        for (const auto& [name, annotation] : proto->getArgs()) {
-          parameters.push_back(sun::intrinsics::intrinsicType(annotation));
-        }
-        state().setCallableParamTypes(declaration, std::move(parameters));
-        state().setCallableReturnType(
-            declaration,
-            sun::intrinsics::intrinsicType(*proto->getReturnType()));
-      }
+    if (declarationRegistry().getDeclarationId(*proto)) {
+      continue;
     }
-    if (isGeneric) {
+    const auto declaration = declarationRegistry().registerDeclaration(
+        DeclarationKind::Function, proto->getName());
+    declarationRegistry().setDeclarationId(*proto, declaration);
+    state().declarations[declaration].intrinsicPrototype = proto;
+    state().registerDeclarationDefinitionScope(declaration, &currentScope());
+    expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
+    if (proto->isGeneric()) {
       currentScope().declareGenericFunction(proto->getName(), declaration);
     } else {
+      std::vector<TypePtr> parameters;
+      for (const auto& [name, annotation] : proto->getArgs()) {
+        parameters.push_back(sun::intrinsics::intrinsicType(annotation));
+      }
+      state().setCallableParamTypes(declaration, std::move(parameters));
+      state().setCallableReturnType(
+          declaration, sun::intrinsics::intrinsicType(*proto->getReturnType()));
       currentScope().declareFunction(*this, proto->getName(), declaration);
     }
   }
@@ -614,18 +607,18 @@ void SemanticContext::registerBuiltinFunctions() {
 // Namespace-qualified symbols (separate from scope-based lookup)
 // -------------------------------------------------------------------
 
-VariableInfo* SemanticContext::lookupVariable(const std::string& name) {
+VariableInfo* AnalysisContext::lookupVariable(const std::string& name) {
   return currentScope().lookupVariable(name, currentLocation());
 }
 
-VariableInfo* SemanticContext::lookupQualifiedVariable(
+VariableInfo* AnalysisContext::lookupQualifiedVariable(
     const std::string& qualifiedName) {
   return lookupVariable(qualifiedName);
 }
 
 // Helper: Get the full module path including library scope hashes
 // e.g., "b" -> "$hash$.b" if b is inside a library scope
-std::string SemanticContext::getFullModulePath(
+std::string AnalysisContext::getFullModulePath(
     const std::string& visiblePath) const {
   if (auto* scope = lookupModuleScope(visiblePath)) {
     return QualifiedName(scope->scopePath, "").scopePathString();
@@ -633,17 +626,17 @@ std::string SemanticContext::getFullModulePath(
   return visiblePath;
 }
 
-DeclarationId SemanticContext::lookupQualifiedFunction(
+DeclarationId AnalysisContext::lookupQualifiedFunction(
     const std::string& qualifiedName) const {
   return currentScope_->lookupQualifiedFunction(*this, qualifiedName);
 }
 
-QualifiedName SemanticContext::resolveNameWithUsings(
+QualifiedName AnalysisContext::resolveNameWithUsings(
     const std::string& name) const {
   return currentScope_->resolveNameWithUsings(*this, name);
 }
 
-void SemanticContext::addUsingStatement(const UsingStatementInfo& statement) {
+void AnalysisContext::addUsingStatement(const UsingStatementInfo& statement) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
   for (const auto& existing : currentScope().usingStatements) {
     if (existing.namespacePath == statement.namespacePath &&
@@ -654,7 +647,7 @@ void SemanticContext::addUsingStatement(const UsingStatementInfo& statement) {
   currentScope().usingStatements.push_back(statement);
 }
 
-void SemanticContext::addUsingBinding(const UsingBinding& binding) {
+void AnalysisContext::addUsingBinding(const UsingBinding& binding) {
   // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
   for (const auto& existing : currentScope().usingBindings) {
     if (existing.sourceScope == binding.sourceScope &&
@@ -667,46 +660,46 @@ void SemanticContext::addUsingBinding(const UsingBinding& binding) {
   currentScope().usingBindings.push_back(binding);
 }
 
-std::shared_ptr<ClassType> SemanticContext::lookupClass(
+std::shared_ptr<ClassType> AnalysisContext::lookupClass(
     const std::string& name) const {
   return currentScope_->lookupClass(*this, name);
 }
 
-void SemanticContext::setCurrentClass(std::shared_ptr<ClassType> classType) {
+void AnalysisContext::setCurrentClass(std::shared_ptr<ClassType> classType) {
   currentClass_ = std::move(classType);
 }
 
-std::shared_ptr<ClassType> SemanticContext::getCurrentClass() const {
+std::shared_ptr<ClassType> AnalysisContext::getCurrentClass() const {
   return currentClass_;
 }
 
-DeclarationId SemanticContext::lookupGenericClass(
+DeclarationId AnalysisContext::lookupGenericClass(
     const std::string& name) const {
   return currentScope_->lookupGenericClass(*this, name);
 }
 
-DeclarationId SemanticContext::lookupGenericClass(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericClass(DeclarationId id) const {
   return state_->declarationRegistry.isNominalTemplate(id,
                                                        DeclarationKind::Class)
              ? id
              : DeclarationId{};
 }
 
-DeclarationId SemanticContext::lookupGenericInterface(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericInterface(DeclarationId id) const {
   return state_->declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Interface)
              ? id
              : DeclarationId{};
 }
 
-DeclarationId SemanticContext::lookupGenericEnum(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericEnum(DeclarationId id) const {
   return state_->declarationRegistry.isNominalTemplate(id,
                                                        DeclarationKind::Enum)
              ? id
              : DeclarationId{};
 }
 
-TypePtr SemanticContext::findTypeParameter(const std::string& name) const {
+TypePtr AnalysisContext::findTypeParameter(const std::string& name) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     auto found = s->typeParameters.find(name);
@@ -717,7 +710,7 @@ TypePtr SemanticContext::findTypeParameter(const std::string& name) const {
   return nullptr;
 }
 
-TypePtr SemanticContext::findTypeAlias(const std::string& name) const {
+TypePtr AnalysisContext::findTypeAlias(const std::string& name) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (const auto id = s->findTypeAliasDeclaration(name)) {
@@ -729,38 +722,38 @@ TypePtr SemanticContext::findTypeAlias(const std::string& name) const {
   return nullptr;
 }
 
-std::shared_ptr<InterfaceType> SemanticContext::lookupInterface(
+std::shared_ptr<InterfaceType> AnalysisContext::lookupInterface(
     const std::string& name) const {
   return currentScope_->lookupInterface(*this, name);
 }
 
-DeclarationId SemanticContext::lookupGenericInterface(
+DeclarationId AnalysisContext::lookupGenericInterface(
     const std::string& name) const {
   return currentScope_->lookupGenericInterface(*this, name);
 }
 
-std::shared_ptr<sun::types::EnumType> SemanticContext::lookupEnum(
+std::shared_ptr<sun::types::EnumType> AnalysisContext::lookupEnum(
     const std::string& name) const {
   return currentScope_->lookupEnum(*this, name);
 }
 
-DeclarationId SemanticContext::lookupGenericEnum(
+DeclarationId AnalysisContext::lookupGenericEnum(
     const std::string& name) const {
   return currentScope_->lookupGenericEnum(*this, name);
 }
 
-DeclarationId SemanticContext::currentModuleId() const {
+DeclarationId AnalysisContext::currentModuleId() const {
   return currentScope_->getEnclosingModuleId();
 }
 
-void SemanticContext::denyAccess(
+void AnalysisContext::denyAccess(
     const sun::semantic_analysis::ItemRef& item) const {
   auto loc = currentLocation();
   sun::support::logSemanticError(
       sun::semantic_analysis::denialMessage(item, declarationRegistry()), loc);
 }
 
-const sun::types::ClassField* SemanticContext::accessibleField(
+const sun::types::ClassField* AnalysisContext::accessibleField(
     const ClassType& cls, const std::string& name,
     const SourceLocation& loc) const {
   const auto* f = cls.getField(name);
@@ -770,7 +763,7 @@ const sun::types::ClassField* SemanticContext::accessibleField(
   return f;
 }
 
-const sun::types::ClassMethod* SemanticContext::accessibleMethod(
+const sun::types::ClassMethod* AnalysisContext::accessibleMethod(
     const ClassType& cls, const std::string& name,
     const SourceLocation& loc) const {
   const auto* m = cls.getMethod(name);
@@ -780,7 +773,7 @@ const sun::types::ClassMethod* SemanticContext::accessibleMethod(
   return m;
 }
 
-const sun::types::ClassMethod* SemanticContext::accessibleMethodForArgs(
+const sun::types::ClassMethod* AnalysisContext::accessibleMethodForArgs(
     const ClassType& cls, const std::string& name,
     const std::vector<TypePtr>& argTypes, const SourceLocation& loc) const {
   const auto* m = cls.getMethodForArgs(name, argTypes);
@@ -790,7 +783,7 @@ const sun::types::ClassMethod* SemanticContext::accessibleMethodForArgs(
   return m;
 }
 
-const sun::types::InterfaceField* SemanticContext::accessibleField(
+const sun::types::InterfaceField* AnalysisContext::accessibleField(
     const InterfaceType& iface, const std::string& name,
     const SourceLocation& loc) const {
   const auto* f = iface.getField(name);
@@ -800,7 +793,7 @@ const sun::types::InterfaceField* SemanticContext::accessibleField(
   return f;
 }
 
-const sun::types::InterfaceMethod* SemanticContext::accessibleMethod(
+const sun::types::InterfaceMethod* AnalysisContext::accessibleMethod(
     const InterfaceType& iface, const std::string& name,
     const SourceLocation& loc) const {
   const auto* m = iface.getMethod(name);
@@ -810,7 +803,7 @@ const sun::types::InterfaceMethod* SemanticContext::accessibleMethod(
   return m;
 }
 
-void SemanticContext::requireModuleAccessible(const LexicalScope& moduleScope,
+void AnalysisContext::requireModuleAccessible(const LexicalScope& moduleScope,
                                               const SourceLocation& loc) const {
   for (auto* s = &moduleScope; s && s->getType() == ScopeType::Module;
        s = s->parent) {
@@ -821,7 +814,7 @@ void SemanticContext::requireModuleAccessible(const LexicalScope& moduleScope,
   }
 }
 
-LexicalScope* SemanticContext::lookupModuleScope(DeclarationId id) const {
+LexicalScope* AnalysisContext::lookupModuleScope(DeclarationId id) const {
   if (!id) {
     logAndThrowError(
         "Imported module identity is missing; import the required exact "
@@ -833,14 +826,14 @@ LexicalScope* SemanticContext::lookupModuleScope(DeclarationId id) const {
         "Imported module reference has the wrong declaration kind");
   }
   auto* result =
-      rootScope_->findModuleFragment(id, currentScope_->getSourceFileId());
+      state_->rootScope->findModuleFragment(id, currentScope_->getSourceFileId());
   if (!result) {
     logAndThrowError("Imported module declaration has no registered fragment");
   }
   return result;
 }
 
-DeclarationId SemanticContext::requireDeclaration(
+DeclarationId AnalysisContext::requireDeclaration(
     const sun::semantic_analysis::PersistentDeclarationId& key,
     const std::string& exporter,
     std::optional<sun::types::Type::Kind> expectedKind,

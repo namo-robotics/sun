@@ -18,7 +18,7 @@
 `CallableInputs` is a temporary projection used during resolution or an individual
 check. No scope, specialization cache, or declaration entry retains it. Builder
 entry points take declaration IDs and read registered inputs themselves.
-Callable access methods on `SemanticAnalysisState` read completed records directly and reject attempts
+Callable access methods on `AnalysisState` read completed records directly and reject attempts
 to change a prepared signature. Generic signatures that still require substitution
 remain unfinished construction inputs rather than fabricated concrete contracts.
 

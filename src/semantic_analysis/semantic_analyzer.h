@@ -23,6 +23,8 @@ struct SourceLocation;
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
@@ -36,8 +38,6 @@ struct SourceLocation;
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
-#include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -75,7 +75,7 @@ enum class SemanticAnalysisPhase {
 
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
-  SemanticContext ctx_;
+  AnalysisContext ctx_;
   SemanticAnalysisPhase phase_ = SemanticAnalysisPhase::OutsideProgramAnalysis;
   /** Functions completed as prerequisites, skipped by ordinary body traversal.
    */
@@ -107,7 +107,7 @@ class SemanticAnalyzer {
  public:
   /** Create the shared context and checking helpers for a program. */
   explicit SemanticAnalyzer(
-      std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state)
+      std::shared_ptr<sun::semantic_analysis::AnalysisState> state)
       : ctx_(std::move(state)) {}
 
   /** Reports the active operation; OutsideProgramAnalysis also covers direct
@@ -146,11 +146,11 @@ class SemanticAnalyzer {
   SemanticAnalyzer &operator=(const SemanticAnalyzer &) = delete;
 
   /** Scopes, symbol tables and the type registry of this analysis run. */
-  SemanticContext &context() { return ctx_; }
+  AnalysisContext &context() { return ctx_; }
 
   /** Inspect retained scopes and session facts without changing analysis state.
    */
-  const SemanticContext &context() const { return ctx_; }
+  const AnalysisContext &context() const { return ctx_; }
 
   /** Analyze prepared syntax and publish its owned semantic unit.
    * For example, a scalar function produces owned declarations and operations.

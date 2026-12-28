@@ -21,6 +21,8 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/declarations/records/field_declaration_record.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
@@ -34,9 +36,7 @@
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "support/error.h"
 #include "support/timing/timing_record.h"
@@ -59,10 +59,10 @@ using sun::types::Types;
 /** Prepare declarations without checking source or specialization bodies. */
 class TypeAnalysis_SpecializationBodies : public ::testing::Test {
  protected:
-  std::shared_ptr<SemanticAnalysisState> results =
-      std::make_shared<SemanticAnalysisState>();
+  std::shared_ptr<AnalysisState> results =
+      std::make_shared<AnalysisState>();
   SemanticAnalyzer analyzer{results};
-  SemanticContext& context = analyzer.context();
+  AnalysisContext& context = analyzer.context();
   std::unique_ptr<sun::ast::BlockExprAST> tree;
   std::vector<std::unique_ptr<sun::ast::BlockExprAST>> earlierTrees;
 
@@ -97,7 +97,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
       analyzer.builder().setConstructionEnabled(true);
     }
     {
-      SemanticContext::CollectDeclarationsGuard collection(context);
+      AnalysisContext::CollectDeclarationsGuard collection(context);
       analyzer.declarations().bindUsingStatements(*tree);
       analyzer.declarations().mergePartialClasses(*tree);
     }
@@ -395,7 +395,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
                         function.getProto()))
                 .definitionScope,
             definitionScope);
-  SemanticContext::ScopeSwitchGuard restore(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard restore(context, context.scope());
   context.enterScope();
   const auto localAlias = results->declarationRegistry.registerDeclaration(
       DeclarationKind::Alias, "Number");
@@ -910,7 +910,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int64());
   auto* scope = context.lookupModuleScope("nested");
   ASSERT_NE(scope, nullptr);
-  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int32());
   EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
@@ -1772,6 +1772,29 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
 }
 
+/** Session ownership retains definition scopes after their creator exits. */
+TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
+  auto state = std::make_shared<AnalysisState>();
+  DeclarationId declaration;
+  DeclarationId module;
+  {
+    AnalysisContext creator(state);
+    AnalysisContext::SourceFileGuard file(creator, 11);
+    creator.enterModuleScope("Retained");
+    module = creator.currentModuleId();
+    creator.enterScope(ScopeType::Parameters);
+    creator.currentScope().declareTypeParameters({"T"}, {Types::Int32()});
+    declaration = state->declarationRegistry.registerDeclaration(
+        DeclarationKind::Function, "retained", module, module);
+    state->registerDeclarationDefinitionScope(declaration, creator.scope());
+  }
+  AnalysisContext reader(state);
+  AnalysisContext::DeclarationScopeGuard definition(reader, declaration);
+  EXPECT_EQ(reader.currentModuleId(), module);
+  EXPECT_EQ(reader.lookupModuleScope(module), reader.scope()->parent);
+  EXPECT_EQ(reader.findTypeParameter("T"), Types::Int32());
+}
+
 /** Separate requesters reuse a type contract while only its creator checks
  * bodies. */
 TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
@@ -1798,9 +1821,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
   ASSERT_EQ(results->declarationRegistry.getDeclarationCount(),
             declarationCount);
   requesterB.builder().setConstructionEnabled(true);
-  SemanticContext::ScopeSwitchGuard scopeB(requesterB.context(),
+  AnalysisContext::ScopeSwitchGuard scopeB(requesterB.context(),
                                            context.lookupModuleScope("B"));
-  SemanticContext::ScopeSwitchGuard scopeC(requesterC.context(),
+  AnalysisContext::ScopeSwitchGuard scopeC(requesterC.context(),
                                            context.lookupModuleScope("C"));
   auto& generics = analyzer.generics();
   const auto typeB =
@@ -1840,8 +1863,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
   auto* scopeB = context.lookupModuleScope("B");
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
-  SemanticContext::ScopeSwitchGuard originalScope(context, scopeB);
-  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
+  AnalysisContext::ScopeSwitchGuard originalScope(context, scopeB);
+  AnalysisContext::ScopeSwitchGuard requestingScope(requester.context(),
                                                     scopeA);
   EXPECT_TRUE(requester.context().lookupFunction("hidden", {}));
   EXPECT_THROW(context.lookupQualifiedFunction("A.hidden"),
@@ -1849,8 +1872,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
   EXPECT_EQ(context.scope(), scopeB);
   EXPECT_EQ(requester.context().scope(), scopeA);
   {
-    SemanticContext::ScopeSwitchGuard originalAccess(context, scopeA);
-    SemanticContext::ScopeSwitchGuard requestingAccess(requester.context(),
+    AnalysisContext::ScopeSwitchGuard originalAccess(context, scopeA);
+    AnalysisContext::ScopeSwitchGuard requestingAccess(requester.context(),
                                                        scopeB);
     EXPECT_TRUE(context.lookupFunction("hidden", {}));
     EXPECT_THROW(requester.context().lookupQualifiedFunction("A.hidden"),
@@ -1881,7 +1904,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
   auto& retained = scopeA->getFileScope(22);
-  SemanticContext::ScopeSwitchGuard services(context, scopeB);
+  AnalysisContext::ScopeSwitchGuard services(context, scopeB);
   const auto function = retained.lookupFunction(context, "hidden", {});
   ASSERT_TRUE(function);
   EXPECT_EQ(retained.lookupQualifiedFunction(context, "A.hidden"), *function);
@@ -1894,7 +1917,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   EXPECT_EQ(retained.resolveNameWithUsings(context, "hidden").display(),
             "A.hidden");
   {
-    SemanticContext::ScopeSwitchGuard privilegedServices(context, scopeA);
+    AnalysisContext::ScopeSwitchGuard privilegedServices(context, scopeA);
     scopeB->usingBindings.push_back(UsingBinding::wildcard(scopeA));
     scopeB->usingStatements.emplace_back("A", "*");
     EXPECT_THROW(scopeB->lookupFunction(context, "hidden", {}),
@@ -1966,21 +1989,20 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
           true);
   auto* shared = context.lookupModuleScope("Shared");
   ASSERT_NE(shared, nullptr);
-  SemanticContext::ScopeSwitchGuard originalScope(context, shared);
-  SemanticContext::SourceFileGuard originalFile(context, 11);
+  AnalysisContext::ScopeSwitchGuard originalScope(context, shared);
+  AnalysisContext::SourceFileGuard originalFile(context, 11);
   context.addUsingBinding(
       UsingBinding::wildcard(context.lookupModuleScope("First")));
   context.addUsingStatement(UsingStatementInfo("First", "*"));
   {
-    SemanticContext::SourceFileGuard secondFile(context, 22);
+    AnalysisContext::SourceFileGuard secondFile(context, 22);
     context.addUsingBinding(
         UsingBinding::wildcard(context.lookupModuleScope("Second")));
     context.addUsingStatement(UsingStatementInfo("Second", "*"));
   }
   SemanticAnalyzer requester{results};
-  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
-                                                    shared);
-  SemanticContext::SourceFileGuard requestingFile(requester.context(), 22);
+  requester.context().enterModuleScope("Shared");
+  AnalysisContext::SourceFileGuard requestingFile(requester.context(), 22);
   const auto first = context.lookupFunction("value", {});
   const auto second = requester.context().lookupFunction("value", {});
   ASSERT_TRUE(first);
@@ -2019,17 +2041,17 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(shared, nullptr);
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
-  SemanticContext::ScopeSwitchGuard scope(context, shared);
+  AnalysisContext::ScopeSwitchGuard scope(context, shared);
   LexicalScope* body = nullptr;
   {
-    SemanticContext::SourceFileGuard file(context, 11);
+    AnalysisContext::SourceFileGuard file(context, 11);
     context.addUsingBinding(UsingBinding("local", first, "value"));
     context.enterScope(ScopeType::Function);
     body = context.scope();
     context.exitScope();
   }
   {
-    SemanticContext::SourceFileGuard file(context, 22);
+    AnalysisContext::SourceFileGuard file(context, 22);
     context.addUsingBinding(UsingBinding("local", second, "value"));
   }
   auto& firstFile = shared->getFileScope(11);
@@ -2108,15 +2130,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
           true);
   DeclarationId generic;
   {
-    SemanticContext::ScopeSwitchGuard definitionScope(
+    AnalysisContext::ScopeSwitchGuard definitionScope(
         context, context.lookupModuleScope("A"));
     generic = context.lookupGenericFunction("fetch");
   }
   ASSERT_TRUE(generic);
   auto* scopeB = context.lookupModuleScope("B");
-  SemanticContext::ScopeSwitchGuard originalScope(context, scopeB);
+  AnalysisContext::ScopeSwitchGuard originalScope(context, scopeB);
   SemanticAnalyzer requester{results};
-  SemanticContext::ScopeSwitchGuard requestingScope(requester.context(),
+  AnalysisContext::ScopeSwitchGuard requestingScope(requester.context(),
                                                     scopeB);
   requester.builder().setConstructionEnabled(true);
   const auto instance = analyzer.generics().instantiateGenericFunction(
@@ -2216,7 +2238,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
           true);
   const auto instance = analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("apply"), {Types::Int32()});
-  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
   enterCallerLifetimeScope();
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   EXPECT_TRUE(analyzer.builder().getCallableBody(instance.value()));
@@ -2269,7 +2291,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterBodyLifetime) {
           true);
   analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("invalid"), {Types::Int32()});
-  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
   enterCallerLifetimeScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -2290,7 +2312,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterReceiverLifetime) {
   )",
           true);
   function("invalid");
-  SemanticContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
   enterCallerLifetimeScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -2336,7 +2358,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ClaimsCollectedInterfaceDefaults) {
   ASSERT_TRUE(generic);
   std::shared_ptr<sun::types::InterfaceType> collected;
   {
-    SemanticContext::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     collected = generics.instantiateGenericInterface(analyzer, generic,
                                                      {Types::Int32()});
   }
@@ -2418,7 +2440,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredBodiesToNextBatch) {
   auto& generics = analyzer.generics();
   DeclarationId first;
   {
-    SemanticContext::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     first = function("first");
   }
   SemanticAnalyzer requester{results};
@@ -2484,7 +2506,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, BatchesBodiesByDefinitionModule) {
   )");
   DeclarationId first;
   {
-    SemanticContext::ScopeSwitchGuard scope(
+    AnalysisContext::ScopeSwitchGuard scope(
         context, context.lookupModuleScope("caller"));
     first = function("first");
   }
@@ -2535,11 +2557,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, GroupsReopenedModuleBodies) {
   DeclarationId second;
   DeclarationId inner;
   {
-    SemanticContext::ScopeSwitchGuard scope(
+    AnalysisContext::ScopeSwitchGuard scope(
         context, context.lookupModuleScope("library"));
     first = function("first");
     second = function("second");
-    SemanticContext::ScopeSwitchGuard nestedScope(
+    AnalysisContext::ScopeSwitchGuard nestedScope(
         context, context.lookupModuleScope("nested"));
     inner = function("inner");
   }
@@ -2581,13 +2603,13 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   {
-    SemanticContext::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                             context.lookupModuleScope("later"));
     function("discover");
     function("bad");
   }
   {
-    SemanticContext::ScopeSwitchGuard scope(
+    AnalysisContext::ScopeSwitchGuard scope(
         context, context.lookupModuleScope("earlier"));
     function("bad");
   }
@@ -2597,11 +2619,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       generics.analyzeQueuedSpecializationBatch(analyzer), "missingLater");
   EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
   {
-    SemanticContext::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                             context.lookupModuleScope("later"));
     EXPECT_SUN_ERROR_WITH_MESSAGE(function("next"), "missingLater");
   }
-  SemanticContext::ScopeSwitchGuard scope(context,
+  AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("earlier"));
   EXPECT_SUN_ERROR_WITH_MESSAGE(function("bad"), "missingLater");
 }
@@ -2860,7 +2882,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
       static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
   auto* scope = context.scope();
   {
-    SemanticContext::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     try {
       analyzer.bodies().analyzeFunction(function);
       FAIL() << "Expected body entry to fail during declaration collection";
@@ -2885,7 +2907,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function value<T>() i32 { return 7; }
   )");
   auto callable = function("value");
-  SemanticContext::CollectDeclarationsGuard collection(context);
+  AnalysisContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.generics().analyzeQueuedSpecializations(analyzer);
     FAIL() << "Expected the specialization drain to reject body entry";
@@ -2931,7 +2953,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
           "", std::vector<std::pair<std::string, sun::ast::TypeAnnotation>>{}),
       std::make_unique<sun::ast::BlockExprAST>());
   auto* scope = context.scope();
-  SemanticContext::CollectDeclarationsGuard collection(context);
+  AnalysisContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.bodies().analyzeLambda(lambda);
     FAIL() << "Expected lambda entry to fail during declaration collection";

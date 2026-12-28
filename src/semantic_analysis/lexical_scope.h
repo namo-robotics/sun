@@ -22,7 +22,7 @@
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-struct SemanticAnalysisState;
+struct AnalysisState;
 class TypeRegistry;
 using sun::ast::FunctionAST;
 using sun::support::SourceFileId;
@@ -645,7 +645,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   std::optional<TypeDeclarationLookup> lookupTypeDeclaration(
       const AccessContext& context, const std::string& name,
-      const SemanticAnalysisState& analysis);
+      const AnalysisState& analysis);
   /**
    * Lookup a class by name in the scope chain
    */
@@ -693,7 +693,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * globals.
    */
   UnanalyzedGlobal findUnanalyzedGlobal(const std::string& name,
-                                        const SemanticAnalysisState& analysis,
+                                        const AnalysisState& analysis,
                                         const ExpressionFacts& expressionFacts);
   /**
    * Lookup a generic function by name in the scope chain

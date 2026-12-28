@@ -26,6 +26,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declarations/definition_kind.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/declarations/records/variable_declaration_record.h"
@@ -39,7 +40,6 @@
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/content_hash.h"
 #include "support/error.h"
@@ -72,7 +72,7 @@ using sun::driver::Driver;
 std::unique_ptr<const SemanticUnit> analyzeWithSemanticOutput(
     sun::ast::BlockExprAST& syntax, const std::string& hash) {
   auto results =
-      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+      std::make_shared<sun::semantic_analysis::AnalysisState>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   return analyzer.analyzeProgram(syntax, hash);
 }

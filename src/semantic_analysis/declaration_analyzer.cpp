@@ -30,6 +30,8 @@
 #include "ast/using_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/constants/constant_value.h"
@@ -42,9 +44,7 @@
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
@@ -227,9 +227,9 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
   typeDeclarationsInProgress_.push_back(&declaration);
   auto restore =
       llvm::make_scope_exit([&] { typeDeclarationsInProgress_.pop_back(); });
-  SemanticContext::SourceFileGuard sourceFile(ctx_,
+  AnalysisContext::SourceFileGuard sourceFile(ctx_,
                                               declaration.getSourceFileId());
-  SemanticContext::LocationGuard location(ctx_, declaration.getLocation());
+  AnalysisContext::LocationGuard location(ctx_, declaration.getLocation());
   const auto resolvedType = sema_.typeResolver().typeAnnotationToType(
       declaration.getTypeAnnotation());
   if (declaration.hasAlias()) {
@@ -254,7 +254,7 @@ TypePtr DeclarationAnalyzer::resolveTypeAlias(const std::string& name) {
     if (prepared != ctx_.state().preparedTypeDeclarations.end()) {
       return prepared->second;
     }
-    SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
+    AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, id);
     resolvePendingDeclaration(id);
     auto* syntax = const_cast<sun::ast::DeclareTypeAST*>(
         ctx_.state().getDeclarationSyntax<sun::ast::DeclareTypeAST>(id));
@@ -273,7 +273,7 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
     return;
   }
 
-  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  AnalysisContext::CollectDeclarationsGuard collection(ctx_);
   collectDeclarationContracts(block);
 }
 
@@ -285,7 +285,7 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
   // where the `using` sits. Type registration already created every module
   // scope, so the bindings resolve now.
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() == ASTNodeType::USING) {
       registerUsing(static_cast<sun::ast::UsingAST&>(*expr));
     }
@@ -293,11 +293,11 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
 
   // Bind parent using statements before visiting child modules.
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
-        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
         bindUsingStatements(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
@@ -310,7 +310,7 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
         if (!moonScope.isOwnBundle()) {
           break;
         }
-        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
         bindUsingStatements(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
@@ -323,7 +323,7 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
 
 void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
       case ASTNodeType::CLASS_DEFINITION: {
         sema_.classes().mergeSourcePartialClass(
@@ -332,7 +332,7 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
       }
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
-        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
         mergePartialClasses(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
@@ -345,7 +345,7 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
         if (!moonScope.isOwnBundle()) {
           break;
         }
-        SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
         mergePartialClasses(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
@@ -422,20 +422,20 @@ void DeclarationAnalyzer::tryResolveDeclarationContract(
 
 void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_,
+    AnalysisContext::SourceFileGuard sourceFile(ctx_,
                                                 expression->getSourceFileId());
     if (auto* declaration =
             dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
       tryResolveDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
-      SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(module->getName());
       collectDeclarationContracts(const_cast<BlockExprAST&>(module->getBody()));
     } else if (auto* moon = dynamic_cast<MoonScopeAST*>(expression.get());
                moon && moon->isOwnBundle()) {
       sema_.builder().beginDeclarationConstruction(*moon);
-      SemanticContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(moon->getContentHash());
       collectDeclarationContracts(const_cast<BlockExprAST&>(moon->getBody()));
     }
@@ -444,7 +444,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   // Resolve every concrete interface, including interfaces no other declaration
   // references. Interfaces with value-dependent members join the pending queue.
   for (const auto& expression : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_,
+    AnalysisContext::SourceFileGuard sourceFile(ctx_,
                                                 expression->getSourceFileId());
     if (const auto* definition =
             dynamic_cast<const ast::InterfaceDefinitionAST*>(
@@ -464,7 +464,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   // may call methods of any class in this block — so every class's methods
   // must be known before any signature is resolved.
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() != ASTNodeType::CLASS_DEFINITION) {
       continue;
     }
@@ -496,7 +496,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   // Register functions (signatures only, no body analysis).
   // Types are now available for parameter/return type resolution.
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() == ASTNodeType::ENUM_DEFINITION) {
       auto& definition = static_cast<ast::EnumDefinitionAST&>(*expr);
       tryResolveDeclarationContract(definition);
@@ -524,7 +524,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
 // Register a named, non-lambda function's signature (no body analysis) in
 // the current scope. Templates were registered by TypeRegistrationPass.
 void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
-  SemanticContext::SourceFileGuard sourceFile(ctx_, func.getSourceFileId());
+  AnalysisContext::SourceFileGuard sourceFile(ctx_, func.getSourceFileId());
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
 
   // Skip lambdas and anonymous functions
@@ -753,7 +753,7 @@ void DeclarationAnalyzer::registerNativeFunction(
 
 void DeclarationAnalyzer::collectDeclarations(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
-  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  AnalysisContext::CollectDeclarationsGuard collection(ctx_);
   passes::forEachImportedBody(imports, ctx_,
                               [this](sun::ast::BlockExprAST& body) {
                                 collectDeclarationContracts(body);
@@ -876,9 +876,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
           !visitedDeclarations.insert(&enumeration).second) {
         return;
       }
-      SemanticContext::ScopeSwitchGuard scope(ctx_,
+      AnalysisContext::ScopeSwitchGuard scope(ctx_,
                                               declaration->definitionScope);
-      SemanticContext::SourceFileGuard file(ctx_,
+      AnalysisContext::SourceFileGuard file(ctx_,
                                             enumeration.getSourceFileId());
       collectConstantDependencies(enumeration, visitedDeclarations,
                                   dependencies);
@@ -926,7 +926,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
   } else if (const auto* interface =
                  dynamic_cast<const ast::InterfaceDefinitionAST*>(
                      &declaration)) {
-    SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
     enterDependencyParameterScope(interface->sourceDeclaration(),
                                   interface->getTypeParameters());
     if (interface->getParent()) {
@@ -943,7 +943,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
   } else if (const auto* definition =
                  dynamic_cast<const ast::ClassDefinitionAST*>(&declaration)) {
-    SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
     enterDependencyParameterScope(definition->sourceDeclaration(),
                                   definition->getTypeParameters());
     for (const auto& interface : definition->getImplementedInterfaces()) {
@@ -969,9 +969,9 @@ void DeclarationAnalyzer::collectConstantDependencies(
     const ast::FunctionAST& function,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
-  SemanticContext::SourceFileGuard file(ctx_, function.getSourceFileId());
+  AnalysisContext::SourceFileGuard file(ctx_, function.getSourceFileId());
   const auto& prototype = function.getProto();
-  SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
   enterDependencyParameterScope(prototype.sourceDeclaration(),
                                 prototype.getTypeParameters());
   for (const auto& [name, type] : prototype.getArgs()) {
@@ -987,7 +987,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     const ast::EnumDefinitionAST& enumeration,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
-  SemanticContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
   enterDependencyParameterScope(enumeration.sourceDeclaration(),
                                 enumeration.getTypeParameters());
   for (const auto& variant : enumeration.getVariants()) {
@@ -1001,8 +1001,8 @@ void DeclarationAnalyzer::collectConstantDependenciesInDefinitionScope(
     const ast::ExprAST& declaration, LexicalScope* definitionScope,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
-  SemanticContext::ScopeSwitchGuard scope(ctx_, definitionScope);
-  SemanticContext::SourceFileGuard file(ctx_, declaration.getSourceFileId());
+  AnalysisContext::ScopeSwitchGuard scope(ctx_, definitionScope);
+  AnalysisContext::SourceFileGuard file(ctx_, declaration.getSourceFileId());
   collectConstantDependencies(declaration, visitedDeclarations, dependencies);
 }
 
@@ -1083,12 +1083,12 @@ void DeclarationAnalyzer::resolvePendingDeclaration(DeclarationId id) {
     pendingDeclarations_.erase(id);
     resolvingDeclarations_.pop_back();
   });
-  SemanticContext::DeclarationScopeGuard scope(ctx_, id);
-  SemanticContext::LocationGuard location(ctx_, declaration.getLocation());
+  AnalysisContext::DeclarationScopeGuard scope(ctx_, id);
+  AnalysisContext::LocationGuard location(ctx_, declaration.getLocation());
   try {
     for (const auto& dependency : found->second) {
-      SemanticContext::ScopeSwitchGuard definitionScope(ctx_, dependency.scope);
-      SemanticContext::SourceFileGuard definitionFile(ctx_,
+      AnalysisContext::ScopeSwitchGuard definitionScope(ctx_, dependency.scope);
+      AnalysisContext::SourceFileGuard definitionFile(ctx_,
                                                       dependency.sourceFile);
       sema_.typeResolver().resolveArrayDimension(*dependency.dimension);
     }
@@ -1303,10 +1303,10 @@ std::vector<TypePtr> DeclarationAnalyzer::validateAndResolveParamTypes(
 
 CallableInputs DeclarationAnalyzer::resolveCallableInputs(FunctionAST& func) {
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
-  SemanticContext::DeclarationScopeGuard definitionScope(ctx_, declaration);
+  AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, declaration);
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
   checkSignatureLifetimes(proto, func.getLocation());
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(declaration));
 
   // Only declared generic parameters may remain unresolved in a signature.
@@ -1417,7 +1417,7 @@ void DeclarationAnalyzer::checkSignatureLifetimes(
     const PrototypeAST& proto, const SourceLocation& location) {
   rejectDuplicateLifetimes(proto.getLifetimeParameters(), "");
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(proto);
-  SemanticContext::DeclarationScopeGuard definition(ctx_, declaration);
+  AnalysisContext::DeclarationScopeGuard definition(ctx_, declaration);
   for (const auto& lp : proto.getLifetimeParameters()) {
     if (ctx_.currentScope().findLifetime(lp.name)) {
       logAndThrowError("lifetime '" + lp.name +
@@ -1425,7 +1425,7 @@ void DeclarationAnalyzer::checkSignatureLifetimes(
                        lp.span);
     }
   }
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(declaration));
   for (const auto& [argName, argType] : proto.getArgs()) {
     checkAnnotationLifetimes(argType, location);
@@ -1691,8 +1691,8 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
 
   // The initializer belongs to the scope and file of the declaration, and to
   // no class or function, wherever the use that asked for it happens to be.
-  SemanticContext::ScopeSwitchGuard scopeSwitch(ctx_, &scope);
-  SemanticContext::SourceFileGuard sourceFile(ctx_, global.getSourceFileId());
+  AnalysisContext::ScopeSwitchGuard scopeSwitch(ctx_, &scope);
+  AnalysisContext::SourceFileGuard sourceFile(ctx_, global.getSourceFileId());
   auto savedClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(nullptr);
   globalsInProgress_.push_back(&global);

@@ -1,15 +1,8 @@
-// semantic_context.h — The state every part of semantic analysis shares
-//
-// One scope tree, one type registry, one "which class am I inside", one stack
-// of source locations. The analyzer and its collaborators (declaration
-// collection, type inference, generic specialization) all hold a reference to
-// the same SemanticContext, so "where am I and what is in scope here" has a
-// single owner instead of being a field on whichever class grew it first.
-//
-// The context answers only positional questions: what scope is current, what
-// name is registered where, what module is asking. It never analyzes an
-// expression or resolves a type annotation — those need the analyzer, which
-// depends on this and not the other way round.
+/** @file Tracks one analyzer's position within session-owned lexical scopes.
+ * Scope, class, source location, and analysis flags belong to this context.
+ * Registries, retained scopes, and frontend construction data belong to the
+ * session. Contexts are used serially until construction data is isolated.
+ */
 
 #pragma once
 
@@ -25,8 +18,8 @@ struct SourceLocation;
 #include <vector>
 
 #include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/type_registry.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -34,20 +27,21 @@ namespace sun::semantic_analysis {
 using sun::support::SourceFileId;
 
 /**
- * The shared state and scope machinery of a semantic analysis run. Implements
- * AccessContext so the scope lookups can filter by visibility: "which module
- * is asking" is the nearest module scope on the stack.
+ * Tracks one analyzer's active lexical environment and diagnostic position.
+ * For example, two contexts can enter different retained module fragments
+ * without changing each other's current scope. AccessContext supplies lookup
+ * services; visibility follows the lexical origin of each lookup.
  */
-class SemanticContext : public AccessContext {
+class AnalysisContext : public AccessContext {
  public:
   /** Track nested declaration collection independently of specialization jobs.
    */
   class CollectDeclarationsGuard {
-    SemanticContext &context_;
+    AnalysisContext &context_;
 
    public:
     /** Enter declaration collection for this context. */
-    explicit CollectDeclarationsGuard(SemanticContext &context)
+    explicit CollectDeclarationsGuard(AnalysisContext &context)
         : context_(context) {
       ++context_.collectDeclarationsDepth_;
     }
@@ -64,12 +58,12 @@ class SemanticContext : public AccessContext {
 
   /** Restore source context after declaration analysis or specialization. */
   struct SourceFileGuard {
-    SemanticContext &ctx;
+    AnalysisContext &ctx;
     SourceFileId saved;
     LexicalScope *savedScope;
 
     /** Changes the active source file and saves the previous source context. */
-    SourceFileGuard(SemanticContext &c, SourceFileId id)
+    SourceFileGuard(AnalysisContext &c, SourceFileId id)
         : ctx(c), saved(c.sourceFileId_), savedScope(c.currentScope_) {
       if (id) {
         ctx.sourceFileId_ = id;
@@ -98,11 +92,11 @@ class SemanticContext : public AccessContext {
    * a template's body in the scope the template was declared in.
    */
   struct ScopeSwitchGuard {
-    SemanticContext &ctx;
+    AnalysisContext &ctx;
     LexicalScope *saved;
 
     /** Temporarily switches semantic lookup to another scope. */
-    ScopeSwitchGuard(SemanticContext &c, LexicalScope *target)
+    ScopeSwitchGuard(AnalysisContext &c, LexicalScope *target)
         : ctx(c), saved(c.currentScope_) {
       if (target) {
         ctx.enterScope(*target);
@@ -133,7 +127,7 @@ class SemanticContext : public AccessContext {
      * @param context Analysis context owning the declaration's frontend inputs.
      * @param declaration Reserved declaration identity.
      */
-    DeclarationScopeGuard(SemanticContext &context, DeclarationId declaration);
+    DeclarationScopeGuard(AnalysisContext &context, DeclarationId declaration);
   };
 
   /**
@@ -141,11 +135,11 @@ class SemanticContext : public AccessContext {
    * denial raised deep inside a lookup can still point at source.
    */
   struct LocationGuard {
-    SemanticContext &ctx;
+    AnalysisContext &ctx;
 
     /** Changes the diagnostic source position and saves the previous position.
      */
-    LocationGuard(SemanticContext &c, const sun::support::SourceLocation &loc)
+    LocationGuard(AnalysisContext &c, const sun::support::SourceLocation &loc)
         : ctx(c) {
       ctx.locationStack_.push_back(&loc);
     }
@@ -169,10 +163,9 @@ class SemanticContext : public AccessContext {
   size_t collectDeclarationsDepth_ = 0;
   /** Keep frontend facts and construction data alive for cooperating analyzers.
    */
-  std::shared_ptr<SemanticAnalysisState> state_;
-  // Scope tree — rootScope_ is the global scope, currentScope_ walks the tree
-  std::shared_ptr<GlobalScope> rootScope_;
-  LexicalScope *currentScope_ = rootScope_.get();
+  std::shared_ptr<AnalysisState> state_;
+  /** Active position borrowed from the session-owned lexical tree. */
+  LexicalScope *currentScope_;
   // Current class being analyzed (for 'this' resolution)
   std::shared_ptr<sun::types::ClassType> currentClass_ = nullptr;
   // Locations of the expressions being analyzed (innermost last), so denials
@@ -187,9 +180,8 @@ class SemanticContext : public AccessContext {
     return collectDeclarationsDepth_ != 0;
   }
 
-  /** Start with an empty global scope holding the builtin functions. */
-  explicit SemanticContext(
-      std::shared_ptr<sun::semantic_analysis::SemanticAnalysisState> state);
+  /** Start in the session's default file environment with builtin functions. */
+  explicit AnalysisContext(std::shared_ptr<AnalysisState> state);
 
   // ---- Shared state ------------------------------------------------------
 
@@ -200,10 +192,10 @@ class SemanticContext : public AccessContext {
 
   /** Mutable frontend facts and construction data shared by analysis helpers.
    */
-  SemanticAnalysisState &state() { return *state_; }
+  AnalysisState &state() { return *state_; }
 
   /** Read-only view of the program-wide analysis state. */
-  const SemanticAnalysisState &state() const { return *state_; }
+  const AnalysisState &state() const { return *state_; }
 
   /** Access inferred expression types owned by this analysis session. */
   ExpressionFacts &expressionFacts() { return state_->expressions; }
@@ -226,10 +218,10 @@ class SemanticContext : public AccessContext {
   VariableInfo *lookupVariable(const std::string &name);
 
   /** The global scope, for debugging and visualization. */
-  LexicalScope &rootScope() { return *rootScope_; }
+  LexicalScope &rootScope() { return *state_->rootScope; }
 
   /** Returns the outermost scope containing the analyzed program. */
-  const LexicalScope &rootScope() const { return *rootScope_; }
+  const LexicalScope &rootScope() const { return *state_->rootScope; }
 
   /** Set the class whose body is being analyzed, so `this` resolves to it. */
   void setCurrentClass(std::shared_ptr<sun::types::ClassType> classType);
@@ -567,7 +559,7 @@ class SemanticContext : public AccessContext {
                                const sun::support::SourceLocation &loc) const;
 
  private:
-  /** Register built-in functions (print, println, file I/O, etc.). */
+  /** Register missing builtin declarations and bindings in the shared root. */
   void registerBuiltinFunctions();
 };
 

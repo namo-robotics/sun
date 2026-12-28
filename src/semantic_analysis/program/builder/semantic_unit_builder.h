@@ -12,7 +12,7 @@
 
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {
-class SemanticContext;
+class AnalysisContext;
 }
 
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -37,7 +37,7 @@ class SemanticUnitBuilder {
   /** Contract preparation does not select declarations for output. */
   bool contractOnly_ = false;
   /** Borrow checked facts; the analysis context must outlive this builder. */
-  SemanticContext *context_ = nullptr;
+  AnalysisContext *context_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
   /** Representation facts needed while nominal declarations are incomplete. */
@@ -71,7 +71,7 @@ class SemanticUnitBuilder {
    * For example, analysis enables construction after preparing declarations.
    * @param context Checked facts and scopes that outlive this builder.
    */
-  explicit SemanticUnitBuilder(SemanticContext &context);
+  explicit SemanticUnitBuilder(AnalysisContext &context);
   /** Enable or suspend source construction; return the previous setting.
    * Template checks suspend output while retaining the surrounding program.
    * @param enabled Whether checked source operations should be constructed.
@@ -1235,7 +1235,7 @@ class SemanticUnitBuilder {
   }
 
   /** Read the explicitly supplied context of checked source facts. */
-  SemanticContext &sourceContext() const;
+  AnalysisContext &sourceContext() const;
   /** Associate a completed result with its source expression.
    * For example, a reference-returning call records addressable referent
    * storage.

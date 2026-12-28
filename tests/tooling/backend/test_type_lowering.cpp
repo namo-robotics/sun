@@ -12,9 +12,9 @@
 #include "llvm/Support/Casting.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/semantic_unit.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -34,7 +34,7 @@ std::unique_ptr<const SemanticUnit> analyzeTypes(const std::string& source) {
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
   sun::semantic_analysis::SemanticAnalyzer analyzer(
-      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>());
+      std::make_shared<sun::semantic_analysis::AnalysisState>());
   return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
 }
 

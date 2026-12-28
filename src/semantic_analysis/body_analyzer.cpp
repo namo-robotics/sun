@@ -31,13 +31,13 @@
 #include "ast/variable_creation_ast.h"
 #include "ast/variable_reference_ast.h"
 #include "ast/while_expr_ast.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declaration_rules.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
@@ -798,7 +798,7 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
 
   sema_.requireBodyAnalysisAllowed(func);
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(declaration));
   DefinitionGuard definition(ctx_.declarationRegistry(), declaration,
                              sema_.builder().constructionEnabled());
@@ -1005,7 +1005,7 @@ void BodyAnalyzer::analyzeFunctionStatements(
 void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   sema_.requireBodyAnalysisAllowed(lambda);
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(lambda)));
 
@@ -1038,10 +1038,10 @@ void BodyAnalyzer::analyzeMethodBody(
     sun::ast::FunctionAST& methodFunc,
     std::shared_ptr<sun::types::ClassType> classType) {
   sema_.requireBodyAnalysisAllowed(methodFunc);
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(methodFunc)));
-  SemanticContext::SourceFileGuard sourceFile(ctx_,
+  AnalysisContext::SourceFileGuard sourceFile(ctx_,
                                               methodFunc.getSourceFileId());
   // Set class context for member access through this.
   auto savedClass = ctx_.getCurrentClass();

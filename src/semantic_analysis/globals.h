@@ -3,7 +3,7 @@
 #pragma once
 
 #include "ast.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/analysis_state.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -36,7 +36,7 @@ void forEachGlobalDeclaration(const sun::ast::BlockExprAST& block, Fn&& fn) {
 
 /** The node that declares a variable, or null when `id` is not a variable. */
 inline const sun::ast::VariableCreationAST* findVariableNode(
-    const SemanticAnalysisState& analysis, DeclarationId id) {
+    const AnalysisState& analysis, DeclarationId id) {
   if (!id) {
     return nullptr;
   }

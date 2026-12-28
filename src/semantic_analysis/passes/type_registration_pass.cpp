@@ -36,7 +36,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
   }
 
   for (const auto& expr : block.getBody()) {
-    SemanticContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
       ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }

@@ -27,6 +27,7 @@ class ExprAST;
 namespace sun::semantic_analysis {
 struct CallableInputs;
 struct LexicalScope;
+struct GlobalScope;
 
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
@@ -46,7 +47,7 @@ struct ClassConstructionData {
 
 /** Inputs borrowed while resolving a declaration in its owning context.
  * For example, a method in Box<i32> retains the scope that binds T to i32.
- * The context's scope tree must outlive deferred signature and body work.
+ * The session retains these scopes through deferred signature and body work.
  */
 struct DeclarationConstructionData {
   /** Borrowed syntax, absent for declarations without an individual node. */
@@ -65,7 +66,7 @@ struct DeclarationConstructionData {
  * available until library export and other session consumers finish.
  * Published programs and editor snapshots own their data.
  */
-struct SemanticAnalysisState {
+struct AnalysisState {
   /** Common frontend inputs keyed by reserved declaration identity. */
   std::unordered_map<DeclarationId, DeclarationConstructionData> declarations;
   /** Prepared declare targets keyed by declaration local ID, including unnamed
@@ -87,6 +88,11 @@ struct SemanticAnalysisState {
   // outlive the code that looked it up.
   std::shared_ptr<TypeRegistry> types =
       std::make_shared<TypeRegistry>(declarationRegistry);
+  /** Owns retained file, module, parameter, and body scopes for this session.
+   * Contexts borrow these environments; their destruction does not invalidate
+   * declaration construction inputs. Scope construction remains serial.
+   */
+  std::unique_ptr<GlobalScope> rootScope;
   /** Owns specialization identities, generated syntax, and deferred bodies. */
   GenericSpecializer specializer{declarationRegistry};
 
@@ -102,7 +108,7 @@ struct SemanticAnalysisState {
   /** Register the lexical scope before resolving a declaration.
    * For example, class preparation supplies a scope with its type bindings.
    * @param id Reserved declaration identity.
-   * @param definitionScope Borrowed scope owned by this analysis context.
+   * @param definitionScope Borrowed scope retained by this analysis session.
    */
   void registerDeclarationDefinitionScope(DeclarationId id,
                                           LexicalScope* definitionScope);
@@ -248,11 +254,13 @@ struct SemanticAnalysisState {
   }
 
   /** Start a session with builtin types and no source declarations. */
-  SemanticAnalysisState() = default;
+  AnalysisState();
+  /** Release retained scopes before the registries they borrow. */
+  ~AnalysisState();
   /** Keep the registry at a stable address for types and the builder. */
-  SemanticAnalysisState(const SemanticAnalysisState&) = delete;
+  AnalysisState(const AnalysisState&) = delete;
   /** Keep the registry at a stable address for types and the builder. */
-  SemanticAnalysisState& operator=(const SemanticAnalysisState&) = delete;
+  AnalysisState& operator=(const AnalysisState&) = delete;
 
  private:
   /** Whether the declaration already has its canonical callable type. */

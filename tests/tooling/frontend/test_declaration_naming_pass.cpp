@@ -19,18 +19,18 @@
 #include "ast/variable_creation_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::AnalysisState;
 using sun::semantic_analysis::passes::DeclarationNamingPass;
 using sun::semantic_analysis::passes::FieldInitializerPreparationPass;
 
@@ -161,8 +161,8 @@ TEST(Tooling_Frontend_DeclarationNames,
   auto& choice = static_cast<EnumDefinitionAST&>(*body.getBody()[0]);
   auto& local = static_cast<sun::ast::VariableCreationAST&>(*body.getBody()[1]);
   EXPECT_FALSE(nameFacts.hasName(choice));
-  sun::semantic_analysis::SemanticContext context(
-      std::make_shared<SemanticAnalysisState>());
+  sun::semantic_analysis::AnalysisContext context(
+      std::make_shared<AnalysisState>());
   context.enterFunctionScope("work(i32)",
                              sun::semantic_analysis::QualifiedName({}, "work"));
   sun::semantic_analysis::passes::assignLocalDeclarationName(
@@ -233,7 +233,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Counter { var value: i32 = 42; }
     function identity<T>(value: T) T { return value; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   analyzer.analyzeProgram(*program, std::string(64, 'f'));
 
   const auto& counter =
@@ -262,7 +262,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     function answer() i32 { return missing; }
   )");
   FieldInitializerPreparationPass{}.run(*program);
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   DeclarationNamingPass{analyzer.context().expressionFacts()}.run(*program);
   analyzer.prepareGenerated(*program);
 
@@ -341,7 +341,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       return value(1) + value(true) + host.value() + callback();
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   EXPECT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
 }
 
@@ -351,7 +351,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Item { var value: i32; }
     class Item { var value: i32; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.analyzeProgram(*program, std::string(64, 'f')),
       "Redefinition of class 'Item'");
@@ -390,7 +390,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       enum Choice { First, Second }
     }
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<AnalysisState>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   ASSERT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
@@ -483,7 +483,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     module library { class Local {} }
     module library { class Local {} }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.analyzeProgram(*program, std::string(64, 'f')),
       "Redefinition of class 'Local'");
@@ -509,7 +509,7 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
       return first;
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   analyzer.analyzeProgram(*program, std::string(64, 'f'));
   const auto& source = static_cast<const FunctionAST&>(*program->getBody()[0]);
   ASSERT_EQ(
@@ -544,7 +544,7 @@ TEST(Tooling_Frontend_DeclarationNames,
         "value<U>(x: U) U { return x; } } function main() i32 { var box = "
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
-    SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+    SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
     EXPECT_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')),
                  sun::support::SunError);
   }

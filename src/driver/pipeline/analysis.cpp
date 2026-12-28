@@ -381,11 +381,11 @@ std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
 }
 
 Driver::CompilationOutput Driver::runSemanticAnalysis(
-    BlockExprAST& blockAst, std::shared_ptr<SemanticAnalysisState> state,
+    BlockExprAST& blockAst, std::shared_ptr<AnalysisState> state,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
   SemanticAnalyzer analyzer(state ? std::move(state)
-                                  : std::make_shared<SemanticAnalysisState>());
+                                  : std::make_shared<AnalysisState>());
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {

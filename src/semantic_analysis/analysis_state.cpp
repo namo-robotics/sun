@@ -1,5 +1,5 @@
 /** @file Maintains frontend construction progress in its owning context. */
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/analysis_state.h"
 
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
@@ -7,7 +7,13 @@
 
 /** Implements frontend class preparation without publishing mutable work. */
 namespace sun::semantic_analysis {
-const ast::PrototypeAST& SemanticAnalysisState::getDeclarationPrototype(
+
+AnalysisState::AnalysisState()
+    : rootScope(std::make_unique<GlobalScope>(declarationRegistry, *types)) {}
+
+AnalysisState::~AnalysisState() = default;
+
+const ast::PrototypeAST& AnalysisState::getDeclarationPrototype(
     DeclarationId id) const {
   const auto* syntax = getDeclarationSyntax(id);
   if (const auto* function = dynamic_cast<const ast::FunctionAST*>(syntax)) {
@@ -23,7 +29,7 @@ const ast::PrototypeAST& SemanticAnalysisState::getDeclarationPrototype(
   logAndThrowError("Callable declaration has no registered prototype");
 }
 
-CallableInputs SemanticAnalysisState::getCallableSignature(
+CallableInputs AnalysisState::getCallableSignature(
     DeclarationId id) const {
   if (isCallablePrepared(id)) {
     const auto& record =
@@ -85,14 +91,14 @@ CallableInputs SemanticAnalysisState::getCallableSignature(
   return result;
 }
 
-sun::types::TypePtr SemanticAnalysisState::getCallableType(
+sun::types::TypePtr AnalysisState::getCallableType(
     DeclarationId id) const {
   const auto signature = getCallableSignature(id);
   return sun::types::Types::Function(signature.returnType, signature.paramTypes,
                                      signature.canThrow, signature.isCExtern);
 }
 
-void SemanticAnalysisState::registerDeclarationDefinitionScope(
+void AnalysisState::registerDeclarationDefinitionScope(
     DeclarationId id, LexicalScope* definitionScope) {
   declarationRegistry.getDeclarationRecord(id);
   if (!definitionScope) {
@@ -109,7 +115,7 @@ void SemanticAnalysisState::registerDeclarationDefinitionScope(
   declarations[id].definitionScope = definitionScope;
 }
 
-LexicalScope* SemanticAnalysisState::getDeclarationDefinitionScope(
+LexicalScope* AnalysisState::getDeclarationDefinitionScope(
     DeclarationId id) const {
   auto* scope = getDeclarationConstruction(id).definitionScope;
   if (!scope) {
@@ -119,7 +125,7 @@ LexicalScope* SemanticAnalysisState::getDeclarationDefinitionScope(
   return scope;
 }
 
-LexicalScope* SemanticAnalysisState::getDeclarationParameterScope(
+LexicalScope* AnalysisState::getDeclarationParameterScope(
     DeclarationId id) {
   const auto& record = declarationRegistry.getDeclarationRecord(id);
   auto* definition = getDeclarationDefinitionScope(id);
@@ -150,7 +156,7 @@ LexicalScope* SemanticAnalysisState::getDeclarationParameterScope(
   return scope;
 }
 
-ClassShapePreparationState SemanticAnalysisState::getClassShapePreparationState(
+ClassShapePreparationState AnalysisState::getClassShapePreparationState(
     DeclarationId id) const {
   declarationRegistry.getDeclarationRecord(id);
   const auto construction = classConstruction.find(id);
@@ -159,7 +165,7 @@ ClassShapePreparationState SemanticAnalysisState::getClassShapePreparationState(
              : ClassShapePreparationState::Unprepared;
 }
 
-bool SemanticAnalysisState::isClassShapePrepared(DeclarationId id) const {
+bool AnalysisState::isClassShapePrepared(DeclarationId id) const {
   const auto state = getClassShapePreparationState(id);
   if (state == ClassShapePreparationState::Preparing) {
     logAndThrowError("Class shape preparation re-entered before completion");
@@ -170,7 +176,7 @@ bool SemanticAnalysisState::isClassShapePrepared(DeclarationId id) const {
   return state == ClassShapePreparationState::Ready;
 }
 
-bool SemanticAnalysisState::beginClassShapePreparation(DeclarationId id) {
+bool AnalysisState::beginClassShapePreparation(DeclarationId id) {
   if (declarationRegistry.getDeclarationRecord(id).getKind() !=
       DeclarationKind::Class) {
     logAndThrowError("Class shape preparation requires a class declaration");
@@ -182,7 +188,7 @@ bool SemanticAnalysisState::beginClassShapePreparation(DeclarationId id) {
   return true;
 }
 
-void SemanticAnalysisState::completeClassShapePreparation(DeclarationId id) {
+void AnalysisState::completeClassShapePreparation(DeclarationId id) {
   if (getClassShapePreparationState(id) !=
       ClassShapePreparationState::Preparing) {
     logAndThrowError("Class shape completed without active preparation");
@@ -190,7 +196,7 @@ void SemanticAnalysisState::completeClassShapePreparation(DeclarationId id) {
   classConstruction.at(id).shapeState = ClassShapePreparationState::Ready;
 }
 
-void SemanticAnalysisState::failClassShapePreparation(DeclarationId id) {
+void AnalysisState::failClassShapePreparation(DeclarationId id) {
   if (getClassShapePreparationState(id) !=
       ClassShapePreparationState::Preparing) {
     logAndThrowError("Class shape failed without active preparation");

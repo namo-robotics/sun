@@ -9,15 +9,15 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/nodes/call_node.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 
@@ -108,7 +108,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
     }
   )");
   sun::parsing::LoweringPass().run(*original);
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisState>());
   const auto beforeProgram =
       analyzer.analyzeProgram(*original, std::string(64, 'a'));
   const auto before = collectCalls(*beforeProgram);
@@ -138,7 +138,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   sun::serialization::ASTDeserializer deserializer;
   auto restored =
       deserializer.deserializeProgram(serializer.serializeProgram(*original));
-  SemanticAnalyzer other(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer other(std::make_shared<AnalysisState>());
   const auto afterProgram =
       other.analyzeProgram(*restored, std::string(64, 'a'));
   const auto after = collectCalls(*afterProgram);
@@ -183,8 +183,8 @@ TEST(TypeAnalysis_Integration, VariadicMethodSelectedSignature) {
 TEST(TypeAnalysis_Integration, ReplacementBuilderPreservesTypeFailure) {
   using namespace sun::semantic_analysis;
   using namespace sun::semantic_analysis::program;
-  auto state = std::make_shared<SemanticAnalysisState>();
-  SemanticContext context(state);
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
   TypeId failed;
   {
     SemanticUnitBuilder builder(context);

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/analysis_context.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -14,12 +14,12 @@ class SemanticAnalyzer;
 /** Resolves expressions and checks their types, conversions, and value access.
  */
 class ExpressionAnalyzer {
-  SemanticContext &ctx_;
+  AnalysisContext &ctx_;
   SemanticAnalyzer &sema_;
 
  public:
   /** Borrows the session context and the cooperating analysis services. */
-  ExpressionAnalyzer(SemanticContext &context, SemanticAnalyzer &analyzer)
+  ExpressionAnalyzer(AnalysisContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
   /** Apply the existing integer coercion rule and retain its semantic result.

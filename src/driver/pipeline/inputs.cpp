@@ -24,7 +24,7 @@
 #include "moon_bundling/proto_importer.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/display_path.h"
 #include "support/error.h"
@@ -39,7 +39,7 @@ using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::AnalysisState;
 using sun::support::logAndThrowError;
 using sun::support::SourceManager;
 using sun::support::SunError;
@@ -174,7 +174,7 @@ Driver::CompilationOutput Driver::compileString(const std::string& source,
 Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
                                               const std::string& filePath) {
   AnalyzedProgram result;
-  result.state = std::make_shared<SemanticAnalysisState>();
+  result.state = std::make_shared<AnalysisState>();
   try {
     auto parser = prepareStringParser(source, filePath);
     result.ast = parser.parseProgram();
@@ -197,7 +197,7 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     const std::vector<std::string>& protoFiles,
     const std::map<std::string, std::string>& sourceOverrides) {
   AnalyzedProgram result;
-  result.state = std::make_shared<SemanticAnalysisState>();
+  result.state = std::make_shared<AnalysisState>();
   moonImports_ = moonImports;
   try {
     result.ast = parseAndMergeFiles(sourceFiles, protoFiles, sourceOverrides);

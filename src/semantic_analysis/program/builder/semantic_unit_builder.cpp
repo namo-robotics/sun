@@ -54,6 +54,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "ownership_effects.h"
 #include "parsing/lexer.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/global_init.h"
@@ -136,7 +137,6 @@
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "serialization/ast_deserializer.h"
@@ -4673,7 +4673,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
         dynamic_cast<const ast::ClassDefinitionAST*>(syntax);
     if (definition && definition->isGeneric() && !specialization) {
       auto* scope = sourceContext().lookupModuleScope(identity.module);
-      SemanticContext::ScopeSwitchGuard restore(
+      AnalysisContext::ScopeSwitchGuard restore(
           sourceContext(), scope ? scope : sourceContext().scope());
       beginDeclarationConstruction(*definition, true);
     } else {
@@ -4961,7 +4961,7 @@ SemanticUnitBuilder::takeConstructionSnapshot() {
   return this->takeSnapshot();
 }
 
-SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
+SemanticUnitBuilder::SemanticUnitBuilder(AnalysisContext& context)
     : context_(&context),
       registry_(&context.declarationRegistry()),
       program_(new SemanticUnit(context.types())) {
@@ -5037,7 +5037,7 @@ SemanticUnitBuilder::SemanticUnitBuilder(SemanticContext& context)
   contractOnly_ = false;
 }
 
-SemanticContext& SemanticUnitBuilder::sourceContext() const {
+AnalysisContext& SemanticUnitBuilder::sourceContext() const {
   if (!context_) {
     support::logAndThrowError(
         "Source construction requires checked analysis facts");

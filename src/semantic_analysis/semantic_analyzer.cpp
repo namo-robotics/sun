@@ -163,12 +163,12 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
 }
 
 void SemanticAnalyzer::bindUsingStatements(sun::ast::BlockExprAST& block) {
-  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  AnalysisContext::CollectDeclarationsGuard collection(ctx_);
   declarationAnalyzer_.bindUsingStatements(block);
 }
 
 void SemanticAnalyzer::mergePartialClasses(sun::ast::BlockExprAST& block) {
-  SemanticContext::CollectDeclarationsGuard collection(ctx_);
+  AnalysisContext::CollectDeclarationsGuard collection(ctx_);
   declarationAnalyzer_.mergePartialClasses(block);
 }
 
@@ -267,7 +267,7 @@ void SemanticAnalyzer::analyzePrerequisiteBody(
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzePrerequisiteBodies);
   const auto id = ctx_.declarationRegistry().getDeclarationId(function);
-  SemanticContext::DeclarationScopeGuard definitionScope(ctx_, id);
+  AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, id);
   const auto currentClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(nullptr);
   auto restoreClass =
@@ -294,8 +294,8 @@ void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
 
 void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
                                    sun::types::TypePtr expectedType) {
-  SemanticContext::SourceFileGuard sourceFile(ctx_, expr.getSourceFileId());
-  SemanticContext::LocationGuard location(ctx_, expr.getLocation());
+  AnalysisContext::SourceFileGuard sourceFile(ctx_, expr.getSourceFileId());
+  AnalysisContext::LocationGuard location(ctx_, expr.getLocation());
   passes::assignLocalDeclarationName(ctx_.expressionFacts(), expr,
                                      ctx_.getCurrentScopePath());
   if (!declarationAnalyzer_.tryAnalyzeDeclaration(expr) &&
@@ -358,14 +358,14 @@ void SemanticAnalyzer::checkLibraryAssertions(const ast::BlockExprAST& block,
             dynamic_cast<const ast::MoonScopeAST*>(expression.get())) {
       auto* scope = ctx_.lookupModuleScope(
           ctx_.declarationRegistry().getDeclarationId(*moon));
-      SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
+      AnalysisContext::ScopeSwitchGuard restore(ctx_, scope);
       checkLibraryAssertions(moon->getBody(),
                              inImportedLibrary || !moon->isOwnBundle());
     } else if (const auto* module =
                    dynamic_cast<const ast::ModuleAST*>(expression.get())) {
       auto* scope = ctx_.lookupModuleScope(
           ctx_.declarationRegistry().getDeclarationId(*module));
-      SemanticContext::ScopeSwitchGuard restore(ctx_, scope);
+      AnalysisContext::ScopeSwitchGuard restore(ctx_, scope);
       checkLibraryAssertions(module->getBody(), inImportedLibrary);
     } else if (inImportedLibrary &&
                (expression->getType() == ast::ASTNodeType::CALL ||

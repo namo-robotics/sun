@@ -50,12 +50,12 @@ flowchart TD
 when analysis starts. Handlers resolve names, types, lifetime contracts and
 operands during traversal, then call its `construct...()` or paired
 `begin...Construction()` / `finish...Construction()` operations. Source-facing
-operations read checked facts from an explicitly supplied `SemanticContext` and
+operations read checked facts from an explicitly supplied `AnalysisContext` and
 retain source mappings inside the builder. They never invoke the analyzer,
 resolve written type annotations, or select overloads. Lower-level `build*`
 operations assemble nodes, conversions, storage and closures from resolved inputs.
 Temporary expression mappings, pending declarations and traversal state belong
-to the builder's `SourceConstructionState`, not to `SemanticAnalysisState`.
+to the builder's `SourceConstructionState`, not to `AnalysisState`.
 
 Declaration collection calls the builder as each contract becomes ready, so the
 canonical declaration record receives its signature, fields, or storage type in

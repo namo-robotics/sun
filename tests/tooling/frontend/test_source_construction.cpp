@@ -4,20 +4,20 @@
 #include <memory>
 
 #include "ast/bool_literal_ast.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_context.h"
 
 /** Keeps source construction tests independent of the analyzer orchestrator. */
 namespace {
-using sun::semantic_analysis::SemanticAnalysisState;
-using sun::semantic_analysis::SemanticContext;
+using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::AnalysisContext;
 using sun::semantic_analysis::program::SemanticUnitBuilder;
 
 /** Builders sharing checked facts retain separate source mappings. */
 TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
-  auto state = std::make_shared<SemanticAnalysisState>();
-  SemanticContext context(state);
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
   SemanticUnitBuilder first(context);
   SemanticUnitBuilder second(context);
   first.setConstructionEnabled(true);
@@ -36,8 +36,8 @@ TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
 /** Template-style suspension ignores temporary syntax and retains prior work.
  */
 TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
-  auto state = std::make_shared<SemanticAnalysisState>();
-  SemanticContext context(state);
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
   SemanticUnitBuilder builder(context);
   builder.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST concrete(true);
@@ -56,8 +56,8 @@ TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
 
 /** Copying syntax into semantic origins preserves both ends of its range. */
 TEST(Tooling_Frontend_SourceConstruction, OriginsPreserveCompleteSourceRanges) {
-  auto state = std::make_shared<SemanticAnalysisState>();
-  SemanticContext context(state);
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
   SemanticUnitBuilder builder(context);
   builder.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST literal(true);

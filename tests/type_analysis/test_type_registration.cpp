@@ -9,13 +9,13 @@
 #include <vector>
 
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/error.h"
 #include "types/type_factory.h"
@@ -244,8 +244,8 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
       function identity<T>(value: T) T { return value; }
     }
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
-  SemanticContext context(results);
+  auto results = std::make_shared<AnalysisState>();
+  AnalysisContext context(results);
   passes::DeclarationIdentityPass(*results).run(*tree);
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass registration(context);
@@ -279,9 +279,9 @@ using namespace sun::semantic_analysis;
 /** Registers names without collecting contracts or checking bodies. */
 class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
  protected:
-  std::shared_ptr<SemanticAnalysisState> results =
-      std::make_shared<SemanticAnalysisState>();
-  SemanticContext context{results};
+  std::shared_ptr<AnalysisState> results =
+      std::make_shared<AnalysisState>();
+  AnalysisContext context{results};
   std::unique_ptr<sun::ast::BlockExprAST> tree;
 
   /** Register source identities and optionally scope bindings.
@@ -319,7 +319,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   ASSERT_TRUE(box);
   context.exitScope();
 
-  SemanticContext reader(results);
+  AnalysisContext reader(results);
   reader.enterScope();
   EXPECT_FALSE(reader.lookupGenericClass("Box"));
   reader.currentScope().registerTypeDeclaration("SelectedBox", box, "class",
@@ -407,7 +407,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = original->getFileScope(0);
   ASSERT_NE(&another, original);
-  SemanticContext::ScopeSwitchGuard scope(context, &another);
+  AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto binding = lookup("Item");
   ASSERT_TRUE(binding);
   EXPECT_EQ(binding->definitionScope,
@@ -439,14 +439,14 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = original->getFileScope(0);
   ASSERT_NE(&another, original);
-  SemanticContext::ScopeSwitchGuard scope(context, &another);
+  AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto pending = lookup("Number");
   ASSERT_TRUE(pending);
   ASSERT_NE(pending->syntax, nullptr);
   EXPECT_EQ(pending->definitionScope,
             &original->getFileScope(pending->syntax->getSourceFileId()));
   SemanticAnalyzer requester(results);
-  SemanticContext::ScopeSwitchGuard requestScope(requester.context(), &another);
+  AnalysisContext::ScopeSwitchGuard requestScope(requester.context(), &another);
   EXPECT_EQ(requester.declarations().resolveTypeAlias("Number"),
             sun::types::Types::Int32());
   EXPECT_EQ(requester.context().scope(), &another);
@@ -520,11 +520,11 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   auto* source = context.lookupModuleScope("source");
   UsingBinding binding("LocalItem", source, "Item");
   {
-    SemanticContext::SourceFileGuard file(context, 1);
+    AnalysisContext::SourceFileGuard file(context, 1);
     context.addUsingBinding(binding);
   }
   EXPECT_FALSE(lookup("LocalItem"));
-  SemanticContext::SourceFileGuard file(context, 1);
+  AnalysisContext::SourceFileGuard file(context, 1);
   const auto found = lookup("LocalItem");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Class);

@@ -21,15 +21,15 @@
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
 #include "ast/variable_reference_ast.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
 #include "types/type.h"
 #include "types/type_factory.h"
@@ -109,10 +109,10 @@ std::unique_ptr<ClassDefinitionAST> classWithDefault(const std::string& name) {
 /** Owns a complete AST and a fresh analysis session without a parser. */
 class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
  protected:
-  std::shared_ptr<SemanticAnalysisState> results =
-      std::make_shared<SemanticAnalysisState>();
+  std::shared_ptr<AnalysisState> results =
+      std::make_shared<AnalysisState>();
   SemanticAnalyzer analyzer{results};
-  SemanticContext& context = analyzer.context();
+  AnalysisContext& context = analyzer.context();
   BlockExprAST tree;
 
   /** Adds one already loaded bundle to the complete AST. */
@@ -206,7 +206,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
       nodes.push_back(bundle('b'));
     }
     BlockExprAST ordered(std::move(nodes), BlockKind::Module);
-    auto session = std::make_shared<SemanticAnalysisState>();
+    auto session = std::make_shared<AnalysisState>();
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.context();
     ASSERT_NO_THROW(
@@ -544,7 +544,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
   auto* scope = context.lookupModuleScope(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
   ASSERT_NE(scope, nullptr);
-  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   EXPECT_EQ(context.findTypeAlias("Scalar"), sun::types::Types::Int32());
 }
 
@@ -581,7 +581,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
   auto* scope = context.lookupModuleScope(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
   ASSERT_NE(scope, nullptr);
-  SemanticContext::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   const auto generic = context.lookupGenericFunction("retained");
   ASSERT_TRUE(generic);
   ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(

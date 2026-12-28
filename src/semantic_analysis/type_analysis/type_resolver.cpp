@@ -15,12 +15,12 @@
 
 #include "ast/type_annotation.h"
 #include "ast/type_constraint.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"

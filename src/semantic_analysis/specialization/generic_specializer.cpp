@@ -18,6 +18,8 @@
 #include "ast/type_annotation.h"
 #include "ast/type_constraint.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
@@ -25,9 +27,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
@@ -117,7 +117,7 @@ void GenericSpecializer::SignaturePreparationGuard::finish() {
   entry_.preparation = PreparationState::Ready;
 }
 
-SemanticContext& GenericSpecializer::getContext(
+AnalysisContext& GenericSpecializer::getContext(
     SemanticAnalyzer& analyzer) const {
   auto& context = analyzer.context();
   if (&context.declarationRegistry() != &declarations_) {
@@ -268,7 +268,7 @@ void GenericSpecializer::queueSpecialization(
                           analyzer.builder().needsSemanticBody(declaration));
 }
 
-void GenericSpecializer::claimSpecializationBody(const SemanticContext& context,
+void GenericSpecializer::claimSpecializationBody(const AnalysisContext& context,
                                                  DeclarationId declaration,
                                                  bool needsBody) {
   const auto found = entries_.find(declaration);
@@ -333,7 +333,7 @@ void GenericSpecializer::checkTypeParameterConstraints(
   if (constrainedArguments.empty()) {
     return;
   }
-  SemanticContext::ScopeSwitchGuard bindings(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard bindings(context, context.scope());
   context.enterTypeParamScope(typeParameterNames(typeParams), typeArgs);
   for (const auto& [parameter, arg, constraint] : constrainedArguments) {
     TypePtr requirement =
@@ -432,7 +432,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
      * dependencies of its module included) and access control sees the
      * template's own module.
      */
-    SemanticContext::DeclarationScopeGuard definitionScope(context,
+    AnalysisContext::DeclarationScopeGuard definitionScope(context,
                                                            templateDeclaration);
 
     // Resolve members of shapes such as Vec<Sample<T>> for template signatures.
@@ -849,7 +849,7 @@ void GenericSpecializer::analyzeSpecializationBody(SemanticAnalyzer& analyzer,
   auto& entry = entries_.at(declaration);
   try {
     const auto ownerClass = std::move(entry.ownerClass);
-    SemanticContext::DeclarationScopeGuard scope(context, declaration);
+    AnalysisContext::DeclarationScopeGuard scope(context, declaration);
     const auto savedClass = context.getCurrentClass();
     /** Restore the caller's class on both success and failure. */
     auto restoreClass =
@@ -882,14 +882,14 @@ void GenericSpecializer::analyzeClassBody(
     std::shared_ptr<ClassType> classType) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       context, context.state().getDeclarationParameterScope(
                    context.declarationRegistry().getDeclarationId(ast)));
   for (auto& method : ast.getMutableMethods()) {
     if (method.function->getProto().isGeneric()) {
       continue;
     }
-    SemanticContext::DeclarationScopeGuard definitionScope(
+    AnalysisContext::DeclarationScopeGuard definitionScope(
         context,
         context.declarationRegistry().getDeclarationId(*method.function));
     analyzer.bodies().analyzeMethodBody(*method.function, classType);
@@ -918,7 +918,7 @@ void GenericSpecializer::analyzeCallableBody(
   analyzer.requireBodyAnalysisAllowed(ast);
   const auto& proto = ast.getProto();
   const auto declaration = context.declarationRegistry().getDeclarationId(ast);
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       context, context.state().getDeclarationParameterScope(declaration));
   const auto& paramTypes = context.state().getCallableParamTypes(declaration);
   auto returnType = context.state().getCallableReturnType(declaration);
@@ -1156,7 +1156,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     // Analyze the body in the scope the template was declared in (a module,
     // or the enclosing specialized function for nested generics — that is
     // where its captures and outer type bindings live)
-    SemanticContext::DeclarationScopeGuard definitionScope(context,
+    AnalysisContext::DeclarationScopeGuard definitionScope(context,
                                                            genericInfo);
     checkTypeParameterConstraints(analyzer, proto.getTypeParameters(), typeArgs,
                                   "generic function", funcName,
@@ -1370,7 +1370,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
           "Type argument count mismatch for generic method " + methodName,
           genericMethodAST->getLocation());
     }
-    SemanticContext::DeclarationScopeGuard definitionScope(context, key.source);
+    AnalysisContext::DeclarationScopeGuard definitionScope(context, key.source);
     context.enterTypeParamScope(proto.getTypeParameterNames(), methodTypeArgs);
     checkTypeParameterConstraints(analyzer, methodTypeParams, methodTypeArgs,
                                   "generic method", methodName,
@@ -1513,7 +1513,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     auto specializedInterface = context.types()->getSpecializedInterface(
         instanceId, templateName, templateName, typeArgs);
     {
-      SemanticContext::DeclarationScopeGuard definitionScope(
+      AnalysisContext::DeclarationScopeGuard definitionScope(
           context, templateDeclaration);
       checkTypeParameterConstraints(analyzer,
                                     templateSyntax->getTypeParameters(),
@@ -1529,7 +1529,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
        * Member annotations resolve in the interface's definition scope; the
        * result is registered in the requesting scope below
        */
-      SemanticContext::DeclarationScopeGuard definitionScope(
+      AnalysisContext::DeclarationScopeGuard definitionScope(
           context, templateDeclaration);
       // Push a scope for type parameter bindings
       context.enterTypeParamScope(
@@ -1569,7 +1569,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             context.declarationRegistry().getDeclarationId(proto));
         context.state().registerDeclarationDefinitionScope(
             methodId, &context.currentScope());
-        SemanticContext::ScopeSwitchGuard methodScope(context, context.scope());
+        AnalysisContext::ScopeSwitchGuard methodScope(context, context.scope());
         std::vector<TypePtr> methodArguments;
         for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
           const auto& parameter = proto.getTypeParameters()[i];
@@ -1777,7 +1777,7 @@ GenericSpecializer::instantiateGenericEnum(
     }
     auto specialized = context.types()->getEnum(instanceId, templateName);
     {
-      SemanticContext::DeclarationScopeGuard definitionScope(
+      AnalysisContext::DeclarationScopeGuard definitionScope(
           context, templateDeclaration);
       checkTypeParameterConstraints(analyzer,
                                     templateSyntax->getTypeParameters(),
@@ -1797,7 +1797,7 @@ GenericSpecializer::instantiateGenericEnum(
        * Payload annotations resolve in the enum's definition scope; the result
        * is registered in the requesting scope below
        */
-      SemanticContext::DeclarationScopeGuard definitionScope(
+      AnalysisContext::DeclarationScopeGuard definitionScope(
           context, templateDeclaration);
       context.enterTypeParamScope(
           typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
@@ -1859,7 +1859,7 @@ TypePtr GenericSpecializer::genericFunctionSignature(
     const std::vector<TypePtr>& typeArgs) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
-  SemanticContext::DeclarationScopeGuard definitionScope(context, genericInfo);
+  AnalysisContext::DeclarationScopeGuard definitionScope(context, genericInfo);
   const auto& proto = context.state().getDeclarationPrototype(genericInfo);
   context.enterTypeParamScope(proto.getTypeParameterNames(), typeArgs);
   std::vector<TypePtr> paramTypes;

@@ -24,8 +24,8 @@
 #include "lsp/hover.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 
 using sun::driver::Driver;
 using sun::driver::getStdlibMoonImports;
@@ -846,9 +846,9 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeMetadata) {
 /** Fixed builtins retain their types and do not become unresolved declarations.
  */
 TEST(Tooling_Lsp_Hover, IntrinsicPreludeRegistration) {
-  using sun::semantic_analysis::SemanticAnalysisState;
-  using sun::semantic_analysis::SemanticContext;
-  SemanticContext context(std::make_shared<SemanticAnalysisState>());
+  using sun::semantic_analysis::AnalysisState;
+  using sun::semantic_analysis::AnalysisContext;
+  AnalysisContext context(std::make_shared<AnalysisState>());
   auto overloads = context.getAllFunctions("_println_str");
   ASSERT_EQ(overloads.size(), 2u);
   for (const auto declaration : overloads) {

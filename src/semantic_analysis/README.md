@@ -73,7 +73,7 @@ flowchart TB
             Assertions --> Publish["SemanticUnitBuilder::<br/>finishProgramConstruction()"]
         end
 
-        subgraph Session["Shared state via SemanticContext<br/>SemanticAnalysisState"]
+        subgraph Session["Shared state via AnalysisContext<br/>AnalysisState"]
             direction TB
             Declarations["DeclarationRegistry"]
             Types["TypeRegistry"]
@@ -119,7 +119,7 @@ flowchart TB
 Solid arrows show execution order and data access; dashed arrows show failure
 and optional partial output. Blue marks inputs and shared state, orange marks
 analysis operations, green marks output, and red marks failure. The state is
-grouped inside the analyzer to show its use via `SemanticContext`; it is shared
+grouped inside the analyzer to show its use via `AnalysisContext`; it is shared
 and can outlive the analyzer.
 
 `SemanticAnalyzer::analyzeProgram()` enables construction and calls `runPhase()`
@@ -161,18 +161,25 @@ publication.
 
 ## Core Data Structures
 
-### SemanticAnalysisState
+### AnalysisState
 
-[SemanticAnalysisState](semantic_analysis_state.h) owns session-wide declaration
-and type registries, expression facts, construction inputs, and the specializer.
+[AnalysisState](analysis_state.h) owns session-wide declaration
+and type registries, the retained lexical tree, expression facts, construction
+inputs, and the specializer.
 Analyzers share this state; published output retains its own records.
 
-### SemanticContext
+### AnalysisContext
 
-[SemanticContext](semantic_context.h) tracks the active scope, class, source file,
-and diagnostic context. Scope guards restore the enclosing context on success or
-failure. Additional analyzers in the same session bind their builtin names to
-existing intrinsic declarations without replacing those declaration local IDs.
+[AnalysisContext](analysis_context.h) tracks one analyzer's active scope, class,
+source file, diagnostic stack, and analysis flags. Guards restore that position
+on success or failure. Contexts share the session's lexical tree and builtin
+bindings. Definition and parameter scopes remain alive after their creating
+context is destroyed.
+
+Construction remains serial. The [parallel compilation plan](../../parallel-module-compilation-plan.md#scope-ownership-and-name-lookup)
+requires frozen shared environments and task-owned body and specialization
+subtrees whose lookup links reference shared scopes without modifying them.
+Scope mutation guards and private subtree construction are not yet implemented.
 
 ### LexicalScope
 
@@ -200,7 +207,7 @@ Generic nominal lookup returns declaration local IDs, selected using the record'
 kind and type binders. Concrete classes with generic methods retain that fact on
 the class record. There are no separate `Generic*Info` views or template tables.
 Specialization reads borrowed syntax and retained definition scopes from
-`SemanticAnalysisState::declarations`, whose `DeclarationConstructionData` already
+`AnalysisState::declarations`, whose `DeclarationConstructionData` already
 owns those references. Source constraints come from that syntax, and source names
 use the existing declaration naming facts. These frontend inputs stay outside
 published declaration records. Symbol queries use the same scope lookup APIs.
@@ -220,7 +227,7 @@ for contract, syntax, and diagnostic services; their visibility filters retain
 the lexical lookup origin independently of that context. Renamed callable imports
 select overloads using the source name in their retained using binding.
 
-`SemanticContext::currentScope()` and `scope()` return the active lexical scope
+`AnalysisContext::currentScope()` and `scope()` return the active lexical scope
 directly. Source-file guards select the file or module fragment at namespace
 entry; ordinary scope exit follows the parent link. File nodes do not contribute
 to qualified names or private access rules. Module navigation resolves shared
@@ -251,7 +258,7 @@ reopened modules, and imported identities to their registered declarations.
 Explicit module-name bindings map a module local ID and source name to candidate
 declaration local IDs. Nominal, alias, function, and global-variable registration
 and lookup use this index for module and root names; lexical names stay in scopes.
-Prepared alias targets live in `SemanticAnalysisState`, keyed by declaration
+Prepared alias targets live in `AnalysisState`, keyed by declaration
 local ID, so separate analyzers reuse the same result. Concrete callable lookup
 selects the name's registry candidates and compares prepared parameter types in
 the lexical scope. Replacing a forward declaration preserves its overload
@@ -316,8 +323,8 @@ published output.
 
 | Type | Purpose |
 | --- | --- |
-| [DeclarationConstructionData](semantic_analysis_state.h) | Syntax and definition context used by immediate and deferred declaration work. |
-| [ClassConstructionData](semantic_analysis_state.h) | Readiness of class fields and method signatures. |
+| [DeclarationConstructionData](analysis_state.h) | Syntax and definition context used by immediate and deferred declaration work. |
+| [ClassConstructionData](analysis_state.h) | Readiness of class fields and method signatures. |
 | [CallableAnalysisState](callable_analysis_state.h) | Unfinished callable inputs until a canonical contract is prepared. |
 | [CallableInputs](lexical_scope.h) | Temporary signature view used for checking calls and overloads. |
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |

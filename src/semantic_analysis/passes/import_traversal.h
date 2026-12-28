@@ -4,7 +4,7 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/moon_scope_ast.h"
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/analysis_context.h"
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace sun::semantic_analysis::passes {
@@ -31,11 +31,11 @@ inline std::vector<sun::ast::MoonScopeAST*> collectMoonScopeASTs(
  */
 template <typename Visitor>
 void forEachImportedBody(const std::vector<sun::ast::MoonScopeAST*>& imports,
-                         SemanticContext& context, Visitor&& visitor) {
+                         AnalysisContext& context, Visitor&& visitor) {
   for (auto* moon : imports) {
-    SemanticContext::SourceFileGuard sourceFile(context,
+    AnalysisContext::SourceFileGuard sourceFile(context,
                                                 moon->getSourceFileId());
-    SemanticContext::ScopeSwitchGuard scope(context, context.scope());
+    AnalysisContext::ScopeSwitchGuard scope(context, context.scope());
     if (!moon->getContentHash().empty()) {
       context.enterModuleScope(moon->getContentHash());
       context.currentScope().isEmbeddedDependency =

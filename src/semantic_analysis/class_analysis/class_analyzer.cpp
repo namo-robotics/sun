@@ -15,6 +15,7 @@
 #include "ast/member_assignment_ast.h"
 #include "ast/prototype_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
@@ -23,7 +24,6 @@
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/config.h"
 #include "support/error.h"
@@ -135,7 +135,7 @@ void ClassAnalyzer::analyzeClassDefinition(
   ctx_.setCurrentClass(classType);
 
   // Member scopes descend from the class's declared parameter environment.
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(classDef)));
   ctx_.enterClassScope(qualifiedClass);
@@ -201,7 +201,7 @@ void ClassAnalyzer::validateClassDeclaration(
   rejectDuplicateLifetimes(classDef.getLifetimeParameters(),
                            " on class '" + baseName + "'");
   {
-    SemanticContext::ScopeSwitchGuard parameters(
+    AnalysisContext::ScopeSwitchGuard parameters(
         ctx_, ctx_.state().getDeclarationParameterScope(
                   ctx_.declarationRegistry().getDeclarationId(classDef)));
     for (const auto& field : classDef.getFields()) {
@@ -262,7 +262,7 @@ void ClassAnalyzer::analyzeClassMethods(
     const std::shared_ptr<sun::types::ClassType>& classType) {
   const auto& prototypes = ctx_.state();
   for (const auto& methodDecl : classDef.getMethods()) {
-    SemanticContext::DeclarationScopeGuard definitionScope(
+    AnalysisContext::DeclarationScopeGuard definitionScope(
         ctx_,
         ctx_.declarationRegistry().getDeclarationId(*methodDecl.function));
     const auto& proto = methodDecl.function->getProto();
@@ -343,7 +343,7 @@ void ClassAnalyzer::analyzePartialClass(
     ctx_.setCurrentClass(existingClass);
 
     // Extension methods retain the primary class's parameter environment.
-    SemanticContext::ScopeSwitchGuard parameters(
+    AnalysisContext::ScopeSwitchGuard parameters(
         ctx_, ctx_.state().getDeclarationParameterScope(
                   existingClass->getDeclarationId()));
     ctx_.enterClassScope(existingClass->getQualifiedName());
@@ -463,7 +463,7 @@ void ClassAnalyzer::registerClassShape(
   }
   auto retainFailure = llvm::make_scope_exit(
       [&] { ctx_.state().failClassShapePreparation(declaration); });
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(declaration));
 
   /** Expose declared lifetimes before resolving member annotations. */
@@ -553,7 +553,7 @@ void ClassAnalyzer::registerClassShape(
 
   /** Retain the class context as the lexical definition scope of its methods.
    */
-  SemanticContext::ScopeSwitchGuard methodDefinitionScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard methodDefinitionScope(ctx_, ctx_.scope());
   ctx_.enterClassScope(classType->getQualifiedName());
   for (const auto& method : classDef.getMethods()) {
     ctx_.state().registerDeclarationDefinitionScope(
@@ -602,14 +602,14 @@ void ClassAnalyzer::completeClassContract(
   if (preparedClassContracts_.contains(id)) {
     return;
   }
-  SemanticContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
-  SemanticContext::LocationGuard location(ctx_, classDef.getLocation());
-  SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+  AnalysisContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
+  AnalysisContext::LocationGuard location(ctx_, classDef.getLocation());
+  AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
   const auto previousClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
-  SemanticContext::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(id));
   ctx_.enterClassScope(ctx_.expressionFacts().name(classDef));
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);

@@ -8,9 +8,9 @@
 #include "ast.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
 #include "types.pb.h"
@@ -73,7 +73,7 @@ void parameters(const google::protobuf::Message& message,
 /** Binds serialized type references to declarations in the current analysis
  * context. */
 void bindDeclarationTypes(google::protobuf::Message& message,
-                          sun::semantic_analysis::SemanticContext& ctx,
+                          sun::semantic_analysis::AnalysisContext& ctx,
                           std::set<std::string> names, bool inBody = false) {
   parameters(message, names);
   if (message.GetDescriptor() == pbc::TypeAnnotation::descriptor()) {
@@ -241,7 +241,7 @@ pbc::TypeAnnotation exportType(
 
 /** Resolves serialized type references in the active semantic context. */
 void bindMetadataTypes(google::protobuf::Message& message,
-                       sun::semantic_analysis::SemanticContext& context) {
+                       sun::semantic_analysis::AnalysisContext& context) {
   bindDeclarationTypes(message, context, {});
 }
 }  // namespace sun::moon_bundling

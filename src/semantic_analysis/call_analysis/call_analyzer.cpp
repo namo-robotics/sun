@@ -21,6 +21,7 @@
 #include "ast/variable_reference_ast.h"
 #include "codegen/intrinsics/intrinsics.h"
 #include "intrinsics/intrinsic.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/argument_conversion.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/declaration_id.h"
@@ -32,7 +33,6 @@
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/semantic_analysis_state.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
@@ -713,7 +713,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.state().getCallableReturnType(specialized);
         parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
-        SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -752,7 +752,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.state().getCallableReturnType(specialized);
         parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
-        SemanticContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -1677,7 +1677,7 @@ TypePtr CallAnalyzer::resolveGenericFunctionCallType(
           .getDeclarationPrototype(genFuncInfo)
           .getReturnType()
           .has_value()) {
-    SemanticContext::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
+    AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
     auto typeParams = sun::ast::typeParameterNames(
         ctx_.state().getDeclarationPrototype(genFuncInfo).getTypeParameters());
     ctx_.enterTypeParamScope(typeParams, typeArgs);
