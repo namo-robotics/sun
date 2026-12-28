@@ -414,7 +414,8 @@ class SemanticContext : public AccessContext {
       const std::string &name) const;
   /** Find a generic class template by name in the scope chain. */
   const GenericClassInfo *lookupGenericClass(const std::string &name) const;
-  /** Retrieve an already selected template from the retained scope tree. */
+  /** Retrieve an already selected template from its registered definition
+   * scope. */
   const GenericClassInfo *lookupGenericClass(
       sun::semantic_analysis::DeclarationId id) const;
   /**
@@ -426,7 +427,8 @@ class SemanticContext : public AccessContext {
   /** Find a generic interface template by name in the scope chain. */
   const GenericInterfaceInfo *lookupGenericInterface(
       const std::string &name) const;
-  /** Retrieve an already selected template from the retained scope tree. */
+  /** Retrieve an already selected template from its registered definition
+   * scope. */
   const GenericInterfaceInfo *lookupGenericInterface(
       sun::semantic_analysis::DeclarationId id) const;
   /** Find an enum by name in the scope chain (null when there is none). */
@@ -434,7 +436,8 @@ class SemanticContext : public AccessContext {
       const std::string &name) const;
   /** Find a generic enum template by name in the scope chain. */
   const GenericEnumInfo *lookupGenericEnum(const std::string &name) const;
-  /** Retrieve an already selected template from the retained scope tree. */
+  /** Retrieve an already selected template from its registered definition
+   * scope. */
   const GenericEnumInfo *lookupGenericEnum(
       sun::semantic_analysis::DeclarationId id) const;
   /** Retrieve a module already selected by its declaration identity. */

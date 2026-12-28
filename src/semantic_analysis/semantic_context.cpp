@@ -297,15 +297,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check classes
     if (matchesFilter(SymbolKind::Class)) {
-      auto classIt = scope->classes.find(name);
-      if (classIt != scope->classes.end()) {
+      if (const auto candidate = scope->findClass(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::Class;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.classType = classIt->second;
-        if (!accessFilter.admit(classIt->second)) {
+        match.classType = candidate;
+        if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
         return match;
@@ -314,15 +313,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check generic classes
     if (matchesFilter(SymbolKind::GenericClass)) {
-      auto genClassIt = scope->genericClasses.find(name);
-      if (genClassIt != scope->genericClasses.end()) {
+      if (const auto candidate = scope->findGenericClass(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::GenericClass;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericClassInfo = &genClassIt->second;
-        if (!accessFilter.admit(&genClassIt->second)) {
+        match.genericClassInfo = candidate;
+        if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
         return match;
@@ -331,15 +329,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check interfaces
     if (matchesFilter(SymbolKind::Interface)) {
-      auto ifaceIt = scope->interfaces.find(name);
-      if (ifaceIt != scope->interfaces.end()) {
+      if (const auto candidate = scope->findInterface(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::Interface;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.interfaceType = ifaceIt->second;
-        if (!accessFilter.admit(ifaceIt->second)) {
+        match.interfaceType = candidate;
+        if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
         return match;
@@ -348,15 +345,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check generic interfaces
     if (matchesFilter(SymbolKind::GenericInterface)) {
-      auto genIfaceIt = scope->genericInterfaces.find(name);
-      if (genIfaceIt != scope->genericInterfaces.end()) {
+      if (const auto candidate = scope->findGenericInterface(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::GenericInterface;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.genericInterfaceInfo = &genIfaceIt->second;
-        if (!accessFilter.admit(&genIfaceIt->second)) {
+        match.genericInterfaceInfo = candidate;
+        if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
         return match;
@@ -365,15 +361,14 @@ SymbolMatch SemanticContext::findSymbolInModule(
 
     // Check enums
     if (matchesFilter(SymbolKind::Enum)) {
-      auto enumIt = scope->enums.find(name);
-      if (enumIt != scope->enums.end()) {
+      if (const auto candidate = scope->findEnum(name)) {
         SymbolMatch match;
         match.kind = SymbolKind::Enum;
         match.name = name;
         match.modulePath = fullPath;
         match.libraryHash = libHash;
-        match.enumType = enumIt->second;
-        if (!accessFilter.admit(enumIt->second)) {
+        match.enumType = candidate;
+        if (!accessFilter.admit(candidate)) {
           return std::nullopt;
         }
         return match;
@@ -685,60 +680,25 @@ const GenericClassInfo* SemanticContext::lookupGenericClass(
   return currentScope_->lookupGenericClass(*this, name);
 }
 
-/** Keeps the implementation helpers in this file private to this translation
- * unit. */
-namespace {
-
-/** Retrieve selected templates, including declarations in closed local scopes.
- */
-template <typename Info, typename Select>
-const Info* findTemplate(const LexicalScope& scope, DeclarationId id,
-                         Select members) {
-  for (const auto& [name, info] : members(scope)) {
-    if (info.AST && info.declarationId == id) {
-      return &info;
-    }
-  }
-  for (const auto& [name, child] : scope.childModules) {
-    if (auto* info = findTemplate<Info>(*child, id, members)) {
-      return info;
-    }
-  }
-  for (const auto& child : scope.children) {
-    if (auto* info = findTemplate<Info>(*child, id, members)) {
-      return info;
-    }
-  }
-  return nullptr;
-}
-
-}  // namespace
-
 const GenericClassInfo* SemanticContext::lookupGenericClass(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate<GenericClassInfo>(
-      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
-        return scope.genericClasses;
-      });
+  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
+  return scope ? scope->findGenericClass(id) : nullptr;
 }
 
 const GenericInterfaceInfo* SemanticContext::lookupGenericInterface(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate<GenericInterfaceInfo>(
-      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
-        return scope.genericInterfaces;
-      });
+  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
+  return scope ? scope->findGenericInterface(id) : nullptr;
 }
 
 const GenericEnumInfo* SemanticContext::lookupGenericEnum(
     DeclarationId id) const {
   state_->declarationRegistry.getDeclarationRecord(id);
-  return findTemplate<GenericEnumInfo>(
-      *rootScope_, id, [](const LexicalScope& scope) -> const auto& {
-        return scope.genericEnums;
-      });
+  const auto* scope = state_->getDeclarationConstruction(id).definitionScope;
+  return scope ? scope->findGenericEnum(id) : nullptr;
 }
 
 TypePtr SemanticContext::findTypeParameter(const std::string& name) const {

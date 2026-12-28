@@ -188,17 +188,20 @@ local ID. Scopes cannot
 be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
 registry's `ModuleFrontendBindings` for remaining variable and type views.
-Concrete and generic function names and global-variable names use canonical
-module bindings. Prepared global views are keyed by declaration local ID;
-locals and parameters stay in lexical name maps. Lexical overloads remain in
-their scope's `FunctionLookupIndex`. Lexical and module storage use the same
-`DeclarationBindings` layout for nominal views, with separate ownership. Module
-storage contains no lexical name maps, imports, parents, or children and is
-excluded from published units. Canonical module
-names continue to use the registry's module-name index. Definitions and
-function scopes retain their defining fragment, including when another analyzer
-performs deferred work. Partial-class members retain their source file while
-preserving the enclosing class and parameter environment.
+Concrete and generic function, nominal type, and global-variable names use
+canonical module bindings. Prepared global and nominal views are keyed by
+declaration local ID; locals and parameters stay in lexical name maps. Lexical
+overloads remain in their scope's `FunctionLookupIndex`. Lexical and module
+storage use the same `DeclarationBindings` layout for nominal views, with
+separate ownership. Nominal lookup selects the local ID from module or lexical
+bindings before reading its view; symbol queries use the same scope API.
+Template lookup by local ID reads the declaration's retained definition scope
+directly. Module storage contains no lexical name maps, imports, parents, or
+children and is excluded from published units. Canonical module names continue
+to use the registry's module-name index. Definitions and function scopes retain
+their defining fragment, including when another analyzer performs deferred work.
+Partial-class members retain their source file while preserving the enclosing
+class and parameter environment.
 
 `currentScope().lookupVariable(name)` derives the requesting module and file from
 its starting scope. It keeps that origin while following imports or resolving a

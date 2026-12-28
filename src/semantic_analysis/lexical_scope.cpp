@@ -52,23 +52,11 @@ using sun::types::TypePtr;
 
 LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            ModuleFrontendBindings* moduleBindings)
-    : classes(moduleBindings ? moduleBindings->declarations.classes
-                             : bindings.declarations.classes),
-      genericClasses(moduleBindings
-                         ? moduleBindings->declarations.genericClasses
-                         : bindings.declarations.genericClasses),
-      interfaces(moduleBindings ? moduleBindings->declarations.interfaces
-                                : bindings.declarations.interfaces),
-      genericInterfaces(moduleBindings
-                            ? moduleBindings->declarations.genericInterfaces
-                            : bindings.declarations.genericInterfaces),
-      enums(moduleBindings ? moduleBindings->declarations.enums
-                           : bindings.declarations.enums),
-      genericEnums(moduleBindings ? moduleBindings->declarations.genericEnums
-                                  : bindings.declarations.genericEnums),
-      childModules(bindings.modules),
+    : childModules(bindings.modules),
       typeParameters(bindings.typeParameters),
       lifetimeParameters(bindings.lifetimeParameters),
+      nominalViews_(moduleBindings ? moduleBindings->declarations
+                                   : bindings.declarations),
       declarations_(declarations) {}
 
 GlobalScope::GlobalScope(DeclarationRegistry& declarations)
@@ -602,25 +590,14 @@ void LexicalScope::declareClass(
     const std::string& name, std::shared_ptr<sun::types::ClassType> classType,
     std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, classType->getDeclarationId(), "class", loc);
-  // Skip if already registered (diamond import re-registration)
-  if (classes.contains(name)) {
-    return;
-  }
-  // Register in current scope
-  classes[name] = classType;
+  nominalViews_.classes.try_emplace(classType->getDeclarationId(), classType);
 }
 
 void LexicalScope::declareGenericClass(const std::string& name,
                                        const GenericClassInfo& info,
                                        std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, info.declarationId, "class", loc);
-  // Skip if already registered (diamond import re-registration)
-  if (genericClasses.contains(name)) {
-    return;
-  }
-  // Register in current scope
-  auto& slot = genericClasses[name];
-  slot = info;
+  nominalViews_.genericClasses.try_emplace(info.declarationId, info);
 }
 
 void LexicalScope::declareInterface(
@@ -629,39 +606,28 @@ void LexicalScope::declareInterface(
     std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, interfaceType->getDeclarationId(), "interface",
                           loc);
-  // Skip if already registered (diamond import re-registration)
-  if (interfaces.contains(name)) {
-    return;
-  }
-  // Register in current scope
-  interfaces[name] = interfaceType;
+  nominalViews_.interfaces.try_emplace(interfaceType->getDeclarationId(),
+                                       interfaceType);
 }
 
 void LexicalScope::declareGenericInterface(const std::string& name,
                                            const GenericInterfaceInfo& info,
                                            std::optional<SourceLocation> loc) {
   registerTypeDeclaration(name, info.declarationId, "interface", loc);
-  // Skip if already registered (diamond import re-registration)
-  if (genericInterfaces.contains(name)) {
-    return;
-  }
-  // Register in current scope
-  auto& slot = genericInterfaces[name];
-  slot = info;
+  nominalViews_.genericInterfaces.try_emplace(info.declarationId, info);
 }
 
 void LexicalScope::declareEnum(const std::string& name,
                                std::shared_ptr<sun::types::EnumType> enumType) {
   registerTypeDeclaration(name, enumType->getDeclarationId(), "enum",
                           std::nullopt);
-  // Register in current scope
-  enums[name] = enumType;
+  nominalViews_.enums[enumType->getDeclarationId()] = enumType;
 }
 
 void LexicalScope::declareGenericEnum(const std::string& name,
                                       GenericEnumInfo info) {
   registerTypeDeclaration(name, info.declarationId, "enum", std::nullopt);
-  genericEnums[name] = std::move(info);
+  nominalViews_.genericEnums[info.declarationId] = std::move(info);
 }
 
 void LexicalScope::declareTypeParameters(const std::vector<std::string>& params,
@@ -808,55 +774,40 @@ LexicalScope* LexicalScope::lookupParent() const {
 }
 
 bool LexicalScope::hasSymbol(const std::string& name) const {
-  if (classes.contains(name)) {
-    return true;
-  }
-  if (genericClasses.contains(name)) {
-    return true;
-  }
-  if (interfaces.contains(name)) {
-    return true;
-  }
-  if (genericInterfaces.contains(name)) {
-    return true;
-  }
-  if (enums.contains(name)) {
-    return true;
-  }
-  if (genericEnums.contains(name)) {
-    return true;
-  }
-  if (findVariable(name)) {
-    return true;
-  }
-
-  return !findFunctions(name).empty();
+  const auto declaration = findNominalDeclaration(name);
+  return nominalViews_.classes.contains(declaration) ||
+         nominalViews_.genericClasses.contains(declaration) ||
+         nominalViews_.interfaces.contains(declaration) ||
+         nominalViews_.genericInterfaces.contains(declaration) ||
+         nominalViews_.enums.contains(declaration) ||
+         nominalViews_.genericEnums.contains(declaration) ||
+         findVariable(name) || !findFunctions(name).empty();
 }
 
 bool LexicalScope::hasAccessibleSymbol(const std::string& name,
                                        AccessFilter& filter) const {
-  if (auto it = classes.find(name);
-      it != classes.end() && filter.admit(it->second)) {
+  if (const auto candidate = findClass(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
-  if (auto it = genericClasses.find(name);
-      it != genericClasses.end() && filter.admit(&it->second)) {
+  if (const auto candidate = findGenericClass(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
-  if (auto it = interfaces.find(name);
-      it != interfaces.end() && filter.admit(it->second)) {
+  if (const auto candidate = findInterface(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
-  if (auto it = genericInterfaces.find(name);
-      it != genericInterfaces.end() && filter.admit(&it->second)) {
+  if (const auto candidate = findGenericInterface(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
-  if (auto it = enums.find(name);
-      it != enums.end() && filter.admit(it->second)) {
+  if (const auto candidate = findEnum(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
-  if (auto it = genericEnums.find(name);
-      it != genericEnums.end() && filter.admit(&it->second)) {
+  if (const auto candidate = findGenericEnum(name);
+      candidate && filter.admit(candidate)) {
     return true;
   }
   if (const auto* variable = findVariable(name);
@@ -873,56 +824,55 @@ bool LexicalScope::hasAccessibleSymbol(const std::string& name,
 
 std::shared_ptr<ClassType> LexicalScope::findClass(
     const std::string& name) const {
-  auto it = classes.find(name);
-  if (it != classes.end()) {
-    return it->second;
-  }
-  return nullptr;
+  const auto found = nominalViews_.classes.find(findNominalDeclaration(name));
+  return found == nominalViews_.classes.end() ? nullptr : found->second;
 }
 
 const GenericClassInfo* LexicalScope::findGenericClass(
     const std::string& name) const {
-  auto it = genericClasses.find(name);
-  if (it != genericClasses.end()) {
-    return &it->second;
-  }
-  return nullptr;
+  return findGenericClass(findNominalDeclaration(name));
+}
+
+const GenericClassInfo* LexicalScope::findGenericClass(
+    DeclarationId declaration) const {
+  const auto found = nominalViews_.genericClasses.find(declaration);
+  return found == nominalViews_.genericClasses.end() ? nullptr : &found->second;
 }
 
 std::shared_ptr<InterfaceType> LexicalScope::findInterface(
     const std::string& name) const {
-  auto it = interfaces.find(name);
-  if (it != interfaces.end()) {
-    return it->second;
-  }
-  return nullptr;
+  const auto found =
+      nominalViews_.interfaces.find(findNominalDeclaration(name));
+  return found == nominalViews_.interfaces.end() ? nullptr : found->second;
 }
 
 const GenericInterfaceInfo* LexicalScope::findGenericInterface(
     const std::string& name) const {
-  auto it = genericInterfaces.find(name);
-  if (it != genericInterfaces.end()) {
-    return &it->second;
-  }
-  return nullptr;
+  return findGenericInterface(findNominalDeclaration(name));
+}
+
+const GenericInterfaceInfo* LexicalScope::findGenericInterface(
+    DeclarationId declaration) const {
+  const auto found = nominalViews_.genericInterfaces.find(declaration);
+  return found == nominalViews_.genericInterfaces.end() ? nullptr
+                                                        : &found->second;
 }
 
 std::shared_ptr<EnumType> LexicalScope::findEnum(
     const std::string& name) const {
-  auto it = enums.find(name);
-  if (it != enums.end()) {
-    return it->second;
-  }
-  return nullptr;
+  const auto found = nominalViews_.enums.find(findNominalDeclaration(name));
+  return found == nominalViews_.enums.end() ? nullptr : found->second;
 }
 
 const GenericEnumInfo* LexicalScope::findGenericEnum(
     const std::string& name) const {
-  auto it = genericEnums.find(name);
-  if (it != genericEnums.end()) {
-    return &it->second;
-  }
-  return nullptr;
+  return findGenericEnum(findNominalDeclaration(name));
+}
+
+const GenericEnumInfo* LexicalScope::findGenericEnum(
+    DeclarationId declaration) const {
+  const auto found = nominalViews_.genericEnums.find(declaration);
+  return found == nominalViews_.genericEnums.end() ? nullptr : &found->second;
 }
 
 void LexicalScope::collectFunctions(const std::string& name,

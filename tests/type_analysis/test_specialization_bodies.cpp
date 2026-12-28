@@ -916,6 +916,54 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
 }
 
+/** Nominal views follow registry names across independent module fragments. */
+TEST_F(TypeAnalysis_SpecializationBodies, NominalViewsUseRegistryBindings) {
+  prepare(R"(
+    /** Supplies concrete and generic nominal declarations. */
+    module app {
+      /** Concrete class contract. */
+      public class Item {}
+      /** Generic class contract. */
+      public class Box<T> {}
+      /** Concrete interface contract. */
+      public interface View {}
+      /** Generic interface contract. */
+      public interface Reader<T> {}
+      /** Concrete enum contract. */
+      public enum Color { Red }
+      /** Generic enum contract. */
+      public enum Choice<T> { None }
+    }
+  )",
+          true);
+  auto* scope = context.lookupModuleScope("app");
+  ASSERT_NE(scope, nullptr);
+  const auto module = scope->getEnclosingModuleId();
+  auto& registry = results->declarationRegistry;
+  ModuleScope fragment(registry, module, 99);
+  for (const auto* name :
+       {"Item", "Box", "View", "Reader", "Color", "Choice"}) {
+    SCOPED_TRACE(name);
+    const auto declarations = registry.lookupModuleBindings(module, name);
+    ASSERT_EQ(declarations.size(), 1u);
+    const std::string alias = std::string("Selected") + name;
+    registry.registerModuleBinding(module, alias, declarations.front());
+    EXPECT_TRUE(fragment.hasSymbol(alias));
+  }
+  EXPECT_EQ(fragment.findClass("SelectedItem"), scope->findClass("Item"));
+  EXPECT_EQ(fragment.findGenericClass("SelectedBox"),
+            scope->findGenericClass("Box"));
+  EXPECT_EQ(fragment.findInterface("SelectedView"),
+            scope->findInterface("View"));
+  EXPECT_EQ(fragment.findGenericInterface("SelectedReader"),
+            scope->findGenericInterface("Reader"));
+  EXPECT_EQ(fragment.findEnum("SelectedColor"), scope->findEnum("Color"));
+  EXPECT_EQ(fragment.findGenericEnum("SelectedChoice"),
+            scope->findGenericEnum("Choice"));
+  EXPECT_EQ(context.findSymbolInModule("app", "SelectedItem").classType,
+            scope->findClass("Item"));
+}
+
 /** Concrete overloads share registry bindings across retained fragments. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        ModuleFragmentsShareConcreteOverloads) {

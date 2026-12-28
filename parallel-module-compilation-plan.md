@@ -198,7 +198,30 @@ borrow separate registry-owned `ModuleFrontendBindings` for lookup paths that
 still require frontend views; they never share a `LexicalScopeBindings`. Both storage
 types use the same declaration-view layout without sharing lexical names.
 Remove module frontend indexes as their remaining lookup paths move to canonical
-registry records.
+registry records. This shared frontend storage is an intermediate representation,
+not the final owner of type lookup data.
+
+For concrete nominal types, the target lookup path is source name → declaration
+local ID → `TypeRegistry` → type. `LexicalScope` owns name traversal, shadowing,
+and visibility checks; `TypeRegistry` owns the canonical type contracts and their
+frontend views. Remove the additional class, interface, and enum view maps from
+both lexical and module storage. Those maps currently retain pointers to views
+already owned by `TypeRegistry::nominalTypes_`; changing their keys to declaration
+local IDs removes duplicate name indexing but does not complete this cleanup.
+
+Provide non-creating type lookup with explicit readiness requirements before
+switching these callers. The current `getClass`, `getInterface`, and `getEnum`
+methods can create frontend views, so they cannot directly replace a probe for
+an existing binding. Name resolution may identify a reserved declaration without
+a ready type contract; reading an existing view must not imply layout readiness,
+create a view, or advance declaration preparation. Keep reservation and
+construction separate from lookup.
+
+Generic template metadata describes declarations awaiting specialization, not
+concrete types. Retain its syntax, parameters, and definition environment in
+analysis data keyed by declaration local ID, with canonical declaration identity
+in `DeclarationRegistry`. Do not move the generic-info tables into `TypeRegistry`.
+Concrete specialized types use the same type-registry lookup as other types.
 
 The session can own one logical lexical tree. Establish the file/fragment
 structure before dispatch; each task exclusively extends the body subtrees it
@@ -662,6 +685,12 @@ Complete this migration serially before enabling concurrent body analysis:
    introduce a separate name resolver or duplicate module name tables.
    Keep parameters and locals in lexical scope tables. Preserve registry copy,
    snapshot, and publication behavior for every index that is retained there.
+   Finish nominal lookup by adding non-creating, readiness-aware `TypeRegistry`
+   reads and removing concrete nominal view maps from lexical and module storage.
+   Retain generic template metadata separately in declaration-keyed analysis data.
+   Test that lookup of reserved or missing types does not create views or complete
+   contracts, that ready lookups reuse the registry's canonical view, and that
+   shadowing, visibility, imported types, and specialization lookup are preserved.
 3. Preserve a lexical environment for each source file/module fragment through
    parsing, reopening, imports, and AST merging. Logical modules remain the
    compilation units; preserving fragments must not duplicate their declarations
@@ -1693,3 +1722,43 @@ CTest suite pass
 with zero failures, six skipped tests, and two disabled tests. Focused checks
 ran inside the sandbox; the build and full suite used access outside it for
 native linking and execution. Compiler caching was disabled for the build.
+
+
+### Resolve nominal frontend views through registry module bindings
+
+Concrete and generic class, interface, and enum views are now keyed by
+declaration local ID in both module and lexical storage. Name lookup first
+selects the canonical module binding or scope-owned lexical binding, then reads
+the prepared view. The duplicate frontend nominal name tables are removed.
+Shared module fragments reuse the same views, while local declarations retain
+scope-owned storage. Nominal registration preserves collision diagnostics and
+repeated-registration behavior. This completes name-index migration only:
+concrete view maps still duplicate pointers held by `TypeRegistry`. Removing
+those maps through non-creating registry lookup, and moving generic template
+metadata out of scope view tables, remain part of phase 1a.
+
+Module symbol queries and access checks use the same scope lookup APIs. Template
+lookup by local ID reads the registered definition scope directly, including
+closed local scopes, without traversing unrelated scopes or scanning their views.
+Frontend views remain private to analysis and excluded from published units.
+
+A regression binds alternate registry names for every concrete and generic
+nominal category and checks lookup from an independent fragment, symbol queries,
+and symbol presence. Existing tests cover module isolation, lexical shadowing,
+visibility, imported types, and templates retained after their local scopes close.
+
+Private construction contexts, independent immutable contract publication,
+synchronized registries, and concurrent module workers remain outstanding.
+This completes another serial lookup migration; no compilation speedup has been
+measured.
+
+Review cleanup removes the recursive template search and its selector callbacks.
+Symbol-presence queries resolve nominal names once, and scope-local lookup
+comments distinguish candidate selection from visibility checking. The new
+regression retains all nominal categories while leaving isolation and privacy
+assertions to the existing dedicated tests.
+
+Validation after cleanup: the full build, ten focused regressions, and complete
+CTest suite pass with zero failures, six skipped tests, and two disabled tests.
+Focused checks ran inside the sandbox; the build and full suite used access
+outside it for native linking and execution. Compiler caching was disabled.

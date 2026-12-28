@@ -337,18 +337,19 @@ struct AccessContext {
       const sun::semantic_analysis::ItemRef& item) const = 0;
 };
 
-/** Frontend nominal views used while resolving names and signatures.
+/** Frontend nominal views keyed by declaration local ID.
  * For example, class views retain their checked types. These tables
  * belong either to one lexical scope or to the registry's module storage, never
  * to both.
  */
 struct DeclarationBindings {
-  std::map<std::string, std::shared_ptr<sun::types::ClassType>> classes;
-  std::map<std::string, GenericClassInfo> genericClasses;
-  std::map<std::string, std::shared_ptr<sun::types::InterfaceType>> interfaces;
-  std::map<std::string, GenericInterfaceInfo> genericInterfaces;
-  std::map<std::string, std::shared_ptr<sun::types::EnumType>> enums;
-  std::map<std::string, GenericEnumInfo> genericEnums;
+  std::map<DeclarationId, std::shared_ptr<sun::types::ClassType>> classes;
+  std::map<DeclarationId, GenericClassInfo> genericClasses;
+  std::map<DeclarationId, std::shared_ptr<sun::types::InterfaceType>>
+      interfaces;
+  std::map<DeclarationId, GenericInterfaceInfo> genericInterfaces;
+  std::map<DeclarationId, std::shared_ptr<sun::types::EnumType>> enums;
+  std::map<DeclarationId, GenericEnumInfo> genericEnums;
 };
 
 /** Names owned exclusively by one lexical environment.
@@ -396,14 +397,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::vector<std::string> scopePath;
   // Scope path segments for qualified names
 
-  // ===== Symbol tables (used by persistent scopes - Global/Module/Import)
-  // =====
-  std::map<std::string, std::shared_ptr<sun::types::ClassType>>& classes;
-  std::map<std::string, GenericClassInfo>& genericClasses;
-  std::map<std::string, std::shared_ptr<sun::types::InterfaceType>>& interfaces;
-  std::map<std::string, GenericInterfaceInfo>& genericInterfaces;
-  std::map<std::string, std::shared_ptr<sun::types::EnumType>>& enums;
-  std::map<std::string, GenericEnumInfo>& genericEnums;
   std::map<std::string, std::shared_ptr<LexicalScope>>& childModules;
   bool catchesExceptions = false;
   bool activeExceptionHandler = false;
@@ -427,6 +420,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
+  /** Borrowed nominal views; source names are resolved before reading them. */
+  DeclarationBindings& nominalViews_;
   /** Non-owning indexes on the root; lexical parents own the fragments. */
   std::map<std::string, LexicalScope*> namedModuleFragments_;
   std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
@@ -691,8 +686,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
     return false;
   }
 
-  /**
-   * ===== Symbol lookup methods (delegate to persistent scope impl) =====
+  /** Whether this scope has a prepared nominal, variable, or callable binding.
    */
   bool hasSymbol(const std::string& name) const;
   /**
@@ -701,21 +695,30 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   bool hasAccessibleSymbol(const std::string& name,
                            class AccessFilter& filter) const;
-  /** Looks up a visible class by name in the accessible scopes. */
+  /** Find a prepared class in this scope without checking visibility. */
   std::shared_ptr<sun::types::ClassType> findClass(
       const std::string& name) const;
-  /** Looks up a visible generic class by name in the accessible scopes. */
+  /** Find a prepared generic class in this scope without checking visibility.
+   */
   const GenericClassInfo* findGenericClass(const std::string& name) const;
-  /** Looks up a visible interface by name in the accessible scopes. */
+  /** Read a retained class template by its declaration local ID. */
+  const GenericClassInfo* findGenericClass(DeclarationId declaration) const;
+  /** Find a prepared interface in this scope without checking visibility. */
   std::shared_ptr<sun::types::InterfaceType> findInterface(
       const std::string& name) const;
-  /** Looks up a visible generic interface by name in the accessible scopes. */
+  /** Find a prepared generic interface in this scope without checking
+   * visibility. */
   const GenericInterfaceInfo* findGenericInterface(
       const std::string& name) const;
-  /** Looks up a visible enum by name in the accessible scopes. */
+  /** Read a retained interface template by its declaration local ID. */
+  const GenericInterfaceInfo* findGenericInterface(
+      DeclarationId declaration) const;
+  /** Find a prepared enum in this scope without checking visibility. */
   std::shared_ptr<sun::types::EnumType> findEnum(const std::string& name) const;
-  /** Looks up a visible generic enum by name in the accessible scopes. */
+  /** Find a prepared generic enum in this scope without checking visibility. */
   const GenericEnumInfo* findGenericEnum(const std::string& name) const;
+  /** Read a retained enum template by its declaration local ID. */
+  const GenericEnumInfo* findGenericEnum(DeclarationId declaration) const;
   /** Appends the visible overloads matching the requested function name. */
   void collectFunctions(const std::string& name,
                         std::vector<DeclarationId>& results) const;
