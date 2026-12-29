@@ -50,6 +50,7 @@
 #include "ast/return_expr_ast.h"
 #include "ast/slice_expr_ast.h"
 #include "ast/source_declaration.h"
+#include "ast/source_file_ast.h"
 #include "ast/string_literal_ast.h"
 #include "ast/struct_literal_ast.h"
 #include "ast/ternary_expr_ast.h"
@@ -470,6 +471,9 @@ std::unique_ptr<ExprAST> ASTDeserializer::deserialize(
     case pbc::ASTNode::kModuleDef:
       result = deserializeModule(node.module_def());
       break;
+    case pbc::ASTNode::kSourceFile:
+      result = deserializeSourceFile(node.source_file());
+      break;
     case pbc::ASTNode::kManifest:
       result = deserializeManifest(node.manifest());
       break;
@@ -568,6 +572,20 @@ std::unique_ptr<BlockExprAST> ASTDeserializer::deserializeBlockExpr(
     block->setLocation(deserializePosition(proto.location()));
   }
   return block;
+}
+
+std::unique_ptr<sun::ast::SourceFileAST> ASTDeserializer::deserializeSourceFile(
+    const pbc::SourceFile& proto) const {
+  std::vector<std::unique_ptr<ExprAST>> body;
+  for (const auto& stmt : proto.body()) {
+    body.push_back(deserialize(stmt));
+  }
+  auto file = std::make_unique<sun::ast::SourceFileAST>(std::move(body));
+  file->setSourceFileId(proto.source_file_id());
+  if (proto.has_location()) {
+    file->setLocation(deserializePosition(proto.location()));
+  }
+  return file;
 }
 
 std::unique_ptr<ExprAST> ASTDeserializer::deserializeNumber(

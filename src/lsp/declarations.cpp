@@ -107,13 +107,10 @@ bool NodeFinder::visit(const ExprAST& node) {
     return false;
   }
   const SourceLocation& loc = node.getLocation();
-  // A merged module keeps its first declaration's location, but its children
-  // can come from other files or later declarations in the same file.
-  bool isModule = node.getType() == ASTNodeType::MODULE;
   bool matchesFile = isDocumentFile(loc);
   bool hasSpan =
       matchesFile && loc.endOffset.has_value() && spanContains(loc, offset_);
-  if (!isModule && (!matchesFile || (loc.endOffset && !hasSpan))) {
+  if (!matchesFile || (loc.endOffset && !hasSpan)) {
     return false;
   }
   if (hasSpan) {
@@ -246,6 +243,7 @@ std::string storedDoc(const ExprAST& node) {
 void forEachDeclaration(const ExprAST& node,
                         const std::function<void(const ExprAST&)>& fn) {
   switch (node.getType()) {
+    case ASTNodeType::SOURCE_FILE:
     case ASTNodeType::BLOCK:
     case ASTNodeType::MODULE:
     case ASTNodeType::MOON_SCOPE:
@@ -311,7 +309,8 @@ const ExprAST* findDeclaration(const BlockExprAST& program,
     if (const auto* module = dynamic_cast<const sun::ast::ModuleAST*>(&node)) {
       path += module->getName() + ".";
     }
-    if (node.getType() == ASTNodeType::BLOCK ||
+    if (node.getType() == ASTNodeType::SOURCE_FILE ||
+        node.getType() == ASTNodeType::BLOCK ||
         node.getType() == ASTNodeType::MODULE ||
         node.getType() == ASTNodeType::MOON_SCOPE) {
       forEachChild(node, [&](const ExprAST& child) { visit(child, path); });
@@ -428,7 +427,8 @@ std::optional<Declaration> findLocalDeclaration(
   int offset = node.getLocation().offset;
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
     const ExprAST& ancestor = **it;
-    if (ancestor.getType() == ASTNodeType::BLOCK) {
+    if (ancestor.getType() == ASTNodeType::SOURCE_FILE ||
+        ancestor.getType() == ASTNodeType::BLOCK) {
       const ExprAST* latest = nullptr;
       for (const auto& stmt :
            static_cast<const BlockExprAST&>(ancestor).getBody()) {

@@ -37,6 +37,7 @@ class PackExpansionAST;
 
 // Block and control flow nodes
 class BlockExprAST;
+class SourceFileAST;
 class IfExprAST;
 class MatchExprAST;
 class ForExprAST;

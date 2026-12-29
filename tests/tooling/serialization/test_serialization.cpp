@@ -464,7 +464,7 @@ TEST(Tooling_Serialization, UnaryExprRoundtrip) {
   auto restored = deserializer.deserializeFromString(data);
 
   ASSERT_NE(restored, nullptr);
-  EXPECT_EQ(restored->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(restored->getType(), ASTNodeType::SOURCE_FILE);
 }
 
 // =============================================================================
@@ -618,7 +618,7 @@ TEST(Tooling_Serialization, FunctionDefinitionRoundtrip) {
   auto restored = deserializer.deserializeFromString(data);
 
   ASSERT_NE(restored, nullptr);
-  EXPECT_EQ(restored->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(restored->getType(), ASTNodeType::SOURCE_FILE);
 }
 
 // The test flag must survive the roundtrip: clone() is a serialization
@@ -992,7 +992,8 @@ TEST(Tooling_Serialization, CloneComplexExpression) {
   auto cloned = block->clone();
 
   ASSERT_NE(cloned, nullptr);
-  EXPECT_EQ(cloned->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(cloned->getType(), ASTNodeType::SOURCE_FILE);
+  EXPECT_EQ(cloned->getSourceFileId(), block->getSourceFileId());
   auto* clonedBlock = static_cast<BlockExprAST*>(cloned.get());
   EXPECT_EQ(clonedBlock->getBody().size(), block->getBody().size());
 
@@ -1023,27 +1024,61 @@ TEST(Tooling_Serialization, ClonePreservesLocation) {
 // =============================================================================
 
 TEST(Tooling_Serialization, ProgramRoundtrip) {
-  auto block = parseCode(R"(
-    var x: i32 = 10;
-    var y: i32 = 20;
-
-    function add(a: i32, b: i32) i32 {
-      return a + b;
-    }
-
-    var result = add(x, y);
-  )");
-
+  auto block = parseCode("var x: i32 = 10; var y: i32 = 20;");
   ASSERT_NE(block, nullptr);
 
+  block->setSourceFileId(42);
+  SourceLocation location{1, 1, 0, "program.sun"};
+  location.setEnd(12, 1, 200);
+  block->setLocation(location);
+
   ASTSerializer serializer;
-  std::string data = serializer.serializeProgramToString(*block);
+  const auto encoded = serializer.serializeProgram(*block);
+  ASSERT_TRUE(encoded.has_body());
+  ASSERT_EQ(encoded.body().body_size(), 1);
+  ASSERT_TRUE(encoded.body().body(0).has_source_file());
+  std::string data = encoded.SerializeAsString();
 
   ASTDeserializer deserializer;
   auto restored = deserializer.deserializeProgramFromString(data);
 
   ASSERT_NE(restored, nullptr);
-  EXPECT_EQ(restored->getBody().size(), block->getBody().size());
+  EXPECT_EQ(restored->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(restored->getKind(), sun::ast::BlockKind::Module);
+  ASSERT_EQ(restored->getBody().size(), 1u);
+  const auto& file = *restored->getBody().front();
+  ASSERT_EQ(file.getType(), ASTNodeType::SOURCE_FILE);
+  EXPECT_EQ(file.getSourceFileId(), block->getSourceFileId());
+  EXPECT_EQ(static_cast<const BlockExprAST&>(file).getBody().size(),
+            block->getBody().size());
+  EXPECT_EQ(file.getLocation().filePath, location.filePath);
+  EXPECT_EQ(file.getLocation().endOffset, location.endOffset);
+}
+
+TEST(Tooling_Serialization, ProgramWithSourceFilesRoundtrip) {
+  auto first = parseCode("var x: i32 = 10;");
+  auto second = parseCode("var y: i32 = 20;");
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  first->setSourceFileId(42);
+  second->setSourceFileId(43);
+  std::vector<std::unique_ptr<ExprAST>> files;
+  files.push_back(std::move(first));
+  files.push_back(std::move(second));
+  BlockExprAST program(std::move(files), sun::ast::BlockKind::Module);
+
+  ASTSerializer serializer;
+  ASTDeserializer deserializer;
+  auto restored = deserializer.deserializeProgramFromString(
+      serializer.serializeProgramToString(program));
+  ASSERT_NE(restored, nullptr);
+  EXPECT_EQ(restored->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(restored->getKind(), sun::ast::BlockKind::Module);
+  ASSERT_EQ(restored->getBody().size(), 2u);
+  EXPECT_EQ(restored->getBody()[0]->getType(), ASTNodeType::SOURCE_FILE);
+  EXPECT_EQ(restored->getBody()[0]->getSourceFileId(), 42u);
+  EXPECT_EQ(restored->getBody()[1]->getType(), ASTNodeType::SOURCE_FILE);
+  EXPECT_EQ(restored->getBody()[1]->getSourceFileId(), 43u);
 }
 
 // =============================================================================
@@ -1093,7 +1128,7 @@ TEST(Tooling_Serialization, ReferenceTypeAnnotation) {
   auto restored = deserializer.deserializeFromString(data);
 
   ASSERT_NE(restored, nullptr);
-  EXPECT_EQ(restored->getType(), ASTNodeType::BLOCK);
+  EXPECT_EQ(restored->getType(), ASTNodeType::SOURCE_FILE);
 }
 
 TEST(Tooling_Serialization, FunctionPointerTypeAnnotationRoundtrip) {
@@ -1379,9 +1414,13 @@ TEST(Tooling_Serialization, SourceFilesSurviveCloningWithoutLocations) {
   ASTDeserializer deserializer;
   auto restored =
       deserializer.deserializeProgram(serializer.serializeProgram(*first));
-  EXPECT_EQ(restored->getSourceFileId(), first->getSourceFileId());
-  ASSERT_EQ(restored->getBody().size(), 2);
-  for (const auto& node : restored->getBody()) {
+  ASSERT_EQ(restored->getBody().size(), 1u);
+  const auto& file = *restored->getBody().front();
+  ASSERT_EQ(file.getType(), ASTNodeType::SOURCE_FILE);
+  EXPECT_EQ(file.getSourceFileId(), first->getSourceFileId());
+  const auto& statements = static_cast<const BlockExprAST&>(file).getBody();
+  ASSERT_EQ(statements.size(), 2u);
+  for (const auto& node : statements) {
     EXPECT_EQ(node->getSourceFileId(), first->getSourceFileId());
     EXPECT_FALSE(node->getLocation().filePath.has_value());
     EXPECT_EQ(node->clone()->getSourceFileId(), first->getSourceFileId());

@@ -47,6 +47,14 @@ Preparation and body checking run serially. Specialization requests are
 serialized through the specializer. Scope construction and registry mutation
 do not yet support concurrent module analysis.
 
+Parsed files retain a distinct `SourceFileAST`, using the block body API without
+introducing a runtime block or namespace. Program assembly keeps these nodes and
+their original module fragments. Registration prepares each file environment;
+later traversals enter it and reuse registry module identities across fragments.
+File-list compilation preserves its historical module-first initialization order
+through a separate traversal of the retained syntax. String compilation keeps
+source order. Neither policy changes AST ownership.
+
 ## High-level flow of operations
 
 ```mermaid
@@ -228,8 +236,12 @@ the lexical lookup origin independently of that context. Renamed callable import
 select overloads using the source name in their retained using binding.
 
 `AnalysisContext::currentScope()` and `scope()` return the active lexical scope
-directly. Source-file guards select the file or module fragment at namespace
-entry; ordinary scope exit follows the parent link. File nodes do not contribute
+directly. Source-file guards select an already prepared file or module fragment
+at namespace entry. Scope switches likewise require existing file environments
+when entering global or import scopes. Failed navigation leaves the active scope
+and source file unchanged. Type registration explicitly prepares source and
+imported file environments, and session construction prepares the default file.
+Ordinary scope exit follows the parent link. File nodes do not contribute
 to qualified names or private access rules. Module navigation resolves shared
 module identities through the registry and selects a retained fragment, while
 name lookup reads that module's shared bindings. It never searches another

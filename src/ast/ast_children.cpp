@@ -42,6 +42,7 @@ void visit(const ExprAST* child, const ChildFn& fn) {
 /** Visits each directly owned expression child of a syntax node. */
 void forEachChild(const ExprAST& node, const ChildFn& fn) {
   switch (node.getType()) {
+    case ASTNodeType::SOURCE_FILE:
     case ASTNodeType::BLOCK: {
       for (const auto& expr :
            static_cast<const BlockExprAST&>(node).getBody()) {

@@ -71,6 +71,10 @@ bool hasStdlibImport(const std::vector<MoonImport>& moonImports) {
  */
 bool declaresStdlibString(const BlockExprAST& block) {
   for (const auto& stmt : block.getBody()) {
+    if (stmt && stmt->getType() == ASTNodeType::SOURCE_FILE &&
+        declaresStdlibString(static_cast<const BlockExprAST&>(*stmt))) {
+      return true;
+    }
     if (!stmt || stmt->getType() != ASTNodeType::MODULE) {
       continue;
     }
@@ -165,12 +169,17 @@ static void prependMoonRootNodes(
 
   // Collect top-level module names from source files
   std::unordered_set<std::string> sourceModuleNames;
-  for (const auto& stmt : blockAst.getBody()) {
-    if (stmt && stmt->getType() == ASTNodeType::MODULE) {
-      auto& mod = static_cast<const ModuleAST&>(*stmt);
-      sourceModuleNames.insert(mod.getName());
+  const auto collectNames = [&](auto&& self, const BlockExprAST& block) -> void {
+    for (const auto& statement : block.getBody()) {
+      if (statement->getType() == ASTNodeType::SOURCE_FILE) {
+        self(self, static_cast<const BlockExprAST&>(*statement));
+      } else if (statement->getType() == ASTNodeType::MODULE) {
+        sourceModuleNames.insert(
+            static_cast<const ModuleAST&>(*statement).getName());
+      }
     }
-  }
+  };
+  collectNames(collectNames, blockAst);
 
   // Collect, deduplicate, and check for collisions in one pass
   std::vector<std::unique_ptr<ExprAST>> distinctRootNodes;
@@ -269,6 +278,9 @@ static void renameOwnExterns(BlockExprAST& block,
       continue;
     }
     switch (stmt->getType()) {
+      case ASTNodeType::SOURCE_FILE:
+        renameOwnExterns(static_cast<BlockExprAST&>(*stmt), renames, unmapped);
+        break;
       case ASTNodeType::MODULE:
         renameOwnExterns(static_cast<ModuleAST&>(*stmt).mutableBody(), renames,
                          unmapped);
@@ -317,7 +329,8 @@ static void appendOwnSourceBytes(const ExprAST& node,
   if (node.getType() == ASTNodeType::MOON_SCOPE) {
     return;
   }
-  if (node.getType() == ASTNodeType::BLOCK) {
+  if (node.getType() == ASTNodeType::BLOCK ||
+      node.getType() == ASTNodeType::SOURCE_FILE) {
     sun::ast::forEachChild(node, [&](const ExprAST& child) {
       appendOwnSourceBytes(child, serializer, out);
     });
@@ -340,6 +353,12 @@ static std::string computeOwnSourceHash(const BlockExprAST& blockAst) {
 
 std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
     std::unique_ptr<BlockExprAST>&& parsedAst, Parser& parser) {
+  if (parsedAst->getType() == ASTNodeType::SOURCE_FILE) {
+    auto program = std::make_unique<BlockExprAST>();
+    program->setKind(sun::ast::BlockKind::Module);
+    program->addExpression(std::move(parsedAst));
+    parsedAst = std::move(program);
+  }
   auto& blockAst = *parsedAst;
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
@@ -386,6 +405,7 @@ Driver::CompilationOutput Driver::runSemanticAnalysis(
         partial) {
   SemanticAnalyzer analyzer(state ? std::move(state)
                                   : std::make_shared<AnalysisState>());
+  analyzer.context().state().groupModuleInitializers = groupModuleInitializers_;
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {

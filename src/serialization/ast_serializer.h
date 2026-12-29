@@ -38,8 +38,10 @@ class ASTSerializer {
    */
   explicit ASTSerializer(SerializerConfig config = {}) : config_(config) {}
 
-  /**
-   * Serialize a complete program (root block)
+  /** Serialize a program block, wrapping a parsed source file when needed.
+   * For example, a single parsed file becomes the only child of the program body.
+   * @param root An assembled program block or a parsed source file.
+   * @return A program whose root is always a block.
    */
   pbc::Program serializeProgram(const BlockExprAST& root) const;
 
@@ -111,6 +113,13 @@ class ASTSerializer {
    */
   void serializeBlockInto(const BlockExprAST& block,
                           pbc::BlockExpr* proto) const;
+
+  /** Serialize a file's statements and source metadata, for example a parsed root.
+   * @param file Source file syntax to encode.
+   * @param proto Destination source file message.
+   */
+  void serializeSourceFileInto(const sun::ast::SourceFileAST& file,
+                               pbc::SourceFile* proto) const;
 
   /**
    * One index of a subscript: `a[i]` and `a[i..j]` share a slice message

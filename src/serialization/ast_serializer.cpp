@@ -214,7 +214,13 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
 pbc::Program ASTSerializer::serializeProgram(const BlockExprAST& root) const {
   pbc::Program program;
   program.set_version(1);
-  serializeBlockInto(root, program.mutable_body());
+  if (root.getType() == ASTNodeType::SOURCE_FILE) {
+    auto* body = program.mutable_body();
+    body->set_block_kind(static_cast<uint32_t>(sun::ast::BlockKind::Module));
+    *body->add_body() = serialize(root);
+  } else {
+    serializeBlockInto(root, program.mutable_body());
+  }
   return program;
 }
 
@@ -227,6 +233,17 @@ void ASTSerializer::serializeBlockInto(const BlockExprAST& block,
   }
   if (config_.include_location && block.getLocation().endOffset) {
     *proto->mutable_location() = serializePosition(block.getLocation());
+  }
+}
+
+void ASTSerializer::serializeSourceFileInto(
+    const sun::ast::SourceFileAST& file, pbc::SourceFile* proto) const {
+  proto->set_source_file_id(file.getSourceFileId());
+  for (const auto& stmt : file.getBody()) {
+    *proto->add_body() = serialize(*stmt);
+  }
+  if (config_.include_location && file.getLocation().endOffset) {
+    *proto->mutable_location() = serializePosition(file.getLocation());
   }
 }
 
@@ -447,6 +464,10 @@ pbc::ASTNode ASTSerializer::serialize(const ExprAST& expr) const {
       break;
     case ASTNodeType::MODULE:
       serializeModule(static_cast<const sun::ast::ModuleAST&>(expr), &node);
+      break;
+    case ASTNodeType::SOURCE_FILE:
+      serializeSourceFileInto(static_cast<const sun::ast::SourceFileAST&>(expr),
+                              node.mutable_source_file());
       break;
     case ASTNodeType::MANIFEST:
       serializeManifest(static_cast<const sun::ast::ManifestAST&>(expr), &node);

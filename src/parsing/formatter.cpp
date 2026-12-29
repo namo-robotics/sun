@@ -1636,6 +1636,9 @@ class Formatter {
       case ASTNodeType::BLOCK:
         printBlockML(static_cast<const BlockExprAST&>(e));
         break;
+      case ASTNodeType::SOURCE_FILE:
+        printStmts(static_cast<const BlockExprAST&>(e).getBody());
+        break;
 
       case ASTNodeType::UNSAFE_BLOCK: {
         const auto& n = static_cast<const sun::ast::UnsafeBlockAST&>(e);

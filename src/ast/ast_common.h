@@ -45,6 +45,7 @@ enum class ASTNodeType {
   FOR_IN_LOOP,  // for (var x: T in iterable) { ... }
   WHILE_LOOP,
   BLOCK,
+  SOURCE_FILE,   // One source file's declarations and module fragments
   INDEXED_ASSIGNMENT,
   RETURN,
   IMPORT,        // import "file.sun";

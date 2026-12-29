@@ -521,6 +521,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   )");
   auto* source = context.lookupModuleScope("source");
   UsingBinding binding("LocalItem", source, "Item");
+  context.currentScope().getOrCreateFileScope(1);
   {
     AnalysisContext::SourceFileGuard file(context, 1);
     context.addUsingBinding(binding);

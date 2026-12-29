@@ -40,9 +40,7 @@ class ASTDeserializer {
    */
   explicit ASTDeserializer(DeserializerConfig config = {}) : config_(config) {}
 
-  /**
-   * Deserialize a complete program
-   */
+  /** Deserialize a complete program into its root block. */
   std::unique_ptr<BlockExprAST> deserializeProgram(
       const pbc::Program& program) const;
 
@@ -290,11 +288,16 @@ class ASTDeserializer {
   std::unique_ptr<ExprAST> deserializeDeclareType(
       const pbc::DeclareType& proto) const;
 
-  /**
-   * Helper to deserialize a BlockExpr specifically
-   */
+  /** Reconstruct a block's statements, source metadata, and block kind. */
   std::unique_ptr<BlockExprAST> deserializeBlockExpr(
       const pbc::BlockExpr& proto) const;
+
+  /** Reconstruct a source file, for example a parsed program root.
+   * @param proto Statements, source file local ID, and optional source span.
+   * @return The owned source file node.
+   */
+  std::unique_ptr<sun::ast::SourceFileAST> deserializeSourceFile(
+      const pbc::SourceFile& proto) const;
 };
 
 }  // namespace sun::serialization

@@ -10,13 +10,17 @@ namespace sun::semantic_analysis {
 
 /**
  * Calls fn with each variable a block declares at file scope, in source
- * order, looking inside modules and bundle scopes. This is also the order in
- * which startup initializes them.
+ * order, looking inside files, modules, and bundle scopes. Initialization
+ * ordering is selected separately by ConstantEvaluator.
  */
 template <typename Fn>
 void forEachGlobalDeclaration(const sun::ast::BlockExprAST& block, Fn&& fn) {
   for (const auto& node : block.getBody()) {
     switch (node->getType()) {
+      case sun::ast::ASTNodeType::SOURCE_FILE:
+        forEachGlobalDeclaration(
+            static_cast<const sun::ast::BlockExprAST&>(*node), fn);
+        break;
       case sun::ast::ASTNodeType::MODULE:
         forEachGlobalDeclaration(
             static_cast<const sun::ast::ModuleAST&>(*node).getBody(), fn);

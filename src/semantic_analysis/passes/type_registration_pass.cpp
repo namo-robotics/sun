@@ -34,8 +34,23 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
     return;
   }
 
+  const auto sourceFileId = block.getType() == ASTNodeType::SOURCE_FILE
+                                ? block.getSourceFileId()
+                                : 0;
+  if (sourceFileId) {
+    ctx_.currentScope().getOrCreateFileScope(sourceFileId);
+  }
+  AnalysisContext::SourceFileGuard fileScope(ctx_, sourceFileId);
   for (const auto& expr : block.getBody()) {
-    AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
+    if (expr->getType() == ASTNodeType::SOURCE_FILE) {
+      run(static_cast<BlockExprAST&>(*expr));
+      continue;
+    }
+    const auto file = expr->getSourceFileId();
+    if (file && file != ctx_.currentScope().getSourceFileId()) {
+      ctx_.currentScope().getOrCreateFileScope(file);
+    }
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, file);
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
       ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
@@ -171,8 +186,11 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
 void TypeRegistrationPass::run(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
   for (auto* moon : imports) {
-    AnalysisContext::SourceFileGuard sourceFile(ctx_, moon->getSourceFileId());
-    AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+    const auto file = moon->getSourceFileId();
+    if (file && file != ctx_.currentScope().getSourceFileId()) {
+      ctx_.currentScope().getOrCreateFileScope(file);
+    }
+    AnalysisContext::SourceFileGuard sourceFile(ctx_, file);
     if (!moon->getContentHash().empty()) {
       ctx_.enterOrCreateModuleScope(moon->getContentHash());
       ctx_.currentScope().isEmbeddedDependency = moon->isEmbeddedDependency();

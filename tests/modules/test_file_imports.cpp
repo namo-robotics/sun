@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ast.pb.h"
+#include "ast/source_file_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/using_ast.h"
 #include "ast/variable_creation_ast.h"
@@ -30,6 +31,7 @@
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
 #include "moon_bundling/moon_import.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/persistent_id.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -77,6 +79,65 @@ void rejectBothOrders(std::vector<std::string> paths) {
 }
 
 }  // namespace
+
+/** Analysis retains file and fragment syntax while sharing module identity. */
+TEST(Modules_FileImports, retains_source_files_and_module_fragments) {
+  const auto paths = writeImportSources({R"(
+    /** First fragment of the shared module. */
+    module app {}
+    /** Reopens the module in the same file. */
+    module app {}
+  )", R"(
+    /** Reopens the module in a second file. */
+    module app {}
+  )"});
+  auto driver = Driver::createForJIT();
+  auto program = driver->analyzeFiles(paths);
+  ASSERT_FALSE(program.error.has_value());
+  ASSERT_NE(program.semantic, nullptr);
+  ASSERT_EQ(program.ast->getBody().size(), 2u);
+  const auto* first = dynamic_cast<const sun::ast::SourceFileAST*>(
+      program.ast->getBody()[0].get());
+  const auto* second = dynamic_cast<const sun::ast::SourceFileAST*>(
+      program.ast->getBody()[1].get());
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_NE(first->getSourceFileId(), second->getSourceFileId());
+  ASSERT_EQ(first->getBody().size(), 2u);
+  ASSERT_EQ(second->getBody().size(), 1u);
+  const auto& declarations = program.state->declarationRegistry;
+  const auto module = declarations.getDeclarationId(*first->getBody()[0]);
+  ASSERT_TRUE(module);
+  EXPECT_EQ(declarations.getDeclarationId(*first->getBody()[1]), module);
+  EXPECT_EQ(declarations.getDeclarationId(*second->getBody()[0]), module);
+}
+
+/** File-list startup retains module grouping without changing syntax ownership. */
+TEST(Modules_FileImports, retained_files_preserve_initialization_order) {
+  const auto paths = writeImportSources({R"(
+    /** Runs after every module initializer despite appearing first in source. */
+    var root: i32 = trace.record(3);
+    /** Records initialization side effects. */
+    module trace {
+      public var sequence: i32 = 0;
+      /** Appends a digit to the initialization trace. */
+      public function record(digit: i32) i32 {
+        sequence = sequence * 10 + digit;
+        return sequence;
+      }
+    }
+    /** Its fragments initialize before the next logical module. */
+    module earlier { var first: i32 = trace.record(2); }
+    /** Initializes after both earlier fragments. */
+    module later { var value: i32 = trace.record(1); }
+    /** Returns the completed trace. */
+    function main() i32 { return trace.sequence; }
+  )", R"(
+    /** Remains grouped with the first file's earlier fragment. */
+    module earlier { var second: i32 = trace.record(4); }
+  )"});
+  EXPECT_EQ(Driver::createForJIT()->executeFiles(paths), 2413);
+}
 
 TEST(Modules_FileImports, top_level_import_does_not_reach_another_file) {
   for (const auto& import : {"using lib;", "using lib.answer;"}) {

@@ -50,7 +50,7 @@ using sun::semantic_analysis::moduleRef;
 AnalysisContext::AnalysisContext(
     std::shared_ptr<AnalysisState> state)
     : state_(std::move(state)),
-      currentScope_(&state_->rootScope->getOrCreateFileScope(0)) {
+      currentScope_(&state_->rootScope->getFileScope(0)) {
   registerBuiltinFunctions();
 }
 
@@ -98,15 +98,18 @@ void AnalysisContext::selectSourceFile(SourceFileId file) {
       (type == ScopeType::File && currentScope_->parent &&
        (currentScope_->parent->getType() == ScopeType::Global ||
         currentScope_->parent->getType() == ScopeType::Import))) {
-    currentScope_ = &currentScope_->getOrCreateFileScope(file);
+    if (currentScope_->getSourceFileId() != file) {
+      currentScope_ = &currentScope_->getFileScope(file);
+    }
   }
 }
 
 void AnalysisContext::enterScope(LexicalScope& scope) {
-  currentScope_ = &scope;
   if (scope.getType() == ScopeType::Global ||
       scope.getType() == ScopeType::Import) {
-    currentScope_ = &scope.getOrCreateFileScope(sourceFileId_);
+    currentScope_ = &scope.getFileScope(sourceFileId_);
+  } else {
+    currentScope_ = &scope;
   }
 }
 

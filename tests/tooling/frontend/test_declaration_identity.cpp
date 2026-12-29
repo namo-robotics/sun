@@ -24,6 +24,7 @@
 #include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
 #include "ast/return_expr_ast.h"
+#include "ast/source_file_ast.h"
 #include "ast/variable_reference_ast.h"
 #include "borrow_checker/borrow_checker.h"
 #include "codegen/codegen.h"
@@ -83,6 +84,13 @@ std::unique_ptr<sun::ast::BlockExprAST> parse(const std::string& source) {
   std::istringstream input(source);
   sun::parsing::Parser parser(input);
   return parser.parseString(source);
+}
+
+/** Read declarations from the single source file in a driver fixture. */
+const auto& sourceStatements(const Driver::AnalyzedProgram& program) {
+  return dynamic_cast<const sun::ast::SourceFileAST&>(
+             *program.ast->getBody().at(0))
+      .getBody();
 }
 
 }  // namespace
@@ -213,8 +221,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error.has_value());
   const auto& function =
-      static_cast<const FunctionAST&>(*result.ast->getBody()[0]);
-  const auto& main = static_cast<const FunctionAST&>(*result.ast->getBody()[1]);
+      static_cast<const FunctionAST&>(*sourceStatements(result)[0]);
+  const auto& main = static_cast<const FunctionAST&>(*sourceStatements(result)[1]);
   const auto variableId = result.state->declarationRegistry.getDeclarationId(
       *(main.getBody().getBody()[0]));
   size_t checked = 0;
@@ -255,7 +263,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_TRUE(second.state->types);
   EXPECT_NE(first.state->types, second.state->types);
   driver.reset();
-  const auto& function = *first.ast->getBody()[0];
+  const auto& function = *sourceStatements(first)[0];
   EXPECT_EQ(first.state->declarationRegistry
                 .getDeclarationRecord(
                     first.state->declarationRegistry.getDeclarationId(function))
@@ -343,7 +351,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error);
   const auto& generic =
-      static_cast<const FunctionAST&>(*result.ast->getBody()[0]);
+      static_cast<const FunctionAST&>(*sourceStatements(result)[0]);
   ASSERT_EQ(result.state->specializer
                 .getFunctionInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
@@ -365,7 +373,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     }
     forEachChild(node, visit);
   };
-  visit(*result.ast->getBody()[1]);
+  visit(*sourceStatements(result)[1]);
   EXPECT_EQ(checked, 2u);
 }
 
@@ -377,8 +385,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
     module second { interface Item<T> { method get() T; } }
   )");
   ASSERT_FALSE(result.error);
-  const auto& first = static_cast<const ModuleAST&>(*result.ast->getBody()[0]);
-  const auto& second = static_cast<const ModuleAST&>(*result.ast->getBody()[1]);
+  const auto& first = static_cast<const ModuleAST&>(*sourceStatements(result)[0]);
+  const auto& second = static_cast<const ModuleAST&>(*sourceStatements(result)[1]);
   auto firstId = result.state->declarationRegistry.getDeclarationId(
       *(first.getBody().getBody()[0]));
   auto secondId = result.state->declarationRegistry.getDeclarationId(
@@ -460,7 +468,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error);
   const auto& generic =
-      static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
+      static_cast<const ClassDefinitionAST&>(*sourceStatements(result)[0]);
   ASSERT_EQ(result.state->specializer
                 .getClassInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
@@ -509,7 +517,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error);
   const auto& generic =
-      static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
+      static_cast<const ClassDefinitionAST&>(*sourceStatements(result)[0]);
   ASSERT_EQ(result.state->specializer
                 .getClassInstances(
                     result.state->declarationRegistry.getDeclarationId(generic))
@@ -735,7 +743,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error);
   const auto& plain = static_cast<const sun::ast::EnumDefinitionAST&>(
-      *result.ast->getBody()[0]);
+      *sourceStatements(result)[0]);
   auto plainType = result.state->types->getEnum(
       result.state->declarationRegistry.getDeclarationId(plain));
   for (size_t i = 0; i < plain.getVariants().size(); ++i) {
@@ -744,7 +752,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
                   plain.getVariants()[i].declaration));
   }
   const auto& generic = static_cast<const sun::ast::EnumDefinitionAST&>(
-      *result.ast->getBody()[1]);
+      *sourceStatements(result)[1]);
   size_t instances = 0;
   std::set<DeclarationId> variants;
   for (const auto id : result.state->declarationRegistry.getDeclarationIds()) {
@@ -1208,7 +1216,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   ASSERT_FALSE(analyzed.error);
   ASSERT_TRUE(analyzed.semantic);
   const auto& function =
-      static_cast<const FunctionAST&>(*analyzed.ast->getBody()[0]);
+      static_cast<const FunctionAST&>(*sourceStatements(analyzed)[0]);
   const auto& variable = *function.getBody().getBody()[0];
   const auto id =
       analyzed.state->declarationRegistry.getDeclarationId(variable);
@@ -1271,7 +1279,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   ASSERT_FALSE(result.error);
   const auto& definition =
-      static_cast<const ClassDefinitionAST&>(*result.ast->getBody()[0]);
+      static_cast<const ClassDefinitionAST&>(*sourceStatements(result)[0]);
   const auto& function = *definition.getMethods()[0].function;
   const auto& registry = result.state->declarationRegistry;
   const auto& record =

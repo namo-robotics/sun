@@ -62,12 +62,12 @@ class AnalysisContext : public AccessContext {
     SourceFileId saved;
     LexicalScope *savedScope;
 
-    /** Changes the active source file and saves the previous source context. */
+    /** Select a prepared file environment; leave the context intact on failure. */
     SourceFileGuard(AnalysisContext &c, SourceFileId id)
         : ctx(c), saved(c.sourceFileId_), savedScope(c.currentScope_) {
       if (id) {
-        ctx.sourceFileId_ = id;
         ctx.selectSourceFile(id);
+        ctx.sourceFileId_ = id;
       }
     }
 
@@ -156,7 +156,7 @@ class AnalysisContext : public AccessContext {
   };
 
  private:
-  /** Select the namespace fragment at a source-file boundary. */
+  /** Select an existing namespace fragment without preparing its environment. */
   void selectSourceFile(SourceFileId file);
 
   SourceFileId sourceFileId_ = 0;
@@ -232,7 +232,9 @@ class AnalysisContext : public AccessContext {
   /** Push a new scope of the given kind and make it current. */
   void enterScope(ScopeType type = ScopeType::Block);
 
-  /** Make an existing scope current; exitScope returns to its parent. */
+  /** Make an existing scope current; global and import scopes require a prepared
+   * active-file environment. Failure leaves the context intact.
+   */
   void enterScope(LexicalScope &scope);
 
   /**

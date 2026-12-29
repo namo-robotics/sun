@@ -30,6 +30,7 @@ flowchart TD
 | --- | --- |
 | `AnalysisState` | Mutable working data shared by the analyzers for one compilation. |
 | `AnalysisContext` | One analyzer's active scope, class, source file, diagnostic location, and analysis flags. Borrows the session-owned scope tree through `AnalysisState`. |
+| `SourceFileAST` | Retains a file's declarations and module fragments. Analysis enters its prepared file environment; reopened modules share a registry identity without merging their syntax. |
 | `DeclarationRegistry` | Declaration records and their local IDs and persistent IDs. Records receive resolved types during collection and constant evaluation, then bodies or initializers during body analysis. |
 | `TypeRegistry` | Frontend type views and generic specializations. Class, interface, and enum types borrow their defining declaration records. |
 | `ExpressionFacts` / `PrototypeFacts` | Temporary expression types, selected declarations, signatures, and captures. |

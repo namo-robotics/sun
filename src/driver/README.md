@@ -8,6 +8,12 @@ LLVM module and native archive paths to produce the executable.
 
 ## Semantic production
 
+The parser returns a `SourceFileAST` with the original declarations and module
+fragments. `Driver::parseSourceFiles()` assembles these file nodes without merging
+module bodies. Reopened modules share a registry identity during analysis.
+File-list startup retains module-first initialization order through a separate
+initializer traversal; retaining file syntax does not change execution order.
+
 Compiler and editor requests use the same `SemanticAnalyzer` and its normal
 handlers to produce owned semantic records. Executable and Moon compilation pass
 the published program through `BorrowChecker::check(const SemanticUnit&)`

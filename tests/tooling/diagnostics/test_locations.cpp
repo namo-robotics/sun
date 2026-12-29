@@ -75,7 +75,7 @@ TEST(Tooling_Diagnostics_Locations, implemented_interface_round_trip) {
 TEST(Tooling_Diagnostics_Locations, legacy_interface_uses_class_location) {
   auto tree = missingInterface();
   auto encoded = sun::serialization::ASTSerializer().serialize(*tree);
-  auto* declaration = encoded.mutable_block_expr()->mutable_body(0);
+  auto* declaration = encoded.mutable_source_file()->mutable_body(0);
   declaration->mutable_class_def()
       ->mutable_implemented_interfaces(0)
       ->clear_location();
@@ -163,7 +163,7 @@ TEST(Tooling_Diagnostics_Locations, generic_arguments_round_trip) {
   auto stripped = sun::serialization::ASTSerializer({.include_location = false})
                       .serialize(*tree);
   const auto& claim =
-      stripped.block_expr().body(0).class_def().implemented_interfaces(1);
+      stripped.source_file().body(0).class_def().implemented_interfaces(1);
   EXPECT_FALSE(claim.has_location());
   EXPECT_FALSE(claim.type_arguments(0).has_location());
 }

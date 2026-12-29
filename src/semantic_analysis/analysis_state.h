@@ -67,6 +67,8 @@ struct DeclarationConstructionData {
  * Published programs and editor snapshots own their data.
  */
 struct AnalysisState {
+  /** Preserve file-list startup order without merging the source syntax. */
+  bool groupModuleInitializers = false;
   /** Common frontend inputs keyed by reserved declaration identity. */
   std::unordered_map<DeclarationId, DeclarationConstructionData> declarations;
   /** Prepared declare targets keyed by declaration local ID, including unnamed

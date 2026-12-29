@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <inja/inja.hpp>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,27 +52,53 @@ struct TestEntry {
   std::string label;
 };
 
+/** Retain every fragment so test visibility changes apply to the whole module. */
+struct TestModule {
+  std::vector<ModuleAST*> fragments;
+  bool hasTests = false;
+};
+
 /**
- * Walk the item-level statements of a merged program, recursing through
- * module bodies. Strip mode erases every test function; collect mode makes
- * each one public — along with every module on the way down to it — because
- * the synthesized runner lives at root scope and could not name anything
- * module-private. Records each test's dotted path. Runs before moon-stub
- * injection, so only user-written modules are visited.
+ * Walk retained files and module bodies to strip or collect test functions.
+ * Collection makes test functions public and records every module fragment;
+ * the caller then exposes all fragments on each test's module path so the
+ * root-level runner can call it. Runs before imported Moon scopes are inserted.
+ * For example, a test in one fragment exposes every fragment of its module.
+ * @param block Statements to inspect and, in strip mode, remove tests from.
+ * @param modulePath Enclosing module names, restored before returning.
+ * @param strip Whether to remove tests instead of collecting them.
+ * @param found Receives runnable tests when collecting.
+ * @param modules Tracks fragments and test presence for each module path.
+ * @return Whether this block or its descendants contained a test function.
  */
-void visitTests(BlockExprAST& block, std::vector<std::string>& modulePath,
-                bool strip, std::vector<TestEntry>* found, bool& sawAny) {
+bool visitTests(BlockExprAST& block, std::vector<std::string>& modulePath,
+                bool strip, std::vector<TestEntry>& found,
+                std::map<std::vector<std::string>, TestModule>& modules) {
+  bool sawAny = false;
   auto& body = block.mutableBody();
   for (auto it = body.begin(); it != body.end();) {
     ExprAST* stmt = it->get();
+    if (stmt && stmt->getType() == ASTNodeType::SOURCE_FILE) {
+      sawAny |= visitTests(static_cast<BlockExprAST&>(*stmt), modulePath, strip,
+                           found, modules);
+      ++it;
+      continue;
+    }
     if (stmt && stmt->getType() == ASTNodeType::MODULE) {
       auto& module = static_cast<ModuleAST&>(*stmt);
       modulePath.push_back(module.getName());
-      bool sawInModule = false;
-      visitTests(module.mutableBody(), modulePath, strip, found, sawInModule);
-      if (sawInModule && !strip) {
-        module.setVisibility(sun::semantic_analysis::Visibility::Public);
+      auto& shared = modules[modulePath];
+      if (!shared.fragments.empty() &&
+          shared.fragments.front()->getVisibility() != module.getVisibility()) {
+        logAndThrowError("module '" + module.getName() +
+                             "' has conflicting visibility; all declarations "
+                             "of a module must agree on its visibility",
+                         module.getLocation());
       }
+      shared.fragments.push_back(&module);
+      const bool sawInModule =
+          visitTests(module.mutableBody(), modulePath, strip, found, modules);
+      shared.hasTests |= sawInModule;
       sawAny |= sawInModule;
       modulePath.pop_back();
       ++it;
@@ -91,13 +118,12 @@ void visitTests(BlockExprAST& block, std::vector<std::string>& modulePath,
         path += segment + ".";
       }
       path += func.getProto().getName();
-      found->push_back(
+      found.push_back(
           {path, "run_one", func.getLocation(), func.getProto().getName()});
-      ++it;
-      continue;
     }
     ++it;
   }
+  return sawAny;
 }
 
 /**
@@ -107,6 +133,9 @@ void removeRootMain(BlockExprAST& block) {
   auto& body = block.mutableBody();
   for (auto it = body.begin(); it != body.end(); ++it) {
     ExprAST* stmt = it->get();
+    if (stmt && stmt->getType() == ASTNodeType::SOURCE_FILE) {
+      removeRootMain(static_cast<BlockExprAST&>(*stmt));
+    }
     if (stmt && stmt->getType() == ASTNodeType::FUNCTION &&
         static_cast<FunctionAST&>(*stmt).getProto().getName() == "main") {
       body.erase(it);
@@ -158,16 +187,20 @@ std::string synthesizeTestRunner(const std::vector<TestEntry>& tests) {
 void Driver::applyTestHandling(BlockExprAST& blockAst) {
   std::vector<std::string> modulePath;
   std::vector<TestEntry> tests;
-  bool sawAny = false;
-
-  if (testHandling_ == TestHandling::Strip) {
-    visitTests(blockAst, modulePath, /*strip=*/true, nullptr, sawAny);
-    hasTests_ |= sawAny;
+  std::map<std::vector<std::string>, TestModule> modules;
+  const bool strip = testHandling_ == TestHandling::Strip;
+  hasTests_ |= visitTests(blockAst, modulePath, strip, tests, modules);
+  if (strip) {
     return;
   }
 
-  visitTests(blockAst, modulePath, /*strip=*/false, &tests, sawAny);
-  hasTests_ |= sawAny;
+  for (const auto& [path, module] : modules) {
+    if (module.hasTests) {
+      for (auto* fragment : module.fragments) {
+        fragment->setVisibility(sun::semantic_analysis::Visibility::Public);
+      }
+    }
+  }
 
   // The runner and its assertions live in std.test, so the test build needs
   // the standard library (same rule as string interpolation).
@@ -199,9 +232,7 @@ void Driver::applyTestHandling(BlockExprAST& blockAst) {
   auto runnerParser = Parser::createStringParser(runnerSrc);
   runnerParser.setFilePath(kRunnerPath);
   auto runnerAst = runnerParser.parseProgram();
-  for (auto& stmt : runnerAst->mutableBody()) {
-    blockAst.mutableBody().push_back(std::move(stmt));
-  }
+  blockAst.addExpression(std::move(runnerAst));
 }
 
 }  // namespace sun::driver

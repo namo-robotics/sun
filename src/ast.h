@@ -10,6 +10,7 @@
 #include "ast/ast_common.h"
 #include "ast/ast_fwd.h"
 #include "ast/expr_ast.h"
+#include "ast/source_file_ast.h"
 #include "ast/type_annotation.h"
 
 // Literal nodes

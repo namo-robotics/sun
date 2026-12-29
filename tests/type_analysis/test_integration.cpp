@@ -132,8 +132,6 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
       beforeProgram->types().getTypeRecord(signature.parameters.front()).kind,
       program::TypeKind::Bool);
 
-  // Serialization stores syntax; reanalysis reconstructs selected semantic
-  // calls.
   sun::serialization::ASTSerializer serializer;
   sun::serialization::ASTDeserializer deserializer;
   auto restored =

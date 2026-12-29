@@ -65,8 +65,9 @@ outside this workstream.
 
 ### Current implementation
 
-- `Driver::parseAndMergeFiles` parses source files and merges same-named module
-  fragments. A source file is not an independent semantic compilation unit.
+- `Driver::parseSourceFiles` retains one `SourceFileAST` per input file, including
+  its original module fragments. The registry associates reopened fragments with
+  one logical module. A source file is not an independent compilation unit.
 - `SemanticAnalyzer` prepares imports, registers declarations, resolves types and
   signatures, checks bodies and generated specializations, and evaluates global
   initializers. Its scopes, registries, syntax preparation, and builder are mutable.
@@ -122,7 +123,7 @@ flowchart TD
 ```
 
 A logical module is the compilation boundary, not a source file or a group of
-LLVM functions. Merge reopened fragments in existing source order, preserving
+LLVM functions. Associate reopened fragments in existing source order, preserving
 file-local using statements. Give each nested logical module its own task; its declarations
 retain their parent namespace and visibility. Top-level declarations outside an
 explicit module belong to one synthetic root module. A Moon package is an
@@ -721,7 +722,7 @@ Complete this migration serially before enabling concurrent body analysis:
    contracts, that ready lookups reuse the registry's canonical view, and that
    shadowing, visibility, imported types, and specialization lookup are preserved.
 3. Preserve a lexical environment for each source file/module fragment through
-   parsing, reopening, imports, and AST merging. Logical modules remain the
+   parsing, reopening, imports, and program assembly. Logical modules remain the
    compilation units; preserving fragments must not duplicate their declarations
    or change source ordering. Introduce invisible file/fragment `LexicalScope`
    records linked to registry module local IDs, with existing file-local import
@@ -849,7 +850,7 @@ startup/destruction behavior. Any semantic or borrow failure prevents emission.
 
 Keep parsing serial initially: it is only about 0.14 s of the baseline. Parallel
 parsing is an optional later optimization with independent parsers and ordered
-AST merging, not a prerequisite for module compilation.
+program assembly, not a prerequisite for module compilation.
 
 ### 4. Emit one LLVM module per Sun module
 
@@ -1980,10 +1981,11 @@ retaining their type parameters. Existing registration, fragment, and import
 regressions cover repeated module entry and read prepared file environments. Navigation fixtures
 select their source file or retained fragment explicitly before module entry.
 
-This is a serial navigation step within phase 1a. Source-file guards and scope
-switches still explicitly prepare file environments. Freezing those shared
-environments, mutation guards, task-private subtrees and construction data,
-synchronized publication, and concurrent workers remain outstanding. No
+This is a serial navigation step within phase 1a. At this step, source-file guards
+and scope switches still prepared file environments; the next step below removes
+that behavior. Freezing those shared environments, mutation guards, task-private
+subtrees and construction data, synchronized publication, and concurrent workers
+remain outstanding. No
 compilation speedup has been measured.
 
 Review cleanup removes the unnecessary const receiver and casts from file
@@ -1994,3 +1996,96 @@ Validation after cleanup: the full build, nine focused regressions, and complete
 CTest suite pass with zero failures, six skipped tests, and two disabled tests.
 Focused checks ran inside the sandbox; native linking and the full suite used
 access outside it. Compiler caching was disabled for the build.
+
+
+### Require prepared environments for context navigation
+
+Source-file guards and switches to existing scopes now read prepared file and
+module environments. Missing preparation fails without changing the context's
+active scope or source file. Session construction prepares the default file;
+source and imported type registration explicitly prepare their file environments
+before entering them. Declaration definition registration continues to prepare
+partial-member environments where needed.
+
+The navigation regression checks failed source-file guard construction. A focused
+import-scope regression checks missing preparation, entry, and restoration.
+Existing cross-file import, partial-member, and specialization tests cover the
+registration paths and definition-site lookup.
+
+This continues the serial navigation work in phase 1a. Frozen scope mutation
+guards, task-owned subtrees and construction data, synchronized publication, and
+concurrent module workers remain outstanding. No compilation speedup has been
+measured.
+
+Review cleanup removes the redundant scope-restoration guard in import
+registration, reads each source file local ID once, and consolidates overlapping
+guard assertions into the navigation regression.
+
+Validation after cleanup: the full build, eight focused checks, and complete CTest suite pass
+with zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; native linking and the full suite used access outside it.
+Compiler caching was disabled for the build.
+
+
+### Retain source-file syntax through analysis
+
+The parser now returns `SourceFileAST`, a distinct file boundary using the block
+body API. `Driver::parseSourceFiles()` assembles these nodes without combining
+module bodies. Each file retains its original declarations, module fragments,
+locations, and statement order. Registration associates reopened fragments with
+one module local ID and prepares their file environments. Later analysis reuses
+those environments; selecting the current file does not navigate the scope tree.
+
+Generic syntax visitors, serialization and cloning, global discovery, contract
+and body analysis, Moon export, editor queries, and test discovery traverse the
+file nodes. Generated test runners retain their own file boundary. Test visibility
+changes apply to every fragment of a logical module, after validating original
+visibility. Source hashing ignores file wrappers, including empty files left
+after stripping tests.
+
+Initialization order is separate from syntax ownership. File-list entrypoints
+retain the former first-seen module grouping, followed by root globals, through
+an initializer traversal. String entrypoints retain source order. The driver
+passes this policy to the analysis session; no declarations move between file
+nodes to implement it.
+
+Regressions inspect retained file and module syntax with shared module identity,
+preserve file nodes through serialization, cloning, and semantic reanalysis,
+and check runtime initialization side effects across reopened fragments.
+Existing file-import, partial-class, specialization, Moon, test-runner, and editor
+tests cover the surrounding behavior.
+
+Imported metadata and partial-member construction still use source file local IDs
+and retained definition environments. Scope mutation guards, task-owned subtrees,
+private construction data, synchronized publication, and concurrent workers remain
+outstanding. This is a serial structural change; no compilation speedup has been
+measured.
+
+Validation: the full build, nine focused checks, and complete CTest suite pass
+with zero failures, six skipped tests, and two disabled tests. Focused checks ran
+inside the sandbox; native linking and the full suite used access outside it.
+Compiler caching was disabled for the build.
+
+### Source-file serialization and cleanup
+
+Source files have a dedicated protobuf message containing statements, a source
+file local ID, and a source span. Programs always contain a root block; serializing
+a single parsed file wraps it as the block's only child. Serialization and
+deserialization use separate source-file helpers, with no root-kind flag or
+compatibility conversion. Removed experimental fields are not reserved.
+
+Input parsing now appends files directly to the program. Unused canonical-path
+storage, temporary file collections, duplicated module visibility state, and
+redundant clone assertions were removed. Initializer grouping remains unchanged.
+Round-trip coverage checks single-file and multi-file programs, source metadata,
+cloning, and semantic reanalysis of the current format.
+
+Test discovery returns whether it found tests and collects results through a
+reference. Strip and collect modes share one caller path, without nullable output
+state or duplicated traversal calls. Existing tests cover both modes and module
+fragment visibility.
+
+Validation: the full build and complete CTest suite passed after the final review,
+with zero failures, six skipped tests, and two disabled tests. The earlier five
+focused checks also passed for the uniform program root and current-format round
+trips.

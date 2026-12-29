@@ -1780,9 +1780,11 @@ TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
   AnalysisContext context(state);
   auto* initial = context.scope();
   const auto children = context.rootScope().children.size();
-  EXPECT_THROW(context.rootScope().getFileScope(11), sun::support::SunError);
+  EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
+               sun::support::SunError);
   EXPECT_THROW(context.enterModuleScope("Missing"), sun::support::SunError);
   EXPECT_EQ(context.scope(), initial);
+  EXPECT_EQ(context.currentSourceFileId(), 0u);
   EXPECT_EQ(context.rootScope().children.size(), children);
   EXPECT_TRUE(state->declarationRegistry.lookupModuleBindings({}, "Missing")
                   .empty());
@@ -1792,12 +1794,36 @@ TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
   context.enterOrCreateModuleScope("Inner");
   auto* inner = context.scope();
   auto& file = context.rootScope().getOrCreateFileScope(11);
-  EXPECT_THROW(inner->getFileScope(11), sun::support::SunError);
+  EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
+               sun::support::SunError);
+  EXPECT_EQ(context.scope(), inner);
+  EXPECT_EQ(context.currentSourceFileId(), 0u);
   EXPECT_TRUE(file.childModules.empty());
   auto& prepared = inner->getOrCreateFileScope(11);
   EXPECT_EQ(&inner->getFileScope(11), &prepared);
   EXPECT_EQ(&prepared.getFileScope(0), inner);
   EXPECT_EQ(prepared.parent, &outer->getFileScope(11));
+}
+
+/** Import entry requires the active file's prepared environment. */
+TEST(AnalysisContext, ScopeSwitchRequiresPreparedImportFile) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
+  auto& file = context.rootScope().getOrCreateFileScope(11);
+  AnalysisContext::SourceFileGuard source(context, 11);
+  ImportScope imported(state->declarationRegistry, *state->types);
+  EXPECT_THROW((AnalysisContext::ScopeSwitchGuard(context, &imported)),
+               sun::support::SunError);
+  EXPECT_EQ(context.scope(), &file);
+  EXPECT_EQ(context.currentSourceFileId(), 11u);
+  EXPECT_TRUE(imported.children.empty());
+
+  auto& importedFile = imported.getOrCreateFileScope(11);
+  {
+    AnalysisContext::ScopeSwitchGuard scope(context, &imported);
+    EXPECT_EQ(context.scope(), &importedFile);
+  }
+  EXPECT_EQ(context.scope(), &file);
 }
 
 /** File lookup retains a partial member's class and parameter environments. */
@@ -1827,6 +1853,7 @@ TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
   DeclarationId module;
   {
     AnalysisContext creator(state);
+    creator.currentScope().getOrCreateFileScope(11);
     AnalysisContext::SourceFileGuard file(creator, 11);
     creator.enterOrCreateModuleScope("Retained");
     module = creator.currentModuleId();
@@ -2037,6 +2064,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
           true);
   auto* shared = context.lookupModuleScope("Shared");
   ASSERT_NE(shared, nullptr);
+  shared->getOrCreateFileScope(11);
+  shared->getOrCreateFileScope(22);
   AnalysisContext::ScopeSwitchGuard originalScope(context, shared);
   AnalysisContext::SourceFileGuard originalFile(context, 11);
   context.addUsingBinding(
@@ -2091,6 +2120,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(second, nullptr);
   const auto firstFileId = shared->getSourceFileId() + 1;
   const auto secondFileId = firstFileId + 1;
+  shared->getOrCreateFileScope(firstFileId);
+  shared->getOrCreateFileScope(secondFileId);
   AnalysisContext::ScopeSwitchGuard scope(context, shared);
   LexicalScope* body = nullptr;
   {

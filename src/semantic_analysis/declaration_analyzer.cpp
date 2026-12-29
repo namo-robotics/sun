@@ -277,11 +277,9 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
 
 void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
   // Bind this block's using statements before anything in it is resolved.
-  // Declaration order does not matter at module level, and a merged bundle
-  // places every file-level `using` after the modules it precedes in source, so
-  // the nested modules, class shapes and signatures below must not depend on
-  // where the `using` sits. Type registration already created every module
-  // scope, so the bindings resolve now.
+  // Module-level imports apply throughout their file or module environment.
+  // Bind them before checking contracts, regardless of their written position.
+  // Type registration already created every module scope.
   for (const auto& expr : block.getBody()) {
     AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     if (expr->getType() == ASTNodeType::USING) {
@@ -293,6 +291,9 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
   for (const auto& expr : block.getBody()) {
     AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
+      case ASTNodeType::SOURCE_FILE:
+        bindUsingStatements(static_cast<BlockExprAST&>(*expr));
+        break;
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
         AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
@@ -323,6 +324,9 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
   for (const auto& expr : block.getBody()) {
     AnalysisContext::SourceFileGuard sourceFile(ctx_, expr->getSourceFileId());
     switch (expr->getType()) {
+      case ASTNodeType::SOURCE_FILE:
+        mergePartialClasses(static_cast<BlockExprAST&>(*expr));
+        break;
       case ASTNodeType::CLASS_DEFINITION: {
         sema_.classes().mergeSourcePartialClass(
             static_cast<ClassDefinitionAST&>(*expr));
@@ -422,8 +426,10 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
     AnalysisContext::SourceFileGuard sourceFile(ctx_,
                                                 expression->getSourceFileId());
-    if (auto* declaration =
-            dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
+    if (expression->getType() == ASTNodeType::SOURCE_FILE) {
+      collectDeclarationContracts(static_cast<BlockExprAST&>(*expression));
+    } else if (auto* declaration =
+                   dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
       tryResolveDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
@@ -780,6 +786,13 @@ bool DeclarationAnalyzer::tryAnalyzeDeclaration(ExprAST& expr) {
       analyzeFunctionDefinition(function);
       break;
     }
+
+    case ASTNodeType::SOURCE_FILE:
+      for (const auto& statement : static_cast<BlockExprAST&>(expr).getBody()) {
+        sema_.analyzeExpr(*statement);
+      }
+      ctx_.expressionFacts().setExpressionType(expr, Types::Void());
+      break;
 
     case ASTNodeType::MODULE:
       analyzeModuleDefinition(static_cast<sun::ast::ModuleAST&>(expr));

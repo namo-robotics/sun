@@ -9,7 +9,9 @@
 namespace sun::semantic_analysis {
 
 AnalysisState::AnalysisState()
-    : rootScope(std::make_unique<GlobalScope>(declarationRegistry, *types)) {}
+    : rootScope(std::make_unique<GlobalScope>(declarationRegistry, *types)) {
+  rootScope->getOrCreateFileScope(0);
+}
 
 AnalysisState::~AnalysisState() = default;
 

@@ -31,6 +31,8 @@
 #include "ast/function_ast.h"
 #include "ast/if_expr_ast.h"
 #include "ast/index_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "ast/number_expr_ast.h"
 #include "ast/return_expr_ast.h"
 #include "ast/ternary_expr_ast.h"
@@ -176,14 +178,89 @@ std::string describeUnsupported(const ExprAST& expr) {
 // Deciding globals
 // -------------------------------------------------------------------
 
+/** Collect the initialization order formerly established by file merging.
+ * For example, fragments of `app` initialize together before root globals.
+ * Only top-level module fragments are grouped; their bodies retain source order.
+ * @param block Program or bundle containing retained source files.
+ * @param globals Receives globals in initialization order, including imports.
+ */
+static void collectModuleOrderedGlobals(
+    const sun::ast::BlockExprAST& block,
+    std::vector<const sun::ast::VariableCreationAST*>& globals) {
+  std::vector<const ExprAST*> statements;
+  std::vector<std::vector<const sun::ast::ModuleAST*>> moduleFragments;
+  std::unordered_map<std::string, size_t> modulePositions;
+  for (const auto& node : block.getBody()) {
+    if (node->getType() != ASTNodeType::SOURCE_FILE) {
+      statements.push_back(node.get());
+      continue;
+    }
+    for (const auto& statement :
+         static_cast<const sun::ast::BlockExprAST&>(*node).getBody()) {
+      if (statement->getType() == ASTNodeType::MODULE) {
+        const auto& module = static_cast<const sun::ast::ModuleAST&>(*statement);
+        auto [position, inserted] = modulePositions.try_emplace(
+            module.getName(), moduleFragments.size());
+        if (inserted) {
+          moduleFragments.emplace_back();
+        }
+        moduleFragments[position->second].push_back(&module);
+      } else {
+        statements.push_back(statement.get());
+      }
+    }
+  }
+  const auto append = [&](const sun::ast::VariableCreationAST& global) {
+    globals.push_back(&global);
+  };
+  // Imported globals precede source initialization, as their bundle scopes did
+  // before source files were retained in the tree.
+  for (const auto* statement : statements) {
+    if (sun::ast::isImportedMoon(*statement)) {
+      collectModuleOrderedGlobals(
+          static_cast<const sun::ast::MoonScopeAST&>(*statement).getBody(),
+          globals);
+    }
+  }
+  for (const auto& fragments : moduleFragments) {
+    for (const auto* fragment : fragments) {
+      forEachGlobalDeclaration(fragment->getBody(), append);
+    }
+  }
+  for (const auto* statement : statements) {
+    switch (statement->getType()) {
+      case ASTNodeType::MODULE:
+        forEachGlobalDeclaration(
+            static_cast<const sun::ast::ModuleAST&>(*statement).getBody(), append);
+        break;
+      case ASTNodeType::MOON_SCOPE:
+        if (!sun::ast::isImportedMoon(*statement)) {
+          collectModuleOrderedGlobals(
+              static_cast<const sun::ast::MoonScopeAST&>(*statement).getBody(),
+              globals);
+        }
+        break;
+      case ASTNodeType::VARIABLE_CREATION:
+        append(static_cast<const sun::ast::VariableCreationAST&>(*statement));
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 void ConstantEvaluator::evaluateGlobals(
     const sun::ast::BlockExprAST& block,
     const GlobalInitializationObserver& observer) {
   GlobalOrder order;
-  forEachGlobalDeclaration(block,
-                           [&](const sun::ast::VariableCreationAST& global) {
-                             order.push_back(&global);
-                           });
+  if (analysis_.groupModuleInitializers) {
+    collectModuleOrderedGlobals(block, order);
+  } else {
+    forEachGlobalDeclaration(
+        block, [&](const sun::ast::VariableCreationAST& global) {
+          order.push_back(&global);
+        });
+  }
   for (const auto* global : order) {
     if (!expressionFacts_.globalInitializer(*(global))) {
       evaluateGlobalInitializer(*global);

@@ -407,8 +407,11 @@ class LibraryMetadataBuilder {
                                             statement->getSourceFileId());
       AnalysisContext::LocationGuard location(context_,
                                               statement->getLocation());
-      if (const auto* bundle =
-              dynamic_cast<const sun::ast::MoonScopeAST*>(statement.get())) {
+      if (statement->getType() == sun::ast::ASTNodeType::SOURCE_FILE) {
+        collectBlock(static_cast<const BlockExprAST&>(*statement), path, module,
+                     visibility);
+      } else if (const auto* bundle =
+                     dynamic_cast<const sun::ast::MoonScopeAST*>(statement.get())) {
         collectOwnBundle(*bundle);
       } else if (const auto* nested = dynamic_cast<const sun::ast::ModuleAST*>(
                      statement.get())) {
