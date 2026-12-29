@@ -68,8 +68,9 @@ outside this workstream.
 - `Driver::parseSourceFiles` retains one `SourceFileAST` per input file, including
   its original module fragments. The registry associates reopened fragments with
   one logical module. A source file is not an independent compilation unit.
-- `SemanticAnalyzer` prepares imports, registers declarations, resolves types and
-  signatures, checks bodies and generated specializations, and evaluates global
+- `SemanticAnalyzer` loads libraries, prepares using bindings, registers
+  declarations, resolves types and signatures, checks bodies and generated
+  specializations, and evaluates global
   initializers. Its scopes, registries, syntax preparation, and builder are mutable.
 - `SemanticUnitBuilder` publishes one immutable `SemanticUnit`. Borrow checking
   and code generation read it without retaining frontend state.
@@ -187,11 +188,11 @@ Compilation session
 Lookup of `secret` from `run` starts with local and parameter bindings, then
 consults the registry's bindings for `app`. Both declarations belong to `app`,
 so private access is allowed even though their files differ. Lookup never
-searches the other fragment's body scopes or imports. A file-local `using`
-from `first.sun` does not become visible in `second.sun`. A child module can
-read an outer module's bindings without waiting for the outer task's bodies.
-Preserve current shadowing, import precedence, ambiguity diagnostics, and
-visibility rules throughout this migration.
+searches the other fragment's body scopes or using bindings. A file-local
+`using` from `first.sun` does not become visible in `second.sun`. A child
+module can read an outer module's bindings without waiting for the outer task's
+bodies. Preserve current shadowing, import precedence, ambiguity diagnostics,
+and visibility rules throughout this migration.
 
 `LexicalScopeBindings` is lexical-only and owned by one scope. It groups lexical
 name maps, parameter bindings, and frontend declaration views. Module fragments
@@ -228,12 +229,13 @@ do not introduce generic-info tables in `TypeRegistry`.
 Concrete specialized types use the same type-registry lookup as other types.
 
 The session owns one lexical-scope tree and keeps it alive until all tasks and
-requested debug dumps finish. Establish file/module fragments, imports, and
-top-level template definition environments before dispatch, then freeze their
-lookup bindings. Workers borrow these scopes for read-only lookup. Keep
-definition-scope references in frontend construction data; canonical declaration
-records remain free of scope pointers. Use these retained scopes directly rather
-than introducing a second definition-environment representation.
+requested debug dumps finish. Establish file/module fragments, using bindings,
+and top-level template definition environments before dispatch, then freeze
+their lookup bindings. Workers borrow these scopes for read-only lookup. Keep
+definition-scope references in frontend construction data; canonical
+declaration records remain free of scope pointers. Use these retained scopes
+directly rather than introducing a second definition-environment
+representation.
 
 Each task exclusively constructs its body and specialization scopes, but the
 session tree owns their storage. Attach new children to shared parents through a
@@ -260,12 +262,12 @@ Freezing bindings does not prohibit synchronized attachment of new child scopes.
 
 Enforce this boundary in scope APIs before enabling workers. Separate read-only
 navigation from creation, including file/fragment and declaration parameter
-scope lookup. A read must not lazily add children, bindings, imports, or caches
-to a shared scope. Prepare shared file/module indexes before dispatch. Reject
-mutations of published lookup bindings, permit only one task to construct each
-body scope, and synchronize child attachment. Registry-backed lookup still
-requires synchronized contract publication; freezing a scope's bindings does
-not freeze its registry.
+scope lookup. A read must not lazily add children, name bindings, using
+bindings, or caches to a shared scope. Prepare shared file/module indexes
+before dispatch. Reject mutations of published lookup bindings, permit only one
+task to construct each body scope, and synchronize child attachment.
+Registry-backed lookup still requires synchronized contract publication;
+freezing a scope's bindings does not freeze its registry.
 
 Each task has a private `AnalysisContext` holding its current scope, class,
 source location, and analysis flags, plus private expression facts, temporary
@@ -276,14 +278,14 @@ threads; one worker may execute several tasks over time. Each context is used
 by only one task at a time. Body analysis remains synchronous.
 
 The starting lexical environment identifies the module of the code being
-analyzed and its imports. Preserve that environment's access rules while probing
-qualified names or imported modules; finding a candidate in another module
-must not grant that module's private privileges. A specialization retains its
-definition's file/fragment and parameter environment regardless of the calling
-module. Diagnostics still retain source locations, and contract reads still
-need session registry access. The current explicit `AccessContext` parameter
-is an intermediate compatibility boundary, not a requirement to keep active-file
-import filtering after lexical environments carry that information.
+analyzed and its using bindings. Preserve that environment's access rules while
+probing qualified names or imported modules; finding a candidate in another
+module must not grant that module's private privileges. A specialization
+retains its definition's file/fragment and parameter environment regardless of
+the calling module. Diagnostics still retain source locations, and contract
+reads still need session registry access. The current explicit `AccessContext`
+parameter is an intermediate compatibility boundary, not a requirement to keep
+active-file import filtering after lexical environments carry that information.
 
 Register source-visible module bindings explicitly during declaration
 preparation and freeze those bindings before body dispatch. Reserving or
@@ -486,23 +488,24 @@ declaration records. Their `NominalType` views borrow those records rather than
 owning separate definitions. Publication retains detached ID-based records and
 rejects mutable frontend data. Structural types remain independent type descriptions.
 
-Concrete source classes now complete interface conformance and inherited default
-method signatures during collection, or when their pending constants resolve.
-Same-module source partial methods join the primary definition before collection;
-their signatures and bodies retain their original file imports. Earlier bodies
-can call later classes' default and partial methods using the prepared records.
-Covariant returns resolve the returned class's declared interface claims without
-checking its bodies. Partial declarations must belong to the primary class's
-logical module. Reopened fragments and separate files can contribute methods;
-nested or unrelated modules and consumers of imported classes cannot. Collection
-rejects these invalid targets before merging their methods. Regression coverage
-includes module ownership, imported targets, reopened fragments, per-file imports,
-and pending same-module signatures. Source merging also handles generic primary
-definitions before specialization. Local classes retain synchronous body-time
-extension checking; there is no pending-extension queue. Moon export retains the completed primary
-class and omits the merged partial syntax and its separate declaration record.
-Validation: the compiler build, focused regressions, and the full CTest
-suite passed; six tests were skipped and two disabled.
+Concrete source classes now complete interface conformance and inherited
+default method signatures during collection, or when their pending constants
+resolve. Same-module source partial methods join the primary definition before
+collection; their signatures and bodies retain their original file using
+bindings. Earlier bodies can call later classes' default and partial methods
+using the prepared records. Covariant returns resolve the returned class's
+declared interface claims without checking its bodies. Partial declarations
+must belong to the primary class's logical module. Reopened fragments and
+separate files can contribute methods; nested or unrelated modules and
+consumers of imported classes cannot. Collection rejects these invalid targets
+before merging their methods. Regression coverage includes module ownership,
+imported targets, reopened fragments, per-file using bindings, and pending
+same-module signatures. Source merging also handles generic primary definitions
+before specialization. Local classes retain synchronous body-time extension
+checking; there is no pending-extension queue. Moon export retains the
+completed primary class and omits the merged partial syntax and its separate
+declaration record. Validation: the compiler build, focused regressions, and
+the full CTest suite passed; six tests were skipped and two disabled.
 
 Class shape preparation lives in lazily allocated frontend construction data
 owned by semantic analysis state, with explicit unprepared, preparing, ready,
@@ -589,11 +592,11 @@ Constant dependency collection now follows concrete enum payloads through one
 scope-tree lookup shared with the existing type-specific lookups. The result
 supplies the registered identity, declaration kind, retained syntax, and
 definition scope without requiring a resolved type object. Aliases and type
-parameters stop the search at their binding; imports retain their source names,
-file boundaries, and visibility checks. Regressions cover pending enum payloads,
-definition-site constants, reserved identities without type objects, shadowing,
-aliases, and imports. This extends serial dependency coverage; the immutable
-contract boundary and module workers remain unfinished.
+parameters stop the search at their binding; using bindings retain their source
+names, file boundaries, and visibility checks. Regressions cover pending enum
+payloads, definition-site constants, reserved identities without type objects,
+shadowing, aliases, and using bindings. This extends serial dependency
+coverage; the immutable contract boundary and module workers remain unfinished.
 
 Immediate and deferred contract resolution now retain original failures by
 declaration identity. Completed and failed tasks leave the pending map, and the
@@ -721,7 +724,7 @@ Complete this migration serially before enabling concurrent body analysis:
    contracts, that ready lookups reuse the registry's canonical view, and that
    shadowing, visibility, imported types, and specialization lookup are preserved.
 3. Preserve a lexical environment for each source file/module fragment through
-   parsing, reopening, imports, and program assembly. Logical modules remain the
+   parsing, reopening, using-statement binding, and program assembly. Logical modules remain the
    compilation units; preserving fragments must not duplicate their declarations
    or change source ordering. Introduce invisible file/fragment `LexicalScope`
    records linked to registry module local IDs, with existing file-local import
@@ -733,7 +736,7 @@ Complete this migration serially before enabling concurrent body analysis:
    dumps. Keep private access based on the module of the analyzed code while
    searching another module's bindings.
 5. Establish the shared lexical lookup environments before dispatch and freeze
-   their bindings and imports. Retain all scopes in one session-owned tree.
+   their name and using bindings. Retain all scopes in one session-owned tree.
    Synchronize child attachment and child-list snapshots; each new body or
    specialization scope has one constructing task. Keep file/module indexes
    prepared and read-only during body analysis. Traverse scope contents for
@@ -829,9 +832,9 @@ worker's analyzer. Buffer diagnostics and report them in stable source order.
 Build on the registry binding and lexical-fragment migration. Scope entry/exit
 changes only the task context. Each new body scope has one writer and is
 retained beneath its lexical parent through synchronized child attachment in
-the session tree. Module lookup reads registry bindings; imports come from the
-prepared lexical environment. Specialization scopes attach beneath their
-definition environment while their requesting task alone constructs them.
+the session tree. Module lookup reads registry bindings; using bindings come
+from the prepared lexical environment. Specialization scopes attach beneath
+their definition environment while their requesting task alone constructs them.
 Dump the retained tree after workers join, associating specialization scopes
 with their definition-owner module.
 
@@ -933,11 +936,11 @@ native-compilation, and Moon/ABI suites. Each test should prove one behavior:
 - Reopened and nested modules across files, file-local using statements, root declarations,
   forward references, mutual calls, and actual type/constant dependency cycles.
 - Inner-module lookup of outer types while the outer module's body task is
-  unfinished, preserving private-name access rules, shadowing, and per-file imports.
+  unfinished, preserving private-name access rules, shadowing, and per-file using bindings.
 - Registry module-binding lookup with overloads, repeated registrations,
   conflicting names, import reuse, and isolated copies/snapshots. Generated
   declaration reservation must not create source-visible module names.
-- Private names shared across files in one module, while file-local imports
+- Private names shared across files in one module, while file-local using bindings
   remain isolated. Preserve same-file reopened-fragment import extent and
   source order when retaining fragments through AST merging.
 - Private scope ownership and independent `currentScope_` values, including
@@ -1013,16 +1016,16 @@ full 288-build cross-language suite for milestones.
 
 Report elapsed medians/ranges, CPU time, peak memory, semantic task counts,
 effective workers, serial contract work, specialization requests/deduplication,
-registry contention, contract publication waits, worker idle time, pending declaration and prerequisite body
-counts, native-unit counts, preparation time,
+registry contention, contract publication waits, worker idle time, pending
+declaration and prerequisite body counts, native-unit counts, preparation time,
 executable size, and runtime checks. Include a large module, many tiny modules,
-and skewed module sizes to expose the limits of module-level concurrency. Include
-small programs, `sun_ui`, `sun_plot`, and the benchmark runner as real-program checks.
-For the scope migration, measure many reopened fragments and many file-local
-imports: count scope allocations, retained memory, and lookup time. Check that
-fragments do not copy module declaration tables or repeatedly search the same
-module through different lookup paths.
-Measure sustained runtime workloads as well as tiny generated checksum programs.
+and skewed module sizes to expose the limits of module-level concurrency.
+Include small programs, `sun_ui`, `sun_plot`, and the benchmark runner as
+real-program checks. For the scope migration, measure many reopened fragments
+and many file-local using bindings: count scope allocations, retained memory,
+and lookup time. Check that fragments do not copy module declaration tables or
+repeatedly search the same module through different lookup paths. Measure
+sustained runtime workloads as well as tiny generated checksum programs.
 
 Use these initial engineering gates for promotion to the default; they are
 targets to validate, not predictions:
@@ -1485,7 +1488,7 @@ Scope lookup and context-dependent registration now receive an explicit
 Visibility checks, file-local using selection, callable reads, and diagnostics
 therefore use the requesting analyzer even when it enters a scope registered by
 another analyzer. Lookup helpers preserve that context while traversing lexical
-parents, imports, and qualified module names.
+parents, using bindings, and qualified module names.
 
 Regression coverage uses separate analyzers over shared bindings to check
 private access in both directions, different source files in one reopened module,
@@ -1551,7 +1554,7 @@ Each source file now owns an invisible `FileScope`, with module fragments below
 it. There is no shared module scope. Fragments of the same module share a local
 ID and borrow registry-owned analysis-time symbol tables for functions, globals,
 and nominal type views. These frontend tables are not published declaration
-records and are excluded from semantic-unit copies. Imports, parent links, and
+records and are excluded from semantic-unit copies. Using bindings, parent links, and
 lexical children belong exclusively to their fragment. Same-file reopened
 modules reuse the file's fragment, retaining existing import extent.
 
@@ -1565,17 +1568,18 @@ owner, including when a nested module is imported into a different namespace.
 
 Variable lookup accepts a name and optional diagnostic location, without
 `AccessContext`. It derives the requesting module from its lexical origin and
-keeps it while traversing imports and qualified names. The context wrapper only
-supplies the diagnostic location. `currentScope()` and `scope()` expose the
-active lexical scope directly; source-file guards select fragments on namespace
-entry, and ordinary exit follows the lexical parent. Callable and type APIs
-retain their existing context-based contract services.
+keeps it while traversing using bindings and qualified names. The context
+wrapper only supplies the diagnostic location. `currentScope()` and `scope()`
+expose the active lexical scope directly; source-file guards select fragments
+on namespace entry, and ordinary exit follows the lexical parent. Callable and
+type APIs retain their existing context-based contract services.
 
 File nodes do not affect qualified names or module privacy. Literal generated
-variadic names such as `args.0` remain lexical bindings. Focused regressions cover
-separate file imports, renamed variable imports, retained function environments,
-private variables shared across files, and denial from an unrelated module.
-The debug scope tree displays file nodes and aliases at their definition sites.
+variadic names such as `args.0` remain lexical bindings. Focused regressions
+cover separate file using bindings, renamed variable using bindings, retained
+function environments, private variables shared across files, and denial from
+an unrelated module. The debug scope tree displays file nodes and aliases at
+their definition sites.
 
 This remains serial: creating fragments and mutating registry-owned frontend
 views must finish before concurrent readers are introduced. Task-private
@@ -1583,24 +1587,27 @@ construction state and worker scheduling remain outstanding.
 
 Validation: the full build and complete CTest suite pass after this migration
 (zero failures, six skipped tests, two disabled tests). Regression coverage
-includes conflicting imports in primary and partial-class files, imported module
-aliases that change namespace depth, cross-file private access, and independent
-module fragment parents and imports. Parallel execution remains unimplemented;
-this validation establishes serial behavior, not a compilation speedup.
+includes conflicting using bindings in primary and partial-class files,
+imported module aliases that change namespace depth, cross-file private access,
+and independent module fragment parents and using bindings. Parallel execution
+remains unimplemented; this validation establishes serial behavior, not a
+compilation speedup.
 
 ### Retain lexical access origins for callable and type lookup
 
 Callable and type lookup visibility filters now retain the module local ID of
-their starting lexical scope. Traversing imports, overload candidates, or
-qualified names does not replace that origin with the supplied analyzer's active
-module. `AccessContext` still supplies callable contracts, syntax, and diagnostic
-locations. The filter requires an explicit origin; the former context-only
-constructor and unused module/file access methods on `AccessContext` are removed.
-`AnalysisContext` retains its module and file queries for other analysis work.
+their starting lexical scope. Traversing using bindings, overload candidates,
+or qualified names does not replace that origin with the supplied analyzer's
+active module. `AccessContext` still supplies callable contracts, syntax, and
+diagnostic locations. The filter requires an explicit origin; the former
+context-only constructor and unused module/file access methods on
+`AccessContext` are removed. `AnalysisContext` retains its module and file
+queries for other analysis work.
 
-Renamed callable imports now resolve overloads using the binding's source name,
-including the alternative-argument matching pass. Separate retained file fragments
-continue to select their own imports even while a different file is active.
+Renamed callable using bindings now resolve overloads using the binding's
+source name, including the alternative-argument matching pass. Separate
+retained file fragments continue to select their own using bindings even while
+a different file is active.
 
 Regressions exercise a retained fragment with an unrelated active context and
 an unrelated fragment with a privileged active context. They cover ordinary and
@@ -1701,9 +1708,9 @@ frontend storage no longer contains a concrete callable name or signature table.
 Replacing a forward declaration with a definition preserves the candidate's
 position. Repeated registration and later forward declarations preserve the
 selected definition. The registry validates replacements before mutation, while
-scopes retain duplicate-definition and foreign-function rules. Qualified lookup,
-imports, callable-value resolution, and declaration preparation use the same
-scope APIs and retain lexical visibility origins.
+scopes retain duplicate-definition and foreign-function rules. Qualified
+lookup, using bindings, callable-value resolution, and declaration preparation
+use the same scope APIs and retain lexical visibility origins.
 
 Regression coverage checks shared module fragments, exact overload selection,
 forward replacement order, invalid replacement isolation, and published concrete
@@ -1869,7 +1876,7 @@ A focused regression checks a local class template alias in a separate context
 sharing the session. The original local name remains hidden while an explicit
 alias selects its declaration local ID. Existing tests cover
 module-fragment aliases, templates retained after local scopes close, classes
-with generic methods, imports, visibility, and specialization identity.
+with generic methods, using bindings, visibility, and specialization identity.
 
 Task-private construction contexts, independent immutable contract publication,
 synchronized registries, and concurrent module workers remain outstanding.
@@ -1899,11 +1906,11 @@ construction inputs therefore retain valid definition and parameter scopes after
 the creating context is destroyed. Scope teardown precedes registry teardown.
 Module lookup by declaration local ID uses the same session-owned root.
 
-A regression checks definition-site lookup and type parameter bindings after the
-creating context exits. The existing separate-file import regression now enters
-the shared module through normal context navigation instead of borrowing another
-context's scope pointer. Its callable and nominal lookups continue to select each
-file's imports independently.
+A regression checks definition-site lookup and type parameter bindings after
+the creating context exits. The existing separate-file import regression now
+enters the shared module through normal context navigation instead of borrowing
+another context's scope pointer. Its callable and nominal lookups continue to
+select each file's using bindings independently.
 
 This completes a serial scope-lifetime step within phase 1a. Task-private body and
 specialization subtrees, isolated frontend construction data, independent contract
@@ -1967,7 +1974,7 @@ Compiler caching was disabled for the build.
 `getOrCreateFileScope()` explicitly retains file, module, and partial-member
 environments. `getFileScope()` now requires an existing environment and neither
 creates fragments nor registers module names. Nested modules follow their
-prepared lexical parent fragments, preserving file-specific imports and artifact
+prepared lexical parent fragments, preserving file-specific using bindings and artifact
 boundaries. `getModuleScope()` reads only direct retained module fragments.
 
 `enterOrCreateModuleScope()` creates and enters modules during registration.
@@ -2136,3 +2143,38 @@ Validation after cleanup: the full build, eight focused checks, and complete CTe
 with zero failures, six skipped tests, and two disabled tests. Focused checks
 ran inside the sandbox; native linking and the full suite used access outside
 it. Compiler caching was disabled for the build.
+
+
+### Freeze prepared using bindings before body analysis
+
+Using statements and resolved using bindings are private to each lexical scope.
+Context registration delegates to guarded scope APIs, and lookup reads const
+bindings. `analyzeBodies()` freezes using bindings across the retained tree
+before specialization draining or ordinary body analysis. New using bindings in
+those scopes fail without changing storage. Repeated registration of an
+identical using binding is read-only, preserving later passes that revisit
+using statements.
+
+Freezing requires exclusive access and visits currently retained descendants.
+It allows synchronized child attachment; newly constructed body and
+specialization scopes can prepare their own using bindings until explicitly
+frozen. It does not publish registry contracts or authorize concurrent
+scope-content reads.
+
+Regressions check the body-entry boundary, unchanged lookup after rejected
+writes, idempotent registration, and independent construction of child using
+bindings followed by recursive freezing. Guards for remaining lexical and
+module bindings, frozen file/module indexes, isolated construction data,
+synchronized registry publication, and module workers remain outstanding. This
+is a serial boundary enforcement step within phase 1a; no compilation speedup
+has been measured.
+
+Review cleanup removes an unnecessary test module and repeated child-scope
+assertions, clarifies freeze diagnostics, and replaces stale pass-number comments
+with the API's documented behavior. Using-binding terminology and documentation
+wrapping are consistent across the affected scope and formatter code.
+
+Validation: the full build, four focused regressions, and complete CTest suite
+pass with zero failures, six skipped tests, and two disabled tests. Focused checks
+ran inside the sandbox; native linking and the full suite used access outside it.
+Compiler caching was disabled for the build.

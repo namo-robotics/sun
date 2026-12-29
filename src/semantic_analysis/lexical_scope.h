@@ -277,7 +277,8 @@ struct TypeDeclarationLookup {
  * Lookups filter out symbols the asking code may not see (see
  * src/semantic_analysis/visibility.h). Each caller supplies its AccessContext
  * for callable contracts and diagnostics. Scope lookups derive visibility and
- * imports from their lexical origin. For example, a retained function scope
+ * using bindings from their lexical origin. For example, a retained function
+ * scope
  * keeps its definition environment when another analyzer reads it.
  * ===================================================================
  */
@@ -318,7 +319,7 @@ struct LexicalScopeBindings {
 /** Registry-owned frontend views shared by a module's lexical fragments.
  * These tables support the remaining frontend lookup paths; canonical name
  * bindings remain in the registry's module-name index. They contain no lexical
- * names, imports, or children and are excluded from published units.
+ * names, using bindings, or children and are excluded from published units.
  */
 struct ModuleFrontendBindings {
   /** Prepared variable views keyed by local ID; names live in the registry. */
@@ -329,7 +330,8 @@ struct ModuleFrontendBindings {
 
 /** A lexical environment with name lookup and retained child scopes.
  * Module fragments borrow shared registry tables; local scopes own their
- * tables. Parent links and imports always belong to this lexical environment.
+ * tables. Parent links and using bindings always belong to this lexical
+ * environment.
  */
 struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /** Owned lexical names, constructed before the lookup references below. */
@@ -351,8 +353,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::map<std::string, LifetimeUse>& lifetimeParameters;
 
   std::map<std::string, sun::types::TypePtr> narrowedTypes;
-  std::vector<UsingStatementInfo> usingStatements;
-  std::vector<UsingBinding> usingBindings;
   // Parent scope pointer (tree structure)
   LexicalScope* parent = nullptr;
   // True if this scope was loaded from an external .moon file
@@ -362,6 +362,10 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
+  std::vector<UsingStatementInfo> usingStatements_;
+  std::vector<UsingBinding> usingBindings_;
+  bool usingBindingsFrozen_ = false;
+
   /** Protects child attachment and snapshots, not the contents of a child. */
   mutable std::mutex childrenMutex_;
   /** Session-owned children, each constructed by one analysis task. */
@@ -394,6 +398,32 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   LexicalScope(const LexicalScope&) = delete;
   /** Scopes cannot replace their identity or owned lexical environment. */
   LexicalScope& operator=(const LexicalScope&) = delete;
+
+  /** Read using bindings prepared in this scope without permitting mutation. */
+  const std::vector<UsingBinding>& getUsingBindings() const {
+    return usingBindings_;
+  }
+
+  /** Record a using statement for metadata, allowing an identical existing
+   * entry.
+   * @param statement Using statement to retain; a new entry fails after freezing.
+   */
+  void addUsingStatement(const UsingStatementInfo& statement);
+
+  /** Record a resolved using binding, allowing an identical existing entry.
+   * @param binding Using binding to retain; a new entry fails after freezing.
+   */
+  void addUsingBinding(const UsingBinding& binding);
+
+  /** Freeze using statements and bindings in this scope and retained
+   * descendants.
+   * For example, body analysis first freezes the prepared scope tree.
+   * Call only with exclusive access to scope contents, before worker dispatch.
+   * This neither publishes registry contracts nor freezes other bindings.
+   * Later child attachment remains allowed; new children construct their own
+   * using bindings until explicitly frozen. Repeated freezing is harmless.
+   */
+  void freezeUsingBindings();
 
   /** Attach a task's new scope to the session tree with synchronized retention.
    * For example, two tasks can attach distinct specialization scopes beneath
@@ -526,7 +556,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
   /** Read concrete overloads in this environment in registration order.
    * For example, reopened fragments read the same registry bindings.
-   * @param name Source name to select without following imports or parents.
+   * @param name Source name to select without following using bindings or
+   * parents.
    * @return Independent list of concrete callable declaration local IDs.
    */
   std::vector<DeclarationId> findFunctions(const std::string& name) const;
@@ -677,7 +708,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * Searches lexical scopes, transparent imports, and file-local bindings;
    * aliases and type parameters stop lookup at their defining scope.
    * @param context Requesting analysis context supplying visibility and file
-   * imports.
+   * using bindings.
    * @param name Unqualified or module-qualified source name.
    * @param analysis Owning frontend state containing syntax and defining
    * scopes.
@@ -851,7 +882,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
 };
 
 /** Retains source-file identity without introducing a namespace or access
- * boundary. Namespace fragments own file-local imports. Member fragments
+ * boundary. Namespace fragments own file-local using bindings. Member fragments
  * preserve the source file of partial declarations and inherit their class's
  * lexical bindings.
  */

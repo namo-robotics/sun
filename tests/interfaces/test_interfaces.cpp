@@ -18,7 +18,7 @@ using sun::driver::analyzeString;
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;
 
-/** Collected extension signatures and bodies retain their file imports. */
+/** Collected extension signatures and bodies retain their file-local using bindings. */
 TEST(Interfaces, partial_contract_preserves_file_imports) {
   sun::driver::compileFiles({"tests/programs/partial_contract_primary.sun",
                              "tests/programs/partial_contract_extension.sun"});

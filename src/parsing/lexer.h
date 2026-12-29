@@ -32,7 +32,7 @@ enum class TokenKind {
   VAR,
   MANIFEST,      // manifest keyword for module metadata
   MODULE,        // module keyword (preferred over namespace)
-  USING,         // using keyword for namespace imports
+  USING,         // using keyword for name lookup bindings
   EXCEPTION,     // bounded exception declaration
   CLASS,         // class keyword
   PARTIAL,       // partial keyword for class extensions

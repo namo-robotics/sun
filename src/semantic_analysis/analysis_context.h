@@ -206,7 +206,8 @@ class AnalysisContext : public AccessContext {
   /** The scope currently being analyzed. */
   LexicalScope *scope() const { return currentScope_; }
 
-  /** Access the current lexical environment, including its file-local imports.
+  /** Access the current lexical environment, including its file-local using
+   * bindings.
    */
   LexicalScope &currentScope() { return *currentScope_; }
 

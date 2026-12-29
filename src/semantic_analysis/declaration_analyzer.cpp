@@ -277,7 +277,7 @@ void DeclarationAnalyzer::collectDeclarations(BlockExprAST& block) {
 
 void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
   // Bind this block's using statements before anything in it is resolved.
-  // Module-level imports apply throughout their file or module environment.
+  // Module-level using statements apply throughout their file or module environment.
   // Bind them before checking contracts, regardless of their written position.
   // Type registration already created every module scope.
   for (const auto& expr : block.getBody()) {
@@ -1162,7 +1162,7 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
       return;
     }
     bool imported = false;
-    for (const auto& binding : scope->usingBindings) {
+    for (const auto& binding : scope->getUsingBindings()) {
       if (binding.sourceScope &&
           (binding.isWildcard || binding.localName == name)) {
         imported |=

@@ -166,7 +166,7 @@ class InterfaceAnalyzer {
       const sun::types::InterfaceMethod &interfaceMethod);
 
   /** Retain default syntax and its definition environment for later checking.
-   * For example, a default keeps its interface's imports on a concrete
+   * For example, a default keeps its interface's using bindings on a concrete
    * receiver. Imported concrete defaults need no local clone.
    * @param classDef Class syntax receiving the cloned method when needed.
    * @param classType Class owning the generated declaration.

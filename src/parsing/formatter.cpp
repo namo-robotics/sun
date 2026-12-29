@@ -149,7 +149,7 @@ class Formatter {
       statements.push_back({body[i].get(), std::move(out_)});
       out_.clear();
     }
-    /** Groups imports before ordinary declarations and manifests after them. */
+    /** Groups using statements before ordinary declarations and manifests after them. */
     const auto rank = [](const Statement& statement) {
       if (statement.node->getType() == ASTNodeType::USING) {
         return 0;

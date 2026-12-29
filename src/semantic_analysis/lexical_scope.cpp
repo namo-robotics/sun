@@ -74,6 +74,44 @@ void LexicalScope::retainChild(std::shared_ptr<LexicalScope> child) {
   child->parent = this;
 }
 
+void LexicalScope::addUsingStatement(const UsingStatementInfo& statement) {
+  for (const auto& existing : usingStatements_) {
+    if (existing.namespacePath == statement.namespacePath &&
+        existing.target == statement.target) {
+      return;
+    }
+  }
+  if (usingBindingsFrozen_) {
+    logAndThrowError("Cannot add a using statement after using bindings are frozen");
+  }
+  usingStatements_.push_back(statement);
+}
+
+void LexicalScope::addUsingBinding(const UsingBinding& binding) {
+  for (const auto& existing : usingBindings_) {
+    if (existing.sourceScope == binding.sourceScope &&
+        existing.isWildcard == binding.isWildcard &&
+        existing.localName == binding.localName &&
+        existing.sourceName == binding.sourceName) {
+      return;
+    }
+  }
+  if (usingBindingsFrozen_) {
+    logAndThrowError("Cannot add a using binding after using bindings are frozen");
+  }
+  usingBindings_.push_back(binding);
+}
+
+void LexicalScope::freezeUsingBindings() {
+  usingBindingsFrozen_ = true;
+  for (const auto& [name, module] : childModules_) {
+    module->freezeUsingBindings();
+  }
+  for (const auto& child : getChildrenSnapshot()) {
+    child->freezeUsingBindings();
+  }
+}
+
 ModuleScope::ModuleScope(DeclarationRegistry& declarations,
                          const TypeRegistry& types, DeclarationId module,
                          SourceFileId file)
@@ -253,7 +291,7 @@ LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
   std::shared_ptr<LexicalScope> retained;
   if (isMemberEnvironment) {
     // Partial members keep their class and parameter bindings, but inherit
-    // imports from their own file's namespace fragment.
+    // using bindings from their own file's namespace fragment.
     switch (getType()) {
       case ScopeType::Class: {
         auto fragment = std::make_shared<ClassScope>(declarations_, types_);
@@ -673,7 +711,7 @@ DottedName splitDotted(const std::string& name) {
   return {name.substr(0, lastDot), name.substr(lastDot + 1)};
 }
 
-/** Search lexical scopes and imports with one name-aware probe.
+/** Search lexical scopes, imported library scopes, and using bindings.
  * For example, a using binding named Local probes its source declaration's
  * name. The probe decides whether a binding is accessible and ready for its
  * caller.
@@ -703,7 +741,7 @@ Result findInScopeChain(Scope* start, const std::string& name, Probe probe) {
         }
       }
     }
-    for (const auto& binding : scope->usingBindings) {
+    for (const auto& binding : scope->getUsingBindings()) {
       if (binding.sourceScope &&
           (binding.isWildcard || binding.localName == name)) {
         if (auto result =
@@ -1135,7 +1173,7 @@ VariableInfo* LexicalScope::lookupVariable(
           }
         }
       }
-      for (const auto& binding : scope->usingBindings) {
+      for (const auto& binding : scope->getUsingBindings()) {
         if (binding.sourceScope &&
             (binding.isWildcard || binding.localName == name)) {
           if (auto* variable =
@@ -1207,7 +1245,7 @@ UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
         return unanalyzed;
       }
     }
-    for (const auto& binding : scope->usingBindings) {
+    for (const auto& binding : scope->getUsingBindings()) {
       if (!binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
         continue;
@@ -1252,7 +1290,7 @@ DeclarationId LexicalScope::lookupGenericFunction(
         }
       }
     }
-    for (const auto& binding : scope->usingBindings) {
+    for (const auto& binding : scope->getUsingBindings()) {
       if (!binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
         continue;
@@ -1301,7 +1339,7 @@ std::vector<DeclarationId> LexicalScope::getAllFunctions(
         }
       }
     }
-    for (const auto& binding : s->usingBindings) {
+    for (const auto& binding : s->getUsingBindings()) {
       if (!binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
         continue;
@@ -1454,7 +1492,7 @@ std::optional<DeclarationId> LexicalScope::lookupFunction(
         }
       }
     }
-    for (const auto& binding : s->usingBindings) {
+    for (const auto& binding : s->getUsingBindings()) {
       if (!binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
         continue;
@@ -1573,7 +1611,7 @@ LexicalScope* LexicalScope::lookupModuleScope(
 std::vector<UsingStatementInfo> LexicalScope::getActiveUsingStatements() const {
   std::vector<UsingStatementInfo> result;
   for (auto* s = this; s != nullptr; s = s->parent) {
-    for (const auto& statement : s->usingStatements) {
+    for (const auto& statement : s->usingStatements_) {
       result.push_back(statement);
     }
   }
@@ -1714,7 +1752,7 @@ std::vector<LexicalScope*> LexicalScope::collectModuleScopes(
         addUnique(scope);
       }
 
-      for (const auto& binding : s->usingBindings) {
+      for (const auto& binding : s->getUsingBindings()) {
         if (!binding.sourceScope || !binding.isWildcard) {
           continue;
         }

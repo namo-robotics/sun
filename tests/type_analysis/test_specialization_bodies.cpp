@@ -2043,8 +2043,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
             "A.hidden");
   {
     AnalysisContext::ScopeSwitchGuard privilegedServices(context, scopeA);
-    scopeB->usingBindings.push_back(UsingBinding::wildcard(scopeA));
-    scopeB->usingStatements.emplace_back("A", "*");
+    scopeB->addUsingBinding(UsingBinding::wildcard(scopeA));
+    scopeB->addUsingStatement(UsingStatementInfo("A", "*"));
     EXPECT_THROW(scopeB->lookupFunction(context, "hidden", {}),
                  sun::support::SunError);
     EXPECT_THROW(scopeB->lookupQualifiedFunction(context, "A.hidden"),
@@ -2062,7 +2062,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   }
 }
 
-/** Renamed imports select overloads by source name in both matching passes. */
+/** Renamed using bindings select overloads by source name in both matching
+ * passes. */
 TEST_F(TypeAnalysis_SpecializationBodies, RenamedCallableImportsSelectOverloads) {
   prepare(R"(
     /** Supplies the imported overloads. */
@@ -2080,7 +2081,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RenamedCallableImportsSelectOverloads)
   auto* target = context.lookupModuleScope("Target");
   ASSERT_NE(source, nullptr);
   ASSERT_NE(target, nullptr);
-  target->usingBindings.emplace_back("local", source, "value");
+  target->addUsingBinding(UsingBinding("local", source, "value"));
   const std::vector<FunctionArgumentType> exact{{Types::Int32(), {}}};
   const std::vector<FunctionArgumentType> alternative{
       {Types::Int64(), {Types::Int16()}}};
@@ -2092,6 +2093,52 @@ TEST_F(TypeAnalysis_SpecializationBodies, RenamedCallableImportsSelectOverloads)
   EXPECT_EQ(context.readCallable(*exactCall).returnType, Types::Int32());
   EXPECT_EQ(context.readCallable(*alternativeCall).returnType, Types::Int16());
   EXPECT_FALSE(target->lookupFunction(context, "value", exact));
+}
+
+/** Body entry freezes prepared using bindings while repeated binding stays
+ * read-only. */
+TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesPreparedUsingBindings) {
+  parse(R"(
+    module Source {
+      /** Imported contract used after freezing. */
+      public function value() i32 { return 1; }
+    }
+    module Target { using Source; }
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* source = context.lookupModuleScope("Source");
+  auto* target = context.lookupModuleScope("Target");
+  ASSERT_NE(source, nullptr);
+  ASSERT_NE(target, nullptr);
+  const auto selected = target->lookupFunction(context, "value", {});
+  ASSERT_TRUE(selected);
+  AnalysisContext::ScopeSwitchGuard scope(context, target);
+  EXPECT_NO_THROW(context.addUsingBinding(UsingBinding::wildcard(source)));
+  EXPECT_NO_THROW(context.addUsingStatement(UsingStatementInfo("Source", "*")));
+  EXPECT_THROW(context.addUsingBinding(UsingBinding("alias", source, "value")),
+               sun::support::SunError);
+  EXPECT_THROW(context.addUsingStatement(UsingStatementInfo("Source", "value")),
+               sun::support::SunError);
+  EXPECT_EQ(target->getUsingBindings().size(), 1u);
+  EXPECT_EQ(target->getActiveUsingStatements().size(), 1u);
+  EXPECT_EQ(target->lookupFunction(context, "value", {}), selected);
+}
+
+/** Frozen parents can retain children that construct independent using
+ * bindings. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FrozenUsingBindingsPermitChildConstruction) {
+  auto& parent = context.currentScope();
+  parent.freezeUsingBindings();
+  auto child = std::make_shared<BlockScope>(results->declarationRegistry,
+                                            *results->types);
+  parent.retainChild(child);
+  const auto binding = UsingBinding::wildcard(&parent);
+  EXPECT_NO_THROW(child->addUsingBinding(binding));
+  EXPECT_TRUE(parent.getUsingBindings().empty());
+  parent.freezeUsingBindings();
+  EXPECT_THROW(child->addUsingBinding(UsingBinding("alias", &parent, "value")),
+               sun::support::SunError);
 }
 
 /** Reopened module bindings select the requesting analyzer's source file. */
@@ -2150,7 +2197,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
   EXPECT_EQ(context.currentSourceFileId(), 11u);
 }
 
-/** Retained file environments select imports without an active access context.
+/** Retained file environments select using bindings without an active access
+ * context.
  */
 TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   parse(R"(
@@ -2158,7 +2206,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
     module First { public var value: i32 = 1; }
     /** Second file's imported value. */
     module Second { public var value: i64 = 3; }
-    /** Reopened namespace with file-specific imports. */
+    /** Reopened namespace with file-specific using bindings. */
     module Shared {}
   )");
   const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
@@ -2203,7 +2251,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   EXPECT_EQ(secondFile.lookupVariable("local"),
             second->lookupVariable("value"));
   EXPECT_EQ(body->lookupVariable("local"), first->lookupVariable("value"));
-  EXPECT_TRUE(shared->usingBindings.empty());
+  EXPECT_TRUE(shared->getUsingBindings().empty());
 }
 
 /** File boundaries preserve module privacy and retained definition origins. */

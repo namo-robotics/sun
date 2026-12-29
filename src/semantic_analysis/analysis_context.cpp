@@ -640,27 +640,11 @@ QualifiedName AnalysisContext::resolveNameWithUsings(
 }
 
 void AnalysisContext::addUsingStatement(const UsingStatementInfo& statement) {
-  // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope().usingStatements) {
-    if (existing.namespacePath == statement.namespacePath &&
-        existing.target == statement.target) {
-      return;
-    }
-  }
-  currentScope().usingStatements.push_back(statement);
+  currentScope().addUsingStatement(statement);
 }
 
 void AnalysisContext::addUsingBinding(const UsingBinding& binding) {
-  // Skip if already present (idempotent for Pass 1 + Pass 2 double-processing)
-  for (const auto& existing : currentScope().usingBindings) {
-    if (existing.sourceScope == binding.sourceScope &&
-        existing.isWildcard == binding.isWildcard &&
-        existing.localName == binding.localName &&
-        existing.sourceName == binding.sourceName) {
-      return;
-    }
-  }
-  currentScope().usingBindings.push_back(binding);
+  currentScope().addUsingBinding(binding);
 }
 
 std::shared_ptr<ClassType> AnalysisContext::lookupClass(

@@ -192,11 +192,19 @@ module's task checks it. Scope ancestry does not grant another task write access
 
 Child collections are private. `retainChild()` synchronizes attachment with a
 per-parent mutex and establishes the parent link before releasing the lock.
-`getChildrenSnapshot()` returns a snapshot of retained child references. This protects
-collection access, not mutable child contents; debug dumps run after analysis
-finishes. Existing file and module preparation calls reuse retained scopes
-without rewriting structural indexes. File/module preparation remains serial.
-Shared binding/import guards, task-private construction data, and synchronized
+`getChildrenSnapshot()` returns a snapshot of retained child references. This
+protects collection access, not mutable child contents; debug dumps run after
+analysis finishes. Existing file and module preparation calls reuse retained
+scopes without rewriting structural indexes. File/module preparation remains
+serial. Before body analysis drains specializations, `freezeUsingBindings()`
+freezes using bindings in every retained scope. Using statement and binding
+storage is private; lookup receives const bindings, and registration rejects
+new entries after freezing. Repeated registration of an identical using binding
+remains a read-only operation. Freezing requires exclusive access to scope
+contents; it is not a concurrent publication operation. New child scopes can
+still construct their own using bindings until explicitly frozen.
+
+Guards for other lookup bindings, task-private construction data, and synchronized
 registry publication are still required before enabling body workers.
 
 ### LexicalScope
@@ -221,28 +229,28 @@ from module or lexical bindings, then reads the canonical view from the borrowed
 `TypeRegistry`. Its non-creating reads distinguish identity lookup from resolved
 declaration contracts; scopes retain no concrete nominal view maps.
 
-Generic nominal lookup returns declaration local IDs, selected using the record's
-kind and type binders. Concrete classes with generic methods retain that fact on
-the class record. There are no separate `Generic*Info` views or template tables.
-Specialization reads borrowed syntax and retained definition scopes from
-`AnalysisState::declarations`, whose `DeclarationConstructionData` already
-owns those references. Source constraints come from that syntax, and source names
-use the existing declaration naming facts. These frontend inputs stay outside
-published declaration records. Symbol queries use the same scope lookup APIs.
-Module storage contains no lexical name maps, imports, parents, or
-children and is excluded from published units. Canonical module names continue
-to use the registry's module-name index. Definitions and function scopes retain
-their defining fragment, including when another analyzer performs deferred work.
-Partial-class members retain their source file while preserving the enclosing
-class and parameter environment.
+Generic nominal lookup returns declaration local IDs, selected using the
+record's kind and type binders. Concrete classes with generic methods retain
+that fact on the class record. There are no separate `Generic*Info` views or
+template tables. Specialization reads borrowed syntax and retained definition
+scopes from `AnalysisState::declarations`, whose `DeclarationConstructionData`
+already owns those references. Source constraints come from that syntax, and
+source names use the existing declaration naming facts. These frontend inputs
+stay outside published declaration records. Symbol queries use the same scope
+lookup APIs. Module storage contains no lexical name maps, using bindings,
+parents, or children and is excluded from published units. Canonical module
+names continue to use the registry's module-name index. Definitions and
+function scopes retain their defining fragment, including when another analyzer
+performs deferred work. Partial-class members retain their source file while
+preserving the enclosing class and parameter environment.
 
 `currentScope().lookupVariable(name)` derives the requesting module and file from
-its starting scope. It keeps that origin while following imports or resolving a
+its starting scope. It keeps that origin while following using bindings or resolving a
 qualified name. A use-site location is optional for diagnostics; the context's
 `lookupVariable` wrapper supplies it. Internal variadic names such as `args.0`
 remain literal lexical bindings. Callable and type APIs still use `AccessContext`
 for contract, syntax, and diagnostic services; their visibility filters retain
-the lexical lookup origin independently of that context. Renamed callable imports
+the lexical lookup origin independently of that context. Renamed callable using bindings
 select overloads using the source name in their retained using binding.
 
 `AnalysisContext::currentScope()` and `scope()` return the active lexical scope
@@ -255,7 +263,7 @@ Ordinary scope exit follows the parent link. File nodes do not contribute
 to qualified names or private access rules. Module navigation resolves shared
 module identities through the registry and selects a retained fragment, while
 name lookup reads that module's shared bindings. It never searches another
-fragment's imports or body scopes. Scopes do not retain an analyzer, and name
+fragment's using bindings or body scopes. Scopes do not retain an analyzer, and name
 lookup remains in scopes.
 
 Declaration parameter scopes bind lifetime names to their declaration local IDs
