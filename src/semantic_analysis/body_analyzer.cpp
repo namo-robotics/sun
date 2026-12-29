@@ -809,12 +809,11 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
       ctx_.state().getCallableParamTypes(declaration));
 
   const auto scopeReturnType = resolveFunctionBodyReturnType(func);
+  enterGenericParameterScope(proto);
   ctx_.enterFunctionScope(funcSig, ctx_.expressionFacts().name(proto),
                           proto.canThrow(), scopeReturnType);
 
   declareReceiver(func);
-
-  declareGenericParameters(proto);
 
   // Field defaults see the definition scope and this, before parameters exist.
   analyzeFieldInitializers(func);
@@ -830,8 +829,6 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
     checkAllPathsReturn(ctx_.expressionFacts(), proto, func.getBody(),
                         scopeReturnType, func.getLocation());
   }
-
-  ctx_.exitScope();
 }
 
 bool BodyAnalyzer::requiresFunctionBodyAnalysis(
@@ -925,26 +922,24 @@ void BodyAnalyzer::declareReceiver(const sun::ast::FunctionAST& func) {
   }
 }
 
-void BodyAnalyzer::declareGenericParameters(const PrototypeAST& proto) {
-  // If this is a generic function/method, bind each type parameter to itself
-  // so the body can be analyzed before any specialization exists. The binding
-  // carries the parameter's constraint, which is what lets `<T: IShape>` reach
-  // IShape's members on a value of type T (see inferMemberAccessType).
-  if (proto.isGeneric()) {
-    std::vector<std::string> typeParams;
-    std::vector<TypePtr> typeParamTypes;
-    for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
-      const auto& tp = proto.getTypeParameters()[i];
-      typeParams.push_back(tp.name);
-      typeParamTypes.push_back(sun::semantic_analysis::makeTypeParameter(
-          tp, ctx_.state().declarationRegistry,
-          ctx_.declarationRegistry()
-              .getSourceDeclaration(proto)
-              .getTypeParameters()
-              .at(i)));
-    }
-    ctx_.currentScope().declareTypeParameters(typeParams, typeParamTypes);
+void BodyAnalyzer::enterGenericParameterScope(const PrototypeAST& proto) {
+  if (!proto.isGeneric()) {
+    return;
   }
+  // Abstract bindings retain constraints so template bodies can use the
+  // members promised by each type parameter.
+  const auto& parameters = proto.getTypeParameters();
+  const auto& parameterIds =
+      ctx_.declarationRegistry().getSourceDeclaration(proto).getTypeParameters();
+  std::vector<std::string> names;
+  std::vector<TypePtr> types;
+  for (size_t index = 0; index < parameters.size(); ++index) {
+    names.push_back(parameters[index].name);
+    types.push_back(sun::semantic_analysis::makeTypeParameter(
+        parameters[index], ctx_.state().declarationRegistry,
+        parameterIds.at(index)));
+  }
+  ctx_.enterTypeParamScope(names, types);
 }
 
 void BodyAnalyzer::declareParameters(const PrototypeAST& proto,

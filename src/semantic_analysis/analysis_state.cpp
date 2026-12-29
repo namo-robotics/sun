@@ -143,9 +143,19 @@ LexicalScope& AnalysisState::prepareMemberDefinitionScope(
       retained = std::move(member);
       break;
     }
-    case ScopeType::Parameters:
-      retained = std::make_shared<ParameterScope>(declarationRegistry, *types);
+    case ScopeType::Parameters: {
+      const auto& source = *scope.asParameters();
+      auto parameters =
+          std::make_shared<ParameterScope>(declarationRegistry, *types);
+      for (const auto& [name, type] : source.getTypeParameters()) {
+        parameters->declareTypeParameter(name, type);
+      }
+      for (const auto& [name, lifetime] : source.getLifetimeParameters()) {
+        parameters->declareLifetimeParameter(name, lifetime);
+      }
+      retained = std::move(parameters);
       break;
+    }
     default:
       logAndThrowError(
           "Partial-member preparation requires a class or parameter scope");
@@ -153,8 +163,6 @@ LexicalScope& AnalysisState::prepareMemberDefinitionScope(
   auto& parent = prepareMemberDefinitionScope(*scope.parent, file);
   retained->scopeName = scope.scopeName;
   retained->scopePath = scope.scopePath;
-  retained->typeParameters = scope.typeParameters;
-  retained->lifetimeParameters = scope.lifetimeParameters;
   parent.retainChild(retained);
   return *retained;
 }
@@ -278,7 +286,7 @@ LexicalScope* AnalysisState::getDeclarationDefinitionScope(
   return scope;
 }
 
-LexicalScope* AnalysisState::getDeclarationParameterScope(
+ParameterScope* AnalysisState::getDeclarationParameterScope(
     DeclarationId id) const {
   auto* scope = getDeclarationConstruction(id).parameterScope;
   if (!scope) {
@@ -288,7 +296,7 @@ LexicalScope* AnalysisState::getDeclarationParameterScope(
   return scope;
 }
 
-LexicalScope* AnalysisState::prepareDeclarationParameterScope(
+ParameterScope* AnalysisState::prepareDeclarationParameterScope(
     DeclarationId id) {
   const auto& record = declarationRegistry.getDeclarationRecord(id);
   auto* definition = getDeclarationDefinitionScope(id);
@@ -301,7 +309,7 @@ LexicalScope* AnalysisState::prepareDeclarationParameterScope(
   }
   auto* scope = construction.parameterScope;
   for (const auto parameter : record.getLifetimeParameters()) {
-    scope->lifetimeParameters.insert_or_assign(
+    scope->declareLifetimeParameter(
         declarationRegistry.getDeclarationRecord(parameter).name,
         LifetimeUse{LifetimeKind::Parameter, parameter});
   }
@@ -312,7 +320,7 @@ LexicalScope* AnalysisState::prepareDeclarationParameterScope(
   if (kind == DeclarationKind::Class || kind == DeclarationKind::Interface ||
       ownerKind == DeclarationKind::Class ||
       ownerKind == DeclarationKind::Interface) {
-    scope->lifetimeParameters.insert_or_assign(
+    scope->declareLifetimeParameter(
         "this", LifetimeUse{LifetimeKind::Receiver, {}});
   }
   return scope;

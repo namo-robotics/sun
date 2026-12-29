@@ -301,8 +301,9 @@ struct AccessContext {
 };
 
 /** Names owned exclusively by one lexical environment.
- * For example, a function's parameters, local aliases, and lifetime names stay
- * in its scope. Shared module member names use registry-owned bindings.
+ * For example, a function's value parameters and local aliases stay in its
+ * scope. Type and lifetime names live in ParameterScope; shared module member
+ * names use registry-owned bindings.
  */
 struct LexicalScopeBindings {
   FunctionLookupIndex functions;
@@ -310,8 +311,6 @@ struct LexicalScopeBindings {
   std::map<std::string, DeclarationId> genericFunctions;
   std::map<std::string, DeclarationId> nominalDeclarations;
   std::map<std::string, DeclarationId> aliasDeclarations;
-  std::map<std::string, sun::types::TypePtr> typeParameters;
-  std::map<std::string, LifetimeUse> lifetimeParameters;
 };
 
 /** Registry-owned frontend views shared by a module's lexical fragments.
@@ -332,8 +331,6 @@ struct ModuleFrontendBindings {
  * environment.
  */
 struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
-  /** Owned lexical names, constructed before the lookup references below. */
-  LexicalScopeBindings bindings;
   // ===== Identification (for persistent scopes) =====
   bool isEmbeddedDependency = false;
   // Skip this bundle in transparent lookup.
@@ -345,11 +342,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool catchesExceptions = false;
   bool activeExceptionHandler = false;
   // ===== Transient state (all scopes) =====
-  std::map<std::string, sun::types::TypePtr>& typeParameters;
-  /** Lifetime names bound in this lexical scope, including a member receiver.
-   */
-  std::map<std::string, LifetimeUse>& lifetimeParameters;
-
   std::map<std::string, sun::types::TypePtr> narrowedTypes;
   // Parent scope pointer (tree structure)
   LexicalScope* parent = nullptr;
@@ -360,6 +352,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
+  /** Names owned by this lexical environment. */
+  LexicalScopeBindings bindings;
   std::vector<UsingStatementInfo> usingStatements_;
   std::vector<UsingBinding> usingBindings_;
   bool lookupBindingsFrozen_ = false;
@@ -385,7 +379,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   explicit LexicalScope(DeclarationRegistry& declarations,
                         const TypeRegistry& types);
 
-  /** Preserve scope identity and references to its owned lexical bindings. */
+  /** Preserve scope identity and its owned lexical bindings. */
   LexicalScope(const LexicalScope&) = delete;
   /** Scopes cannot replace their identity or owned lexical environment. */
   LexicalScope& operator=(const LexicalScope&) = delete;
@@ -412,7 +406,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * Existing entries remain reusable. New non-module children remain mutable
    * until frozen, but cannot add modules beneath a frozen root. The session
    * also rejects new file-index entries once its root is frozen.
-   * Other lexical bindings and registry records are not yet guarded.
+   * Type and lifetime parameter bindings are also guarded. Other lexical
+   * bindings and registry records are not yet guarded.
    * Requires exclusive access; does not publish contents to other tasks.
    */
   void freezeLookupBindings();
@@ -471,15 +466,14 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * @param name Lifetime name without the leading apostrophe.
    * @return Selected binding, or no value when the name is not in scope.
    */
-  std::optional<LifetimeUse> findLifetime(const std::string& name) const {
-    for (auto* scope = this; scope; scope = scope->parent) {
-      const auto found = scope->lifetimeParameters.find(name);
-      if (found != scope->lifetimeParameters.end()) {
-        return found->second;
-      }
-    }
-    return std::nullopt;
-  }
+  std::optional<LifetimeUse> findLifetime(const std::string& name) const;
+
+  /** Find a type parameter through this scope's lexical ancestors.
+   * For example, a method body inherits its class specialization's T binding.
+   * @param name Type parameter name to find.
+   * @return Bound type, or null when no parameter environment binds the name.
+   */
+  sun::types::TypePtr findTypeParameter(const std::string& name) const;
 
   /** Reserve a nominal name, allowing later passes to reuse the same local ID.
    * For example, class shape preparation reuses the class registered earlier;
@@ -580,9 +574,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   void setModuleVariableMetadata(const QualifiedName& qualifiedName,
                                  Visibility visibility, bool isCExtern,
                                  DeclarationId declarationId);
-  /** Bind type parameter names to concrete types in the current scope. */
-  void declareTypeParameters(const std::vector<std::string>& params,
-                             const std::vector<sun::types::TypePtr>& args);
   /** Record a variable here, checking reserved names and global shadowing.
    * For example, a mutable local uses false for both isParam and isConst.
    * A name already declared in this scope is rejected; nested scopes can
@@ -824,6 +815,10 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   InterfaceScope* asInterface();
   /** Accesses this scope as a interface scope when its kind matches. */
   const InterfaceScope* asInterface() const;
+  /** Access this scope's parameter environment when its kind matches. */
+  ParameterScope* asParameters();
+  /** Read this scope's parameter environment when its kind matches. */
+  const ParameterScope* asParameters() const;
   /** Accesses this scope as a block scope when its kind matches. */
   BlockScope* asBlock();
   /** Accesses this scope as a block scope when its kind matches. */
@@ -996,8 +991,39 @@ struct BlockScope : LexicalScope {
  * For example, a declaration's lifetime parameters remain visible in its body.
  */
 struct ParameterScope : LexicalScope {
+ private:
+  std::map<std::string, sun::types::TypePtr> typeParameters_;
+  std::map<std::string, LifetimeUse> lifetimeParameters_;
+
+ public:
   /** Construct this scope with its session registry. */
   using LexicalScope::LexicalScope;
+
+  /** Read this scope's type parameter bindings without permitting mutation. */
+  const std::map<std::string, sun::types::TypePtr>& getTypeParameters() const {
+    return typeParameters_;
+  }
+  /** Read this scope's lifetime bindings without permitting mutation. */
+  const std::map<std::string, LifetimeUse>& getLifetimeParameters() const {
+    return lifetimeParameters_;
+  }
+  /** Bind a concrete type parameter, erasing caller-relative lifetime names.
+   * For example, a specialization binds T to i32 before freezing its scope.
+   * An identical binding is reusable after freezing; other writes fail.
+   * @param name Parameter name in this environment.
+   * @param type Concrete type to bind.
+   */
+  void declareTypeParameter(const std::string& name, sun::types::TypePtr type);
+  /** Bind a lifetime parameter or receiver in this environment.
+   * For example, a method binds this to its receiver lifetime.
+   * An identical binding is reusable after freezing; other writes fail.
+   * @param name Lifetime name without the leading apostrophe.
+   * @param lifetime Resolved lifetime kind and parameter local ID.
+   */
+  void declareLifetimeParameter(const std::string& name, LifetimeUse lifetime);
+  /** Bind type parameter names to concrete types in the current scope. */
+  void declareTypeParameters(const std::vector<std::string>& params,
+                             const std::vector<sun::types::TypePtr>& args);
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Parameters; }
@@ -1046,6 +1072,18 @@ inline const InterfaceScope* LexicalScope::asInterface() const {
     return static_cast<const InterfaceScope*>(this);
   }
   return nullptr;
+}
+
+inline ParameterScope* LexicalScope::asParameters() {
+  return getType() == ScopeType::Parameters
+             ? static_cast<ParameterScope*>(this)
+             : nullptr;
+}
+
+inline const ParameterScope* LexicalScope::asParameters() const {
+  return getType() == ScopeType::Parameters
+             ? static_cast<const ParameterScope*>(this)
+             : nullptr;
 }
 
 inline BlockScope* LexicalScope::asBlock() {

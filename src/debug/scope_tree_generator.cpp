@@ -204,10 +204,11 @@ std::string ScopeTreeGenerator::generateJson(
   // on the scope node header itself.
 
   // Type parameters
-  if (!scope.typeParameters.empty()) {
+  if (const auto* parameters = scope.asParameters();
+      parameters && !parameters->getTypeParameters().empty()) {
     out << ",\n" << pad2 << "\"typeParameters\": {";
     bool first = true;
-    for (const auto& [name, type] : scope.typeParameters) {
+    for (const auto& [name, type] : parameters->getTypeParameters()) {
       if (!first) {
         out << ",";
       }

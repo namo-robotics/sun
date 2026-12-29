@@ -83,10 +83,12 @@ std::optional<SourceLocation> AnalysisContext::currentLocation() const {
 // Scope navigation
 // -------------------------------------------------------------------
 
-void AnalysisContext::enterTypeParamScope(
+ParameterScope& AnalysisContext::enterTypeParamScope(
     const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
   createAndEnterScope(ScopeType::Parameters);
-  currentScope().declareTypeParameters(params, args);
+  auto& scope = *currentScope().asParameters();
+  scope.declareTypeParameters(params, args);
+  return scope;
 }
 
 LexicalScope& AnalysisContext::prepareScopeForFile(SourceFileId file) {
@@ -695,14 +697,7 @@ DeclarationId AnalysisContext::lookupGenericEnum(DeclarationId id) const {
 }
 
 TypePtr AnalysisContext::findTypeParameter(const std::string& name) const {
-  // Search from innermost to outermost scope
-  for (auto* s = currentScope_; s != nullptr; s = s->parent) {
-    auto found = s->typeParameters.find(name);
-    if (found != s->typeParameters.end()) {
-      return found->second;
-    }
-  }
-  return nullptr;
+  return currentScope().findTypeParameter(name);
 }
 
 TypePtr AnalysisContext::findTypeAlias(const std::string& name) const {

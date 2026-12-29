@@ -471,17 +471,14 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     specializedClass->setLifetimeParams(sun::ast::lifetimeParameterNames(
         templateSyntax->getLifetimeParameters()));
 
-    // Push a scope for class-level type parameter bindings
+    // Retain class identity above its explicit parameter environment.
     context.enterClassScope(templateName);
-    context.currentScope().declareTypeParameters(
+    auto& parameters = context.enterTypeParamScope(
         typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
-    context.state().registerDeclarationDefinitionScope(instanceId,
-                                                       &context.currentScope());
+    context.state().registerDeclarationDefinitionScope(instanceId, &parameters);
 
     registerLifetimeParameters(instanceId, templateDeclaration);
-    // The private instance scope owns both type and lifetime parameters.
-    context.state().declarations[instanceId].parameterScope =
-        &context.currentScope();
+    context.state().declarations[instanceId].parameterScope = &parameters;
     context.state().prepareDeclarationParameterScope(instanceId);
 
     // Layout is a property of the generic definition, so every specialization
@@ -687,7 +684,6 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
       // Restore old class context
       context.setCurrentClass(savedClass);
-      context.exitScope();
       return specializedClass;
     }
 
@@ -733,7 +729,6 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     // nothing can answer until F is known.
     if (abstractShape) {
       context.setCurrentClass(savedClass);
-      context.exitScope();
       return specializedClass;
     }
 
@@ -752,9 +747,6 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
     // Restore old class context
     context.setCurrentClass(savedClass);
-
-    // Pop the class-level type parameter scope
-    context.exitScope();
 
     return specializedClass;
   } catch (...) {
@@ -1535,14 +1527,12 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       AnalysisContext::DeclarationScopeGuard definitionScope(
           context, templateDeclaration);
       // Push a scope for type parameter bindings
-      context.enterTypeParamScope(
+      auto& parameters = context.enterTypeParamScope(
           typeParameterNames(templateSyntax->getTypeParameters()), typeArgs);
-      context.state().registerDeclarationDefinitionScope(
-          instanceId, &context.currentScope());
+      context.state().registerDeclarationDefinitionScope(instanceId, &parameters);
 
       registerLifetimeParameters(instanceId, templateDeclaration);
-      context.state().declarations[instanceId].parameterScope =
-          &context.currentScope();
+      context.state().declarations[instanceId].parameterScope = &parameters;
       context.state().prepareDeclarationParameterScope(instanceId);
 
       // Add fields with substituted types

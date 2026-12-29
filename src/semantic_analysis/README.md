@@ -211,6 +211,15 @@ checks the root's freeze state before registering names or updating shared
 fragment indexes, including when called from a newly attached body scope. The
 session also rejects new file-index entries after its root is frozen. New body
 and specialization children can still construct their own lexical bindings.
+`ParameterScope` owns private type and lifetime maps and guarded mutation APIs;
+`LexicalScope` traverses parameter environments for lookup and recursive freezing.
+Declaration construction data retains a `ParameterScope*`. Frozen parameters
+reject new or changed bindings but allow identical bindings to be reused. Type
+bindings erase caller-relative lifetime names; lifetime bindings retain their
+kind and parameter local ID. Class specializations and generic bodies create
+explicit parameter environments beneath their definition scopes. Partial-member
+preparation copies bindings only when recreating parameter environments. New
+parameter children remain mutable until explicitly frozen.
 This boundary does not freeze registry bindings or other lexical names.
 
 Guards for other lookup bindings, task-private construction data, and synchronized

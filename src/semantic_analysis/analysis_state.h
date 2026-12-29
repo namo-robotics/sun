@@ -30,6 +30,7 @@ struct LexicalScope;
 struct GlobalScope;
 struct FileScope;
 struct ModuleScope;
+struct ParameterScope;
 
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
@@ -61,7 +62,7 @@ struct DeclarationConstructionData {
   /** Original environment before selecting a partial member's source file. */
   LexicalScope* definitionScopeOrigin = nullptr;
   /** Retained declaration parameter scope, owned by the lexical scope tree. */
-  LexicalScope* parameterScope = nullptr;
+  ParameterScope* parameterScope = nullptr;
 };
 
 /** Owns the mutable working data for one semantic analysis session.
@@ -194,14 +195,14 @@ struct AnalysisState {
    * @param id Declaration whose signature or body needs its parameter scope.
    * @return Retained scope binding existing lifetime declaration local IDs.
    */
-  LexicalScope* prepareDeclarationParameterScope(DeclarationId id);
+  ParameterScope* prepareDeclarationParameterScope(DeclarationId id);
 
   /** Read an already prepared parameter environment without changing bindings.
    * For example, body checking reuses the scope prepared for its signature.
    * @param id Declaration whose parameter environment has been prepared.
    * @return Retained scope; throws if preparation has not established it.
    */
-  LexicalScope* getDeclarationParameterScope(DeclarationId id) const;
+  ParameterScope* getDeclarationParameterScope(DeclarationId id) const;
 
   /** Read declaration inputs without creating an entry for an unknown
    * declaration. For example, an unregistered function has no defining scope.

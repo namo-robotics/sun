@@ -126,9 +126,10 @@ class BodyAnalyzer {
       const sun::ast::FunctionAST &function);
   /** Declare this in the current function scope when a class is active. */
   void declareReceiver(const sun::ast::FunctionAST &function);
-  /** Bind generic parameters to their constrained abstract types for body
-   * checks. */
-  void declareGenericParameters(const sun::ast::PrototypeAST &prototype);
+  /** Enter a parameter environment for a generic body; otherwise do nothing.
+   * @param prototype Signature supplying constrained type parameters.
+   */
+  void enterGenericParameterScope(const sun::ast::PrototypeAST &prototype);
   /** Register callable parameters in declaration order.
    * For example, specialized methods reuse their already substituted types.
    * @param prototype Signature supplying names and declaration identities.

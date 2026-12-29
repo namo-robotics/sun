@@ -2237,3 +2237,38 @@ Validation after review cleanup: the full build, 27 focused regressions, and
 complete CTest suite pass with zero failures, six skipped tests, and two disabled
 tests. Focused checks ran inside the sandbox; native linking and the full suite
 used access outside it. Compiler caching was disabled for the build.
+
+
+### Freeze explicit parameter environments
+
+`ParameterScope` owns private type and lifetime maps and their guarded
+declaration APIs. Ordinary lexical, class, and function scopes have no parameter
+storage. Parent-chain lookup and recursive freezing remain on `LexicalScope`.
+Declaration construction data and parameter preparation/read APIs use
+`ParameterScope*`; `enterTypeParamScope()` returns the created environment.
+
+Type bindings erase caller-relative lifetime names; lifetime bindings retain
+their resolved kind and parameter local ID. After `freezeLookupBindings()`, new
+or changed bindings fail, while identical bindings remain reusable without
+replacing the stored value. New parameter children can prepare their own bindings
+beneath frozen parents until they too are frozen.
+
+Class specializations retain a parameter environment beneath the class scope.
+Generic bodies create a parameter environment before entering their function
+scope. Partial-member preparation copies bindings only for parameter scopes;
+scope dumps read those same environments. Regressions cover type and lifetime
+lookup, rejected writes, body-entry freezing, recursive child freezing, and
+retained specialization and partial-member environments.
+
+Review cleanup removes redundant scope exits already handled by guards, combines
+lifetime mutation checks with the body-entry regression, simplifies test scope
+selection, and names the generic-body helper for the environment it enters.
+
+This continues phase 1a serially. Guards for remaining lexical and module names,
+task-private construction data, synchronized registry publication, and concurrent
+module workers remain outstanding. No compilation speedup has been measured.
+
+Validation after review cleanup: the full build, eight focused regressions, and
+complete CTest suite pass with zero failures, six skipped tests, and two disabled
+tests. Focused checks ran inside the sandbox; native linking and the full suite
+used access outside it. Compiler caching was disabled for the build.

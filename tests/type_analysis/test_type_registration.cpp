@@ -511,9 +511,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
 /** A bound type parameter prevents lookup from inspecting an outer template. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
   prepare("/** Outer template. */ class Item<T> { var field: T; }");
-  context.createAndEnterScope();
-  context.currentScope().typeParameters.emplace("Item",
-                                                sun::types::Types::Int32());
+  context.enterTypeParamScope({"Item"}, {sun::types::Types::Int32()});
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::TypeParameter);

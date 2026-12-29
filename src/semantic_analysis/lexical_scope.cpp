@@ -53,10 +53,7 @@ using sun::types::TypePtr;
 
 LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            const TypeRegistry& types)
-    : typeParameters(bindings.typeParameters),
-      lifetimeParameters(bindings.lifetimeParameters),
-      declarations_(declarations),
-      types_(types) {}
+    : declarations_(declarations), types_(types) {}
 
 GlobalScope::GlobalScope(AnalysisState& state)
     : LexicalScope(state.declarationRegistry, *state.types), state(state) {}
@@ -598,14 +595,67 @@ void LexicalScope::registerTypeDeclaration(
   }
 }
 
-void LexicalScope::declareTypeParameters(const std::vector<std::string>& params,
-                                         const std::vector<TypePtr>& args) {
-  auto& scope = *this;
+std::optional<LifetimeUse> LexicalScope::findLifetime(
+    const std::string& name) const {
+  for (auto* scope = this; scope; scope = scope->parent) {
+    if (const auto* parameters = scope->asParameters()) {
+      const auto& bindings = parameters->getLifetimeParameters();
+      const auto found = bindings.find(name);
+      if (found != bindings.end()) {
+        return found->second;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+TypePtr LexicalScope::findTypeParameter(const std::string& name) const {
+  for (auto* scope = this; scope; scope = scope->parent) {
+    if (const auto* parameters = scope->asParameters()) {
+      const auto& bindings = parameters->getTypeParameters();
+      const auto found = bindings.find(name);
+      if (found != bindings.end()) {
+        return found->second;
+      }
+    }
+  }
+  return nullptr;
+}
+
+void ParameterScope::declareTypeParameter(const std::string& name, TypePtr type) {
+  type = sun::types::eraseLifetimeNames(type);
+  const auto found = typeParameters_.find(name);
+  if (found != typeParameters_.end() &&
+      (found->second == type ||
+       (found->second && type && found->second->equals(*type)))) {
+    return;
+  }
+  if (areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot change type parameters after lookup bindings are frozen");
+  }
+  typeParameters_.insert_or_assign(name, std::move(type));
+}
+
+void ParameterScope::declareLifetimeParameter(const std::string& name,
+                                              LifetimeUse lifetime) {
+  const auto found = lifetimeParameters_.find(name);
+  if (found != lifetimeParameters_.end() &&
+      found->second.kind == lifetime.kind &&
+      found->second.parameter == lifetime.parameter) {
+    return;
+  }
+  if (areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot change lifetime parameters after lookup bindings are frozen");
+  }
+  lifetimeParameters_.insert_or_assign(name, lifetime);
+}
+
+void ParameterScope::declareTypeParameters(
+    const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
   for (size_t i = 0; i < params.size() && i < args.size(); ++i) {
-    // Lifetime names are relative to the signature that wrote the type
-    // argument; the specialization the binding builds is shared by every
-    // caller, so the names must not leak into it
-    scope.typeParameters[params[i]] = sun::types::eraseLifetimeNames(args[i]);
+    declareTypeParameter(params[i], args[i]);
   }
 }
 
@@ -844,7 +894,8 @@ std::optional<TypeDeclarationLookup> LexicalScope::lookupTypeDeclaration(
    */
   auto probe = [&](LexicalScope* scope, const std::string& localName)
       -> std::optional<TypeDeclarationLookup> {
-    if (scope->typeParameters.contains(localName)) {
+    if (const auto* parameters = scope->asParameters();
+        parameters && parameters->getTypeParameters().contains(localName)) {
       return TypeDeclarationLookup{
           {}, DeclarationKind::TypeParameter, nullptr, scope};
     }

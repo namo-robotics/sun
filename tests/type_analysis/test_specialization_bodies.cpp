@@ -119,14 +119,14 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     }
   }
 
-  /** Enter a caller scope with a named lifetime and an implicit receiver. */
-  void enterCallerLifetimeScope() {
-    context.createAndEnterScope(ScopeType::Parameters);
+  /** Enter a parameter scope binding the caller and receiver lifetimes. */
+  void enterCallerParameterScope() {
+    auto& parameters = context.enterTypeParamScope({}, {});
     const auto lifetime = results->declarationRegistry.registerDeclaration(
         DeclarationKind::LifetimeParameter, "caller");
-    context.currentScope().lifetimeParameters.emplace(
+    parameters.declareLifetimeParameter(
         "caller", LifetimeUse{LifetimeKind::Parameter, lifetime});
-    context.currentScope().lifetimeParameters.emplace(
+    parameters.declareLifetimeParameter(
         "this", LifetimeUse{LifetimeKind::Receiver, {}});
   }
 
@@ -1591,23 +1591,21 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       generics.findGenericMethodAST(analyzer, second.get(), "value");
   ASSERT_NE(firstTemplate, nullptr);
   ASSERT_NE(secondTemplate, nullptr);
-  auto* firstScope = results
-                         ->getDeclarationConstruction(
-                             results->declarationRegistry.getDeclarationId(
-                                 firstTemplate->getProto()))
-                         .definitionScope;
-  auto* secondScope = results
-                          ->getDeclarationConstruction(
-                              results->declarationRegistry.getDeclarationId(
-                                  secondTemplate->getProto()))
-                          .definitionScope;
-  ASSERT_NE(firstScope, nullptr);
-  ASSERT_NE(secondScope, nullptr);
-  EXPECT_NE(firstScope, secondScope);
-  EXPECT_EQ(firstScope->getType(), ScopeType::Class);
-  EXPECT_TRUE(firstScope->typeParameters.at("T")->equals(*Types::Int32()));
-  EXPECT_TRUE(secondScope->typeParameters.at("T")->equals(*Types::Int64()));
-  EXPECT_FALSE(firstScope->typeParameters.contains("U"));
+  auto* firstParameters =
+      results->getDeclarationDefinitionScope(
+                 results->declarationRegistry.getDeclarationId(*firstTemplate))
+          ->asParameters();
+  auto* secondParameters =
+      results->getDeclarationDefinitionScope(
+                 results->declarationRegistry.getDeclarationId(*secondTemplate))
+          ->asParameters();
+  ASSERT_NE(firstParameters, nullptr);
+  ASSERT_NE(secondParameters, nullptr);
+  EXPECT_NE(firstParameters, secondParameters);
+  EXPECT_EQ(firstParameters->parent->getType(), ScopeType::Class);
+  EXPECT_EQ(firstParameters->findTypeParameter("T"), Types::Int32());
+  EXPECT_EQ(secondParameters->findTypeParameter("T"), Types::Int64());
+  EXPECT_FALSE(firstParameters->findTypeParameter("U"));
   auto firstMethod = generics.instantiateGenericMethod(analyzer, first, "value",
                                                        {Types::Int64()});
   auto secondMethod = generics.instantiateGenericMethod(
@@ -1622,12 +1620,12 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_EQ(secondInstances.size(), 1u);
   EXPECT_TRUE(firstInstances.contains(firstMethod));
   EXPECT_TRUE(secondInstances.contains(secondMethod));
-  auto* methodScope =
-      results->getDeclarationConstruction(firstMethod).definitionScope;
-  ASSERT_NE(methodScope, nullptr);
-  EXPECT_EQ(methodScope->parent, firstScope);
-  EXPECT_TRUE(methodScope->typeParameters.contains("U"));
-  EXPECT_FALSE(methodScope->typeParameters.contains("T"));
+  auto* methodParameters =
+      results->getDeclarationDefinitionScope(firstMethod)->asParameters();
+  ASSERT_NE(methodParameters, nullptr);
+  EXPECT_EQ(methodParameters->parent, firstParameters);
+  EXPECT_TRUE(methodParameters->getTypeParameters().contains("U"));
+  EXPECT_FALSE(methodParameters->getTypeParameters().contains("T"));
   EXPECT_TRUE(
       results->getCallableReturnType(firstMethod)->equals(*Types::Int32()));
   EXPECT_TRUE(
@@ -1929,8 +1927,9 @@ TEST(AnalysisContext, RetainsPartialMemberDefinitionEnvironment) {
   context.enterOrCreateModuleScope("Owner");
   auto* module = &context.currentScope();
   context.enterClassScope({{"Owner"}, "Box"});
-  context.enterTypeParamScope({"T"}, {Types::Int32()});
-  auto* parameters = &context.currentScope();
+  auto* parameters = &context.enterTypeParamScope({"T"}, {Types::Int32()});
+  parameters->declareLifetimeParameter("this",
+                                       LifetimeUse{LifetimeKind::Receiver, {}});
   std::istringstream input;
   sun::parsing::Parser parser(input);
   auto tree = parser.parseString("function member() i32 { return 0; }");
@@ -1950,6 +1949,9 @@ TEST(AnalysisContext, RetainsPartialMemberDefinitionEnvironment) {
   EXPECT_EQ(state->getDeclarationDefinitionScope(declaration), member);
   context.enterScope(*member);
   EXPECT_EQ(context.findTypeParameter("T"), Types::Int32());
+  const auto receiver = member->findLifetime("this");
+  ASSERT_TRUE(receiver);
+  EXPECT_EQ(receiver->kind, LifetimeKind::Receiver);
 }
 
 /** Session ownership retains definition scopes after their creator exits. */
@@ -1964,8 +1966,7 @@ TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
     AnalysisContext::SourceFileGuard file(creator, 11);
     creator.enterOrCreateModuleScope("Retained");
     module = creator.currentModuleId();
-    creator.createAndEnterScope(ScopeType::Parameters);
-    creator.currentScope().declareTypeParameters({"T"}, {Types::Int32()});
+    creator.enterTypeParamScope({"T"}, {Types::Int32()});
     declaration = state->declarationRegistry.registerDeclaration(
         DeclarationKind::Function, "retained", module, module);
     state->registerDeclarationDefinitionScope(declaration,
@@ -2196,6 +2197,69 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_TRUE(parent.getUsingBindings().empty());
   parent.freezeLookupBindings();
   EXPECT_THROW(child->addUsingBinding(UsingBinding("alias", &parent, "value")),
+               sun::support::SunError);
+}
+
+/** Frozen type parameters reject new names and replacements without changing
+ * the prepared type selected by lookup. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenTypeParametersPreserveLookup) {
+  auto& scope = context.enterTypeParamScope({"T"}, {Types::Int32()});
+  const auto prepared = context.findTypeParameter("T");
+  scope.freezeLookupBindings();
+  EXPECT_NO_THROW(scope.declareTypeParameters({"T"}, {Types::Int32()}));
+  EXPECT_THROW(scope.declareTypeParameters({"T"}, {Types::Int64()}),
+               sun::support::SunError);
+  EXPECT_THROW(scope.declareTypeParameters({"U"}, {Types::Int64()}),
+               sun::support::SunError);
+  EXPECT_EQ(context.findTypeParameter("T"), prepared);
+  EXPECT_EQ(context.findTypeParameter("U"), nullptr);
+}
+
+/** Body entry freezes prepared declaration lifetimes while repeated preparation
+ * reuses their original environment and binders. */
+TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesDeclarationParameters) {
+  parse(R"(
+    /** Declares a lifetime before its body is checked. */
+    function apply<'owner>() i32 { return 1; }
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto declaration = results->declarationRegistry.getDeclarationId(
+      *tree->getBody().front());
+  auto* scope = results->getDeclarationParameterScope(declaration);
+  const auto prepared = scope->findLifetime("owner");
+  ASSERT_TRUE(prepared);
+  EXPECT_EQ(results->prepareDeclarationParameterScope(declaration), scope);
+  EXPECT_THROW(scope->declareLifetimeParameter(
+                   "owner", LifetimeUse{LifetimeKind::Parameter, {}}),
+               sun::support::SunError);
+  EXPECT_THROW(scope->declareLifetimeParameter(
+                   "owner",
+                   LifetimeUse{LifetimeKind::Receiver, prepared->parameter}),
+               sun::support::SunError);
+  EXPECT_THROW(scope->declareLifetimeParameter("other", *prepared),
+               sun::support::SunError);
+  EXPECT_EQ(scope->findLifetime("owner")->parameter, prepared->parameter);
+  EXPECT_EQ(scope->findLifetime("owner")->kind, prepared->kind);
+  EXPECT_FALSE(scope->findLifetime("other"));
+}
+
+/** Specialization children can prepare parameters beneath frozen definitions
+ * until the children themselves are frozen. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FrozenParametersPermitChildConstruction) {
+  auto& parent = context.enterTypeParamScope({"T"}, {Types::Int32()});
+  parent.freezeLookupBindings();
+  auto& child = context.enterTypeParamScope({"T"}, {Types::Int64()});
+  child.declareLifetimeParameter("this",
+                                 LifetimeUse{LifetimeKind::Receiver, {}});
+  EXPECT_EQ(context.findTypeParameter("T"), Types::Int64());
+  EXPECT_EQ(parent.getTypeParameters().at("T"), Types::Int32());
+  EXPECT_FALSE(parent.findLifetime("this"));
+  parent.freezeLookupBindings();
+  EXPECT_THROW(child.declareTypeParameter("U", Types::Int32()),
+               sun::support::SunError);
+  EXPECT_THROW(child.declareLifetimeParameter(
+                   "other", LifetimeUse{LifetimeKind::Receiver, {}}),
                sun::support::SunError);
 }
 
@@ -2563,7 +2627,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
   EXPECT_TRUE(session.getDeclarationParameterScope(*instance)
                   ->findLifetime("definition"));
   AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
-  enterCallerLifetimeScope();
+  enterCallerParameterScope();
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   EXPECT_TRUE(analyzer.builder().getCallableBody(instance.value()));
   EXPECT_TRUE(context.currentScope().findLifetime("caller"));
@@ -2616,7 +2680,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterBodyLifetime) {
   analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("invalid"), {Types::Int32()});
   AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
-  enterCallerLifetimeScope();
+  enterCallerParameterScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
       "undeclared lifetime 'caller");
@@ -2637,7 +2701,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterReceiverLifetime) {
           true);
   function("invalid");
   AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
-  enterCallerLifetimeScope();
+  enterCallerParameterScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
       "the 'this lifetime is only usable inside class and interface members");

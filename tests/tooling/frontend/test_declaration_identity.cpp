@@ -693,7 +693,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
               results->declarationRegistry.getDeclarationId(method->getProto()))
           .definitionScope;
   ASSERT_NE(scope, nullptr);
-  EXPECT_EQ(scope->parent,
+  ASSERT_NE(scope->parent, nullptr);
+  EXPECT_EQ(scope->parent->parent,
             results->getDeclarationDefinitionScope(templateDeclaration));
   auto unknown =
       types->getClass(results->declarationRegistry.registerDeclaration(

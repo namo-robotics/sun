@@ -247,11 +247,15 @@ class AnalysisContext : public AccessContext {
    */
   void enterScope(LexicalScope &scope);
 
-  /**
-   * Enter a parameter scope and populate its type parameter bindings.
+  /** Create and enter an environment for type and lifetime parameters.
+   * For example, a specialization binds T to i32 beneath its definition scope.
+   * @param params Type parameter names to bind.
+   * @param args Types corresponding to those names.
+   * @return Retained parameter scope, now current in this context.
    */
-  void enterTypeParamScope(const std::vector<std::string> &params,
-                           const std::vector<sun::types::TypePtr> &args);
+  ParameterScope& enterTypeParamScope(
+      const std::vector<std::string>& params,
+      const std::vector<sun::types::TypePtr>& args);
   /** Enter a prepared module fragment; fail without changing scopes if absent. */
   void enterModuleScope(const std::string &moduleName);
   /** Enter a module fragment, creating it if absent during registration. */
