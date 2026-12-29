@@ -3,6 +3,7 @@
 #pragma once
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -307,8 +308,6 @@ struct AccessContext {
 struct LexicalScopeBindings {
   FunctionLookupIndex functions;
   std::map<std::string, VariableInfo> variables;
-  /** Module fragments declared in this lexical environment. */
-  std::map<std::string, std::shared_ptr<LexicalScope>> modules;
   std::map<std::string, DeclarationId> genericFunctions;
   std::map<std::string, DeclarationId> nominalDeclarations;
   std::map<std::string, DeclarationId> aliasDeclarations;
@@ -343,7 +342,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::vector<std::string> scopePath;
   // Scope path segments for qualified names
 
-  std::map<std::string, std::shared_ptr<LexicalScope>>& childModules;
   bool catchesExceptions = false;
   bool activeExceptionHandler = false;
   // ===== Transient state (all scopes) =====
@@ -357,8 +355,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::vector<UsingBinding> usingBindings;
   // Parent scope pointer (tree structure)
   LexicalScope* parent = nullptr;
-  // Non-module child scopes (for scope tree traversal)
-  std::vector<std::shared_ptr<LexicalScope>> children;
   // True if this scope was loaded from an external .moon file
   bool isExternal = false;
   // ===== Try/unsafe block tracking (used on any scope) =====
@@ -366,6 +362,12 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   bool inUnsafeContext = false;
 
  private:
+  /** Protects child attachment and snapshots, not the contents of a child. */
+  mutable std::mutex childrenMutex_;
+  /** Session-owned children, each constructed by one analysis task. */
+  std::vector<std::shared_ptr<LexicalScope>> children_;
+  std::map<std::string, std::shared_ptr<LexicalScope>> childModules_;
+
   /** Non-owning indexes on the root; lexical parents own the fragments. */
   std::map<std::string, LexicalScope*> namedModuleFragments_;
   std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
@@ -392,6 +394,31 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   LexicalScope(const LexicalScope&) = delete;
   /** Scopes cannot replace their identity or owned lexical environment. */
   LexicalScope& operator=(const LexicalScope&) = delete;
+
+  /** Attach a task's new scope to the session tree with synchronized retention.
+   * For example, two tasks can attach distinct specialization scopes beneath
+   * the same template definition scope. The caller has exclusive write access
+   * to the child during attachment and construction. This operation
+   * does not publish the child's completed bindings or semantic contracts.
+   * @param child Unattached non-module scope whose parent is set on success.
+   */
+  void retainChild(std::shared_ptr<LexicalScope> child);
+
+  /** Snapshot retained child identities while other tasks may attach scopes.
+   * The returned vector owns references, not copies of mutable scope contents.
+   * Reading child bindings requires completion or exclusive task access;
+   * debug traversal of their contents runs only after workers join.
+   * @return Children in attachment order, which is not a stable worker order.
+   */
+  std::vector<std::shared_ptr<LexicalScope>> getChildrenSnapshot() const;
+
+  /** Read module fragments established before body workers start.
+   * Named module and file preparation must not overlap worker lookup.
+   */
+  const std::map<std::string, std::shared_ptr<LexicalScope>>&
+  getDeclaredModuleChildren() const {
+    return childModules_;
+  }
 
   /** Return the lexical environment for a source file, creating it if absent.
    * Modules select a peer fragment beneath that file's enclosing fragment.
@@ -796,6 +823,12 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   const BlockScope* asBlock() const;
 
  private:
+  /** Find a prepared file environment through its lexical parents.
+   * @param file Source file local ID.
+   * @return Existing environment, or null when preparation is missing.
+   */
+  LexicalScope* findFileScope(SourceFileId file);
+
   /** Register a binding after reserved-name, duplicate, and shadowing checks.
    * @param context Requesting context supplying declaration locations.
    * @param name Source name to bind.

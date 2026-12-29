@@ -185,9 +185,19 @@ bindings. Definition and parameter scopes remain alive after their creating
 context is destroyed.
 
 Construction remains serial. The [parallel compilation plan](../../parallel-module-compilation-plan.md#scope-ownership-and-name-lookup)
-requires frozen shared environments and task-owned body and specialization
-subtrees whose lookup links reference shared scopes without modifying them.
-Scope mutation guards and private subtree construction are not yet implemented.
+keeps one session-owned scope tree, with immutable shared lookup bindings and
+one constructing task per body or specialization scope. A specialization scope
+is retained beneath the template's definition environment even when another
+module's task checks it. Scope ancestry does not grant another task write access.
+
+Child collections are private. `retainChild()` synchronizes attachment with a
+per-parent mutex and establishes the parent link before releasing the lock.
+`getChildrenSnapshot()` returns a snapshot of retained child references. This protects
+collection access, not mutable child contents; debug dumps run after analysis
+finishes. Existing file and module preparation calls reuse retained scopes
+without rewriting structural indexes. File/module preparation remains serial.
+Shared binding/import guards, task-private construction data, and synchronized
+registry publication are still required before enabling body workers.
 
 ### LexicalScope
 
@@ -196,11 +206,11 @@ including modules, invisible file environments, and generic bindings. Each scope
 borrows its session's `DeclarationRegistry`; the session must outlive the tree.
 Each source file owns a `FileScope`, with its own module fragments beneath it.
 Each scope owns a lexical-only `LexicalScopeBindings`: variable bindings,
-declaration views, module fragments, generic, nominal and alias names, type
-parameters, and lifetime bindings. `childModules` exposes the fragments declared
-in that lexical scope; each fragment retains its parent and canonical module
-local ID. Scopes cannot
-be copied because their lookup references belong to that environment.
+declaration views, generic, nominal and alias names, type parameters, and
+lifetime bindings. Separate private collections retain child scopes.
+`getDeclaredModuleChildren()` exposes the fragments declared in that lexical
+scope; each fragment retains its parent and canonical module local ID. Scopes
+cannot be copied because their lookup references belong to that environment.
 Fragments of the same logical module share a module local ID and borrow the
 registry's `ModuleFrontendBindings` for variable views.
 Concrete and generic function, nominal type, and global-variable names use

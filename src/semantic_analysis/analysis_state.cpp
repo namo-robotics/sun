@@ -145,9 +145,8 @@ LexicalScope* AnalysisState::prepareDeclarationParameterScope(
   if (!construction.parameterScope) {
     auto parameters =
         std::make_shared<ParameterScope>(declarationRegistry, *types);
-    parameters->parent = definition;
+    definition->retainChild(parameters);
     construction.parameterScope = parameters.get();
-    definition->children.push_back(std::move(parameters));
   }
   auto* scope = construction.parameterScope;
   for (const auto parameter : record.getLifetimeParameters()) {

@@ -238,18 +238,15 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Child module scopes
-  if (!scope.childModules.empty()) {
+  const auto& modules = scope.getDeclaredModuleChildren();
+  if (!modules.empty()) {
     out << ",\n" << pad2 << "\"childModules\": {";
     bool first = true;
-    for (const auto& [name, child] : scope.childModules) {
-      if (!child) {
-        continue;
-      }
+    for (const auto& [name, child] : modules) {
       if (!first) {
         out << ",";
       }
       out << "\n" << pad4 << "\"" << escapeJson(name) << "\": ";
-      /** Generate JSON representation of a scope (recursive) */
       out << generateJson(*child, aliases, indent + 4);
       first = false;
     }
@@ -257,15 +254,15 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Non-module children (block/function scopes)
-  if (!scope.children.empty()) {
+  const auto children = scope.getChildrenSnapshot();
+  if (!children.empty()) {
     out << ",\n" << pad2 << "\"children\": [";
     bool first = true;
-    for (const auto& child : scope.children) {
+    for (const auto& child : children) {
       if (!first) {
         out << ",";
       }
       out << "\n" << pad4;
-      /** Generate JSON representation of a scope (recursive) */
       out << generateJson(*child, aliases, indent + 4);
       first = false;
     }

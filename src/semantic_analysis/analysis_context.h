@@ -300,7 +300,7 @@ class AnalysisContext : public AccessContext {
    */
   bool isModuleName(const std::string &name) const;
   /**
-   * Traverse childModules from global scope to find a module by dot-separated
+   * Traverse retained module fragments to find a module by dot-separated
    * path (e.g., "std" or "std.collections"). Returns nullptr if not found.
    */
   LexicalScope *lookupModuleScope(const std::string &dotPath) const;

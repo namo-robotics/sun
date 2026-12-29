@@ -147,8 +147,7 @@ void AnalysisContext::enterScope(ScopeType type) {
       child = std::make_shared<ParameterScope>(declarationRegistry(), *types());
       break;
   }
-  child->parent = &currentScope();
-  child->parent->children.push_back(child);
+  currentScope().retainChild(child);
   currentScope_ = child.get();
 }
 
@@ -167,8 +166,7 @@ void AnalysisContext::enterClassScope(const QualifiedName& className) {
   // Use the class's scope path directly
   classScope->scopePath = className.scopePath;
   classScope->scopePath.push_back(className.baseName);
-  classScope->parent = &currentScope();
-  classScope->parent->children.push_back(classScope);
+  currentScope().retainChild(classScope);
   currentScope_ = classScope.get();
 }
 
@@ -179,8 +177,7 @@ void AnalysisContext::enterInterfaceScope(const QualifiedName& interfaceName) {
   // Use the interface's scope path directly
   ifaceScope->scopePath = interfaceName.scopePath;
   ifaceScope->scopePath.push_back(interfaceName.baseName);
-  ifaceScope->parent = &currentScope();
-  ifaceScope->parent->children.push_back(ifaceScope);
+  currentScope().retainChild(ifaceScope);
   currentScope_ = ifaceScope.get();
 }
 
@@ -195,7 +192,6 @@ void AnalysisContext::enterFunctionScope(const std::string& funcSig,
   funcScope->functionCanThrow = canThrow;
   funcScope->isGenericSpecialization = isGenericSpecialization;
   funcScope->functionReturnType = std::move(returnType);
-  funcScope->parent = &currentScope();
 
   // Nested declarations inherit the source spelling; IDs distinguish overloads.
   funcScope->scopePath = funcName.scopePath;
@@ -203,7 +199,7 @@ void AnalysisContext::enterFunctionScope(const std::string& funcSig,
     funcScope->scopePath.push_back(funcName.baseName);
   }
 
-  funcScope->parent->children.push_back(funcScope);
+  currentScope().retainChild(funcScope);
   currentScope_ = funcScope.get();
 }
 

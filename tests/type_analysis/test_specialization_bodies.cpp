@@ -1779,13 +1779,13 @@ TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext context(state);
   auto* initial = context.scope();
-  const auto children = context.rootScope().children.size();
+  const auto children = context.rootScope().getChildrenSnapshot().size();
   EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
                sun::support::SunError);
   EXPECT_THROW(context.enterModuleScope("Missing"), sun::support::SunError);
   EXPECT_EQ(context.scope(), initial);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
-  EXPECT_EQ(context.rootScope().children.size(), children);
+  EXPECT_EQ(context.rootScope().getChildrenSnapshot().size(), children);
   EXPECT_TRUE(state->declarationRegistry.lookupModuleBindings({}, "Missing")
                   .empty());
 
@@ -1798,11 +1798,61 @@ TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
                sun::support::SunError);
   EXPECT_EQ(context.scope(), inner);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
-  EXPECT_TRUE(file.childModules.empty());
+  EXPECT_TRUE(file.getDeclaredModuleChildren().empty());
   auto& prepared = inner->getOrCreateFileScope(11);
   EXPECT_EQ(&inner->getFileScope(11), &prepared);
   EXPECT_EQ(&prepared.getFileScope(0), inner);
   EXPECT_EQ(prepared.parent, &outer->getFileScope(11));
+}
+
+/** Concurrent scope entry publishes parent links before readers see children.
+ */
+TEST(AnalysisContext, ConcurrentChildRetentionPreservesParentLinks) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext preparation(state);
+  auto* parent = preparation.scope();
+  constexpr size_t workerCount = 4;
+  constexpr size_t childCount = 32;
+  std::barrier start(static_cast<std::ptrdiff_t>(workerCount + 1));
+  std::barrier finish(static_cast<std::ptrdiff_t>(workerCount + 1));
+  std::vector<std::jthread> workers;
+  for (size_t worker = 0; worker < workerCount; ++worker) {
+    /** Contexts are prepared serially; each thread enters its own body scopes.
+     */
+    workers.emplace_back(
+        [&, context = std::make_unique<AnalysisContext>(state)] {
+          for (size_t child = 0; child < childCount; ++child) {
+            start.arrive_and_wait();
+            context->enterScope();
+            context->exitScope();
+            finish.arrive_and_wait();
+          }
+        });
+  }
+  for (size_t child = 0; child < childCount; ++child) {
+    start.arrive_and_wait();
+    const auto snapshot = parent->getChildrenSnapshot();
+    for (const auto& retained : snapshot) {
+      EXPECT_EQ(retained->parent, parent);
+    }
+    finish.arrive_and_wait();
+    EXPECT_EQ(parent->getChildrenSnapshot().size(), (child + 1) * workerCount);
+  }
+}
+
+/** A child already retained by the session cannot be attached again. */
+TEST(AnalysisContext, ChildRetentionRejectsReparenting) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
+  auto* parent = context.scope();
+  context.enterScope();
+  const auto children = parent->getChildrenSnapshot();
+  ASSERT_EQ(children.size(), 1u);
+  EXPECT_THROW(parent->retainChild(children.front()), sun::support::SunError);
+  EXPECT_THROW(context.rootScope().retainChild(children.front()),
+               sun::support::SunError);
+  EXPECT_EQ(parent->getChildrenSnapshot().size(), 1u);
+  EXPECT_EQ(children.front()->parent, parent);
 }
 
 /** Import entry requires the active file's prepared environment. */
@@ -1816,7 +1866,7 @@ TEST(AnalysisContext, ScopeSwitchRequiresPreparedImportFile) {
                sun::support::SunError);
   EXPECT_EQ(context.scope(), &file);
   EXPECT_EQ(context.currentSourceFileId(), 11u);
-  EXPECT_TRUE(imported.children.empty());
+  EXPECT_TRUE(imported.getChildrenSnapshot().empty());
 
   auto& importedFile = imported.getOrCreateFileScope(11);
   {
@@ -2144,8 +2194,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(secondFileId));
   EXPECT_EQ(firstFile.getEnclosingModuleId(),
             secondFile.getEnclosingModuleId());
-  EXPECT_EQ(firstFile.parent->childModules.at("Shared").get(), &firstFile);
-  EXPECT_EQ(secondFile.parent->childModules.at("Shared").get(), &secondFile);
+  EXPECT_EQ(&firstFile.parent->getModuleScope("Shared"), &firstFile);
+  EXPECT_EQ(&secondFile.parent->getModuleScope("Shared"), &secondFile);
   EXPECT_EQ(results->declarationRegistry.lookupModuleBindings({}, "Shared"),
             std::vector<DeclarationId>{firstFile.getEnclosingModuleId()});
   EXPECT_EQ(body->parent, &firstFile);
@@ -2225,6 +2275,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
   const auto instance = analyzer.generics().instantiateGenericFunction(
       requester, generic, {Types::Int32()});
   ASSERT_TRUE(instance);
+  auto* definition = results->getDeclarationDefinitionScope(generic);
+  auto* specialization = results->getDeclarationDefinitionScope(*instance);
+  EXPECT_EQ(specialization->parent, definition);
+  EXPECT_EQ(results->declarationRegistry.getDeclarationRecord(*instance).owner,
+            definition->getEnclosingModuleId());
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(requester),
             1u);
   EXPECT_TRUE(requester.builder().getCallableBody(*instance));
@@ -2238,15 +2293,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReadsPreparedParameterScope) {
       DeclarationKind::Function, "apply");
   auto* definition = context.scope();
   results->registerDeclarationDefinitionScope(declaration, definition);
-  const auto childCount = definition->children.size();
+  const auto childCount = definition->getChildrenSnapshot().size();
   const AnalysisState& session = *results;
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       session.getDeclarationParameterScope(declaration),
       "declaration parameter scope was not prepared");
-  EXPECT_EQ(definition->children.size(), childCount);
+  EXPECT_EQ(definition->getChildrenSnapshot().size(), childCount);
   auto* parameters = results->prepareDeclarationParameterScope(declaration);
   EXPECT_EQ(session.getDeclarationParameterScope(declaration), parameters);
-  EXPECT_EQ(definition->children.size(), childCount + 1);
+  EXPECT_EQ(definition->getChildrenSnapshot().size(), childCount + 1);
 }
 
 /** A nested lambda publishes the enclosing binder selected by lexical lookup.

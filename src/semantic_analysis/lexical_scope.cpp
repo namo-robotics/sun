@@ -53,11 +53,26 @@ using sun::types::TypePtr;
 
 LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            const TypeRegistry& types)
-    : childModules(bindings.modules),
-      typeParameters(bindings.typeParameters),
+    : typeParameters(bindings.typeParameters),
       lifetimeParameters(bindings.lifetimeParameters),
       declarations_(declarations),
       types_(types) {}
+
+std::vector<std::shared_ptr<LexicalScope>> LexicalScope::getChildrenSnapshot()
+    const {
+  std::lock_guard lock(childrenMutex_);
+  return children_;
+}
+
+void LexicalScope::retainChild(std::shared_ptr<LexicalScope> child) {
+  if (!child || child.get() == this || child->parent ||
+      child->getType() == ScopeType::Module) {
+    logAndThrowError("Child retention requires an unattached non-module scope");
+  }
+  std::lock_guard lock(childrenMutex_);
+  children_.push_back(child);
+  child->parent = this;
+}
 
 ModuleScope::ModuleScope(DeclarationRegistry& declarations,
                          const TypeRegistry& types, DeclarationId module,
@@ -172,47 +187,58 @@ void LexicalScope::declareImportedVariable(const AccessContext& context,
   registerVariableBinding(context, name, std::move(info));
 }
 
-LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
+LexicalScope* LexicalScope::findFileScope(SourceFileId file) {
   if (getType() == ScopeType::File) {
-    return parent->getFileScope(file);
+    return parent->findFileScope(file);
   }
   if (getType() == ScopeType::Module) {
     const auto& module = static_cast<const ModuleScope&>(*this);
     if (module.sourceFileId == file) {
-      return *this;
+      return this;
     }
-    return parent->getFileScope(file).getModuleScope(scopeName);
+    auto* enclosing = parent->findFileScope(file);
+    if (!enclosing) {
+      return nullptr;
+    }
+    const auto found = enclosing->childModules_.find(scopeName);
+    return found == enclosing->childModules_.end() ? nullptr
+                                                   : found->second.get();
   }
   const bool isMemberEnvironment = getType() == ScopeType::Class ||
                                    getType() == ScopeType::Interface ||
                                    getType() == ScopeType::Parameters;
   if (isMemberEnvironment && getSourceFileId() == file) {
-    return *this;
+    return this;
   }
   const auto found = fileScopes_.find(file);
-  if (found == fileScopes_.end() || !found->second) {
+  return found == fileScopes_.end() ? nullptr : found->second.get();
+}
+
+LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
+  auto* scope = findFileScope(file);
+  if (!scope) {
     logAndThrowError("File environment has not been prepared");
   }
-  return *found->second;
+  return *scope;
 }
 
 ModuleScope& LexicalScope::getModuleScope(const std::string& name) const {
-  const auto found = childModules.find(name);
-  if (found == childModules.end() || !found->second) {
+  const auto found = childModules_.find(name);
+  if (found == childModules_.end()) {
     logAndThrowError("Module fragment has not been prepared: " + name);
   }
   return static_cast<ModuleScope&>(*found->second);
 }
 
 LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
+  if (auto* existing = findFileScope(file)) {
+    return *existing;
+  }
   if (getType() == ScopeType::File) {
     return parent->getOrCreateFileScope(file);
   }
   if (getType() == ScopeType::Module) {
     const auto& module = static_cast<const ModuleScope&>(*this);
-    if (module.sourceFileId == file) {
-      return *this;
-    }
     auto& fragment = parent->getOrCreateFileScope(file).declareModule(
         scopeName, module.declarationId);
     fragment.scopePath = scopePath;
@@ -223,13 +249,8 @@ LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
   const bool isMemberEnvironment = getType() == ScopeType::Class ||
                                    getType() == ScopeType::Interface ||
                                    getType() == ScopeType::Parameters;
-  if (isMemberEnvironment && getSourceFileId() == file) {
-    return *this;
-  }
-  auto& retained = fileScopes_[file];
-  if (retained) {
-    return *retained;
-  }
+  LexicalScope* lexicalParent = this;
+  std::shared_ptr<LexicalScope> retained;
   if (isMemberEnvironment) {
     // Partial members keep their class and parameter bindings, but inherit
     // imports from their own file's namespace fragment.
@@ -255,14 +276,14 @@ LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
     retained->scopeName = scopeName;
     retained->typeParameters = typeParameters;
     retained->lifetimeParameters = lifetimeParameters;
-    retained->parent = &parent->getOrCreateFileScope(file);
+    lexicalParent = &parent->getOrCreateFileScope(file);
   } else {
     retained = std::make_shared<FileScope>(declarations_, types_, file);
     retained->scopeName = "file " + std::to_string(file);
-    retained->parent = this;
   }
   retained->scopePath = scopePath;
-  retained->parent->children.push_back(retained);
+  lexicalParent->retainChild(retained);
+  fileScopes_.emplace(file, retained);
   return *retained;
 }
 
@@ -280,7 +301,7 @@ SourceFileId LexicalScope::getSourceFileId() const {
 
 std::map<std::string, std::shared_ptr<LexicalScope>>
 LexicalScope::getModuleChildren() const {
-  auto result = childModules;
+  auto result = childModules_;
   auto owner = getModuleBindingOwner();
   if (!owner) {
     return result;
@@ -324,35 +345,36 @@ DeclarationId LexicalScope::getEnclosingModuleId() const {
 
 ModuleScope& LexicalScope::declareModule(const std::string& name,
                                          DeclarationId declaration) {
-  auto& child = childModules[name];
-  if (!child) {
-    const auto owner =
-        isLibraryScope(name) ? DeclarationId{} : getEnclosingModuleId();
-    const auto id = declaration ? declaration
-                                : declarations_.getOrCreateModule(name, owner);
-    if (declarations_.getDeclarationRecord(id).owner == owner) {
-      declarations_.registerModuleBinding(owner, name, id);
-    } else {
-      declarations_.registerModuleAlias(owner, name, id);
-    }
-    auto module = std::make_shared<ModuleScope>(declarations_, types_, id,
-                                                getSourceFileId());
-    module->scopeName = name;
-    module->parent = this;
-    module->scopePath = scopePath;
-    module->scopePath.push_back(name);
-    module->qualifiedName = QualifiedName(scopePath, name);
-    child = module;
+  if (const auto found = childModules_.find(name);
+      found != childModules_.end()) {
+    return static_cast<ModuleScope&>(*found->second);
   }
   auto* root = this;
   while (root->parent) {
     root = root->parent;
   }
-  root->namedModuleFragments_[QualifiedName(child->scopePath, "")
-                                  .scopePathString()] = child.get();
-  auto& module = static_cast<ModuleScope&>(*child);
-  root->moduleFragments_[module.declarationId][module.sourceFileId] = &module;
-  return module;
+  const auto owner =
+      isLibraryScope(name) ? DeclarationId{} : getEnclosingModuleId();
+  const auto id =
+      declaration ? declaration : declarations_.getOrCreateModule(name, owner);
+  if (declarations_.getDeclarationRecord(id).owner == owner) {
+    declarations_.registerModuleBinding(owner, name, id);
+  } else {
+    declarations_.registerModuleAlias(owner, name, id);
+  }
+  auto module = std::make_shared<ModuleScope>(declarations_, types_, id,
+                                              getSourceFileId());
+  module->scopeName = name;
+  module->parent = this;
+  module->scopePath = scopePath;
+  module->scopePath.push_back(name);
+  module->qualifiedName = QualifiedName(scopePath, name);
+  childModules_.emplace(name, module);
+  root->namedModuleFragments_[QualifiedName(module->scopePath, "")
+                                  .scopePathString()] = module.get();
+  root->moduleFragments_[module->declarationId][module->sourceFileId] =
+      module.get();
+  return *module;
 }
 
 ModuleScope& LexicalScope::declareModule(const sun::ast::ModuleAST& declaration,

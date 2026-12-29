@@ -227,38 +227,45 @@ by declaration local ID. Read source constraints directly from retained syntax;
 do not introduce generic-info tables in `TypeRegistry`.
 Concrete specialized types use the same type-registry lookup as other types.
 
-The session owns the prepared lexical tree and keeps it alive until all tasks
-and requested debug dumps finish. Establish file/module fragments, imports, and
+The session owns one lexical-scope tree and keeps it alive until all tasks and
+requested debug dumps finish. Establish file/module fragments, imports, and
 top-level template definition environments before dispatch, then freeze their
-bindings and structural relationships. Workers borrow these scopes for read-only
-lookup. Keep definition-scope references in frontend construction data; canonical
-declaration records remain free of scope pointers. Use these retained scopes
-directly rather than introducing a second definition-environment representation.
+lookup bindings. Workers borrow these scopes for read-only lookup. Keep
+definition-scope references in frontend construction data; canonical declaration
+records remain free of scope pointers. Use these retained scopes directly rather
+than introducing a second definition-environment representation.
 
-Each task exclusively owns its body and specialization scope subtrees. Their
-outward lookup links may reference shared scopes, but their roots are retained
-separately by the task, never appended to a shared parent's `children` collection.
-Only task-private parents may receive new children. A logical-module task may own
-bodies in several files, while a nested module is a separate task. The session
-retains task-owned subtrees as needed for borrowed references and debug output;
-retention does not grant another task permission to mutate them.
+Each task exclusively constructs its body and specialization scopes, but the
+session tree owns their storage. Attach new children to shared parents through a
+synchronized operation. Initialize each child's parent link before making it
+visible in the parent's child list, and never reparent retained scopes. The
+parent link represents lexical ancestry, not which task may mutate the child.
+A logical-module task may check bodies in several files, while a nested module
+is a separate task. No worker reads another task's unfinished child bindings or
+traverses its mutable body scopes. Child-list snapshots synchronize topology
+only; they do not publish completed scope contents.
 
-For example, A specializes `B.Box<i32>` in private scopes linked to B's frozen
-scope. C reuses the same session-wide declaration local ID and contract, waiting
-only if that contract is still being prepared. A checks the body; B owns the
-emitted definition. Neither C nor B accesses A's private construction scopes.
-Body failure fails the compilation, including callers that reused its contract.
+For example, A specializes `B.Box<i32>` by attaching a new specialization scope
+beneath B's retained definition scope. A alone constructs that specialization's
+parameters and body. C reuses the same session-wide declaration local ID and
+published contract, waiting only if the contract is still being prepared. A
+checks the body; B owns the emitted definition. Neither C nor B accesses A's
+unfinished construction data. Body failure fails the compilation, including
+callers that reused its contract.
 
-A template discovered inside a body retains its task-owned defining scope; any
-environment exposed to another task must first be frozen and safely published.
-Never expose a mutable local scope merely because its owner is alive.
+A template discovered inside a body retains its session-owned defining scope;
+any lookup environment exposed to another task must first be frozen and safely
+published. Never expose mutable bindings merely because the scope is alive.
+Freezing bindings does not prohibit synchronized attachment of new child scopes.
 
 Enforce this boundary in scope APIs before enabling workers. Separate read-only
 navigation from creation, including file/fragment and declaration parameter
 scope lookup. A read must not lazily add children, bindings, imports, or caches
-to a shared scope. Reject mutations of frozen scopes and permit subtree
-construction only through the owning task. Registry-backed lookup still requires
-synchronized contract publication; freezing a scope does not freeze its registry.
+to a shared scope. Prepare shared file/module indexes before dispatch. Reject
+mutations of published lookup bindings, permit only one task to construct each
+body scope, and synchronize child attachment. Registry-backed lookup still
+requires synchronized contract publication; freezing a scope's bindings does
+not freeze its registry.
 
 Each task has a private `AnalysisContext` holding its current scope, class,
 source location, and analysis flags, plus private expression facts, temporary
@@ -289,41 +296,33 @@ binding reuse; module-name indexing does not replace contract readiness checks.
 
 ### Debug scope dumps
 
-Build a unified debug view at dump time rather than maintaining a globally
-mutable analysis-scope tree. When dumping is enabled, retain module analysis
-contexts, source mappings, and any separate specialization contexts until the
-dump completes. Each context records its owning module declaration local ID,
-private scope root, source information, and completion/failure status. For a
-specialization checked by B on behalf of A, the module association is A's
-definition ownership, not B's analysis responsibility.
+Traverse the session-owned lexical tree after all workers join, including after
+cancellation on error. Keep source mappings and task completion/failure metadata
+until the dump finishes. The dumper never inspects unfinished scope contents
+while their task is running; copying a child list does not make those contents
+safe to inspect concurrently.
 
-After successful analysis, or after cancellation and joining workers on an
-error, pass registry module records and the retained lexical scopes and contexts
-to the dumper. Walk modules in stable order, associate file fragments and body
-contexts by module declaration local ID, and render their private scopes beneath
-the corresponding module. Render nested modules from registry ownership once. Render outer-scope and declaration
-references as links, without recursively copying their targets or duplicating
-top-level declarations already represented by a private body scope.
+Associate scopes with their definition-owner module and preserve file fragments.
+A specialization requested by A for B's template appears beneath B's definition
+environment even though A performed the analysis. Display analysis responsibility
+separately where useful. Walk modules and children in stable source/owner order,
+not child-attachment order, worker number, completion order, or local ID allocation
+order. Mark failed, cancelled, incomplete, and unstarted work explicitly without
+requiring a fully published semantic program.
 
-Sort private scopes and specialization contexts by stable source/owner identity,
-not worker number, completion order, or local ID allocation order. Mark failed,
-cancelled, incomplete, and unstarted work explicitly; do not require a fully
-published semantic program to render valid retained scope information. Release
-the retained contexts after rendering, keeping the shared session alive until
-all referenced data is no longer needed.
-
-The combined hierarchy exists only in the rendered output. The dumper never
-reparents private scopes or changes their ownership. The first implementation
-does not inspect live mutable scopes; live dumps would require explicit
-snapshots as a separate feature.
+Scope storage remains in the session tree throughout analysis and rendering;
+there is no separate private-root collection to merge into the dump. Render
+cross-declaration references as links rather than copying referenced subtrees.
+Release the session only after tasks, construction references, and requested
+debug output are finished. Live scope-content snapshots are outside this design.
 
 ### Shared state and publication
 
 Introduce a compilation session that owns concurrent declaration and type
 registries, module name bindings in the declaration registry, specialization
-requests, and module results. Each module task owns
-its scope stack, expression facts, temporary syntax, semantic body construction,
-borrow-checker state, and LLVM state. Do not make the entire existing
+requests, the retained lexical-scope tree, and module results. Each module task
+owns its active scope stack, expression facts, temporary syntax, semantic body
+construction, borrow-checker state, and LLVM state. Do not make the entire existing
 `AnalysisState` shared by placing a mutex around it.
 
 Registry APIs must separate identity reservation, contract publication, and body
@@ -733,11 +732,12 @@ Complete this migration serially before enabling concurrent body analysis:
    lexical lookup is covered. Retain source information for diagnostics and
    dumps. Keep private access based on the module of the analyzed code while
    searching another module's bindings.
-5. Establish and freeze the shared lexical skeleton before dispatch. Add scope
-   mutation guards and non-creating navigation APIs, then construct task-owned
-   body and specialization subtrees with outward lookup links and separate root
-   retention. Neither kind of subtree may attach children to shared scopes.
-   Adapt scope dumps to registry module ownership and retained lexical scopes.
+5. Establish the shared lexical lookup environments before dispatch and freeze
+   their bindings and imports. Retain all scopes in one session-owned tree.
+   Synchronize child attachment and child-list snapshots; each new body or
+   specialization scope has one constructing task. Keep file/module indexes
+   prepared and read-only during body analysis. Traverse scope contents for
+   dumps only after joining workers, sorting by stable source/owner identity.
    Split shared session data from task-private construction data before adding
    workers.
 
@@ -822,17 +822,18 @@ requests, and concurrent container growth before enabling module workers.
 
 Dispatch logical modules after top-level contract preparation. Each task reads
 published contracts and builds owned semantic bodies without mutating another
-module's syntax, scopes, type descriptions, or body records. Newly discovered
+task's syntax, scope bindings, type descriptions, or body records. Newly discovered
 specializations are requests to the shared service, not direct calls into another
 worker's analyzer. Buffer diagnostics and report them in stable source order.
 
 Build on the registry binding and lexical-fragment migration. Scope entry/exit
-changes only the task context, and body scopes extend only task-owned subtrees
-of the lexical tree. Module lookup reads registry bindings; imports come from
-the retained lexical environment. Keep specialization construction scopes private
-to their task, referencing their definition environment without extending it.
-Use the retained-context dump interface above to associate them with their
-definition-owner module.
+changes only the task context. Each new body scope has one writer and is
+retained beneath its lexical parent through synchronized child attachment in
+the session tree. Module lookup reads registry bindings; imports come from the
+prepared lexical environment. Specialization scopes attach beneath their
+definition environment while their requesting task alone constructs them.
+Dump the retained tree after workers join, associating specialization scopes
+with their definition-owner module.
 
 Replace the downstream assumption that every consumer needs a complete, immutable
 whole-program `SemanticUnit`. Add an immutable module-body view referencing the
@@ -1945,7 +1946,7 @@ coverage checks the parameter environment before body draining. Default-method
 collection coverage checks the receiver lifetime before body analysis.
 
 This is a serial step within phase 1a. Non-creating file and module navigation,
-scope mutation guards, frozen shared environments, task-owned subtrees,
+scope mutation guards, frozen shared lookup bindings, single-writer body scopes,
 independent construction data, synchronized publication, and concurrent workers
 remain outstanding. No compilation speedup has been measured.
 
@@ -2013,8 +2014,8 @@ Existing cross-file import, partial-member, and specialization tests cover the
 registration paths and definition-site lookup.
 
 This continues the serial navigation work in phase 1a. Frozen scope mutation
-guards, task-owned subtrees and construction data, synchronized publication, and
-concurrent module workers remain outstanding. No compilation speedup has been
+guards, single-writer body scopes and construction data, synchronized
+publication, and concurrent module workers remain outstanding. No compilation speedup has been
 measured.
 
 Review cleanup removes the redundant scope-restoration guard in import
@@ -2056,7 +2057,7 @@ Existing file-import, partial-class, specialization, Moon, test-runner, and edit
 tests cover the surrounding behavior.
 
 Imported metadata and partial-member construction still use source file local IDs
-and retained definition environments. Scope mutation guards, task-owned subtrees,
+and retained definition environments. Scope mutation guards, single-writer body scopes,
 private construction data, synchronized publication, and concurrent workers remain
 outstanding. This is a serial structural change; no compilation speedup has been
 measured.
@@ -2089,3 +2090,49 @@ Validation: the full build and complete CTest suite passed after the final revie
 with zero failures, six skipped tests, and two disabled tests. The earlier five
 focused checks also passed for the uniform program root and current-format round
 trips.
+
+
+### Synchronize child retention in the shared session tree
+
+The accepted design keeps all scopes in one session-owned lexical tree. Each
+body and specialization scope has one constructing task; shared prepared lookup
+bindings will be immutable during worker execution. A requesting task attaches
+a specialization beneath the template's definition environment, while the
+canonical declaration retains its definition-owner module for code emission.
+This replaces the earlier proposal for separately retained task scope roots.
+
+Child collections are private. `retainChild()` synchronizes insertion with a
+per-parent mutex and establishes the parent link before releasing the lock.
+`getChildrenSnapshot()` copies retained child references under that mutex, so
+readers do not hold references into a vector that another task can grow. Scope contents
+remain subject to exclusive construction and publication rules; a child-list
+snapshot does not authorize reading unfinished bindings. Debug traversal uses
+one snapshot per parent and still runs after analysis completes.
+
+Shared definition environments permit synchronized child attachment. Existing
+file/module preparation reuses retained environments without rewriting indexes.
+File/module index preparation remains serial. Parameter preparation publishes
+its borrowed pointer only after successful child retention.
+
+A regression runs separate contexts concurrently beneath one shared parent,
+checking child snapshots and parent links. Existing navigation and context
+lifetime tests cover nested scopes and session retention. Another regression
+rejects reparenting a retained child. Definition-site specialization coverage
+checks that a different requesting analyzer attaches the generated environment
+beneath its template and preserves definition ownership.
+
+Shared binding/import guards, isolated task construction data, synchronized
+registry publication, deterministic concurrent dump ordering, and module workers
+remain outstanding. Only child attachment and child-list snapshots are currently
+synchronized; this does not enable concurrent semantic analysis or establish a
+compilation speedup.
+
+Review cleanup makes the child-list copy explicit in `getChildrenSnapshot()`,
+removes redundant null checks and lookup assertions, and simplifies the
+concurrency regression. Existing scope lifetime and navigation tests retain
+coverage of context destruction and nested environments.
+
+Validation after cleanup: the full build, eight focused checks, and complete CTest suite pass
+with zero failures, six skipped tests, and two disabled tests. Focused checks
+ran inside the sandbox; native linking and the full suite used access outside
+it. Compiler caching was disabled for the build.
