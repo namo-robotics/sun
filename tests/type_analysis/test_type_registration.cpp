@@ -87,9 +87,10 @@ TEST(TypeAnalysis_TypeRegistration, NominalLookupChecksReadiness) {
 /** Recreating a type view preserves the definition owned by its declaration. */
 TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
   using namespace sun::semantic_analysis;
-  DeclarationRegistry declarations;
-  TypeRegistry types(declarations);
-  GlobalScope scope(declarations, types);
+  AnalysisState state;
+  auto& declarations = state.declarationRegistry;
+  auto& types = *state.types;
+  auto& scope = *state.rootScope;
   const auto id =
       declarations.registerDeclaration(DeclarationKind::Class, "Item");
   scope.registerTypeDeclaration("Item", id, "class", std::nullopt);
@@ -307,7 +308,8 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
    * @return The accessible binding, if present.
    */
   std::optional<TypeDeclarationLookup> lookup(const std::string& name) {
-    return context.scope()->lookupTypeDeclaration(context, name, *results);
+    return context.currentScope().lookupTypeDeclaration(context, name,
+                                                        *results);
   }
 };
 
@@ -315,14 +317,18 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
  */
 TEST_F(TypeAnalysis_TypeDeclarationLookup,
        LocalTemplateAliasesUseDeclarationBindings) {
-  context.enterScope();
-  prepare("/** Local class template. */ class Box<T> {}");
+  prepare("/** Local class template. */ class Box<T> {}", false);
+  const auto file = tree->getSourceFileId();
+  results->prepareFileScope(file);
+  AnalysisContext::SourceFileGuard source(context, file);
+  context.createAndEnterScope();
+  passes::TypeRegistrationPass(context).run(*tree);
   const auto box = context.lookupGenericClass("Box");
   ASSERT_TRUE(box);
   context.exitScope();
 
   AnalysisContext reader(results);
-  reader.enterScope();
+  reader.createAndEnterScope();
   EXPECT_FALSE(reader.lookupGenericClass("Box"));
   reader.currentScope().registerTypeDeclaration("SelectedBox", box, "class",
                                                 std::nullopt);
@@ -336,9 +342,9 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   BlockScope outer(registry, *results->types);
   BlockScope nested(registry, *results->types);
   BlockScope sibling(registry, *results->types);
-  outer.parent = context.scope();
+  outer.parent = &context.currentScope();
   nested.parent = &outer;
-  sibling.parent = context.scope();
+  sibling.parent = &context.currentScope();
 
   const auto function =
       registry.registerDeclaration(DeclarationKind::Function, "local");
@@ -363,7 +369,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   const auto declaration = original->findGenericFunction("identity");
   ASSERT_TRUE(declaration);
-  auto& another = original->getOrCreateFileScope(0);
+  auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
   EXPECT_EQ(another.lookupGenericFunction(context, "identity"), declaration);
   EXPECT_NO_THROW(passes::TypeRegistrationPass(context).run(*tree));
@@ -407,13 +413,14 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   auto* original = context.lookupModuleScope("app");
   ASSERT_NE(original, nullptr);
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
-  auto& another = original->getOrCreateFileScope(0);
+  auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
   AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto binding = lookup("Item");
   ASSERT_TRUE(binding);
   EXPECT_EQ(binding->definitionScope,
-            &original->getFileScope(binding->syntax->getSourceFileId()));
+            &results->getModuleFragment(original->getEnclosingModuleId(),
+                                        binding->syntax->getSourceFileId()));
   EXPECT_EQ(results->declarationRegistry.lookupModuleBindings(module, "Item"),
             std::vector<DeclarationId>{binding->declaration});
   EXPECT_NO_THROW(
@@ -439,19 +446,20 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
   auto* original = context.lookupModuleScope("app");
   ASSERT_NE(original, nullptr);
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
-  auto& another = original->getOrCreateFileScope(0);
+  auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
   AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto pending = lookup("Number");
   ASSERT_TRUE(pending);
   ASSERT_NE(pending->syntax, nullptr);
   EXPECT_EQ(pending->definitionScope,
-            &original->getFileScope(pending->syntax->getSourceFileId()));
+            &results->getModuleFragment(original->getEnclosingModuleId(),
+                                        pending->syntax->getSourceFileId()));
   SemanticAnalyzer requester(results);
   AnalysisContext::ScopeSwitchGuard requestScope(requester.context(), &another);
   EXPECT_EQ(requester.declarations().resolveTypeAlias("Number"),
             sun::types::Types::Int32());
-  EXPECT_EQ(requester.context().scope(), &another);
+  EXPECT_EQ(&requester.context().currentScope(), &another);
   EXPECT_EQ(context.findTypeAlias("Number"), sun::types::Types::Int32());
   const auto ready = lookup("Number");
   ASSERT_TRUE(ready);
@@ -470,14 +478,14 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto* syntax = tree->getBody().front().get();
   const auto id = results->declarationRegistry.getDeclarationId(*syntax);
   context.currentScope().registerTypeDeclaration("Item", id, "class");
-  results->registerDeclarationDefinitionScope(id, context.scope());
+  results->registerDeclarationDefinitionScope(id, &context.currentScope());
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->declaration, id);
   EXPECT_EQ(found->kind, DeclarationKind::Class);
   EXPECT_EQ(found->syntax, syntax);
   EXPECT_EQ(found->definitionScope,
-            &context.scope()->getFileScope(syntax->getSourceFileId()));
+            &results->getFileScope(syntax->getSourceFileId()));
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Registered);
   EXPECT_EQ(context.lookupClass("Item"), nullptr);
@@ -496,20 +504,21 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, NearestBindingWinsAcrossKinds) {
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Enum);
   EXPECT_EQ(found->definitionScope,
-            &context.scope()->getFileScope(found->syntax->getSourceFileId()));
+            &results->getModuleFragment(context.currentModuleId(),
+                                        found->syntax->getSourceFileId()));
 }
 
 /** A bound type parameter prevents lookup from inspecting an outer template. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup, TypeParameterShadowsNominalName) {
   prepare("/** Outer template. */ class Item<T> { var field: T; }");
-  context.enterScope();
+  context.createAndEnterScope();
   context.currentScope().typeParameters.emplace("Item",
                                                 sun::types::Types::Int32());
   const auto found = lookup("Item");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::TypeParameter);
   EXPECT_EQ(found->syntax, nullptr);
-  EXPECT_EQ(found->definitionScope, context.scope());
+  EXPECT_EQ(found->definitionScope, &context.currentScope());
 }
 
 /** A renamed import is available only in the file that introduced it. */
@@ -521,7 +530,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   )");
   auto* source = context.lookupModuleScope("source");
   UsingBinding binding("LocalItem", source, "Item");
-  context.currentScope().getOrCreateFileScope(1);
+  results->prepareFileScope(1);
   {
     AnalysisContext::SourceFileGuard file(context, 1);
     context.addUsingBinding(binding);
@@ -532,7 +541,8 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Class);
   EXPECT_EQ(found->definitionScope,
-            &source->getFileScope(found->syntax->getSourceFileId()));
+            &results->getModuleFragment(source->getEnclosingModuleId(),
+                                        found->syntax->getSourceFileId()));
   const auto generic = context.lookupGenericClass("LocalItem");
   ASSERT_TRUE(generic);
   EXPECT_EQ(generic, found->declaration);
@@ -562,24 +572,24 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
     /** A generic function. */ function identity<T>(value: T) T { return value; }
     /** A nested namespace. */ module nested { declare Inner = i64; }
   )");
-  auto* definingScope = context.scope();
   const auto& module =
       static_cast<const sun::ast::ModuleAST&>(*tree->getBody().back());
   const auto& nested = *module.getBody().getBody().front();
   auto* nestedScope = context.lookupModuleScope("nested");
   ASSERT_NE(nestedScope, nullptr);
-  context.enterScope();
+  context.createAndEnterScope();
   for (const auto& node : tree->getBody()) {
     const auto id = results->declarationRegistry.getDeclarationId(*node);
     EXPECT_EQ(results->getDeclarationDefinitionScope(id),
-              &definingScope->getFileScope(node->getSourceFileId()));
+              &results->getFileScope(node->getSourceFileId()));
     if (node.get() != &module) {
       EXPECT_EQ(results->getDeclarationConstruction(id).syntax, node.get());
     }
   }
   const auto nestedId = results->declarationRegistry.getDeclarationId(nested);
   EXPECT_EQ(results->getDeclarationDefinitionScope(nestedId),
-            &nestedScope->getFileScope(nested.getSourceFileId()));
+            &results->getModuleFragment(nestedScope->getEnclosingModuleId(),
+                                        nested.getSourceFileId()));
   EXPECT_EQ(results->getDeclarationConstruction(nestedId).syntax, &nested);
 }
 
@@ -590,7 +600,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   prepare("/** A source class. */ class Item {}", false);
   const auto id =
       results->declarationRegistry.getDeclarationId(*tree->getBody().front());
-  context.enterScope();
+  context.createAndEnterScope();
   EXPECT_THROW(results->getDeclarationDefinitionScope(id),
                sun::support::SunError);
   EXPECT_EQ(results->getDeclarationConstruction(id).definitionScope, nullptr);
@@ -599,13 +609,13 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
 /** A captured binding keeps its original declaration scope. */
 TEST_F(TypeAnalysis_TypeDeclarationLookup,
        CapturingDoesNotChangeDefinitionScope) {
-  context.enterScope();
+  context.createAndEnterScope();
   const auto id = results->declarationRegistry.registerDeclaration(
       DeclarationKind::Variable, "captured");
   context.declareVariable("captured", sun::types::Types::Int32(), false, false,
                           id);
-  auto* definingScope = context.scope();
-  context.enterScope();
+  auto* definingScope = &context.currentScope();
+  context.createAndEnterScope();
   context.declareVariable("captured", sun::types::Types::Int32(), false, false,
                           id);
   EXPECT_EQ(results->getDeclarationDefinitionScope(id), definingScope);

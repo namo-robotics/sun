@@ -28,7 +28,9 @@ class TypeRegistrationPass {
   explicit TypeRegistrationPass(AnalysisContext& ctx) : ctx_(ctx) {}
 
   /** Register source declarations, skipping imported bundle wrappers whose
-   * contents are registered separately by Moon-library importing.
+   * contents are registered separately by Moon-library importing. Source-file
+   * nodes select the file scope once; their declarations and module bodies
+   * inherit that file.
    */
   void run(sun::ast::BlockExprAST& block);
 };

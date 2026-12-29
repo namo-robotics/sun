@@ -9,11 +9,155 @@
 namespace sun::semantic_analysis {
 
 AnalysisState::AnalysisState()
-    : rootScope(std::make_unique<GlobalScope>(declarationRegistry, *types)) {
-  rootScope->getOrCreateFileScope(0);
+    : rootScope(std::make_unique<GlobalScope>(*this)) {
+  prepareFileScope(0);
 }
 
 AnalysisState::~AnalysisState() = default;
+
+FileScope& AnalysisState::prepareFileScope(sun::support::SourceFileId file) {
+  if (const auto found = fileScopes_.find(file); found != fileScopes_.end()) {
+    return *found->second;
+  }
+  if (rootScope->areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot create a file scope after lookup bindings are frozen");
+  }
+  auto scope = std::make_shared<FileScope>(declarationRegistry, *types, file);
+  scope->scopeName = "file " + std::to_string(file);
+  rootScope->retainChild(scope);
+  fileScopes_.emplace(file, scope.get());
+  return *scope;
+}
+
+FileScope& AnalysisState::getFileScope(sun::support::SourceFileId file) const {
+  const auto found = fileScopes_.find(file);
+  if (found == fileScopes_.end()) {
+    logAndThrowError("File scope has not been prepared");
+  }
+  return *found->second;
+}
+
+ModuleScope* AnalysisState::findModuleFragment(
+    DeclarationId module, sun::support::SourceFileId file) const {
+  const auto found = moduleFragments_.find(module);
+  if (found == moduleFragments_.end()) {
+    return nullptr;
+  }
+  const auto fragment = found->second.find(file);
+  return fragment == found->second.end() ? nullptr : fragment->second;
+}
+
+ModuleScope* AnalysisState::findModuleFragmentForLookup(
+    DeclarationId module, sun::support::SourceFileId file) const {
+  const auto found = moduleFragments_.find(module);
+  if (found == moduleFragments_.end() || found->second.empty()) {
+    return nullptr;
+  }
+  const auto fragment = found->second.find(file);
+  return (fragment == found->second.end() ? found->second.begin() : fragment)
+      ->second;
+}
+
+ModuleScope* AnalysisState::findModuleFragmentByPath(
+    const std::string& path) const {
+  const auto found = namedModuleFragments_.find(path);
+  return found == namedModuleFragments_.end() ? nullptr : found->second;
+}
+
+void AnalysisState::registerModuleFragment(ModuleScope& fragment,
+                                           const std::string& path) {
+  if (rootScope->areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot index a module fragment after lookup bindings are frozen");
+  }
+  auto& files = moduleFragments_[fragment.declarationId];
+  const auto [entry, inserted] =
+      files.try_emplace(fragment.sourceFileId, &fragment);
+  if (!inserted && entry->second != &fragment) {
+    logAndThrowError("A module fragment already exists for this source file");
+  }
+  namedModuleFragments_[path] = &fragment;
+}
+
+ModuleScope& AnalysisState::getModuleFragment(
+    DeclarationId module, sun::support::SourceFileId file) const {
+  if (auto* fragment = findModuleFragment(module, file)) {
+    return *fragment;
+  }
+  logAndThrowError(
+      "Module fragment has not been prepared for the requested file");
+}
+
+ModuleScope& AnalysisState::prepareModuleFragment(
+    LexicalScope& scope, sun::support::SourceFileId file) {
+  if (scope.getType() != ScopeType::Module) {
+    logAndThrowError("Module fragment preparation requires a module scope");
+  }
+  auto& module = static_cast<ModuleScope&>(scope);
+  if (auto* fragment = findModuleFragment(module.declarationId, file)) {
+    return *fragment;
+  }
+  if (module.areLookupBindingsFrozen() ||
+      rootScope->areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot create a module fragment after lookup bindings are frozen");
+  }
+  auto* enclosing = module.parent;
+  if (enclosing->getType() == ScopeType::Module) {
+    enclosing = &prepareModuleFragment(*enclosing, file);
+  } else {
+    enclosing = &prepareFileScope(file);
+  }
+  auto& fragment =
+      enclosing->declareModule(module.scopeName, module.declarationId);
+  fragment.scopePath = module.scopePath;
+  fragment.qualifiedName = module.qualifiedName;
+  fragment.isEmbeddedDependency = module.isEmbeddedDependency;
+  return fragment;
+}
+
+LexicalScope& AnalysisState::prepareMemberDefinitionScope(
+    LexicalScope& scope, sun::support::SourceFileId file) {
+  if (scope.getSourceFileId() == file) {
+    return scope;
+  }
+  std::shared_ptr<LexicalScope> retained;
+  switch (scope.getType()) {
+    case ScopeType::Global:
+    case ScopeType::File:
+      return prepareFileScope(file);
+    case ScopeType::Module:
+      return prepareModuleFragment(scope, file);
+    case ScopeType::Class: {
+      auto member = std::make_shared<ClassScope>(declarationRegistry, *types);
+      member->classBaseName = static_cast<ClassScope&>(scope).classBaseName;
+      retained = std::move(member);
+      break;
+    }
+    case ScopeType::Interface: {
+      auto member =
+          std::make_shared<InterfaceScope>(declarationRegistry, *types);
+      member->interfaceBaseName =
+          static_cast<InterfaceScope&>(scope).interfaceBaseName;
+      retained = std::move(member);
+      break;
+    }
+    case ScopeType::Parameters:
+      retained = std::make_shared<ParameterScope>(declarationRegistry, *types);
+      break;
+    default:
+      logAndThrowError(
+          "Partial-member preparation requires a class or parameter scope");
+  }
+  auto& parent = prepareMemberDefinitionScope(*scope.parent, file);
+  retained->scopeName = scope.scopeName;
+  retained->scopePath = scope.scopePath;
+  retained->typeParameters = scope.typeParameters;
+  retained->lifetimeParameters = scope.lifetimeParameters;
+  parent.retainChild(retained);
+  return *retained;
+}
 
 const ast::PrototypeAST& AnalysisState::getDeclarationPrototype(
     DeclarationId id) const {
@@ -106,15 +250,22 @@ void AnalysisState::registerDeclarationDefinitionScope(
   if (!definitionScope) {
     logAndThrowError("Declaration scope registration requires a scope");
   }
-  // A partial-class method can originate in a different file from its class.
-  // Retain that file without losing the enclosing class or parameter bindings.
+  auto& construction = declarations[id];
+  auto* origin = definitionScope;
+  // Partial members keep their own file's imports and their class parameters.
   if (const auto* syntax = getDeclarationSyntax(id)) {
     const auto file = syntax->getSourceFileId();
     if (file && file != definitionScope->getSourceFileId()) {
-      definitionScope = &definitionScope->getOrCreateFileScope(file);
+      if (construction.definitionScopeOrigin == origin &&
+          construction.definitionScope &&
+          construction.definitionScope->getSourceFileId() == file) {
+        return;
+      }
+      definitionScope = &prepareMemberDefinitionScope(*definitionScope, file);
     }
   }
-  declarations[id].definitionScope = definitionScope;
+  construction.definitionScopeOrigin = origin;
+  construction.definitionScope = definitionScope;
 }
 
 LexicalScope* AnalysisState::getDeclarationDefinitionScope(

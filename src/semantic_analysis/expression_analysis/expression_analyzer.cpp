@@ -1573,7 +1573,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
     const auto& varRef =
         static_cast<const VariableReferenceAST&>(*memberAccess.getObject());
     if (!ctx_.lookupVariable(varRef.getName()) &&
-        ctx_.scope()->lookupGenericEnum(ctx_, varRef.getName())) {
+        ctx_.currentScope().lookupGenericEnum(ctx_, varRef.getName())) {
       if (auto resolved = ctx_.expressionFacts().get(memberAccess)) {
         return resolved;
       }

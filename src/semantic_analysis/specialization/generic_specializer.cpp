@@ -333,7 +333,7 @@ void GenericSpecializer::checkTypeParameterConstraints(
   if (constrainedArguments.empty()) {
     return;
   }
-  AnalysisContext::ScopeSwitchGuard bindings(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard bindings(context, &context.currentScope());
   context.enterTypeParamScope(typeParameterNames(typeParams), typeArgs);
   for (const auto& [parameter, arg, constraint] : constrainedArguments) {
     TypePtr requirement =
@@ -480,7 +480,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 
     registerLifetimeParameters(instanceId, templateDeclaration);
     // The private instance scope owns both type and lifetime parameters.
-    context.state().declarations[instanceId].parameterScope = context.scope();
+    context.state().declarations[instanceId].parameterScope =
+        &context.currentScope();
     context.state().prepareDeclarationParameterScope(instanceId);
 
     // Layout is a property of the generic definition, so every specialization
@@ -1540,7 +1541,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           instanceId, &context.currentScope());
 
       registerLifetimeParameters(instanceId, templateDeclaration);
-      context.state().declarations[instanceId].parameterScope = context.scope();
+      context.state().declarations[instanceId].parameterScope =
+          &context.currentScope();
       context.state().prepareDeclarationParameterScope(instanceId);
 
       // Add fields with substituted types
@@ -1571,7 +1573,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             context.declarationRegistry().getDeclarationId(proto));
         context.state().registerDeclarationDefinitionScope(
             methodId, &context.currentScope());
-        AnalysisContext::ScopeSwitchGuard methodScope(context, context.scope());
+        AnalysisContext::ScopeSwitchGuard methodScope(context,
+                                                      &context.currentScope());
         std::vector<TypePtr> methodArguments;
         for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
           const auto& parameter = proto.getTypeParameters()[i];

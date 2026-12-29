@@ -4674,7 +4674,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
     if (definition && definition->isGeneric() && !specialization) {
       auto* scope = sourceContext().lookupModuleScope(identity.module);
       AnalysisContext::ScopeSwitchGuard restore(
-          sourceContext(), scope ? scope : sourceContext().scope());
+          sourceContext(), scope ? scope : &sourceContext().currentScope());
       beginDeclarationConstruction(*definition, true);
     } else {
       const auto selected = sourceContext().types()->getClass(id);

@@ -28,6 +28,8 @@ namespace sun::semantic_analysis {
 struct CallableInputs;
 struct LexicalScope;
 struct GlobalScope;
+struct FileScope;
+struct ModuleScope;
 
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
@@ -56,6 +58,8 @@ struct DeclarationConstructionData {
   const ast::PrototypeAST* intrinsicPrototype = nullptr;
   /** Lexical context registered before declaration resolution begins. */
   LexicalScope* definitionScope = nullptr;
+  /** Original environment before selecting a partial member's source file. */
+  LexicalScope* definitionScopeOrigin = nullptr;
   /** Retained declaration parameter scope, owned by the lexical scope tree. */
   LexicalScope* parameterScope = nullptr;
 };
@@ -97,6 +101,76 @@ struct AnalysisState {
   std::unique_ptr<GlobalScope> rootScope;
   /** Owns specialization identities, generated syntax, and deferred bodies. */
   GenericSpecializer specializer{declarationRegistry};
+
+ private:
+  /** Borrowed file scopes indexed by source-file local ID; the root owns them.
+   */
+  std::map<sun::support::SourceFileId, FileScope*> fileScopes_;
+  /** Borrowed fragments; lexical parents retain their storage. */
+  std::map<DeclarationId, std::map<sun::support::SourceFileId, ModuleScope*>>
+      moduleFragments_;
+  /** Qualified paths used for explicit artifact-qualified module lookup. */
+  std::map<std::string, ModuleScope*> namedModuleFragments_;
+
+ public:
+  /** Prepare a file beneath the session root before body analysis.
+   * For example, registration retains one file scope for each source file.
+   * @param file Source-file local ID, including zero for synthetic source.
+   * @return Existing or newly retained scope; a frozen root rejects creation.
+   */
+  FileScope& prepareFileScope(sun::support::SourceFileId file);
+
+  /** Read an already prepared file without changing the tree.
+   * @param file Source-file local ID.
+   * @return Retained scope; throws when the file has not been prepared.
+   */
+  FileScope& getFileScope(sun::support::SourceFileId file) const;
+
+  /** Prepare a logical module's fragment in another file of the same boundary.
+   * Nested modules retain the corresponding enclosing fragments.
+   * @param module Existing fragment providing identity and lexical ancestry.
+   * @param file Source-file local ID.
+   * @return Existing or newly prepared fragment; frozen indexes reject
+   * creation.
+   */
+  ModuleScope& prepareModuleFragment(LexicalScope& module,
+                                     sun::support::SourceFileId file);
+
+  /** Select an exact file fragment, preserving module and import boundaries.
+   * @param module Module declaration local ID.
+   * @param file Required source-file local ID; no other file is a fallback.
+   * @return Prepared fragment; throws when absent.
+   */
+  ModuleScope& getModuleFragment(DeclarationId module,
+                                 sun::support::SourceFileId file) const;
+
+  /** Read an exact module/file pair without preparing a scope.
+   * @param module Module declaration local ID.
+   * @param file Required source-file local ID.
+   * @return Retained fragment, or null when the pair has not been prepared.
+   */
+  ModuleScope* findModuleFragment(DeclarationId module,
+                                  sun::support::SourceFileId file) const;
+
+  /** Select a fragment for shared declaration lookup, preferring the given
+   * file. Unlike file navigation, declaration lookup can use another retained
+   * fragment.
+   * @param module Module declaration local ID.
+   * @param file Preferred source-file local ID.
+   * @return Preferred fragment, another retained fragment, or null.
+   */
+  ModuleScope* findModuleFragmentForLookup(
+      DeclarationId module, sun::support::SourceFileId file) const;
+
+  /** Read a retained fragment by its explicit artifact-qualified path. */
+  ModuleScope* findModuleFragmentByPath(const std::string& path) const;
+
+  /** Index a retained fragment during serial module preparation.
+   * For example, an alias adds another path to the same module/file fragment.
+   * @param fragment Scope already retained by its lexical parent.
+   * @param path Qualified lookup path, including any artifact prefix.
+   */
+  void registerModuleFragment(ModuleScope& fragment, const std::string& path);
 
   /** Associate borrowed syntax with an already reserved declaration.
    * @param id Declaration identity belonging to this analysis.
@@ -272,6 +346,12 @@ struct AnalysisState {
   AnalysisState& operator=(const AnalysisState&) = delete;
 
  private:
+  /** Construct a partial member's class/parameter ancestry in its source file.
+   * Returned scopes are owned by the session tree and recorded on the
+   * declaration.
+   */
+  LexicalScope& prepareMemberDefinitionScope(LexicalScope& scope,
+                                             sun::support::SourceFileId file);
   /** Whether the declaration already has its canonical callable type. */
   bool isCallablePrepared(DeclarationId id) const;
   /** Read unresolved inputs without allocating them. */

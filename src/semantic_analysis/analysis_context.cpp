@@ -47,10 +47,8 @@ using sun::semantic_analysis::moduleRef;
 
 // isLibraryScope() is provided by lexical_scope.h
 
-AnalysisContext::AnalysisContext(
-    std::shared_ptr<AnalysisState> state)
-    : state_(std::move(state)),
-      currentScope_(&state_->rootScope->getFileScope(0)) {
+AnalysisContext::AnalysisContext(std::shared_ptr<AnalysisState> state)
+    : state_(std::move(state)), currentScope_(&state_->getFileScope(0)) {
   registerBuiltinFunctions();
 }
 
@@ -87,43 +85,59 @@ std::optional<SourceLocation> AnalysisContext::currentLocation() const {
 
 void AnalysisContext::enterTypeParamScope(
     const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
-  enterScope(ScopeType::Parameters);
+  createAndEnterScope(ScopeType::Parameters);
   currentScope().declareTypeParameters(params, args);
 }
 
+LexicalScope& AnalysisContext::prepareScopeForFile(SourceFileId file) {
+  auto& scope = currentScope();
+  if (!file || scope.getSourceFileId() == file) {
+    return scope;
+  }
+  switch (scope.getType()) {
+    case ScopeType::Module:
+      return state().prepareModuleFragment(scope, file);
+    case ScopeType::File:
+    case ScopeType::Global:
+      return state().prepareFileScope(file);
+    default:
+      logAndThrowError("Source-file preparation requires a namespace scope");
+  }
+}
+
 void AnalysisContext::selectSourceFile(SourceFileId file) {
-  const auto type = currentScope_->getType();
-  if (type == ScopeType::Global || type == ScopeType::Module ||
-      type == ScopeType::Import ||
-      (type == ScopeType::File && currentScope_->parent &&
-       (currentScope_->parent->getType() == ScopeType::Global ||
-        currentScope_->parent->getType() == ScopeType::Import))) {
-    if (currentScope_->getSourceFileId() != file) {
-      currentScope_ = &currentScope_->getFileScope(file);
-    }
+  if (currentScope_->getSourceFileId() == file) {
+    return;
+  }
+  switch (currentScope_->getType()) {
+    case ScopeType::Module:
+      currentScope_ = &state().getModuleFragment(
+          currentScope_->getEnclosingModuleId(), file);
+      break;
+    case ScopeType::Global:
+    case ScopeType::File:
+      currentScope_ = &state().getFileScope(file);
+      break;
+    default:
+      break;
   }
 }
 
 void AnalysisContext::enterScope(LexicalScope& scope) {
-  if (scope.getType() == ScopeType::Global ||
-      scope.getType() == ScopeType::Import) {
-    currentScope_ = &scope.getFileScope(sourceFileId_);
+  if (scope.getType() == ScopeType::Global) {
+    currentScope_ = &state().getFileScope(sourceFileId_);
   } else {
     currentScope_ = &scope;
   }
 }
 
-void AnalysisContext::enterScope(ScopeType type) {
+void AnalysisContext::createAndEnterScope(ScopeType type) {
   std::shared_ptr<LexicalScope> child;
   switch (type) {
     case ScopeType::Global:
-      child = std::make_shared<GlobalScope>(declarationRegistry(), *types());
-      break;
+      logAndThrowError("The global scope is owned by the analysis session");
     case ScopeType::Module:
       logAndThrowError("Module fragments require a named module entry");
-    case ScopeType::Import:
-      child = std::make_shared<ImportScope>(declarationRegistry(), *types());
-      break;
     case ScopeType::Function:
       child = std::make_shared<FunctionScope>(declarationRegistry(), *types());
       break;
@@ -142,7 +156,7 @@ void AnalysisContext::enterScope(ScopeType type) {
       break;
     }
     case ScopeType::File:
-      logAndThrowError("File scopes are created through getOrCreateFileScope");
+      logAndThrowError("File scopes are prepared by the analysis session");
     case ScopeType::Parameters:
       child = std::make_shared<ParameterScope>(declarationRegistry(), *types());
       break;
@@ -219,13 +233,7 @@ void AnalysisContext::exitScope() {
 }
 
 std::vector<std::string> AnalysisContext::getCurrentScopePath() const {
-  // Walk up to find the nearest scope with a scopePath (Module or Import).
-  for (auto* s = currentScope_; s != nullptr; s = s->parent) {
-    if (!s->scopePath.empty()) {
-      return s->scopePath;
-    }
-  }
-  return {};
+  return currentScope().getCurrentScopePath();
 }
 
 bool AnalysisContext::isInUnsafeBlock() const {
@@ -244,7 +252,7 @@ void AnalysisContext::exitUnsafeBlock() {
     currentScope_->unsafeBlockDepth--;
     if (currentScope_->unsafeBlockDepth == 0) {
       // Restore based on parent (if we inherited from parent, stay in unsafe)
-      // For function/module/import scopes, parent's context doesn't matter
+      // Function and module scopes have their own unsafe context.
       currentScope_->inUnsafeContext =
           currentScope_->parent &&
           currentScope_->getType() == ScopeType::Block &&
@@ -466,7 +474,7 @@ SymbolMatch AnalysisContext::findSymbolInModule(
     return {};
   }
   // Search ALL module scopes with the same visible name
-  // This handles same-named modules in different import scopes
+  // This handles same-named modules in different imported bundles.
   // Track all matches to detect version conflicts (same symbol in multiple
   // scopes)
   std::vector<SymbolMatch> allMatches;
@@ -813,7 +821,7 @@ LexicalScope* AnalysisContext::lookupModuleScope(DeclarationId id) const {
         "Imported module reference has the wrong declaration kind");
   }
   auto* result =
-      state_->rootScope->findModuleFragment(id, currentScope_->getSourceFileId());
+      state_->findModuleFragmentForLookup(id, currentScope_->getSourceFileId());
   if (!result) {
     logAndThrowError("Imported module declaration has no registered fragment");
   }

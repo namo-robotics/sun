@@ -324,13 +324,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   SemanticAnalyzer analyzer(results);
   auto& function = static_cast<FunctionAST&>(*ast->getBody()[0]);
   analyzer.prepareGenerated(function, std::vector<std::string>{}, {});
-  EXPECT_EQ(
-      results
-          ->getDeclarationConstruction(
-              results->declarationRegistry.getDeclarationId(
-                  function.getProto()))
-          .definitionScope,
-      &analyzer.context().scope()->getFileScope(function.getSourceFileId()));
+  EXPECT_EQ(results
+                ->getDeclarationConstruction(
+                    results->declarationRegistry.getDeclarationId(
+                        function.getProto()))
+                .definitionScope,
+            &results->getFileScope(function.getSourceFileId()));
   auto id = results->declarationRegistry.getDeclarationId(function);
   ASSERT_TRUE(id);
   auto count = results->declarationRegistry.getDeclarationCount();

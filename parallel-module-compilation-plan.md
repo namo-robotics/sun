@@ -1569,8 +1569,8 @@ owner, including when a nested module is imported into a different namespace.
 Variable lookup accepts a name and optional diagnostic location, without
 `AccessContext`. It derives the requesting module from its lexical origin and
 keeps it while traversing using bindings and qualified names. The context
-wrapper only supplies the diagnostic location. `currentScope()` and `scope()`
-expose the active lexical scope directly; source-file guards select fragments
+wrapper only supplies the diagnostic location. `currentScope()`
+exposes the active lexical scope directly; source-file guards select fragments
 on namespace entry, and ordinary exit follows the lexical parent. Callable and
 type APIs retain their existing context-based contract services.
 
@@ -2178,3 +2178,62 @@ Validation: the full build, four focused regressions, and complete CTest suite
 pass with zero failures, six skipped tests, and two disabled tests. Focused checks
 ran inside the sandbox; native linking and the full suite used access outside it.
 Compiler caching was disabled for the build.
+
+### Centralize scope indexes and freeze prepared lookup bindings
+
+`AnalysisState` owns the file-scope index keyed by source-file local ID, the
+module-fragment index keyed by module declaration local ID and source-file local
+ID, and the qualified-path index. These indexes borrow pointers; the lexical
+tree owns scope storage. The root borrows the session so lexical name lookup
+can consult its indexes without retaining an analyzer or duplicating tables.
+Ordinary scopes no longer own file or module-fragment indexes.
+
+File switching uses exact module/file local IDs. `findModuleFragment()` probes
+without creating scopes, and `getModuleFragment()` rejects missing preparation.
+Shared declaration lookup explicitly uses `findModuleFragmentForLookup()` when
+another file's fragment is acceptable. Module aliases reuse a file's canonical
+fragment without reparenting it or adding another owning edge to the tree.
+
+`freezeLookupBindings()` guards using bindings and file/module preparation before
+body analysis drains specializations. Existing environments and identical using
+bindings remain reusable. The frozen root rejects new session index entries;
+new body and specialization scopes can attach children and construct their own
+lexical bindings, but cannot own file scopes. Freezing requires exclusive access
+and does not publish contents to other tasks or guard all lexical names yet.
+
+Partial-member preparation constructs class and parameter ancestry beneath the
+member's file fragment, preserving type and lifetime bindings. Declaration
+construction data retains the original preparation scope and selected definition
+environment so repeated registration reuses it. Context preparation returns the
+scope to enter through `prepareScopeForFile()` without changing the current scope
+or source file. Registration explicitly enters that scope with `ScopeSwitchGuard`
+and records the file with `SourceFileGuard`. Local declarations enter their source
+file before constructing their body scope; preparation reuses an already selected
+file, preserving its local scope.
+Source-file nodes establish the file once for their declarations and module
+bodies. Registration no longer repeats preparation and scope switching for each
+expression. Import traversal relies on its source-file guard to restore both
+the scope and file, without a second restoration guard. Declaration preparation
+does the same when visiting modules. Scope-path lookup shares the lexical
+implementation, and module lookup avoids repeated child-list construction.
+The redundant pointer accessor `scope()` is removed; `currentScope()` provides
+mutable or const references, and callers take its address when retaining a scope.
+`createAndEnterScope()` makes child creation explicit; `enterScope(scope)` only
+enters an existing scope.
+
+The obsolete semantic `ImportScope` and its lookup branches are removed.
+Production imports already use content-hash module scopes, whose identities
+continue to separate artifacts. No alternate scope tree or per-scope file cache
+is introduced.
+
+Regressions cover exact versus preferred-file lookup, nested fragments, artifact
+isolation, canonical alias reuse, frozen preparation, partial-member environments,
+and local template aliases. Review cleanup consolidates overlapping lookup tests,
+removes repeated root traversal and index writes, and simplifies scope selection.
+Other lexical binding guards, private task construction data, synchronized
+publication, and concurrent workers remain outstanding. No speedup is claimed.
+
+Validation after review cleanup: the full build, 27 focused regressions, and
+complete CTest suite pass with zero failures, six skipped tests, and two disabled
+tests. Focused checks ran inside the sandbox; native linking and the full suite
+used access outside it. Compiler caching was disabled for the build.

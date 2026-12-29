@@ -2398,7 +2398,7 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
       std::make_shared<sun::semantic_analysis::AnalysisState>();
   sun::semantic_analysis::AnalysisContext context(state);
   using namespace sun::semantic_analysis;
-  GlobalScope program(state->declarationRegistry, *state->types);
+  auto& program = *state->rootScope;
   program.declareVariable(context, "consumer", nullptr, false, false,
                           state->declarationRegistry.registerDeclaration(
                               DeclarationKind::Variable, "consumer"));
@@ -2430,10 +2430,9 @@ TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
   EXPECT_THROW(body.declareVariable(context, "libraryValue", nullptr),
                sun::support::SunError);
 
-  ImportScope importedFile(state->declarationRegistry, *state->types);
-  importedFile.scopeName = "$import_file$";
-  importedFile.parent = &program;
-  EXPECT_NE(importedFile.lookupVariable("consumer"), nullptr);
+  FileScope file(state->declarationRegistry, *state->types, 0);
+  file.parent = &program;
+  EXPECT_NE(file.lookupVariable("consumer"), nullptr);
 }
 
 /** Parameters and references obey the same rule as ordinary local variables. */

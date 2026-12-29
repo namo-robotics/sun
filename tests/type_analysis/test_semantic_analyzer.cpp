@@ -455,10 +455,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
 TEST_F(TypeAnalysis_SemanticAnalyzer,
        FailedResolutionRestoresPreparationState) {
   add(bundle('a', false, key('b')));
-  auto* originalScope = context.scope();
+  auto* originalScope = &context.currentScope();
   EXPECT_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')),
                sun::support::SunError);
-  EXPECT_EQ(context.scope(), originalScope);
+  EXPECT_EQ(&context.currentScope(), originalScope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
 

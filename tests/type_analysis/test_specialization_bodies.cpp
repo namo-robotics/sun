@@ -121,7 +121,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
 
   /** Enter a caller scope with a named lifetime and an implicit receiver. */
   void enterCallerLifetimeScope() {
-    context.enterScope(ScopeType::Parameters);
+    context.createAndEnterScope(ScopeType::Parameters);
     const auto lifetime = results->declarationRegistry.registerDeclaration(
         DeclarationKind::LifetimeParameter, "caller");
     context.currentScope().lifetimeParameters.emplace(
@@ -387,26 +387,25 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   passes::DeclarationNamingPass(results->expressions).run(*tree);
   passes::TypeRegistrationPass(context).run(*tree);
   auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[1]);
-  auto* definitionScope =
-      &context.scope()->getFileScope(function.getSourceFileId());
+  auto* definitionScope = &results->getFileScope(function.getSourceFileId());
   ASSERT_EQ(results
                 ->getDeclarationConstruction(
                     results->declarationRegistry.getDeclarationId(
                         function.getProto()))
                 .definitionScope,
             definitionScope);
-  AnalysisContext::ScopeSwitchGuard restore(context, context.scope());
-  context.enterScope();
+  AnalysisContext::ScopeSwitchGuard restore(context, &context.currentScope());
+  context.createAndEnterScope();
   const auto localAlias = results->declarationRegistry.registerDeclaration(
       DeclarationKind::Alias, "Number");
   context.currentScope().registerTypeAliasDeclaration("Number", localAlias);
   results->preparedTypeDeclarations.emplace(localAlias, Types::Int64());
-  auto* requestingScope = context.scope();
+  auto* requestingScope = &context.currentScope();
   auto signature = analyzer.declarations().resolveCallableInputs(function);
   ASSERT_EQ(signature.paramTypes.size(), 1u);
   EXPECT_TRUE(signature.paramTypes.front()->equals(*Types::Int32()));
   EXPECT_TRUE(signature.returnType->equals(*Types::Int32()));
-  EXPECT_EQ(context.scope(), requestingScope);
+  EXPECT_EQ(&context.currentScope(), requestingScope);
   EXPECT_EQ(results
                 ->getDeclarationConstruction(
                     results->declarationRegistry.getDeclarationId(
@@ -639,7 +638,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
   EXPECT_TRUE(record.persistentId.has_value());
   const auto& variable =
       static_cast<const sun::ast::VariableCreationAST&>(syntax);
-  const auto* binding = context.scope()->findVariable("value");
+  const auto* binding = context.currentScope().findVariable("value");
   ASSERT_NE(binding, nullptr);
   EXPECT_EQ(binding->type, Types::Int32());
   EXPECT_EQ(results->declarationRegistry.lookupModuleBindings({}, "value"),
@@ -1145,7 +1144,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, AliasSpecializationDefersBodies) {
 
 /** Alias resolution reports the actual dependency chain and restores scope. */
 TEST_F(TypeAnalysis_SpecializationBodies, ReportsAliasDependencyCycle) {
-  auto* scope = context.scope();
+  auto* scope = &context.currentScope();
   try {
     prepare(R"(
       module nested {
@@ -1158,7 +1157,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ReportsAliasDependencyCycle) {
     EXPECT_NE(std::string(error.what()).find("First -> Second -> First"),
               std::string::npos);
   }
-  EXPECT_EQ(context.scope(), scope);
+  EXPECT_EQ(&context.currentScope(), scope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
 
@@ -1558,7 +1557,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     /** Reports an ordinary source error during prerequisite analysis. */
     function size() i64 { return missing; }
   )");
-  auto* scope = context.scope();
+  auto* scope = &context.currentScope();
   try {
     analyzer.analyzeProgram(*tree, std::string(64, 'f'));
     FAIL() << "Expected an invalid prerequisite body";
@@ -1566,7 +1565,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     EXPECT_NE(std::string(error.what()).find("Unknown variable: 'missing'"),
               std::string::npos);
   }
-  EXPECT_EQ(context.scope(), scope);
+  EXPECT_EQ(&context.currentScope(), scope);
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
 }
 
@@ -1710,13 +1709,13 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodiesWaitUntilDrain) {
                     results->getDeclarationPrototype(method))),
             Types::Int32());
   EXPECT_TRUE(generics.hasQueuedSpecializations());
-  auto* scope = context.scope();
+  auto* scope = &context.currentScope();
   const auto file = context.currentSourceFileId();
   auto owner = context.getCurrentClass();
   EXPECT_THROW(generics.analyzeQueuedSpecializations(analyzer),
                sun::support::SunError);
   EXPECT_FALSE(generics.hasQueuedSpecializations());
-  EXPECT_EQ(context.scope(), scope);
+  EXPECT_EQ(&context.currentScope(), scope);
   EXPECT_EQ(context.currentSourceFileId(), file);
   EXPECT_EQ(context.getCurrentClass(), owner);
 
@@ -1774,35 +1773,82 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
   EXPECT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
 }
 
+/** Preparing a file returns its scope without entering it or changing position.
+ */
+TEST(AnalysisContext, FilePreparationAndEntryAreSeparate) {
+  auto state = std::make_shared<AnalysisState>();
+  AnalysisContext context(state);
+  auto* original = &context.currentScope();
+  auto& file = context.prepareScopeForFile(11);
+  EXPECT_EQ(&file, &state->getFileScope(11));
+  EXPECT_EQ(&context.currentScope(), original);
+  EXPECT_EQ(context.currentSourceFileId(), 0u);
+  {
+    AnalysisContext::ScopeSwitchGuard enterFile(context, &file);
+    AnalysisContext::SourceFileGuard sourceFile(context, 11);
+    EXPECT_EQ(&context.currentScope(), &file);
+    EXPECT_EQ(context.currentSourceFileId(), 11u);
+  }
+  EXPECT_EQ(&context.currentScope(), original);
+  EXPECT_EQ(context.currentSourceFileId(), 0u);
+}
+
 /** Reading missing environments cannot create scopes or module bindings. */
 TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext context(state);
-  auto* initial = context.scope();
+  auto* initial = &context.currentScope();
   const auto children = context.rootScope().getChildrenSnapshot().size();
   EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
                sun::support::SunError);
   EXPECT_THROW(context.enterModuleScope("Missing"), sun::support::SunError);
-  EXPECT_EQ(context.scope(), initial);
+  EXPECT_EQ(&context.currentScope(), initial);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
   EXPECT_EQ(context.rootScope().getChildrenSnapshot().size(), children);
   EXPECT_TRUE(state->declarationRegistry.lookupModuleBindings({}, "Missing")
                   .empty());
 
   context.enterOrCreateModuleScope("Outer");
-  auto* outer = context.scope();
+  auto* outer = &context.currentScope();
   context.enterOrCreateModuleScope("Inner");
-  auto* inner = context.scope();
-  auto& file = context.rootScope().getOrCreateFileScope(11);
+  auto* inner = &context.currentScope();
+  auto& file = state->prepareFileScope(11);
+  const auto innerId = inner->getEnclosingModuleId();
+  EXPECT_EQ(state->findModuleFragment(innerId, 11), nullptr);
+  EXPECT_EQ(state->findModuleFragmentForLookup(innerId, 11), inner);
+  EXPECT_THROW(state->getModuleFragment(innerId, 11), sun::support::SunError);
   EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
                sun::support::SunError);
-  EXPECT_EQ(context.scope(), inner);
+  EXPECT_EQ(&context.currentScope(), inner);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
   EXPECT_TRUE(file.getDeclaredModuleChildren().empty());
-  auto& prepared = inner->getOrCreateFileScope(11);
-  EXPECT_EQ(&inner->getFileScope(11), &prepared);
-  EXPECT_EQ(&prepared.getFileScope(0), inner);
-  EXPECT_EQ(prepared.parent, &outer->getFileScope(11));
+  auto& prepared = context.prepareScopeForFile(11);
+  EXPECT_EQ(&context.currentScope(), inner);
+  AnalysisContext::ScopeSwitchGuard enterFragment(context, &prepared);
+  AnalysisContext::SourceFileGuard selected(context, 11);
+  EXPECT_EQ(&context.currentScope(), &prepared);
+  EXPECT_EQ(state->findModuleFragment(innerId, 11), &prepared);
+  EXPECT_EQ(&state->getModuleFragment(innerId, 0), inner);
+  EXPECT_EQ(prepared.parent,
+            &state->getModuleFragment(outer->getEnclosingModuleId(), 11));
+}
+
+/** Module aliases reuse a file's canonical fragment without reparenting it. */
+TEST(AnalysisContext, ModuleAliasesReuseIndexedFragment) {
+  auto state = std::make_shared<AnalysisState>();
+  auto& file = state->getFileScope(0);
+  auto& original = file.declareModule("Original");
+  auto& alias = file.declareModule("Alias", original.declarationId);
+  EXPECT_EQ(&alias, &original);
+  EXPECT_EQ(alias.parent, &file);
+  EXPECT_EQ(&file.getModuleScope("Alias"), &original);
+  EXPECT_EQ(file.getDeclaredModuleChildren().size(), 1u);
+  EXPECT_EQ(state->findModuleFragmentByPath("Alias"), &original);
+  state->rootScope->freezeLookupBindings();
+  EXPECT_EQ(&file.declareModule("Alias", original.declarationId), &original);
+  EXPECT_THROW(file.declareModule("LateAlias", original.declarationId),
+               sun::support::SunError);
+  EXPECT_EQ(state->findModuleFragmentByPath("LateAlias"), nullptr);
 }
 
 /** Concurrent scope entry publishes parent links before readers see children.
@@ -1810,7 +1856,7 @@ TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
 TEST(AnalysisContext, ConcurrentChildRetentionPreservesParentLinks) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext preparation(state);
-  auto* parent = preparation.scope();
+  auto* parent = &preparation.currentScope();
   constexpr size_t workerCount = 4;
   constexpr size_t childCount = 32;
   std::barrier start(static_cast<std::ptrdiff_t>(workerCount + 1));
@@ -1823,7 +1869,7 @@ TEST(AnalysisContext, ConcurrentChildRetentionPreservesParentLinks) {
         [&, context = std::make_unique<AnalysisContext>(state)] {
           for (size_t child = 0; child < childCount; ++child) {
             start.arrive_and_wait();
-            context->enterScope();
+            context->createAndEnterScope();
             context->exitScope();
             finish.arrive_and_wait();
           }
@@ -1844,8 +1890,8 @@ TEST(AnalysisContext, ConcurrentChildRetentionPreservesParentLinks) {
 TEST(AnalysisContext, ChildRetentionRejectsReparenting) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext context(state);
-  auto* parent = context.scope();
-  context.enterScope();
+  auto* parent = &context.currentScope();
+  context.createAndEnterScope();
   const auto children = parent->getChildrenSnapshot();
   ASSERT_EQ(children.size(), 1u);
   EXPECT_THROW(parent->retainChild(children.front()), sun::support::SunError);
@@ -1855,44 +1901,54 @@ TEST(AnalysisContext, ChildRetentionRejectsReparenting) {
   EXPECT_EQ(children.front()->parent, parent);
 }
 
-/** Import entry requires the active file's prepared environment. */
-TEST(AnalysisContext, ScopeSwitchRequiresPreparedImportFile) {
+/** Imported module identities stay separate even in the same source file. */
+TEST(AnalysisContext, ModuleFragmentSelectionPreservesArtifactBoundary) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext context(state);
-  auto& file = context.rootScope().getOrCreateFileScope(11);
-  AnalysisContext::SourceFileGuard source(context, 11);
-  ImportScope imported(state->declarationRegistry, *state->types);
-  EXPECT_THROW((AnalysisContext::ScopeSwitchGuard(context, &imported)),
+  auto& first =
+      context.currentScope().declareModule("$first$").declareModule("Shared");
+  auto& second =
+      context.currentScope().declareModule("$second$").declareModule("Shared");
+  auto& firstFile = state->prepareModuleFragment(first, 11);
+  EXPECT_THROW(state->getModuleFragment(second.declarationId, 11),
                sun::support::SunError);
-  EXPECT_EQ(context.scope(), &file);
-  EXPECT_EQ(context.currentSourceFileId(), 11u);
-  EXPECT_TRUE(imported.getChildrenSnapshot().empty());
-
-  auto& importedFile = imported.getOrCreateFileScope(11);
-  {
-    AnalysisContext::ScopeSwitchGuard scope(context, &imported);
-    EXPECT_EQ(context.scope(), &importedFile);
-  }
-  EXPECT_EQ(context.scope(), &file);
+  auto& secondFile = state->prepareModuleFragment(second, 11);
+  EXPECT_NE(firstFile.declarationId, secondFile.declarationId);
+  EXPECT_NE(firstFile.parent, secondFile.parent);
+  EXPECT_EQ(firstFile.parent->parent, &state->getFileScope(11));
+  EXPECT_EQ(secondFile.parent->parent, &state->getFileScope(11));
+  AnalysisContext::ScopeSwitchGuard scope(context, &second);
+  AnalysisContext::SourceFileGuard file(context, 11);
+  EXPECT_EQ(&context.currentScope(), &secondFile);
 }
 
-/** File lookup retains a partial member's class and parameter environments. */
-TEST(AnalysisContext, ReadsExistingMemberFileEnvironments) {
+/** Declaration preparation retains a partial member's class and parameters. */
+TEST(AnalysisContext, RetainsPartialMemberDefinitionEnvironment) {
   auto state = std::make_shared<AnalysisState>();
   AnalysisContext context(state);
   context.enterOrCreateModuleScope("Owner");
-  auto* module = context.scope();
+  auto* module = &context.currentScope();
   context.enterClassScope({{"Owner"}, "Box"});
-  auto* owner = context.scope();
   context.enterTypeParamScope({"T"}, {Types::Int32()});
-  auto* parameters = context.scope();
-  EXPECT_EQ(&parameters->getFileScope(0), parameters);
-  EXPECT_THROW(parameters->getFileScope(11), sun::support::SunError);
-  auto& member = parameters->getOrCreateFileScope(11);
-  EXPECT_EQ(&parameters->getFileScope(11), &member);
-  EXPECT_EQ(member.parent, &owner->getFileScope(11));
-  EXPECT_EQ(member.parent->parent, &module->getFileScope(11));
-  context.enterScope(member);
+  auto* parameters = &context.currentScope();
+  std::istringstream input;
+  sun::parsing::Parser parser(input);
+  auto tree = parser.parseString("function member() i32 { return 0; }");
+  auto& syntax = *tree->getBody()[0];
+  syntax.setSourceFileId(11);
+  const auto declaration = state->declarationRegistry.registerDeclaration(
+      DeclarationKind::Function, "member");
+  state->bindDeclarationSyntax(declaration, &syntax);
+  state->registerDeclarationDefinitionScope(declaration, parameters);
+  auto* member = state->getDeclarationDefinitionScope(declaration);
+  EXPECT_EQ(member->getSourceFileId(), 11u);
+  EXPECT_EQ(member->parent->getType(), ScopeType::Class);
+  EXPECT_EQ(member->parent->parent,
+            &state->getModuleFragment(module->getEnclosingModuleId(), 11));
+  state->rootScope->freezeLookupBindings();
+  state->registerDeclarationDefinitionScope(declaration, parameters);
+  EXPECT_EQ(state->getDeclarationDefinitionScope(declaration), member);
+  context.enterScope(*member);
   EXPECT_EQ(context.findTypeParameter("T"), Types::Int32());
 }
 
@@ -1903,20 +1959,22 @@ TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
   DeclarationId module;
   {
     AnalysisContext creator(state);
-    creator.currentScope().getOrCreateFileScope(11);
+    auto& fileScope = creator.prepareScopeForFile(11);
+    AnalysisContext::ScopeSwitchGuard enterFile(creator, &fileScope);
     AnalysisContext::SourceFileGuard file(creator, 11);
     creator.enterOrCreateModuleScope("Retained");
     module = creator.currentModuleId();
-    creator.enterScope(ScopeType::Parameters);
+    creator.createAndEnterScope(ScopeType::Parameters);
     creator.currentScope().declareTypeParameters({"T"}, {Types::Int32()});
     declaration = state->declarationRegistry.registerDeclaration(
         DeclarationKind::Function, "retained", module, module);
-    state->registerDeclarationDefinitionScope(declaration, creator.scope());
+    state->registerDeclarationDefinitionScope(declaration,
+                                              &creator.currentScope());
   }
   AnalysisContext reader(state);
   AnalysisContext::DeclarationScopeGuard definition(reader, declaration);
   EXPECT_EQ(reader.currentModuleId(), module);
-  EXPECT_EQ(reader.lookupModuleScope(module), reader.scope()->parent);
+  EXPECT_EQ(reader.lookupModuleScope(module), reader.currentScope().parent);
   EXPECT_EQ(reader.findTypeParameter("T"), Types::Int32());
 }
 
@@ -1994,8 +2052,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
   EXPECT_TRUE(requester.context().lookupFunction("hidden", {}));
   EXPECT_THROW(context.lookupQualifiedFunction("A.hidden"),
                sun::support::SunError);
-  EXPECT_EQ(context.scope(), scopeB);
-  EXPECT_EQ(requester.context().scope(), scopeA);
+  EXPECT_EQ(&context.currentScope(), scopeB);
+  EXPECT_EQ(&requester.context().currentScope(), scopeA);
   {
     AnalysisContext::ScopeSwitchGuard originalAccess(context, scopeA);
     AnalysisContext::ScopeSwitchGuard requestingAccess(requester.context(),
@@ -2028,7 +2086,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   auto* scopeB = context.lookupModuleScope("B");
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
-  auto& retained = scopeA->getOrCreateFileScope(22);
+  auto& retained = context.state().prepareModuleFragment(*scopeA, 22);
   AnalysisContext::ScopeSwitchGuard services(context, scopeB);
   const auto function = retained.lookupFunction(context, "hidden", {});
   ASSERT_TRUE(function);
@@ -2129,16 +2187,74 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesPreparedUsingBindings)
 TEST_F(TypeAnalysis_SpecializationBodies,
        FrozenUsingBindingsPermitChildConstruction) {
   auto& parent = context.currentScope();
-  parent.freezeUsingBindings();
+  parent.freezeLookupBindings();
   auto child = std::make_shared<BlockScope>(results->declarationRegistry,
                                             *results->types);
   parent.retainChild(child);
   const auto binding = UsingBinding::wildcard(&parent);
   EXPECT_NO_THROW(child->addUsingBinding(binding));
   EXPECT_TRUE(parent.getUsingBindings().empty());
-  parent.freezeUsingBindings();
+  parent.freezeLookupBindings();
   EXPECT_THROW(child->addUsingBinding(UsingBinding("alias", &parent, "value")),
                sun::support::SunError);
+}
+
+/** Body entry seals prepared file and module indexes without changing lookup.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       BodyEntryFreezesFileAndModuleIndexes) {
+  parse("module Outer { module Inner {} }");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto& root = *results->rootScope;
+  auto* prepared = context.lookupModuleScope("Outer");
+  ASSERT_NE(prepared, nullptr);
+  const auto fileId = prepared->getSourceFileId();
+  auto& file = results->getFileScope(fileId);
+  auto& outer = file.getModuleScope("Outer");
+  auto& inner = outer.getModuleScope("Inner");
+  const auto files = root.getChildrenSnapshot().size();
+  EXPECT_EQ(&results->prepareFileScope(fileId), &file);
+  EXPECT_EQ(&file.declareModule("Outer"), &outer);
+  EXPECT_THROW(results->prepareModuleFragment(inner, fileId + 1),
+               sun::support::SunError);
+  EXPECT_THROW(results->prepareFileScope(fileId + 1), sun::support::SunError);
+  EXPECT_THROW(inner.declareModule("Late"), sun::support::SunError);
+  EXPECT_EQ(root.getChildrenSnapshot().size(), files);
+  EXPECT_TRUE(inner.getDeclaredModuleChildren().empty());
+  EXPECT_FALSE(context.lookupModuleScope("Outer.Inner.Late"));
+  EXPECT_TRUE(results->declarationRegistry
+                  .lookupModuleBindings(inner.declarationId, "Late")
+                  .empty());
+  EXPECT_EQ(results->findModuleFragment(inner.declarationId, fileId), &inner);
+}
+
+/** Ordinary body scopes cannot prepare or own file scopes. */
+TEST_F(TypeAnalysis_SpecializationBodies, BodyScopesCannotOwnFileScopes) {
+  results->rootScope->freezeLookupBindings();
+  context.createAndEnterScope();
+  EXPECT_THROW(context.prepareScopeForFile(42), sun::support::SunError);
+  EXPECT_THROW(context.currentScope().declareModule("Late"),
+               sun::support::SunError);
+  EXPECT_TRUE(context.currentScope().getChildrenSnapshot().empty());
+  EXPECT_TRUE(context.currentScope().getDeclaredModuleChildren().empty());
+}
+
+/** Module metadata preparation cannot rewrite a frozen fragment's name. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FrozenModuleMetadataRejectsPreparation) {
+  prepare("module Existing {}");
+  auto* prepared = context.lookupModuleScope("Existing");
+  ASSERT_NE(prepared, nullptr);
+  auto& file = *prepared->parent;
+  auto& module = file.getModuleScope("Existing");
+  const auto& syntax =
+      static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
+  results->rootScope->freezeLookupBindings();
+  EXPECT_THROW(file.declareModule(syntax, QualifiedName({}, "Changed"),
+                                  module.declarationId),
+               sun::support::SunError);
+  EXPECT_EQ(module.qualifiedName.baseName, "Existing");
+  EXPECT_FALSE(context.lookupModuleScope("Changed"));
 }
 
 /** Reopened module bindings select the requesting analyzer's source file. */
@@ -2161,8 +2277,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
           true);
   auto* shared = context.lookupModuleScope("Shared");
   ASSERT_NE(shared, nullptr);
-  shared->getOrCreateFileScope(11);
-  shared->getOrCreateFileScope(22);
+  context.state().prepareModuleFragment(*shared, 11);
+  context.state().prepareModuleFragment(*shared, 22);
   AnalysisContext::ScopeSwitchGuard originalScope(context, shared);
   AnalysisContext::SourceFileGuard originalFile(context, 11);
   context.addUsingBinding(
@@ -2201,15 +2317,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
  * context.
  */
 TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
-  parse(R"(
+  prepare(R"(
     /** First file's imported value. */
     module First { public var value: i32 = 1; }
     /** Second file's imported value. */
     module Second { public var value: i64 = 3; }
     /** Reopened namespace with file-specific using bindings. */
     module Shared {}
-  )");
-  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  )",
+          true);
   auto* shared = context.lookupModuleScope("Shared");
   auto* first = context.lookupModuleScope("First");
   auto* second = context.lookupModuleScope("Second");
@@ -2218,28 +2334,30 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(second, nullptr);
   const auto firstFileId = shared->getSourceFileId() + 1;
   const auto secondFileId = firstFileId + 1;
-  shared->getOrCreateFileScope(firstFileId);
-  shared->getOrCreateFileScope(secondFileId);
+  context.state().prepareModuleFragment(*shared, firstFileId);
+  context.state().prepareModuleFragment(*shared, secondFileId);
   AnalysisContext::ScopeSwitchGuard scope(context, shared);
   LexicalScope* body = nullptr;
   {
     AnalysisContext::SourceFileGuard file(context, firstFileId);
     context.addUsingBinding(UsingBinding("local", first, "value"));
-    context.enterScope(ScopeType::Function);
-    body = context.scope();
+    context.createAndEnterScope(ScopeType::Function);
+    body = &context.currentScope();
     context.exitScope();
   }
   {
     AnalysisContext::SourceFileGuard file(context, secondFileId);
     context.addUsingBinding(UsingBinding("local", second, "value"));
   }
-  auto& firstFile = shared->getFileScope(firstFileId);
-  auto& secondFile = shared->getFileScope(secondFileId);
+  auto& firstFile = context.state().getModuleFragment(
+      shared->getEnclosingModuleId(), firstFileId);
+  auto& secondFile = context.state().getModuleFragment(
+      shared->getEnclosingModuleId(), secondFileId);
   EXPECT_NE(&firstFile, &secondFile);
   EXPECT_EQ(firstFile.getType(), ScopeType::Module);
   EXPECT_EQ(secondFile.getType(), ScopeType::Module);
-  EXPECT_EQ(firstFile.parent, &context.rootScope().getFileScope(firstFileId));
-  EXPECT_EQ(secondFile.parent, &context.rootScope().getFileScope(secondFileId));
+  EXPECT_EQ(firstFile.parent, &context.state().getFileScope(firstFileId));
+  EXPECT_EQ(secondFile.parent, &context.state().getFileScope(secondFileId));
   EXPECT_EQ(firstFile.getEnclosingModuleId(),
             secondFile.getEnclosingModuleId());
   EXPECT_EQ(&firstFile.parent->getModuleScope("Shared"), &firstFile);
@@ -2275,24 +2393,25 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   auto* scope = context.lookupModuleScope("app");
   ASSERT_NE(scope, nullptr);
   auto& declarations = results->declarationRegistry;
+  const auto moduleId = scope->getEnclosingModuleId();
+  auto& firstFile = results->getModuleFragment(moduleId, 11);
+  auto& secondFile = results->getModuleFragment(moduleId, 22);
   EXPECT_EQ(results->getDeclarationDefinitionScope(
                 declarations.getDeclarationId(variable)),
-            &scope->getFileScope(11));
+            &firstFile);
   EXPECT_EQ(results->getDeclarationDefinitionScope(
                 declarations.getDeclarationId(function)),
-            &scope->getFileScope(22));
-  auto* secret = scope->getFileScope(11).lookupVariable("secret");
+            &secondFile);
+  auto* secret = firstFile.lookupVariable("secret");
   ASSERT_NE(secret, nullptr);
-  EXPECT_EQ(scope->getFileScope(22).lookupVariable("secret"), secret);
-  EXPECT_EQ(scope->getFileScope(22).lookupVariable("app.secret"), secret);
-  EXPECT_EQ(declarations.lookupModuleBindings(scope->getEnclosingModuleId(),
-                                              "secret"),
+  EXPECT_EQ(secondFile.lookupVariable("secret"), secret);
+  EXPECT_EQ(secondFile.lookupVariable("app.secret"), secret);
+  EXPECT_EQ(declarations.lookupModuleBindings(moduleId, "secret"),
             std::vector<DeclarationId>{secret->declarationId});
-  EXPECT_EQ(scope->getFileScope(22).getVariables().at("secret").declarationId,
+  EXPECT_EQ(secondFile.getVariables().at("secret").declarationId,
             secret->declarationId);
-  EXPECT_THROW(
-      context.rootScope().getFileScope(22).lookupVariable("app.secret"),
-      sun::support::SunError);
+  EXPECT_THROW(context.state().getFileScope(22).lookupVariable("app.secret"),
+               sun::support::SunError);
 }
 
 /** Deferred bodies use definition-site access even on a different analyzer. */
@@ -2331,15 +2450,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(requester),
             1u);
   EXPECT_TRUE(requester.builder().getCallableBody(*instance));
-  EXPECT_EQ(context.scope(), scopeB);
-  EXPECT_EQ(requester.context().scope(), scopeB);
+  EXPECT_EQ(&context.currentScope(), scopeB);
+  EXPECT_EQ(&requester.context().currentScope(), scopeB);
 }
 
 /** Parameter lookup requires preparation and leaves retained scopes unchanged. */
 TEST_F(TypeAnalysis_SpecializationBodies, ReadsPreparedParameterScope) {
   const auto declaration = results->declarationRegistry.registerDeclaration(
       DeclarationKind::Function, "apply");
-  auto* definition = context.scope();
+  auto* definition = &context.currentScope();
   results->registerDeclarationDefinitionScope(declaration, definition);
   const auto childCount = definition->getChildrenSnapshot().size();
   const AnalysisState& session = *results;
@@ -2443,7 +2562,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
   const AnalysisState& session = *results;
   EXPECT_TRUE(session.getDeclarationParameterScope(*instance)
                   ->findLifetime("definition"));
-  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerLifetimeScope();
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   EXPECT_TRUE(analyzer.builder().getCallableBody(instance.value()));
@@ -2496,7 +2615,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterBodyLifetime) {
           true);
   analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("invalid"), {Types::Int32()});
-  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerLifetimeScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -2517,7 +2636,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterReceiverLifetime) {
   )",
           true);
   function("invalid");
-  AnalysisContext::ScopeSwitchGuard caller(context, context.scope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerLifetimeScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -3085,7 +3204,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
   )");
   auto& function =
       static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
-  auto* scope = context.scope();
+  auto* scope = &context.currentScope();
   {
     AnalysisContext::CollectDeclarationsGuard collection(context);
     try {
@@ -3095,7 +3214,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
       EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
                 std::string::npos);
     }
-    EXPECT_EQ(context.scope(), scope);
+    EXPECT_EQ(&context.currentScope(), scope);
     EXPECT_FALSE(
         context.expressionFacts().get(*function.getBody().getBody().front()));
   }
@@ -3157,7 +3276,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
       std::make_unique<sun::ast::PrototypeAST>(
           "", std::vector<std::pair<std::string, sun::ast::TypeAnnotation>>{}),
       std::make_unique<sun::ast::BlockExprAST>());
-  auto* scope = context.scope();
+  auto* scope = &context.currentScope();
   AnalysisContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.bodies().analyzeLambda(lambda);
@@ -3166,7 +3285,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
     EXPECT_NE(std::string(error.what()).find("while collecting declarations"),
               std::string::npos);
   }
-  EXPECT_EQ(context.scope(), scope);
+  EXPECT_EQ(&context.currentScope(), scope);
 }
 
 /** Invalid generic payloads are diagnosed after their constant dimensions

@@ -243,7 +243,7 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
 }
 
 TypePtr DeclarationAnalyzer::resolveTypeAlias(const std::string& name) {
-  for (auto* scope = ctx_.scope(); scope; scope = scope->parent) {
+  for (auto* scope = &ctx_.currentScope(); scope; scope = scope->parent) {
     const auto id = scope->findTypeAliasDeclaration(name);
     if (!id) {
       continue;
@@ -296,7 +296,6 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
         break;
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
-        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
         bindUsingStatements(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
@@ -309,7 +308,6 @@ void DeclarationAnalyzer::bindUsingStatements(BlockExprAST& block) {
         if (!moonScope.isOwnBundle()) {
           break;
         }
-        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
         bindUsingStatements(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
@@ -334,7 +332,6 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
       }
       case ASTNodeType::MODULE: {
         auto& nsDecl = static_cast<ModuleAST&>(*expr);
-        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(nsDecl.getName());
         mergePartialClasses(const_cast<BlockExprAST&>(nsDecl.getBody()));
         break;
@@ -347,7 +344,6 @@ void DeclarationAnalyzer::mergePartialClasses(BlockExprAST& block) {
         if (!moonScope.isOwnBundle()) {
           break;
         }
-        AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
         ctx_.enterModuleScope(moonScope.getContentHash());
         mergePartialClasses(const_cast<BlockExprAST&>(moonScope.getBody()));
         break;
@@ -433,13 +429,11 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
       tryResolveDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
       sema_.builder().beginDeclarationConstruction(*module);
-      AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(module->getName());
       collectDeclarationContracts(const_cast<BlockExprAST&>(module->getBody()));
     } else if (auto* moon = dynamic_cast<MoonScopeAST*>(expression.get());
                moon && moon->isOwnBundle()) {
       sema_.builder().beginDeclarationConstruction(*moon);
-      AnalysisContext::ScopeSwitchGuard restore(ctx_, ctx_.scope());
       ctx_.enterModuleScope(moon->getContentHash());
       collectDeclarationContracts(const_cast<BlockExprAST&>(moon->getBody()));
     }
@@ -857,7 +851,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
   for (const auto& dimension : annotation.arrayDimensions) {
     if (!dimension.size) {
       dependencies.push_back(
-          {&dimension, ctx_.scope(), ctx_.currentSourceFileId()});
+          {&dimension, &ctx_.currentScope(), ctx_.currentSourceFileId()});
     }
   }
   if (annotation.elementType) {
@@ -874,7 +868,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
   for (const auto& argument : annotation.typeArguments) {
     collectConstantDependencies(*argument, visitedDeclarations, dependencies);
   }
-  const auto declaration = ctx_.scope()->lookupTypeDeclaration(
+  const auto declaration = ctx_.currentScope().lookupTypeDeclaration(
       ctx_, annotation.baseName, ctx_.state());
   if (!declaration || !declaration->syntax) {
     return;
@@ -937,7 +931,8 @@ void DeclarationAnalyzer::collectConstantDependencies(
   } else if (const auto* interface =
                  dynamic_cast<const ast::InterfaceDefinitionAST*>(
                      &declaration)) {
-    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_,
+                                                     &ctx_.currentScope());
     enterDependencyParameterScope(interface->sourceDeclaration(),
                                   interface->getTypeParameters());
     if (interface->getParent()) {
@@ -954,7 +949,8 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
   } else if (const auto* definition =
                  dynamic_cast<const ast::ClassDefinitionAST*>(&declaration)) {
-    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+    AnalysisContext::ScopeSwitchGuard parameterScope(ctx_,
+                                                     &ctx_.currentScope());
     enterDependencyParameterScope(definition->sourceDeclaration(),
                                   definition->getTypeParameters());
     for (const auto& interface : definition->getImplementedInterfaces()) {
@@ -982,7 +978,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     std::vector<ConstantDependency>& dependencies) {
   AnalysisContext::SourceFileGuard file(ctx_, function.getSourceFileId());
   const auto& prototype = function.getProto();
-  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, &ctx_.currentScope());
   enterDependencyParameterScope(prototype.sourceDeclaration(),
                                 prototype.getTypeParameters());
   for (const auto& [name, type] : prototype.getArgs()) {
@@ -998,7 +994,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     const ast::EnumDefinitionAST& enumeration,
     std::set<const ast::ExprAST*>& visitedDeclarations,
     std::vector<ConstantDependency>& dependencies) {
-  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard parameterScope(ctx_, &ctx_.currentScope());
   enterDependencyParameterScope(enumeration.sourceDeclaration(),
                                 enumeration.getTypeParameters());
   for (const auto& variant : enumeration.getVariants()) {
@@ -1154,7 +1150,8 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
     }
     return;
   }
-  for (auto* scope = ctx_.scope(); scope; scope = scope->lookupParent()) {
+  for (auto* scope = &ctx_.currentScope(); scope;
+       scope = scope->lookupParent()) {
     if (scope->findVariable(name)) {
       return;
     }

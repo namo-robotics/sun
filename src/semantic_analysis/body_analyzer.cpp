@@ -74,7 +74,7 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
   auto typeGuard = extractTypeGuard(*ifExpr.getCond());
   // Lowering may unwrap single-statement bodies; each branch still owns a
   // scope.
-  ctx_.enterScope();
+  ctx_.createAndEnterScope();
   if (typeGuard) {
     // Apply type narrowing in the then-block
     ctx_.narrowVariable(typeGuard->first, typeGuard->second);
@@ -83,7 +83,7 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
   ctx_.exitScope();
 
   if (ifExpr.getElse()) {
-    ctx_.enterScope();
+    ctx_.createAndEnterScope();
     sema_.analyzeExpr(*ifExpr.getElse());
     ctx_.exitScope();
   }
@@ -155,7 +155,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
       auto& binding = arm.bindings.front();
 
       sema_.builder().constructTypedPattern(arm, discType, bindingType);
-      ctx_.enterScope();
+      ctx_.createAndEnterScope();
       if (!binding.isWildcard) {
         ctx_.declareVariable(
             binding.name, bindingType, false, false,
@@ -196,7 +196,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
 
 void BodyAnalyzer::analyzeForLoop(sun::ast::ForExprAST& forExpr) {
   // Create scope for loop variables (init may declare variables)
-  ctx_.enterScope();
+  ctx_.createAndEnterScope();
   if (forExpr.getInit()) {
     sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getInit()));
   }
@@ -343,7 +343,7 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
 
   // Create scope for loop body with loop variable
   sema_.builder().beginIterationConstruction(forInExpr, loopVarType);
-  ctx_.enterScope();
+  ctx_.createAndEnterScope();
   ctx_.declareVariable(forInExpr.getLoopVar(), loopVarType,
                        /*isParam=*/false, forInExpr.isConst(),
                        ctx_.declarationRegistry().getDeclarationId(forInExpr));
@@ -362,7 +362,7 @@ void BodyAnalyzer::analyzeUnsafeBlock(sun::ast::UnsafeBlockAST& unsafeBlock) {
   ctx_.enterUnsafeBlock();
 
   // Unsafe blocks have the same lexical visibility as ordinary blocks.
-  ctx_.enterScope();
+  ctx_.createAndEnterScope();
   sema_.bodies().analyzeBlock(unsafeBlock.getBody());
   ctx_.exitScope();
 
@@ -1135,7 +1135,7 @@ void BodyAnalyzer::analyzeThrow(sun::ast::ThrowAST& statement) {
 }
 
 void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
-  ctx_.enterScope();
+  ctx_.createAndEnterScope();
   ctx_.currentScope().catchesExceptions = true;
   sema_.analyzeExpr(*statement.body);
   ctx_.exitScope();
@@ -1146,7 +1146,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
       logAndThrowError("A catch-all handler must be last",
                        handler.body->getLocation());
     }
-    ctx_.enterScope();
+    ctx_.createAndEnterScope();
     ctx_.currentScope().activeExceptionHandler = true;
     if (handler.binding) {
       auto& binding =
@@ -1257,7 +1257,7 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
 
     case ASTNodeType::BLOCK: {
       auto& block = static_cast<BlockExprAST&>(expr);
-      ctx_.enterScope();
+      ctx_.createAndEnterScope();
       analyzeBlock(block);
       ctx_.expressionFacts().setExpressionType(
           expr, preparedBlockType(ctx_.expressionFacts(), block));

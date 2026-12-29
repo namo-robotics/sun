@@ -132,8 +132,8 @@ void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
 
   if (desc == pbc::BlockExpr::descriptor()) {
     auto& block = static_cast<pbc::BlockExpr&>(message);
-    ScopeSwitchGuard scope(ctx, ctx.scope());
-    ctx.enterScope();
+    ScopeSwitchGuard scope(ctx, &ctx.currentScope());
+    ctx.createAndEnterScope();
     for (auto& node : *block.mutable_body()) {
       bindModules(node, ctx, locals);
       addLocal(node, locals);
@@ -142,8 +142,8 @@ void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
   }
   if (desc == pbc::ForExpr::descriptor()) {
     auto& loop = static_cast<pbc::ForExpr&>(message);
-    ScopeSwitchGuard scope(ctx, ctx.scope());
-    ctx.enterScope();
+    ScopeSwitchGuard scope(ctx, &ctx.currentScope());
+    ctx.createAndEnterScope();
     if (loop.has_init()) {
       bindModules(*loop.mutable_init(), ctx, locals);
       addLocal(loop.init(), locals);
@@ -238,8 +238,8 @@ void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
 /** Resolves serialized module references in the active semantic context. */
 void bindMetadataModules(google::protobuf::Message& message,
                          AnalysisContext& context) {
-  ScopeSwitchGuard scope(context, context.scope());
-  context.enterScope();
+  ScopeSwitchGuard scope(context, &context.currentScope());
+  context.createAndEnterScope();
   bindModules(message, context, {});
 }
 }  // namespace sun::moon_bundling

@@ -445,7 +445,7 @@ class LibraryMetadataBuilder {
     getModuleMetadata(path, id, module)
         .set_visibility(module.isPublic() ? pbc::PUBLIC : pbc::PRIVATE);
     AnalysisContext::ScopeSwitchGuard scope(
-        context_, &context_.scope()->getModuleScope(module.getName()));
+        context_, &context_.currentScope().getModuleScope(module.getName()));
     collectBlock(module.getBody(), path, id, module.getVisibility());
   }
 

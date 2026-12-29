@@ -132,13 +132,12 @@ class FunctionLookupIndex {
 enum class ScopeType {
   Global,      // Top-level (program) scope
   Module,      // File-specific fragment of a logical module
-  Import,      // Import scope (wraps an imported .sun file's declarations)
   Class,       // Class definition scope
   Interface,   // Interface definition scope
   Function,    // Function or lambda body scope
   Block,       // Block scope (if, while, for, etc.)
   Parameters,  // Lexical bindings for type and lifetime parameters
-  File         // Invisible source-file or partial-declaration environment
+  File         // Invisible source-file environment
 };
 
 /**
@@ -250,7 +249,6 @@ struct SymbolMatch {
 // Forward declarations
 struct GlobalScope;
 struct ModuleScope;
-struct ImportScope;
 struct FunctionScope;
 struct ClassScope;
 struct InterfaceScope;
@@ -364,7 +362,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
  private:
   std::vector<UsingStatementInfo> usingStatements_;
   std::vector<UsingBinding> usingBindings_;
-  bool usingBindingsFrozen_ = false;
+  bool lookupBindingsFrozen_ = false;
 
   /** Protects child attachment and snapshots, not the contents of a child. */
   mutable std::mutex childrenMutex_;
@@ -372,13 +370,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::vector<std::shared_ptr<LexicalScope>> children_;
   std::map<std::string, std::shared_ptr<LexicalScope>> childModules_;
 
-  /** Non-owning indexes on the root; lexical parents own the fragments. */
-  std::map<std::string, LexicalScope*> namedModuleFragments_;
-  std::map<DeclarationId, std::map<SourceFileId, LexicalScope*>>
-      moduleFragments_;
-  /** Retained file environments and partial-member counterparts by file local
-   * ID. */
-  std::map<SourceFileId, std::shared_ptr<LexicalScope>> fileScopes_;
   /** Borrowed session registry; its owner must outlive this scope tree. */
   DeclarationRegistry& declarations_;
   /** Borrowed canonical type views; the registry outlives this scope tree. */
@@ -415,15 +406,19 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   void addUsingBinding(const UsingBinding& binding);
 
-  /** Freeze using statements and bindings in this scope and retained
-   * descendants.
-   * For example, body analysis first freezes the prepared scope tree.
-   * Call only with exclusive access to scope contents, before worker dispatch.
-   * This neither publishes registry contracts nor freezes other bindings.
-   * Later child attachment remains allowed; new children construct their own
-   * using bindings until explicitly frozen. Repeated freezing is harmless.
+  /** Reject new using statements/bindings, file environments, module fragments,
+   * and module metadata preparation in this scope and retained descendants.
+   * For example, body entry freezes the prepared tree before checking bodies.
+   * Existing entries remain reusable. New non-module children remain mutable
+   * until frozen, but cannot add modules beneath a frozen root. The session
+   * also rejects new file-index entries once its root is frozen.
+   * Other lexical bindings and registry records are not yet guarded.
+   * Requires exclusive access; does not publish contents to other tasks.
    */
-  void freezeUsingBindings();
+  void freezeLookupBindings();
+
+  /** Whether preparation may no longer change this scope's lookup bindings. */
+  bool areLookupBindingsFrozen() const { return lookupBindingsFrozen_; }
 
   /** Attach a task's new scope to the session tree with synchronized retention.
    * For example, two tasks can attach distinct specialization scopes beneath
@@ -450,23 +445,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
     return childModules_;
   }
 
-  /** Return the lexical environment for a source file, creating it if absent.
-   * Modules select a peer fragment beneath that file's enclosing fragment.
-   * Partial members retain class and parameter environments under the selected
-   * file's namespace fragment. Other scopes retain an invisible file child.
-   * @param file Source file local ID, including zero for synthetic source.
-   * @return Existing or newly retained file scope.
-   */
-  LexicalScope& getOrCreateFileScope(SourceFileId file);
-
-  /** Read an already prepared file environment without changing the tree.
-   * For example, a module selects only its fragment in the requested file.
-   * @param file Source file local ID, including zero for synthetic source.
-   * @return Retained environment; throws if preparation has not created it.
-   */
-  LexicalScope& getFileScope(SourceFileId file);
-
-  /** Read a direct module fragment without registering names or creating scopes.
+  /** Read a prepared module fragment or alias without creating scopes.
+   * Aliases select the canonical fragment for this source file.
    * @param name Module name in this lexical environment.
    * @return Retained fragment; throws if it has not been prepared here.
    */
@@ -521,13 +501,17 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   virtual ScopeType getType() const = 0;
   // ===== Declaration registration =====
   /** Create or reuse this file's module fragment without entering it.
+   * Creation requires mutable file and module indexes here and at the tree
+   * root.
    * @param name Source name, including an imported module's alias.
    * @param declaration Existing module local ID, or absent to intern its name.
    * @return The retained lexical module fragment.
    */
   ModuleScope& declareModule(const std::string& name,
                              DeclarationId declaration = {});
-  /** Record a module declaration and validate visibility on reopening. */
+  /** Record module metadata and validate visibility during preparation.
+   * Requires mutable file and module indexes, even for an existing fragment.
+   */
   ModuleScope& declareModule(const sun::ast::ModuleAST& module,
                              const QualifiedName& name,
                              DeclarationId declarationId);
@@ -698,8 +682,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   void collectFunctions(const std::string& name,
                         std::vector<DeclarationId>& results) const;
   // ===== Scope-chain lookup methods =====
-  // These traverse the parent chain, import scopes,
-  // and using bindings to find symbols. The explicit context supplies the
+  // These traverse the parent chain and using bindings to find symbols.
+  // The explicit context supplies the
   // requesting module, source file, diagnostics, and callable contracts;
   // scopes never retain it.
 
@@ -804,14 +788,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   std::vector<LexicalScope*> collectModuleScopes(
       const std::string& dotPath) const;
 
-  /** Find a retained module fragment without creating a lexical environment.
-   * @param module Module declaration local ID.
-   * @param file Preferred source file local ID.
-   * @return A fragment from that file, another retained fragment, or null.
-   */
-  LexicalScope* findModuleFragment(DeclarationId module,
-                                   SourceFileId file) const;
-
   /**
    * Get all active using statements from all enclosing scopes
    */
@@ -854,11 +830,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   const BlockScope* asBlock() const;
 
  private:
-  /** Find a prepared file environment through its lexical parents.
-   * @param file Source file local ID.
-   * @return Existing environment, or null when preparation is missing.
-   */
-  LexicalScope* findFileScope(SourceFileId file);
+  /** Borrow session indexes through this scope's retained lexical root. */
+  AnalysisState& getAnalysisState() const;
 
   /** Register a binding after reserved-name, duplicate, and shadowing checks.
    * @param context Requesting context supplying declaration locations.
@@ -882,9 +855,9 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
 };
 
 /** Retains source-file identity without introducing a namespace or access
- * boundary. Namespace fragments own file-local using bindings. Member fragments
- * preserve the source file of partial declarations and inherit their class's
- * lexical bindings.
+ * boundary. The session indexes these children of the root scope.
+ * Module fragments beneath them own file-local using bindings; partial-member
+ * class and parameter environments are separate lexical scopes.
  */
 struct FileScope : LexicalScope {
   /** Source file local ID retained independently of an active analyzer. */
@@ -909,8 +882,11 @@ struct FileScope : LexicalScope {
  * ===================================================================
  */
 struct GlobalScope : LexicalScope {
-  /** Construct this scope with its session registry. */
-  using LexicalScope::LexicalScope;
+  /** Borrowed session owning this tree and its scope indexes. */
+  AnalysisState& state;
+
+  /** Construct the session root, borrowing its registries and scope indexes. */
+  explicit GlobalScope(AnalysisState& state);
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Global; }
@@ -938,19 +914,6 @@ struct ModuleScope : LexicalScope {
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Module; }
-};
-
-/**
- * ===================================================================
- * ImportScope - Wraps an imported file's declarations
- * ===================================================================
- */
-struct ImportScope : LexicalScope {
-  /** Construct this scope with its session registry. */
-  using LexicalScope::LexicalScope;
-
-  /** Returns the lexical scope category used for scope-specific lookup. */
-  ScopeType getType() const override { return ScopeType::Import; }
 };
 
 /**

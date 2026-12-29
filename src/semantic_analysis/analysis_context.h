@@ -175,6 +175,15 @@ class AnalysisContext : public AccessContext {
   int moonScopeDepth_ = 0;
 
  public:
+  /** Return the scope to enter for a file, preparing it when needed.
+   * For example, return App's fragment in b.sun without leaving App in a.sun.
+   * Namespace scopes may prepare another file or module fragment; local scopes
+   * can only reuse their current file. This does not enter the returned scope.
+   * @param file Source-file local ID; zero keeps the current scope.
+   * @return Existing or newly prepared scope for an explicit scope switch.
+   */
+  LexicalScope &prepareScopeForFile(SourceFileId file);
+
   /** Whether type declarations are being collected before body analysis. */
   bool isCollectingDeclarations() const {
     return collectDeclarationsDepth_ != 0;
@@ -203,9 +212,6 @@ class AnalysisContext : public AccessContext {
   /** Read inferred types without modifying syntax or analysis state. */
   const ExpressionFacts &expressionFacts() const { return state_->expressions; }
 
-  /** The scope currently being analyzed. */
-  LexicalScope *scope() const { return currentScope_; }
-
   /** Access the current lexical environment, including its file-local using
    * bindings.
    */
@@ -230,10 +236,13 @@ class AnalysisContext : public AccessContext {
   std::shared_ptr<sun::types::ClassType> getCurrentClass() const;
   // ---- Scope navigation --------------------------------------------------
 
-  /** Push a new scope of the given kind and make it current. */
-  void enterScope(ScopeType type = ScopeType::Block);
+  /** Create a child of the current scope and enter it.
+   * For example, the default creates a block scope for local declarations.
+   * @param type Kind of child scope; file and module scopes use preparation APIs.
+   */
+  void createAndEnterScope(ScopeType type = ScopeType::Block);
 
-  /** Make an existing scope current; global and import scopes require a prepared
+  /** Make an existing scope current; the global scope requires a prepared
    * active-file environment. Failure leaves the context intact.
    */
   void enterScope(LexicalScope &scope);

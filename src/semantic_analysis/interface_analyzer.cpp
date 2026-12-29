@@ -407,7 +407,7 @@ void InterfaceAnalyzer::mergeInterfaceParent(
           local.paramTypes.size() != inherited.paramTypes.size()) {
         continue;
       }
-      AnalysisContext::ScopeSwitchGuard methodScope(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard methodScope(ctx_, &ctx_.currentScope());
       if (!inherited.typeParameters.empty()) {
         ctx_.enterTypeParamScope(inherited.typeParameters,
                                  local.genericArguments);
@@ -604,7 +604,8 @@ InterfaceAnalyzer::findInterfaceMethodImplementation(
     // Corresponding generic method parameters have different identities.
     // Compare the requirement after binding its parameters to this
     // candidate's.
-    AnalysisContext::ScopeSwitchGuard candidateScope(ctx_, ctx_.scope());
+    AnalysisContext::ScopeSwitchGuard candidateScope(ctx_,
+                                                     &ctx_.currentScope());
     if (!interfaceMethod.typeParameters.empty()) {
       std::vector<TypePtr> parameters;
       for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
@@ -888,7 +889,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                   .at(i)));
     }
     {
-      AnalysisContext::ScopeSwitchGuard constraints(ctx_, ctx_.scope());
+      AnalysisContext::ScopeSwitchGuard constraints(ctx_, &ctx_.currentScope());
       ctx_.enterTypeParamScope(method.typeParameters, method.genericArguments);
       for (const auto& parameter : proto.getTypeParameters()) {
         method.genericConstraints.push_back(

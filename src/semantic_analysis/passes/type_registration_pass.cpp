@@ -37,20 +37,14 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
   const auto sourceFileId = block.getType() == ASTNodeType::SOURCE_FILE
                                 ? block.getSourceFileId()
                                 : 0;
-  if (sourceFileId) {
-    ctx_.currentScope().getOrCreateFileScope(sourceFileId);
-  }
-  AnalysisContext::SourceFileGuard fileScope(ctx_, sourceFileId);
+  auto& preparedScope = ctx_.prepareScopeForFile(sourceFileId);
+  AnalysisContext::ScopeSwitchGuard enterScope(ctx_, &preparedScope);
+  AnalysisContext::SourceFileGuard sourceFile(ctx_, sourceFileId);
   for (const auto& expr : block.getBody()) {
     if (expr->getType() == ASTNodeType::SOURCE_FILE) {
       run(static_cast<BlockExprAST&>(*expr));
       continue;
     }
-    const auto file = expr->getSourceFileId();
-    if (file && file != ctx_.currentScope().getSourceFileId()) {
-      ctx_.currentScope().getOrCreateFileScope(file);
-    }
-    AnalysisContext::SourceFileGuard sourceFile(ctx_, file);
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
       ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
@@ -155,11 +149,11 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       }
       case ASTNodeType::MODULE: {
         auto& module = static_cast<ModuleAST&>(*expr);
-        ctx_.enterScope(ctx_.currentScope().declareModule(
+        auto& scope = ctx_.currentScope().declareModule(
             module, ctx_.expressionFacts().name(module),
-            ctx_.declarationRegistry().getDeclarationId(module)));
+            ctx_.declarationRegistry().getDeclarationId(module));
+        AnalysisContext::ScopeSwitchGuard enterModule(ctx_, &scope);
         run(const_cast<BlockExprAST&>(module.getBody()));
-        ctx_.exitScope();
         break;
       }
       case ASTNodeType::MOON_SCOPE: {
@@ -187,9 +181,8 @@ void TypeRegistrationPass::run(
     const std::vector<sun::ast::MoonScopeAST*>& imports) {
   for (auto* moon : imports) {
     const auto file = moon->getSourceFileId();
-    if (file && file != ctx_.currentScope().getSourceFileId()) {
-      ctx_.currentScope().getOrCreateFileScope(file);
-    }
+    auto& importedScope = ctx_.prepareScopeForFile(file);
+    AnalysisContext::ScopeSwitchGuard enterImport(ctx_, &importedScope);
     AnalysisContext::SourceFileGuard sourceFile(ctx_, file);
     if (!moon->getContentHash().empty()) {
       ctx_.enterOrCreateModuleScope(moon->getContentHash());

@@ -196,13 +196,22 @@ per-parent mutex and establishes the parent link before releasing the lock.
 protects collection access, not mutable child contents; debug dumps run after
 analysis finishes. Existing file and module preparation calls reuse retained
 scopes without rewriting structural indexes. File/module preparation remains
-serial. Before body analysis drains specializations, `freezeUsingBindings()`
-freezes using bindings in every retained scope. Using statement and binding
-storage is private; lookup receives const bindings, and registration rejects
-new entries after freezing. Repeated registration of an identical using binding
-remains a read-only operation. Freezing requires exclusive access to scope
-contents; it is not a concurrent publication operation. New child scopes can
-still construct their own using bindings until explicitly frozen.
+serial. Before body analysis drains specializations, `freezeLookupBindings()`
+freezes using bindings throughout the retained tree. The frozen root also guards
+the session's file and module indexes.
+Using statement and binding storage is private; lookup receives const bindings,
+and registration rejects new entries after freezing. Repeated registration of an
+identical using binding remains a read-only operation. Freezing requires exclusive
+access to scope contents; it is not a concurrent publication operation. New child
+scopes can still construct their own using bindings until explicitly frozen.
+
+Existing file and module environments remain reusable, while new file fragments
+and module metadata preparation are rejected in frozen scopes. Module creation
+checks the root's freeze state before registering names or updating shared
+fragment indexes, including when called from a newly attached body scope. The
+session also rejects new file-index entries after its root is frozen. New body
+and specialization children can still construct their own lexical bindings.
+This boundary does not freeze registry bindings or other lexical names.
 
 Guards for other lookup bindings, task-private construction data, and synchronized
 registry publication are still required before enabling body workers.
@@ -212,7 +221,28 @@ registry publication are still required before enabling body workers.
 [LexicalScope](lexical_scope.h) represents lexical names and relationships,
 including modules, invisible file environments, and generic bindings. Each scope
 borrows its session's `DeclarationRegistry`; the session must outlive the tree.
-Each source file owns a `FileScope`, with its own module fragments beneath it.
+`AnalysisState` indexes `FileScope` pointers by source-file local ID. The session
+root owns them through the lexical tree; ordinary scopes have no file map.
+`prepareFileScope()` and `getFileScope()` explicitly select these root-owned files.
+Each file scope retains its own module fragments, including the content-hash
+modules that separate imported artifacts. There is no separate `ImportScope`.
+`prepareModuleFragment()` and `getModuleFragment()` select the same logical module
+in a specific file, preserving its enclosing fragments and artifact boundary.
+The session also owns the module-fragment index keyed by module declaration
+local ID and source-file local ID, and the explicit qualified-path index.
+`getModuleFragment()` and `findModuleFragment()` require an exact pair;
+`findModuleFragmentForLookup()` explicitly allows another file's fragment when
+reading shared module declarations. Neither read creates scopes or bindings.
+Scopes reach these indexes through their session-owned root; the root retains a
+borrowed session reference rather than owning another copy of the indexes.
+Aliases select the same fragment for a module/file pair without changing its
+lexical parent or adding another owning edge to the tree.
+
+Partial-member preparation constructs class and parameter ancestry beneath the
+member's file fragment, copying its type and lifetime bindings. Declaration
+construction data retains the resulting definition scope and its original
+preparation scope, so repeated registration reuses that environment. Bodies and
+specializations enter the recorded definition environment directly.
 Each scope owns a lexical-only `LexicalScopeBindings`: variable bindings,
 declaration views, generic, nominal and alias names, type parameters, and
 lifetime bindings. Separate private collections retain child scopes.
@@ -253,13 +283,23 @@ for contract, syntax, and diagnostic services; their visibility filters retain
 the lexical lookup origin independently of that context. Renamed callable using bindings
 select overloads using the source name in their retained using binding.
 
-`AnalysisContext::currentScope()` and `scope()` return the active lexical scope
-directly. Source-file guards select an already prepared file or module fragment
-at namespace entry. Scope switches likewise require existing file environments
-when entering global or import scopes. Failed navigation leaves the active scope
-and source file unchanged. Type registration explicitly prepares source and
-imported file environments, and session construction prepares the default file.
-Ordinary scope exit follows the parent link. File nodes do not contribute
+`AnalysisContext::currentScope()` returns the active lexical scope by reference,
+with const access through a const context. Source-file guards select an already
+prepared file or module fragment at namespace entry. Scope switches likewise
+require existing file scopes when entering the global scope. Failed navigation
+leaves the active scope and source file unchanged.
+
+Type registration calls `prepareScopeForFile()` to obtain the existing or newly
+prepared scope, then explicitly enters it with `ScopeSwitchGuard`.
+`SourceFileGuard` records the source-file local ID after that entry. Preparation
+itself never changes the current scope or file; an already selected file,
+including local declaration scopes, is reused. Session construction prepares the
+default file. Registration selects the file at each source-file node, rather
+than for every declaration. Module bodies inherit the enclosing file.
+
+`createAndEnterScope()` creates a child scope and makes it current;
+`enterScope(scope)` enters an existing scope. Ordinary scope exit follows the
+parent link. File nodes do not contribute
 to qualified names or private access rules. Module navigation resolves shared
 module identities through the registry and selects a retained fragment, while
 name lookup reads that module's shared bindings. It never searches another

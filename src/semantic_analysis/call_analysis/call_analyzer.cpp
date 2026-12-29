@@ -713,7 +713,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.state().getCallableReturnType(specialized);
         parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
-        AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -752,7 +752,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.state().getCallableReturnType(specialized);
         parameters = ctx_.state().getCallableParamTypes(specialized);
       } else {
-        AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -1631,7 +1631,8 @@ TypePtr CallAnalyzer::resolveIntrinsicCallType(
   // ThreadContext, which only exists when std.thread has been loaded — and
   // _spawn is only ever written inside std.thread, so it always has.
   if (funcName == "_spawn") {
-    auto context = ctx_.scope()->lookupClass(ctx_, "std.thread.ThreadContext");
+    auto context =
+        ctx_.currentScope().lookupClass(ctx_, "std.thread.ThreadContext");
     if (!context) {
       logAndThrowError(
           "_spawn requires the standard library's std.thread module",

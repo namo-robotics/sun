@@ -553,7 +553,8 @@ void ClassAnalyzer::registerClassShape(
 
   /** Retain the class context as the lexical definition scope of its methods.
    */
-  AnalysisContext::ScopeSwitchGuard methodDefinitionScope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard methodDefinitionScope(ctx_,
+                                                          &ctx_.currentScope());
   ctx_.enterClassScope(classType->getQualifiedName());
   for (const auto& method : classDef.getMethods()) {
     ctx_.state().registerDeclarationDefinitionScope(
@@ -604,7 +605,7 @@ void ClassAnalyzer::completeClassContract(
   }
   AnalysisContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
   AnalysisContext::LocationGuard location(ctx_, classDef.getLocation());
-  AnalysisContext::ScopeSwitchGuard scope(ctx_, ctx_.scope());
+  AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
   const auto previousClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);
   auto restoreClass =

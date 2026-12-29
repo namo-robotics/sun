@@ -54,8 +54,6 @@ std::string ScopeTreeGenerator::scopeTypeToString(ScopeType type) {
       return "Global";
     case ScopeType::Module:
       return "Module";
-    case ScopeType::Import:
-      return "Import";
     case ScopeType::Class:
       return "Class";
     case ScopeType::Interface:

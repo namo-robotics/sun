@@ -576,7 +576,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       auto& binding = arm.bindings.front();
 
       sema_.builder().constructTypedPattern(arm, enumType, bindingType);
-      ctx_.enterScope();
+      ctx_.createAndEnterScope();
       if (!binding.isWildcard) {
         ctx_.declareVariable(
             binding.name, bindingType, false, false,
@@ -679,7 +679,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
                                              enumType);
 
     // Bindings live in a per-arm scope
-    ctx_.enterScope();
+    ctx_.createAndEnterScope();
     for (size_t i = 0; i < arm.bindings.size(); ++i) {
       auto& binding = arm.bindings[i];
       if (!binding.isWildcard) {

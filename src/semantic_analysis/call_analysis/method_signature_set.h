@@ -32,7 +32,7 @@ class MethodSignatureSet {
               const std::vector<sun::types::TypePtr>& parameters) {
     sun::semantic_analysis::CallableSignature signature{prototype.getName(),
                                                         parameters};
-    AnalysisContext::ScopeSwitchGuard scope(context_, context_.scope());
+    AnalysisContext::ScopeSwitchGuard scope(context_, &context_.currentScope());
     const auto& binders = prototype.getTypeParameters();
     if (!binders.empty()) {
       for (size_t i = binders_.size(); i < binders.size(); ++i) {

@@ -58,6 +58,20 @@ LexicalScope::LexicalScope(DeclarationRegistry& declarations,
       declarations_(declarations),
       types_(types) {}
 
+GlobalScope::GlobalScope(AnalysisState& state)
+    : LexicalScope(state.declarationRegistry, *state.types), state(state) {}
+
+AnalysisState& LexicalScope::getAnalysisState() const {
+  const auto* root = this;
+  while (root->parent) {
+    root = root->parent;
+  }
+  if (root->getType() != ScopeType::Global) {
+    logAndThrowError("Module navigation requires a session-owned scope tree");
+  }
+  return static_cast<const GlobalScope*>(root)->state;
+}
+
 std::vector<std::shared_ptr<LexicalScope>> LexicalScope::getChildrenSnapshot()
     const {
   std::lock_guard lock(childrenMutex_);
@@ -81,7 +95,7 @@ void LexicalScope::addUsingStatement(const UsingStatementInfo& statement) {
       return;
     }
   }
-  if (usingBindingsFrozen_) {
+  if (lookupBindingsFrozen_) {
     logAndThrowError("Cannot add a using statement after using bindings are frozen");
   }
   usingStatements_.push_back(statement);
@@ -96,19 +110,19 @@ void LexicalScope::addUsingBinding(const UsingBinding& binding) {
       return;
     }
   }
-  if (usingBindingsFrozen_) {
+  if (lookupBindingsFrozen_) {
     logAndThrowError("Cannot add a using binding after using bindings are frozen");
   }
   usingBindings_.push_back(binding);
 }
 
-void LexicalScope::freezeUsingBindings() {
-  usingBindingsFrozen_ = true;
+void LexicalScope::freezeLookupBindings() {
+  lookupBindingsFrozen_ = true;
   for (const auto& [name, module] : childModules_) {
-    module->freezeUsingBindings();
+    module->freezeLookupBindings();
   }
   for (const auto& child : getChildrenSnapshot()) {
-    child->freezeUsingBindings();
+    child->freezeLookupBindings();
   }
 }
 
@@ -225,104 +239,19 @@ void LexicalScope::declareImportedVariable(const AccessContext& context,
   registerVariableBinding(context, name, std::move(info));
 }
 
-LexicalScope* LexicalScope::findFileScope(SourceFileId file) {
-  if (getType() == ScopeType::File) {
-    return parent->findFileScope(file);
-  }
-  if (getType() == ScopeType::Module) {
-    const auto& module = static_cast<const ModuleScope&>(*this);
-    if (module.sourceFileId == file) {
-      return this;
-    }
-    auto* enclosing = parent->findFileScope(file);
-    if (!enclosing) {
-      return nullptr;
-    }
-    const auto found = enclosing->childModules_.find(scopeName);
-    return found == enclosing->childModules_.end() ? nullptr
-                                                   : found->second.get();
-  }
-  const bool isMemberEnvironment = getType() == ScopeType::Class ||
-                                   getType() == ScopeType::Interface ||
-                                   getType() == ScopeType::Parameters;
-  if (isMemberEnvironment && getSourceFileId() == file) {
-    return this;
-  }
-  const auto found = fileScopes_.find(file);
-  return found == fileScopes_.end() ? nullptr : found->second.get();
-}
-
-LexicalScope& LexicalScope::getFileScope(SourceFileId file) {
-  auto* scope = findFileScope(file);
-  if (!scope) {
-    logAndThrowError("File environment has not been prepared");
-  }
-  return *scope;
-}
-
 ModuleScope& LexicalScope::getModuleScope(const std::string& name) const {
   const auto found = childModules_.find(name);
-  if (found == childModules_.end()) {
-    logAndThrowError("Module fragment has not been prepared: " + name);
+  if (found != childModules_.end()) {
+    return static_cast<ModuleScope&>(*found->second);
   }
-  return static_cast<ModuleScope&>(*found->second);
-}
-
-LexicalScope& LexicalScope::getOrCreateFileScope(SourceFileId file) {
-  if (auto* existing = findFileScope(file)) {
-    return *existing;
-  }
-  if (getType() == ScopeType::File) {
-    return parent->getOrCreateFileScope(file);
-  }
-  if (getType() == ScopeType::Module) {
-    const auto& module = static_cast<const ModuleScope&>(*this);
-    auto& fragment = parent->getOrCreateFileScope(file).declareModule(
-        scopeName, module.declarationId);
-    fragment.scopePath = scopePath;
-    fragment.qualifiedName = module.qualifiedName;
-    fragment.isEmbeddedDependency = isEmbeddedDependency;
-    return fragment;
-  }
-  const bool isMemberEnvironment = getType() == ScopeType::Class ||
-                                   getType() == ScopeType::Interface ||
-                                   getType() == ScopeType::Parameters;
-  LexicalScope* lexicalParent = this;
-  std::shared_ptr<LexicalScope> retained;
-  if (isMemberEnvironment) {
-    // Partial members keep their class and parameter bindings, but inherit
-    // using bindings from their own file's namespace fragment.
-    switch (getType()) {
-      case ScopeType::Class: {
-        auto fragment = std::make_shared<ClassScope>(declarations_, types_);
-        fragment->classBaseName =
-            static_cast<const ClassScope&>(*this).classBaseName;
-        retained = std::move(fragment);
-        break;
-      }
-      case ScopeType::Interface: {
-        auto fragment = std::make_shared<InterfaceScope>(declarations_, types_);
-        fragment->interfaceBaseName =
-            static_cast<const InterfaceScope&>(*this).interfaceBaseName;
-        retained = std::move(fragment);
-        break;
-      }
-      default:
-        retained = std::make_shared<ParameterScope>(declarations_, types_);
-        break;
+  const auto modules = declarations_.getChildModules(getEnclosingModuleId());
+  if (const auto alias = modules.find(name); alias != modules.end()) {
+    if (auto* fragment = getAnalysisState().findModuleFragment(
+            alias->second, getSourceFileId())) {
+      return *fragment;
     }
-    retained->scopeName = scopeName;
-    retained->typeParameters = typeParameters;
-    retained->lifetimeParameters = lifetimeParameters;
-    lexicalParent = &parent->getOrCreateFileScope(file);
-  } else {
-    retained = std::make_shared<FileScope>(declarations_, types_, file);
-    retained->scopeName = "file " + std::to_string(file);
   }
-  retained->scopePath = scopePath;
-  lexicalParent->retainChild(retained);
-  fileScopes_.emplace(file, retained);
-  return *retained;
+  logAndThrowError("Module fragment has not been prepared: " + name);
 }
 
 SourceFileId LexicalScope::getSourceFileId() const {
@@ -344,32 +273,18 @@ LexicalScope::getModuleChildren() const {
   if (!owner) {
     return result;
   }
-  const auto* root = this;
-  while (root->parent) {
-    root = root->parent;
+  const auto modules = declarations_.getChildModules(*owner);
+  if (modules.empty()) {
+    return result;
   }
+  const auto& state = getAnalysisState();
   const auto file = getSourceFileId();
-  for (const auto& [name, id] : declarations_.getChildModules(*owner)) {
-    if (auto* fragment = root->findModuleFragment(id, file)) {
+  for (const auto& [name, id] : modules) {
+    if (auto* fragment = state.findModuleFragmentForLookup(id, file)) {
       result.try_emplace(name, fragment->shared_from_this());
     }
   }
   return result;
-}
-
-LexicalScope* LexicalScope::findModuleFragment(DeclarationId module,
-                                               SourceFileId file) const {
-  const auto* root = this;
-  while (root->parent) {
-    root = root->parent;
-  }
-  const auto found = root->moduleFragments_.find(module);
-  if (found == root->moduleFragments_.end() || found->second.empty()) {
-    return nullptr;
-  }
-  const auto fragment = found->second.find(file);
-  return (fragment == found->second.end() ? found->second.begin() : fragment)
-      ->second;
 }
 
 DeclarationId LexicalScope::getEnclosingModuleId() const {
@@ -387,9 +302,19 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
       found != childModules_.end()) {
     return static_cast<ModuleScope&>(*found->second);
   }
-  auto* root = this;
-  while (root->parent) {
-    root = root->parent;
+  auto& state = getAnalysisState();
+  const auto path = QualifiedName(scopePath, name).lookupName();
+  if (auto* named = state.findModuleFragmentByPath(path);
+      named && (!declaration || named->declarationId == declaration)) {
+    if (auto* existing =
+            state.findModuleFragment(named->declarationId, getSourceFileId())) {
+      return *existing;
+    }
+  }
+  if (lookupBindingsFrozen_ || state.rootScope->areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot create a module fragment after file and module indexes are "
+        "frozen");
   }
   const auto owner =
       isLibraryScope(name) ? DeclarationId{} : getEnclosingModuleId();
@@ -400,6 +325,10 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
   } else {
     declarations_.registerModuleAlias(owner, name, id);
   }
+  if (auto* existing = state.findModuleFragment(id, getSourceFileId())) {
+    state.registerModuleFragment(*existing, path);
+    return *existing;
+  }
   auto module = std::make_shared<ModuleScope>(declarations_, types_, id,
                                               getSourceFileId());
   module->scopeName = name;
@@ -408,16 +337,19 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
   module->scopePath.push_back(name);
   module->qualifiedName = QualifiedName(scopePath, name);
   childModules_.emplace(name, module);
-  root->namedModuleFragments_[QualifiedName(module->scopePath, "")
-                                  .scopePathString()] = module.get();
-  root->moduleFragments_[module->declarationId][module->sourceFileId] =
-      module.get();
+  state.registerModuleFragment(*module, path);
   return *module;
 }
 
 ModuleScope& LexicalScope::declareModule(const sun::ast::ModuleAST& declaration,
                                          const QualifiedName& name,
                                          DeclarationId declarationId) {
+  auto& state = getAnalysisState();
+  if (lookupBindingsFrozen_ || state.rootScope->areLookupBindingsFrozen()) {
+    logAndThrowError(
+        "Cannot prepare module metadata after file and module indexes are "
+        "frozen");
+  }
   auto& module = declareModule(declaration.getName(), declarationId);
   if (module.declarationId != declarationId) {
     logAndThrowError("Module fragment identity does not match its declaration");
@@ -436,12 +368,7 @@ ModuleScope& LexicalScope::declareModule(const sun::ast::ModuleAST& declaration,
     module.scopePath = module.qualifiedName.scopePath;
     module.scopePath.push_back(module.qualifiedName.baseName);
   }
-  auto* root = this;
-  while (root->parent) {
-    root = root->parent;
-  }
-  root->namedModuleFragments_[QualifiedName(module.scopePath, "")
-                                  .scopePathString()] = &module;
+  state.registerModuleFragment(module, module.qualifiedName.lookupName());
   sharedVisibility = declaration.getVisibility();
   return module;
 }
@@ -726,21 +653,6 @@ Result findInScopeChain(Scope* start, const std::string& name, Probe probe) {
     if (auto result = probe(scope, name)) {
       return result;
     }
-    for (const auto& [childName, child] : scope->getModuleChildren()) {
-      if (!child || child->getType() != ScopeType::Import) {
-        continue;
-      }
-      if (auto result = probe(child.get(), name)) {
-        return result;
-      }
-      for (const auto& [moduleName, module] : child->getModuleChildren()) {
-        if (module && module->getType() == ScopeType::Module) {
-          if (auto result = probe(module.get(), name)) {
-            return result;
-          }
-        }
-      }
-    }
     for (const auto& binding : scope->getUsingBindings()) {
       if (binding.sourceScope &&
           (binding.isWildcard || binding.localName == name)) {
@@ -808,7 +720,7 @@ void requireQualifiedEnumAccess(const AccessContext& context,
 }  // namespace
 
 LexicalScope* LexicalScope::lookupParent() const {
-  if (isLibraryScope(scopeName) && getType() != ScopeType::Import) {
+  if (isLibraryScope(scopeName)) {
     return nullptr;
   }
   return parent;
@@ -1165,14 +1077,6 @@ VariableInfo* LexicalScope::lookupVariable(
       if (auto* variable = probe(scope, name)) {
         return variable;
       }
-      for (const auto& [childName, child] : scope->getModuleChildren()) {
-        if (child && !child->isEmbeddedDependency &&
-            child->getType() == ScopeType::Import) {
-          if (auto* variable = probe(child.get(), name)) {
-            return variable;
-          }
-        }
-      }
       for (const auto& binding : scope->getUsingBindings()) {
         if (binding.sourceScope &&
             (binding.isWildcard || binding.localName == name)) {
@@ -1211,8 +1115,7 @@ UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
   auto probe = [&](LexicalScope* scope) {
     const auto* binding = scope->findVariable(name);
     // Blocks have no global namespace, even when their scope path is empty.
-    if (!scope->getModuleBindingOwner() &&
-        scope->getType() != ScopeType::Import) {
+    if (!scope->getModuleBindingOwner()) {
       return binding ? Probe::Declared : Probe::Unknown;
     }
     const auto globalId =
@@ -1235,15 +1138,6 @@ UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
   for (auto* scope = this; scope != nullptr; scope = scope->lookupParent()) {
     if (Probe result = probe(scope); result != Probe::Unknown) {
       return result == Probe::Unanalyzed ? unanalyzed : UnanalyzedGlobal{};
-    }
-    for (const auto& [childName, child] : scope->getModuleChildren()) {
-      if (!child || child->isEmbeddedDependency ||
-          child->getType() != ScopeType::Import) {
-        continue;
-      }
-      if (probe(child.get()) == Probe::Unanalyzed) {
-        return unanalyzed;
-      }
     }
     for (const auto& binding : scope->getUsingBindings()) {
       if (!binding.sourceScope ||
@@ -1273,22 +1167,6 @@ DeclarationId LexicalScope::lookupGenericFunction(
   for (auto* scope = this; scope; scope = scope->parent) {
     if (auto result = probe(scope, name)) {
       return result;
-    }
-    for (const auto& [moduleName, child] : scope->getModuleChildren()) {
-      if (!child || child->isEmbeddedDependency ||
-          child->getType() != ScopeType::Import) {
-        continue;
-      }
-      if (auto result = probe(child.get(), name)) {
-        return result;
-      }
-      for (const auto& [subName, subChild] : child->getModuleChildren()) {
-        if (subChild && subChild->getType() == ScopeType::Module) {
-          if (auto result = probe(subChild.get(), name)) {
-            return result;
-          }
-        }
-      }
     }
     for (const auto& binding : scope->getUsingBindings()) {
       if (!binding.sourceScope ||
@@ -1328,17 +1206,6 @@ std::vector<DeclarationId> LexicalScope::getAllFunctions(
 
   auto collectFrom = [&](const LexicalScope* s) {
     s->collectFunctions(name, allResults);
-    for (const auto& [childName, child] : s->getModuleChildren()) {
-      if (child && !child->isEmbeddedDependency &&
-          child->getType() == ScopeType::Import) {
-        child->collectFunctions(name, allResults);
-        for (const auto& [modName, modChild] : child->getModuleChildren()) {
-          if (modChild && modChild->getType() == ScopeType::Module) {
-            modChild->collectFunctions(name, allResults);
-          }
-        }
-      }
-    }
     for (const auto& binding : s->getUsingBindings()) {
       if (!binding.sourceScope ||
           (!binding.isWildcard && binding.localName != name)) {
@@ -1468,29 +1335,12 @@ std::optional<DeclarationId> LexicalScope::lookupFunction(
                                       matchAlternatives, loc);
   };
 
-  // One scope plus its import children and using bindings
+  // One scope plus its using bindings
   auto searchScope =
       [&](const LexicalScope* s) -> std::optional<DeclarationId> {
     auto result = findInScope(s, name);
     if (result) {
       return result;
-    }
-    for (const auto& [childName, child] : s->getModuleChildren()) {
-      if (child && !child->isEmbeddedDependency &&
-          child->getType() == ScopeType::Import) {
-        result = findInScope(child.get(), name);
-        if (result) {
-          return result;
-        }
-        for (const auto& [modName, modChild] : child->getModuleChildren()) {
-          if (modChild && modChild->getType() == ScopeType::Module) {
-            result = findInScope(modChild.get(), name);
-            if (result) {
-              return result;
-            }
-          }
-        }
-      }
     }
     for (const auto& binding : s->getUsingBindings()) {
       if (!binding.sourceScope ||
@@ -1540,13 +1390,8 @@ LexicalScope* LexicalScope::lookupModuleScope(
   if (dotPath.empty()) {
     return nullptr;
   }
-  const auto* root = this;
-  while (root->parent) {
-    root = root->parent;
-  }
   if (dotPath.starts_with("$")) {
-    auto it = root->namedModuleFragments_.find(dotPath);
-    return it == root->namedModuleFragments_.end() ? nullptr : it->second;
+    return getAnalysisState().findModuleFragmentByPath(dotPath);
   }
 
   // Helper to find a segment in a scope, traversing through library scopes
@@ -1559,7 +1404,7 @@ LexicalScope* LexicalScope::lookupModuleScope(
       return it->second.get();
     }
 
-    // Search inside library/import scopes (transparent lookup)
+    // Search inside library scopes (transparent lookup).
     LexicalScope* found = nullptr;
     for (const auto& [modName, child] : modules) {
       if (!child) {
@@ -1567,14 +1412,6 @@ LexicalScope* LexicalScope::lookupModuleScope(
       }
       if (child->isEmbeddedDependency || !isLibraryScope(modName)) {
         continue;
-      }
-
-      const auto nestedModules = child->getModuleChildren();
-      auto childIt = nestedModules.find(segment);
-      if (childIt != nestedModules.end()) {
-        if (!found) {
-          found = childIt->second.get();
-        }
       }
 
       auto* nested = findInScope(*child, segment);
@@ -1622,7 +1459,7 @@ std::vector<UsingStatementInfo> LexicalScope::getActiveUsingStatements() const {
 // getCurrentScopePath — get module path segments for current position
 // -------------------------------------------------------------------
 std::vector<std::string> LexicalScope::getCurrentScopePath() const {
-  // Walk up to find the nearest scope with a scopePath (Module or Import)
+  // Inherit the nearest enclosing scope's qualified path.
   for (auto* s = this; s != nullptr; s = s->parent) {
     if (!s->scopePath.empty()) {
       return s->scopePath;
@@ -1639,17 +1476,17 @@ bool LexicalScope::isModuleName(const std::string& name) const {
     return true;
   }
   for (auto* s = this; s != nullptr; s = s->parent) {
+    const auto modules = s->getModuleChildren();
     // Direct child module
-    if (s->getModuleChildren().count(name) > 0) {
+    if (modules.count(name) > 0) {
       return true;
     }
-    // Search inside import/library scopes
-    for (const auto& [modName, child] : s->getModuleChildren()) {
+    // Search inside library scopes
+    for (const auto& [modName, child] : modules) {
       if (!child) {
         continue;
       }
-      if (!child->isEmbeddedDependency &&
-          (child->getType() == ScopeType::Import || isLibraryScope(modName))) {
+      if (!child->isEmbeddedDependency && isLibraryScope(modName)) {
         if (child->getModuleChildren().count(name) > 0) {
           return true;
         }

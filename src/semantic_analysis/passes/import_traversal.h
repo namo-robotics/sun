@@ -35,7 +35,6 @@ void forEachImportedBody(const std::vector<sun::ast::MoonScopeAST*>& imports,
   for (auto* moon : imports) {
     AnalysisContext::SourceFileGuard sourceFile(context,
                                                 moon->getSourceFileId());
-    AnalysisContext::ScopeSwitchGuard scope(context, context.scope());
     if (!moon->getContentHash().empty()) {
       context.enterModuleScope(moon->getContentHash());
     }
