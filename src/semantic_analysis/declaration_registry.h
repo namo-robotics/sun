@@ -97,6 +97,8 @@ class DeclarationRegistry {
    */
   std::map<std::pair<DeclarationId, std::string>, std::vector<DeclarationId>>
       moduleBindings_;
+  /** Whether prepared module names must remain unchanged during body analysis. */
+  bool moduleBindingsFrozen_ = false;
   /** Frontend module views; publication copies only canonical
    * identities/bindings. */
   std::map<DeclarationId, std::shared_ptr<ModuleFrontendBindings>>
@@ -236,6 +238,14 @@ class DeclarationRegistry {
    */
   void registerModuleAlias(DeclarationId module, const std::string& name,
                            DeclarationId target);
+
+  /** Freeze source-name bindings before checking bodies.
+   * For example, specialization may reserve a private declaration afterward,
+   * but cannot expose a new module name. Identical registrations remain valid.
+   * Requires exclusive access; this does not synchronize registry publication
+   * or freeze declaration records and frontend views.
+   */
+  void freezeModuleBindings() { moduleBindingsFrozen_ = true; }
 
   /** Make a direct module member available under a source name.
    * For example, two overloads of app.read share one binding with two local
@@ -546,6 +556,11 @@ class DeclarationRegistry {
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
 
  private:
+  /** Reject changes to a source name after module bindings are frozen.
+   * @param name Source name whose candidate list would change.
+   */
+  void requireMutableModuleName(const std::string& name) const;
+
   /** Copy explicit bindings whose module and members exist in this selection.
    * For example, publication omits bindings for unselected generic instances.
    * @param source Session registry supplying the source-visible bindings.

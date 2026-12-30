@@ -176,8 +176,8 @@ selected bindings carry declaration local IDs retained by expression facts.
 Variable lookup returns read-only views; capture and catch metadata
 are set when bindings are constructed. Prepared lexical bindings are frozen
 before body analysis, and child attachment is synchronized. Registry-owned
-module names still need guards; these protections do not yet permit concurrent
-analysis. See the [scope ownership design](../../parallel-module-compilation-plan.md#scope-ownership-and-name-lookup)
+module names are frozen at the same boundary; these protections do not yet
+permit concurrent analysis. See the [scope ownership design](../../parallel-module-compilation-plan.md#scope-ownership-and-name-lookup)
 for preparation, navigation, and remaining mutation boundaries.
 
 | Supporting type | Purpose |
@@ -194,7 +194,9 @@ It connects source syntax, reopened modules, and imported identities to their
 records. `DeclarationState` distinguishes a usable contract from a completed
 definition, allowing signature reads during body checking. Reserving an identity
 does not expose a source name; publication retains only selected records and
-their bindings.
+their bindings. Body entry freezes module-name additions and replacements while
+allowing identical registration and private declaration reservation. Frontend
+views and declaration records still require separate mutation controls.
 
 ### TypeRegistry
 

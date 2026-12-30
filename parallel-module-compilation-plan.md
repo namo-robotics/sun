@@ -2346,3 +2346,32 @@ Validation after review cleanup: the full build, six focused checks, and complet
 CTest suite pass with zero failures, six skipped tests, and two disabled tests.
 Focused checks ran inside the sandbox; native linking and the full suite used
 access outside it. Compiler caching was disabled for the build.
+
+
+### Freeze registry-owned module names
+
+`analyzeBodies()` freezes the registry's source-name index before draining
+specializations or checking ordinary bodies. Module binding and alias APIs
+reject new names, added overload candidates, and replacements before changing
+the index. Identical registrations, including self-replacements, remain read-only.
+The boundary includes source-root and imported module bindings.
+
+Declaration reservation remains independent: generated declarations can retain
+module ownership without becoming source-visible names. Regressions check
+unchanged overload order and alias lookup after rejected writes and private
+reservation after freezing. The publication regression also checks that full
+analysis freezes module names; existing specialization tests cover generated
+declarations across that boundary.
+
+This continues phase 1a serially. Module frontend storage and declaration records
+still need separate mutation controls; task-private construction data,
+synchronized publication, and concurrent workers remain outstanding. No speedup
+is claimed.
+
+Review cleanup simplifies the self-replacement path and removes duplicate
+freezing assertions and the redundant body-entry regression.
+
+Validation after review cleanup: the full build, seven focused checks, and
+complete CTest suite pass with zero failures, six skipped tests, and two disabled
+tests. Focused checks ran inside the sandbox; native linking and the full suite
+used access outside it. Compiler caching was disabled for the build.

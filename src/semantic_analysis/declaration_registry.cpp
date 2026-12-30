@@ -98,10 +98,21 @@ void DeclarationRegistry::registerModuleAlias(DeclarationId module,
     logAndThrowError(
         "Module alias requires a source name and a module declaration");
   }
-  auto& candidates = moduleBindings_[{module, name}];
-  if (std::find(candidates.begin(), candidates.end(), target) ==
-      candidates.end()) {
-    candidates.push_back(target);
+  const auto found = moduleBindings_.find({module, name});
+  if (found != moduleBindings_.end() &&
+      std::find(found->second.begin(), found->second.end(), target) !=
+          found->second.end()) {
+    return;
+  }
+  requireMutableModuleName(name);
+  moduleBindings_[{module, name}].push_back(target);
+}
+
+void DeclarationRegistry::requireMutableModuleName(
+    const std::string& name) const {
+  if (moduleBindingsFrozen_) {
+    logAndThrowError("Cannot change module name '" + name +
+                     "' after module bindings are frozen");
   }
 }
 
@@ -141,19 +152,25 @@ void DeclarationRegistry::registerModuleBinding(DeclarationId module,
     if (replaced == candidates.end()) {
       logAndThrowError("Replaced module binding must already be registered");
     }
-    if (previous != declaration &&
-        std::find(candidates.begin(), candidates.end(), declaration) !=
-            candidates.end()) {
+    if (previous == declaration) {
+      return;
+    }
+    if (std::find(candidates.begin(), candidates.end(), declaration) !=
+        candidates.end()) {
       logAndThrowError("Replacement module binding is already registered");
     }
+    requireMutableModuleName(name);
     *replaced = declaration;
     return;
   }
-  auto& candidates = moduleBindings_[{module, name}];
-  if (std::find(candidates.begin(), candidates.end(), declaration) ==
-      candidates.end()) {
-    candidates.push_back(declaration);
+  const auto found = moduleBindings_.find({module, name});
+  if (found != moduleBindings_.end() &&
+      std::find(found->second.begin(), found->second.end(), declaration) !=
+          found->second.end()) {
+    return;
   }
+  requireMutableModuleName(name);
+  moduleBindings_[{module, name}].push_back(declaration);
 }
 
 std::vector<DeclarationId> DeclarationRegistry::lookupModuleBindings(

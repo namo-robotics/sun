@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1467,6 +1468,48 @@ TEST(Tooling_Frontend_DeclarationIdentity, module_bindings_are_explicit) {
             std::vector<DeclarationId>{root});
 }
 
+/** Frozen module names preserve overload order and permit private reservations. */
+TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_bindings_preserve_lookup) {
+  DeclarationRegistry registry;
+  const auto module = registry.getOrCreateModule("app");
+  const auto first = registry.registerDeclaration(DeclarationKind::Function,
+                                                 "read", module, module);
+  const auto second = registry.registerDeclaration(DeclarationKind::Function,
+                                                  "read", module, module);
+  registry.registerModuleBinding(module, "read", first);
+  registry.registerModuleBinding(module, "read", second);
+  registry.freezeModuleBindings();
+  const auto generated = registry.registerDeclaration(DeclarationKind::Function,
+                                                     "generated", module, module);
+  EXPECT_NO_THROW(registry.registerModuleBinding(module, "read", first));
+  EXPECT_NO_THROW(registry.registerModuleBinding(module, "read", second, second));
+  EXPECT_THROW(registry.registerModuleBinding(module, "read", generated),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "read", generated, first),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleBinding(module, "generated", generated),
+               sun::support::SunError);
+  EXPECT_EQ(registry.lookupModuleBindings(module, "read"),
+            (std::vector<DeclarationId>{first, second}));
+  EXPECT_TRUE(registry.lookupModuleBindings(module, "generated").empty());
+}
+
+/** Frozen aliases cannot expose a new name or add another module candidate. */
+TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_aliases_preserve_lookup) {
+  DeclarationRegistry registry;
+  const auto first = registry.getOrCreateModule("first");
+  const auto second = registry.getOrCreateModule("second");
+  registry.registerModuleAlias({}, "selected", first);
+  registry.freezeModuleBindings();
+  EXPECT_NO_THROW(registry.registerModuleAlias({}, "selected", first));
+  EXPECT_THROW(registry.registerModuleAlias({}, "selected", second),
+               sun::support::SunError);
+  EXPECT_THROW(registry.registerModuleAlias({}, "added", second),
+               sun::support::SunError);
+  EXPECT_EQ(registry.getChildModules({}),
+            (std::map<std::string, DeclarationId>{{"selected", first}}));
+}
+
 /** Invalid replacements leave the registered overload candidates unchanged. */
 TEST(Tooling_Frontend_DeclarationIdentity,
      rejects_invalid_module_binding_replacements) {
@@ -1607,7 +1650,9 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       program->declarations().lookupModuleBindings({}, "Unused").empty());
   const auto later = registry.registerDeclaration(DeclarationKind::Class,
                                                   "Later", module, module);
-  registry.registerModuleBinding(module, "Later", later);
+  EXPECT_THROW(registry.registerModuleBinding(module, "Later", later),
+               sun::support::SunError);
+  EXPECT_FALSE(program->declarations().contains(later));
   EXPECT_TRUE(
       program->declarations().lookupModuleBindings(module, "Later").empty());
 }
