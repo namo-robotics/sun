@@ -1494,6 +1494,75 @@ TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_bindings_preserve_looku
   EXPECT_TRUE(registry.lookupModuleBindings(module, "generated").empty());
 }
 
+/** Frozen lookup metadata preserves variables shared by root and module scopes.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     frozen_module_lookup_metadata_variables) {
+  DeclarationRegistry registry;
+  const auto module = registry.getOrCreateModule("app");
+  for (const auto owner : {DeclarationId{}, module}) {
+    const auto variable = registry.registerDeclaration(
+        DeclarationKind::Variable, "value", owner, owner);
+    registry.registerModuleVariable(owner, "value",
+                                    {.type = sun::types::Types::Int32(),
+                                     .isGlobal = true,
+                                     .isFunctionParam = false,
+                                     .declarationId = variable});
+    registry.setModuleVariableMetadata(
+        owner, {{}, "value"}, sun::semantic_analysis::Visibility::Public, false,
+        variable);
+  }
+  registry.freezeModuleBindings();
+  for (const auto owner : {DeclarationId{}, module}) {
+    const auto& metadata = registry.getModuleLookupMetadata(owner);
+    const auto& info = metadata.variables.begin()->second;
+    EXPECT_NO_THROW(registry.setModuleVariableMetadata(
+        owner, info.qualifiedName, info.visibility, info.isCExtern,
+        info.declarationId));
+    EXPECT_THROW(registry.setModuleVariableMetadata(
+                     owner, info.qualifiedName,
+                     sun::semantic_analysis::Visibility::Private, false,
+                     info.declarationId),
+                 sun::support::SunError);
+    EXPECT_THROW(registry.setModuleVariableMetadata(owner, info.qualifiedName,
+                                                    info.visibility, true,
+                                                    info.declarationId),
+                 sun::support::SunError);
+    auto later = info;
+    later.declarationId = registry.registerDeclaration(
+        DeclarationKind::Variable, "later", owner, owner);
+    EXPECT_THROW(registry.registerModuleVariable(owner, "later", later),
+                 sun::support::SunError);
+    EXPECT_TRUE(registry.lookupModuleBindings(owner, "later").empty());
+    EXPECT_EQ(metadata.variables.size(), 1u);
+    EXPECT_EQ(info.visibility, sun::semantic_analysis::Visibility::Public);
+    EXPECT_FALSE(info.isCExtern);
+  }
+}
+
+/** Reads do not prepare storage, and frozen visibility remains shared. */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     frozen_module_lookup_metadata_visibility) {
+  DeclarationRegistry registry;
+  const auto module = registry.getOrCreateModule("app");
+  const auto unprepared = registry.getOrCreateModule("unprepared");
+  const auto& metadata = registry.prepareModuleLookupMetadata(module);
+  registry.setModuleVisibility(module,
+                               sun::semantic_analysis::Visibility::Public);
+  EXPECT_TRUE(registry.getModuleLookupMetadata(unprepared).variables.empty());
+  registry.freezeModuleBindings();
+  EXPECT_EQ(&registry.prepareModuleLookupMetadata(module), &metadata);
+  EXPECT_NO_THROW(registry.setModuleVisibility(
+      module, sun::semantic_analysis::Visibility::Public));
+  EXPECT_THROW(registry.setModuleVisibility(
+                   module, sun::semantic_analysis::Visibility::Private),
+               sun::support::SunError);
+  EXPECT_EQ(metadata.visibility, sun::semantic_analysis::Visibility::Public);
+  EXPECT_THROW(registry.prepareModuleLookupMetadata(unprepared),
+               sun::support::SunError);
+  EXPECT_FALSE(registry.getModuleLookupMetadata(unprepared).visibility);
+}
+
 /** Frozen aliases cannot expose a new name or add another module candidate. */
 TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_aliases_preserve_lookup) {
   DeclarationRegistry registry;

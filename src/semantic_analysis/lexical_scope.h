@@ -312,13 +312,13 @@ struct LexicalScopeBindings {
   std::map<std::string, DeclarationId> aliasDeclarations;
 };
 
-/** Registry-owned frontend views shared by a module's lexical fragments.
- * These tables support the remaining frontend lookup paths; canonical name
- * bindings remain in the registry's module-name index. They contain no lexical
- * names, using bindings, or children and are excluded from published units.
+/** Variable lookup information and visibility shared by a module's fragments.
+ * Variables are keyed by declaration local ID; source-name bindings live in
+ * the registry's separate module-name index. This analysis-only metadata is
+ * excluded from published units, and mutations go through registry APIs.
  */
-struct ModuleFrontendBindings {
-  /** Prepared variable views keyed by local ID; names live in the registry. */
+struct ModuleLookupMetadata {
+  /** Variable lookup information keyed by declaration local ID. */
   std::map<DeclarationId, VariableInfo> variables;
   /** All fragments must agree on their module's declared visibility. */
   std::optional<Visibility> visibility;
@@ -563,7 +563,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * is checked by the caller using the lexical lookup origin.
    */
   DeclarationId findGenericFunction(const std::string& name) const;
-  /** Set module access and storage metadata on a prepared variable.
+  /** Set access and storage metadata on a prepared module or root variable.
+   * Requires a scope with registry-owned module bindings.
    * Identical metadata is reusable; changes fail after lookup bindings freeze.
    * For example, bare and qualified reads of app.value share its visibility.
    * @param qualifiedName Qualified source name of the prepared variable.

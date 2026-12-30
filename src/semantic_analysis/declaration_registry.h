@@ -17,6 +17,7 @@
 #include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/qualified_name.h"
+#include "semantic_analysis/visibility.h"
 #include "support/error.h"
 
 /** Defines syntax-tree nodes and the annotations used to analyze them. */
@@ -34,7 +35,8 @@ class SemanticSnapshot;
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 using sun::support::logAndThrowError;
-struct ModuleFrontendBindings;
+struct ModuleLookupMetadata;
+struct VariableInfo;
 
 /** Tracks a declaration from registration through complete semantic definition.
  * For example, a function becomes Declared when its signature is usable and
@@ -99,10 +101,10 @@ class DeclarationRegistry {
       moduleBindings_;
   /** Whether prepared module names must remain unchanged during body analysis. */
   bool moduleBindingsFrozen_ = false;
-  /** Frontend module views; publication copies only canonical
-   * identities/bindings. */
-  std::map<DeclarationId, std::shared_ptr<ModuleFrontendBindings>>
-      moduleFrontendBindings_;
+  /** Shared variable lookup information and module visibility, excluded from
+   * published units. Source-name bindings live in moduleBindings_. */
+  std::map<DeclarationId, std::shared_ptr<ModuleLookupMetadata>>
+      moduleLookupMetadata_;
   /** Maps artifact identities to their canonical local declaration handles. */
   std::map<PersistentDeclarationId, DeclarationId> byPersistentId_;
   /** Declarations to revisit when an input declaration receives its identity.
@@ -215,12 +217,50 @@ class DeclarationRegistry {
     return id;
   }
 
-  /** Borrow analysis-time tables shared by fragments of a module.
+  /** Read module lookup metadata without creating storage.
    * @param module Module local ID, or absent for source-root declarations.
-   * @return Registry-owned frontend tables, separate from lexical bindings
-   * and published declaration records. The registry must outlive borrowers.
+   * @return Registry-owned metadata, or empty metadata if none were prepared.
    */
-  ModuleFrontendBindings& getModuleFrontendBindings(DeclarationId module);
+  const ModuleLookupMetadata& getModuleLookupMetadata(
+      DeclarationId module) const;
+
+  /** Prepare shared lookup metadata before freezing; existing storage remains
+   * reusable.
+   * @param module Module local ID, or absent for source-root declarations.
+   * @return Stable read-only metadata shared by this module's fragments.
+   */
+  const ModuleLookupMetadata& prepareModuleLookupMetadata(DeclarationId module);
+
+  /** Register a module variable's source name and lookup metadata together.
+   * @param module Owning module local ID, or absent for the source root.
+   * @param name Source name to expose.
+   * @param info Variable lookup information with its declaration local ID.
+   */
+  void registerModuleVariable(DeclarationId module, const std::string& name,
+                              VariableInfo info);
+
+  /** Update a prepared variable's lookup metadata before freezing.
+   * Identical metadata remains reusable after freezing.
+   * @param module Owning module local ID, or absent for the source root.
+   * @param name Qualified source name of the prepared variable.
+   * @param visibility Access rule for the variable.
+   * @param isCExtern Whether native code owns the variable's storage.
+   * @param declaration Variable declaration local ID.
+   */
+  void setModuleVariableMetadata(DeclarationId module,
+                                 const QualifiedName& name,
+                                 Visibility visibility, bool isCExtern,
+                                 DeclarationId declaration);
+
+  /** Validate and retain visibility shared by reopened module fragments.
+   * Identical visibility remains reusable after freezing.
+   * @param module Module declaration local ID.
+   * @param visibility Declared access rule.
+   * @param location Source location for conflicting declarations.
+   */
+  void setModuleVisibility(
+      DeclarationId module, Visibility visibility,
+      std::optional<sun::support::SourceLocation> location = {});
 
   /** List explicitly bound child modules without exposing lexical scopes.
    * @param module Parent module local ID, or absent for the source root.
@@ -243,7 +283,8 @@ class DeclarationRegistry {
    * For example, specialization may reserve a private declaration afterward,
    * but cannot expose a new module name. Identical registrations remain valid.
    * Requires exclusive access; this does not synchronize registry publication
-   * or freeze declaration records and frontend views.
+   * or freeze declaration records. Lookup metadata additions and changes
+   * are frozen with the source names.
    */
   void freezeModuleBindings() { moduleBindingsFrozen_ = true; }
 
@@ -556,6 +597,11 @@ class DeclarationRegistry {
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
 
  private:
+  /** Create module lookup metadata before freezing, or reuse existing storage.
+   */
+  ModuleLookupMetadata& prepareMutableModuleLookupMetadata(
+      DeclarationId module);
+
   /** Reject changes to a source name after module bindings are frozen.
    * @param name Source name whose candidate list would change.
    */

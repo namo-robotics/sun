@@ -59,14 +59,86 @@ bool DeclarationRegistry::isNominalTemplate(DeclarationId id,
   }
 }
 
-ModuleFrontendBindings& DeclarationRegistry::getModuleFrontendBindings(
+const ModuleLookupMetadata& DeclarationRegistry::getModuleLookupMetadata(
+    DeclarationId module) const {
+  validateBindingModule(module);
+  const auto found = moduleLookupMetadata_.find(module);
+  static const ModuleLookupMetadata empty;
+  return found == moduleLookupMetadata_.end() ? empty : *found->second;
+}
+
+const ModuleLookupMetadata& DeclarationRegistry::prepareModuleLookupMetadata(
+    DeclarationId module) {
+  return prepareMutableModuleLookupMetadata(module);
+}
+
+ModuleLookupMetadata& DeclarationRegistry::prepareMutableModuleLookupMetadata(
     DeclarationId module) {
   validateBindingModule(module);
-  auto& bindings = moduleFrontendBindings_[module];
-  if (!bindings) {
-    bindings = std::make_shared<ModuleFrontendBindings>();
+  const auto found = moduleLookupMetadata_.find(module);
+  if (found != moduleLookupMetadata_.end()) {
+    return *found->second;
   }
-  return *bindings;
+  if (moduleBindingsFrozen_) {
+    logAndThrowError(
+        "Cannot prepare module lookup metadata after module bindings "
+        "are frozen");
+  }
+  auto metadata = std::make_shared<ModuleLookupMetadata>();
+  return *moduleLookupMetadata_.emplace(module, std::move(metadata))
+              .first->second;
+}
+
+void DeclarationRegistry::registerModuleVariable(DeclarationId module,
+                                                 const std::string& name,
+                                                 VariableInfo info) {
+  requireMutableModuleName(name);
+  registerModuleBinding(module, name, info.declarationId);
+  prepareMutableModuleLookupMetadata(module).variables.emplace(
+      info.declarationId, std::move(info));
+}
+
+void DeclarationRegistry::setModuleVariableMetadata(DeclarationId module,
+                                                    const QualifiedName& name,
+                                                    Visibility visibility,
+                                                    bool isCExtern,
+                                                    DeclarationId declaration) {
+  const auto& variables = getModuleLookupMetadata(module).variables;
+  const auto found = variables.find(declaration);
+  if (found == variables.end() ||
+      getDeclarationRecord(declaration).name != name.baseName) {
+    logAndThrowError("Module variable metadata requires its prepared binding");
+  }
+  const auto& info = found->second;
+  if (info.visibility == visibility && info.isCExtern == isCExtern &&
+      info.qualifiedName == name) {
+    return;
+  }
+  requireMutableModuleName(name.baseName);
+  auto& mutableInfo =
+      prepareMutableModuleLookupMetadata(module).variables.at(declaration);
+  mutableInfo.visibility = visibility;
+  mutableInfo.isCExtern = isCExtern;
+  mutableInfo.qualifiedName = name;
+}
+
+void DeclarationRegistry::setModuleVisibility(
+    DeclarationId module, Visibility visibility,
+    std::optional<sun::support::SourceLocation> location) {
+  const auto& previous = getModuleLookupMetadata(module).visibility;
+  if (previous && *previous == visibility) {
+    return;
+  }
+  const auto& name = getDeclarationRecord(module).name;
+  requireMutableModuleName(name);
+  if (previous) {
+    sun::support::logSemanticError(
+        "module '" + name + "' was previously declared " +
+            visibilityKeyword(*previous) +
+            "; all declarations of a module must agree on its visibility",
+        location);
+  }
+  prepareMutableModuleLookupMetadata(module).visibility = visibility;
 }
 
 std::map<std::string, DeclarationId> DeclarationRegistry::getChildModules(

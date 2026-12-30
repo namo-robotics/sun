@@ -139,7 +139,7 @@ ModuleScope::ModuleScope(DeclarationRegistry& declarations,
       sourceFileId(file),
       declarationId(module),
       declaredVisibility(
-          declarations.getModuleFrontendBindings(module).visibility) {}
+          declarations.prepareModuleLookupMetadata(module).visibility) {}
 
 /**
  * Returns the scope of a conflicting global or module variable, or null when
@@ -213,9 +213,7 @@ void LexicalScope::registerVariableBinding(const AccessContext& context,
   }
   requireMutableLexicalName(name, declarationLocation);
   if (const auto module = getModuleBindingOwner()) {
-    declarations_.registerModuleBinding(*module, name, declarationId);
-    declarations_.getModuleFrontendBindings(*module).variables.emplace(
-        declarationId, std::move(info));
+    declarations_.registerModuleVariable(*module, name, std::move(info));
   } else {
     bindings.variables.emplace(name, std::move(info));
   }
@@ -364,22 +362,14 @@ ModuleScope& LexicalScope::declareModule(const sun::ast::ModuleAST& declaration,
   if (module.declarationId != declarationId) {
     logAndThrowError("Module fragment identity does not match its declaration");
   }
-  auto& sharedVisibility =
-      declarations_.getModuleFrontendBindings(declarationId).visibility;
-  if (sharedVisibility && *sharedVisibility != declaration.getVisibility()) {
-    sun::support::logSemanticError(
-        "module '" + declaration.getName() + "' was previously declared " +
-            sun::semantic_analysis::visibilityKeyword(*sharedVisibility) +
-            "; all declarations of a module must agree on its visibility",
-        declaration.getLocation());
-  }
+  declarations_.setModuleVisibility(declarationId, declaration.getVisibility(),
+                                    declaration.getLocation());
   if (!name.empty()) {
     module.qualifiedName = name;
     module.scopePath = module.qualifiedName.scopePath;
     module.scopePath.push_back(module.qualifiedName.baseName);
   }
   state.registerModuleFragment(module, module.qualifiedName.lookupName());
-  sharedVisibility = declaration.getVisibility();
   return module;
 }
 
@@ -523,7 +513,11 @@ void LexicalScope::setModuleVariableMetadata(const QualifiedName& qualifiedName,
                                              Visibility visibility,
                                              bool isCExtern,
                                              DeclarationId declarationId) {
-  auto* info = findVariable(qualifiedName.baseName);
+  const auto module = getModuleBindingOwner();
+  if (!module) {
+    logAndThrowError("Module variable metadata requires a module scope");
+  }
+  const auto* info = findVariable(qualifiedName.baseName);
   if (!info || info->declarationId != declarationId) {
     logAndThrowError("Module variable metadata requires its prepared binding");
   }
@@ -532,20 +526,18 @@ void LexicalScope::setModuleVariableMetadata(const QualifiedName& qualifiedName,
     return;
   }
   requireMutableLexicalName(qualifiedName.baseName, {});
-  auto* mutableInfo = const_cast<VariableInfo*>(info);
-  mutableInfo->visibility = visibility;
-  mutableInfo->isCExtern = isCExtern;
-  mutableInfo->qualifiedName = qualifiedName;
+  declarations_.setModuleVariableMetadata(*module, qualifiedName, visibility,
+                                          isCExtern, declarationId);
 }
 
 const VariableInfo* LexicalScope::findVariable(const std::string& name) const {
   if (const auto module = getModuleBindingOwner()) {
-    const auto& views =
-        declarations_.getModuleFrontendBindings(*module).variables;
+    const auto& variables =
+        declarations_.getModuleLookupMetadata(*module).variables;
     for (const auto declaration :
          declarations_.lookupModuleBindings(*module, name)) {
-      const auto found = views.find(declaration);
-      if (found != views.end()) {
+      const auto found = variables.find(declaration);
+      if (found != variables.end()) {
         return &found->second;
       }
     }
@@ -559,7 +551,7 @@ std::map<std::string, VariableInfo> LexicalScope::getVariables() const {
   if (const auto module = getModuleBindingOwner()) {
     std::map<std::string, VariableInfo> result;
     for (const auto& [declaration, info] :
-         declarations_.getModuleFrontendBindings(*module).variables) {
+         declarations_.getModuleLookupMetadata(*module).variables) {
       result.emplace(declarations_.getDeclarationRecord(declaration).name,
                      info);
     }

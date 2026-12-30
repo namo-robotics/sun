@@ -196,8 +196,9 @@ and visibility rules throughout this migration.
 
 `LexicalScopeBindings` is lexical-only and owned by one scope. It groups lexical
 name maps, parameter bindings, and frontend declaration views. Module fragments
-borrow separate registry-owned `ModuleFrontendBindings` for lookup paths that
-still require frontend views; they never share a `LexicalScopeBindings`.
+borrow registry-owned `ModuleLookupMetadata` for variable lookup information
+and shared module visibility; source-name bindings live in a separate registry
+index. Fragments never share a `LexicalScopeBindings`.
 Nominal template identity and binders live on declaration records. Borrowed
 syntax and definition scopes live in declaration-keyed session construction data;
 neither scope storage type owns template inputs.
@@ -1670,7 +1671,7 @@ local-ID maps join type and lifetime parameters in the same container.
 Local declaration views use its `DeclarationBindings` tables. Scope copying is
 disabled because its lookup references and lexical identity cannot be copied.
 
-Module and source-root fragments borrow separate `ModuleFrontendBindings` from
+Module and source-root fragments borrow separate `ModuleLookupMetadata` from
 the registry, including module visibility. These retain the remaining frontend
 callable, variable, and nominal views without owning lexical names. The registry
 returns a borrowed reference rather than sharing ownership with scope objects;
@@ -2375,3 +2376,34 @@ Validation after review cleanup: the full build, seven focused checks, and
 complete CTest suite pass with zero failures, six skipped tests, and two disabled
 tests. Focused checks ran inside the sandbox; native linking and the full suite
 used access outside it. Compiler caching was disabled for the build.
+
+
+### Freeze registry-owned module lookup metadata
+
+`ModuleLookupMetadata` contains variable lookup information keyed by declaration
+local ID and shared module visibility, separate from source-name bindings.
+`getModuleLookupMetadata()` returns const metadata without creating storage.
+Fragment construction explicitly prepares shared storage so visibility references
+remain stable across reopened fragments. Registry APIs own variable registration,
+variable metadata updates, and module visibility validation.
+
+The existing body-entry freeze now rejects lookup metadata creation, variable
+additions, and changes to variable metadata or shared visibility. Identical
+metadata and visibility remain reusable. Lexical guards still protect individual
+scopes, while registry guards also cover metadata reached independently of a
+frozen fragment. Rejected variable additions do not expose source names.
+
+Regressions cover source-root and module variables, retained visibility,
+read-only lookup of unprepared modules, and rejected mutations after freezing.
+This continues phase 1a serially; declaration-record mutation controls,
+task-private construction data, synchronized publication, and concurrent module
+workers remain outstanding. No speedup is claimed.
+
+Review cleanup removes the unused lexical-variable metadata fallback and the
+redundant registration check, trims repeated visibility assertions, and uses
+lookup-metadata terminology consistently.
+
+Validation after review cleanup: the full build, six focused regressions, and complete CTest suite
+pass with zero failures, six skipped tests, and two disabled tests. Focused
+checks ran inside the sandbox; native linking and the full suite required access
+outside it. Compiler caching was disabled for the build.

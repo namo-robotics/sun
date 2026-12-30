@@ -195,8 +195,12 @@ records. `DeclarationState` distinguishes a usable contract from a completed
 definition, allowing signature reads during body checking. Reserving an identity
 does not expose a source name; publication retains only selected records and
 their bindings. Body entry freezes module-name additions and replacements while
-allowing identical registration and private declaration reservation. Frontend
-views and declaration records still require separate mutation controls.
+allowing identical name registration and private declaration reservation.
+`ModuleLookupMetadata` holds variable lookup information keyed by declaration
+local ID and the module's shared visibility; source-name bindings live in a
+separate index. Reads do not create storage and expose only const metadata.
+Preparation and updates use registry APIs guarded by the same freeze boundary.
+Declaration records still require separate mutation controls.
 
 ### TypeRegistry
 
