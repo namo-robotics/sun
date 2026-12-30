@@ -2263,6 +2263,93 @@ TEST_F(TypeAnalysis_SpecializationBodies,
                sun::support::SunError);
 }
 
+/** New children can bind aliases beneath a frozen parent until frozen in turn. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalAliasesPreserveLookup) {
+  const auto alias = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Alias, "Number");
+  auto& parent = context.currentScope();
+  parent.freezeLookupBindings();
+  context.createAndEnterScope();
+  auto& scope = context.currentScope();
+  scope.registerTypeAliasDeclaration("Number", alias);
+  parent.freezeLookupBindings();
+  EXPECT_NO_THROW(scope.registerTypeAliasDeclaration("Number", alias));
+  EXPECT_THROW(scope.registerTypeAliasDeclaration("Other", alias),
+               sun::support::SunError);
+  EXPECT_EQ(scope.findTypeAliasDeclaration("Number"), alias);
+  EXPECT_FALSE(scope.findTypeAliasDeclaration("Other"));
+}
+
+/** Frozen nominal names cannot expose another declaration through lookup. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalTypesPreserveLookup) {
+  prepare("/** Prepared nominal contract. */ class Original {}", true);
+  const auto type = results->declarationRegistry.getDeclarationId(
+      *tree->getBody().front());
+  context.createAndEnterScope();
+  auto& scope = context.currentScope();
+  scope.registerTypeDeclaration("Value", type, "class");
+  scope.freezeLookupBindings();
+  EXPECT_NO_THROW(scope.registerTypeDeclaration("Value", type, "class"));
+  EXPECT_THROW(scope.registerTypeDeclaration("Other", type, "class"),
+               sun::support::SunError);
+  const auto selected = scope.lookupTypeDeclaration(context, "Value", *results);
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->declaration, type);
+  EXPECT_FALSE(scope.lookupTypeDeclaration(context, "Other", *results));
+}
+
+/** Rejected generic bindings leave ordinary declaration metadata unchanged. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalTemplatesPreserveRecords) {
+  auto& registry = results->declarationRegistry;
+  const auto generic =
+      registry.registerDeclaration(DeclarationKind::Function, "identity");
+  const auto ordinary =
+      registry.registerDeclaration(DeclarationKind::Function, "ordinary");
+  const auto definition = registry.getDeclarationRecord(ordinary).definition;
+  context.createAndEnterScope();
+  auto& scope = context.currentScope();
+  scope.declareGenericFunction("identity", generic);
+  scope.freezeLookupBindings();
+  EXPECT_NO_THROW(scope.declareGenericFunction("identity", generic));
+  EXPECT_THROW(scope.declareGenericFunction("other", ordinary),
+               sun::support::SunError);
+  EXPECT_EQ(scope.findGenericFunction("identity"), generic);
+  EXPECT_FALSE(scope.findGenericFunction("other"));
+  EXPECT_EQ(registry.getDeclarationRecord(ordinary).definition, definition);
+}
+
+/** Frozen overload indexes reject additions and otherwise valid replacements. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalFunctionsPreserveOverloads) {
+  prepare(R"(
+    /** Native callable used to prepare a lexical overload. */
+    extern function first() i32;
+    /** Another native callable with the same signature. */
+    extern function second() i32;
+    /** A distinct overload. */
+    extern function third(value: i32) i32;
+  )", true);
+  const auto first = context.currentScope().findFunction(context, {"first", {}});
+  const auto second = context.currentScope().findFunction(context, {"second", {}});
+  const auto third = context.currentScope().findFunction(
+      context, {"third", {Types::Int32()}});
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(third);
+  context.createAndEnterScope();
+  auto& scope = context.currentScope();
+  scope.declareFunction(context, "value", first);
+  scope.freezeLookupBindings();
+  EXPECT_NO_THROW(scope.declareFunction(context, "value", first));
+  EXPECT_THROW(scope.declareFunction(context, "value", second),
+               sun::support::SunError);
+  EXPECT_THROW(scope.declareFunction(context, "value", third),
+               sun::support::SunError);
+  EXPECT_THROW(scope.declareFunction(context, "other", first),
+               sun::support::SunError);
+  EXPECT_EQ(scope.findFunctions("value"), std::vector<DeclarationId>{first});
+  EXPECT_TRUE(scope.findFunctions("other").empty());
+}
+
 /** Body entry seals prepared file and module indexes without changing lookup.
  */
 TEST_F(TypeAnalysis_SpecializationBodies,

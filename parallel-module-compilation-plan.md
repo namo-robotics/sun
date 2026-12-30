@@ -2272,3 +2272,30 @@ Validation after review cleanup: the full build, eight focused regressions, and
 complete CTest suite pass with zero failures, six skipped tests, and two disabled
 tests. Focused checks ran inside the sandbox; native linking and the full suite
 used access outside it. Compiler caching was disabled for the build.
+
+
+### Freeze lexical type and function names
+
+`freezeLookupBindings()` now guards lexical nominal, alias, concrete function,
+and generic function names. New names, overload additions, and overload
+replacements fail before changing lexical indexes. Identical registrations
+reuse the existing declaration local ID without writing. Rejected generic
+registrations leave the declaration's template metadata unchanged.
+
+New body and specialization children can construct their own names beneath
+frozen definition environments. Recursive freezing includes those children
+when invoked again. Regressions cover retained lookup, rejected overload
+replacement, generic record preservation, and child construction.
+
+This continues phase 1a serially. Variable bindings and registry-owned module
+names still need guards; task-private construction data, synchronized publication,
+and concurrent module workers remain outstanding. No speedup is claimed.
+
+Review cleanup simplifies the lexical registration branches, removes a redundant
+nominal lookup from the tests, and folds child construction coverage into the
+alias regression.
+
+Validation after review cleanup: the full build, four focused regressions, and
+complete CTest suite pass with zero failures, six skipped tests, and two disabled tests. Focused
+checks ran inside the sandbox; native linking and the full suite used access
+outside it. Compiler caching was disabled for the build.

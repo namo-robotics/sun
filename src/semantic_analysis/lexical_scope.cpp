@@ -123,6 +123,15 @@ void LexicalScope::freezeLookupBindings() {
   }
 }
 
+void LexicalScope::requireMutableLexicalName(
+    const std::string& name, std::optional<SourceLocation> location) const {
+  if (lookupBindingsFrozen_) {
+    logAndThrowError("Cannot change lexical name '" + name +
+                         "' after lookup bindings are frozen",
+                     location);
+  }
+}
+
 ModuleScope::ModuleScope(DeclarationRegistry& declarations,
                          const TypeRegistry& types, DeclarationId module,
                          SourceFileId file)
@@ -384,7 +393,8 @@ void LexicalScope::registerTypeAliasDeclaration(
   }
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declaration);
-  } else {
+  } else if (existing != declaration) {
+    requireMutableLexicalName(name, location);
     bindings.aliasDeclarations.try_emplace(name, declaration);
   }
 }
@@ -425,7 +435,8 @@ void LexicalScope::declareFunction(const AccessContext& context,
   }
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declaration, existing);
-  } else {
+  } else if (existing != declaration) {
+    requireMutableLexicalName(name, loc);
     bindings.functions.setDeclaration(signature, declaration);
   }
 }
@@ -470,17 +481,21 @@ void LexicalScope::declareGenericFunction(
                          "function overloads are not supported",
                      location);
   }
-  auto& record = declarations_.getMutableDeclarationRecord(declaration);
-  if (record.getSourceKind() != DeclarationKind::Function) {
+  if (declarations_.getSourceKind(declaration) != DeclarationKind::Function) {
     logAndThrowError(
         "Generic function binding requires a function declaration");
   }
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declaration);
   } else {
+    if (existing == declaration) {
+      return;
+    }
+    requireMutableLexicalName(name, location);
     bindings.genericFunctions.try_emplace(name, declaration);
   }
-  record.definition = DefinitionKind::Template;
+  declarations_.getMutableDeclarationRecord(declaration).definition =
+      DefinitionKind::Template;
 }
 
 DeclarationId LexicalScope::findGenericFunction(const std::string& name) const {
@@ -590,7 +605,8 @@ void LexicalScope::registerTypeDeclaration(
   }
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declaration);
-  } else {
+  } else if (existing != declaration) {
+    requireMutableLexicalName(name, location);
     bindings.nominalDeclarations.try_emplace(name, declaration);
   }
 }

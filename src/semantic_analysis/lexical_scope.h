@@ -406,8 +406,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * Existing entries remain reusable. New non-module children remain mutable
    * until frozen, but cannot add modules beneath a frozen root. The session
    * also rejects new file-index entries once its root is frozen.
-   * Type and lifetime parameter bindings are also guarded. Other lexical
-   * bindings and registry records are not yet guarded.
+   * Type and lifetime parameters, nominal and alias names, and function names
+   * are also guarded. Variable bindings and registry records are not yet guarded.
    * Requires exclusive access; does not publish contents to other tasks.
    */
   void freezeLookupBindings();
@@ -825,6 +825,15 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   const BlockScope* asBlock() const;
 
  private:
+  /** Reject a lexical name write after preparation has frozen this scope.
+   * Callers reuse identical bindings before requesting a write.
+   * @param name Source name being added or replaced.
+   * @param location Optional declaration location for the diagnostic.
+   */
+  void requireMutableLexicalName(
+      const std::string& name,
+      std::optional<sun::support::SourceLocation> location) const;
+
   /** Borrow session indexes through this scope's retained lexical root. */
   AnalysisState& getAnalysisState() const;
 
