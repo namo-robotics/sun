@@ -63,9 +63,11 @@ AnalysisContext::DeclarationScopeGuard::DeclarationScopeGuard(
 
 void AnalysisContext::declareVariable(const std::string& name, TypePtr type,
                                       bool isParam, bool isConst,
-                                      DeclarationId declarationId) {
+                                      DeclarationId declarationId,
+                                      std::optional<CaptureKind> captureKind,
+                                      bool isCatchBinding) {
   currentScope().declareVariable(*this, name, std::move(type), isParam, isConst,
-                                 declarationId);
+                                 declarationId, captureKind, isCatchBinding);
   if (declarationId &&
       !state().getDeclarationConstruction(declarationId).definitionScope) {
     state().registerDeclarationDefinitionScope(declarationId, &currentScope());
@@ -620,13 +622,13 @@ void AnalysisContext::registerBuiltinFunctions() {
 // Namespace-qualified symbols (separate from scope-based lookup)
 // -------------------------------------------------------------------
 
-VariableInfo* AnalysisContext::lookupVariable(const std::string& name) {
+const VariableInfo* AnalysisContext::lookupVariable(const std::string& name) {
   return currentScope().lookupVariable(name, currentLocation());
 }
 
-VariableInfo* AnalysisContext::lookupQualifiedVariable(
-    const std::string& qualifiedName) {
-  return lookupVariable(qualifiedName);
+const VariableInfo* AnalysisContext::lookupQualifiedVariable(
+    const QualifiedName& qualifiedName) {
+  return currentScope().lookupQualifiedVariable(qualifiedName, currentLocation());
 }
 
 // Helper: Get the full module path including library scope hashes

@@ -332,11 +332,12 @@ class GenericSpecializer {
       const std::string &name,
       std::optional<sun::support::SourceLocation> loc = std::nullopt);
   /**
-   * Bring a specialization's `args...` pack into scope for body analysis: the
-   * pack itself, so `args...` can be expanded, and one variable per element
-   * under the name codegen gives that parameter.
+   * Retain a specialization's pack types and parameter local IDs for expansion.
+   * For example, `args...` expands without looking up element labels.
+   * @param analyzer Analyzer whose function scope retains the pack.
+   * @param proto Specialized prototype supplying the pack's parameter records.
    */
-  void declareVariadicPack(SemanticAnalyzer &analyzer,
+  void prepareVariadicPack(SemanticAnalyzer &analyzer,
                            const PrototypeAST &proto);
   /**
    * Record a specialization's pack element types on its cloned prototype and

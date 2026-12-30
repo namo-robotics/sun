@@ -184,7 +184,8 @@ inline std::vector<std::string> typeParameterNames(
  * A pack is not a type. It stands for however many arguments the call passes,
  * so a declaration holding one is a template: it is monomorphized once per
  * argument tuple, and the pack's elements become ordinary positional
- * parameters named `args.0`, `args.1`, … in that specialization.
+ * parameters labeled `_args_0`, `_args_1`, … in that specialization.
+ * These labels are not bindings visible to source code.
  */
 struct VariadicParam {
   std::string name;
@@ -201,14 +202,13 @@ struct VariadicParam {
   /** Reports whether this object has type annotation. */
   bool hasTypeAnnotation() const { return typeAnnotation.has_value(); }
 
-  /**
-   * The element the pack materializes as at index i, e.g. `args.0`. Codegen
-   * names the specialization's parameters this way and semantic analysis
-   * rewrites `args...` into references to exactly these names, so the two
-   * sides must agree here and nowhere else.
+  /** Return an internal element label, such as `_args_0`.
+   * Expansion refers to elements by declaration local ID, not by this label.
+   * @param i Position in the specialized pack.
+   * @return Label used in declaration records and diagnostics.
    */
-  std::string elementName(size_t i) const {
-    return name + "." + std::to_string(i);
+  std::string getElementLabel(size_t i) const {
+    return "_" + name + "_" + std::to_string(i);
   }
 };
 

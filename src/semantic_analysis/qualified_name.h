@@ -15,7 +15,7 @@ struct QualifiedName {
   // Scope path segments, e.g., {"module", "submodule"} or empty for global.
   // May include enclosing class/function segments for nested items.
   std::vector<std::string> scopePath;
-  std::string baseName;  // "my_func" (the original identifier, may contain _)
+  std::string baseName;  // Unqualified identifier, e.g. "my_func"; no dots.
   /** Creates a declaration name from its enclosing path and local spelling. */
   QualifiedName() = default;
 

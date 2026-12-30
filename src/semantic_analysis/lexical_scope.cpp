@@ -211,6 +211,7 @@ void LexicalScope::registerVariableBinding(const AccessContext& context,
         "Variable '" + name + "' is already declared in this scope",
         declarationLocation);
   }
+  requireMutableLexicalName(name, declarationLocation);
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declarationId);
     declarations_.getModuleFrontendBindings(*module).variables.emplace(
@@ -223,13 +224,16 @@ void LexicalScope::registerVariableBinding(const AccessContext& context,
 void LexicalScope::declareVariable(
     const AccessContext& context, const std::string& name, TypePtr type,
     bool isParam, bool isConst,
-    sun::semantic_analysis::DeclarationId declarationId) {
+    sun::semantic_analysis::DeclarationId declarationId,
+    std::optional<CaptureKind> captureKind, bool isCatchBinding) {
   registerVariableBinding(context, name,
                           VariableInfo{.type = std::move(type),
                                        .isGlobal = isAtModuleLevel(),
                                        .isFunctionParam = isParam,
+                                       .captureKind = captureKind,
                                        .isConst = isConst,
-                                       .declarationId = declarationId});
+                                       .declarationId = declarationId,
+                                       .isCatchBinding = isCatchBinding});
 }
 
 void LexicalScope::declareImportedVariable(const AccessContext& context,
@@ -523,9 +527,15 @@ void LexicalScope::setModuleVariableMetadata(const QualifiedName& qualifiedName,
   if (!info || info->declarationId != declarationId) {
     logAndThrowError("Module variable metadata requires its prepared binding");
   }
-  info->visibility = visibility;
-  info->isCExtern = isCExtern;
-  info->qualifiedName = qualifiedName;
+  if (info->visibility == visibility && info->isCExtern == isCExtern &&
+      info->qualifiedName == qualifiedName) {
+    return;
+  }
+  requireMutableLexicalName(qualifiedName.baseName, {});
+  auto* mutableInfo = const_cast<VariableInfo*>(info);
+  mutableInfo->visibility = visibility;
+  mutableInfo->isCExtern = isCExtern;
+  mutableInfo->qualifiedName = qualifiedName;
 }
 
 const VariableInfo* LexicalScope::findVariable(const std::string& name) const {
@@ -543,10 +553,6 @@ const VariableInfo* LexicalScope::findVariable(const std::string& name) const {
   }
   const auto found = bindings.variables.find(name);
   return found == bindings.variables.end() ? nullptr : &found->second;
-}
-
-VariableInfo* LexicalScope::findVariable(const std::string& name) {
-  return const_cast<VariableInfo*>(std::as_const(*this).findVariable(name));
 }
 
 std::map<std::string, VariableInfo> LexicalScope::getVariables() const {
@@ -1102,40 +1108,44 @@ DeclarationId LexicalScope::lookupGenericEnum(const AccessContext& context,
 // -------------------------------------------------------------------
 // lookupVariable — find a variable in the scope chain
 // -------------------------------------------------------------------
-VariableInfo* LexicalScope::lookupVariable(
+const VariableInfo* LexicalScope::lookupVariable(
     const std::string& name, std::optional<SourceLocation> location) {
+  if (const auto dotted = splitDotted(name)) {
+    return lookupQualifiedVariable(
+        QualifiedName(splitModulePath(dotted.modulePath), dotted.symbol),
+        location);
+  }
+  return lookupQualifiedVariable(QualifiedName({}, name), location);
+}
+
+const VariableInfo* LexicalScope::lookupQualifiedVariable(
+    const QualifiedName& qualifiedName, std::optional<SourceLocation> location) {
+  if (qualifiedName.baseName.find('.') != std::string::npos) {
+    logAndThrowError("Qualified variable lookup requires an undotted base name",
+                     location);
+  }
+  const auto& name = qualifiedName.baseName;
   const auto requestingModule = getEnclosingModuleId();
   std::optional<ItemRef> denied;
-  /** Preserve local lexical access while checking globals against the origin.
-   */
-  auto admit = [&](VariableInfo& variable) -> VariableInfo* {
-    if (!variable.isGlobal) {
-      return &variable;
+  /** Probe a candidate while preserving the requesting module's access. */
+  auto probe = [&](const LexicalScope* scope,
+                   const std::string& localName) -> const VariableInfo* {
+    const auto* variable = scope->findVariable(localName);
+    if (!variable || !variable->isGlobal) {
+      return variable;
     }
-    auto item = accessItem(&variable);
+    auto item = accessItem(variable);
     if (isAccessible(requestingModule, item, declarations_)) {
-      return &variable;
+      return variable;
     }
     if (!denied) {
       denied = std::move(item);
     }
     return nullptr;
   };
-  /** Probe a candidate's own name, including renamed using bindings. */
-  auto probe = [&](LexicalScope* scope,
-                   const std::string& localName) -> VariableInfo* {
-    auto* variable = scope->findVariable(localName);
-    return variable ? admit(*variable) : nullptr;
-  };
-  if (const auto dotted = splitDotted(name)) {
-    // Generated variadic bindings such as args.0 are literal lexical names.
-    for (auto* scope = this; scope; scope = scope->lookupParent()) {
-      if (auto* variable = probe(scope, name)) {
-        return variable;
-      }
-    }
-    if (auto* module = lookupModuleScope(dotted.modulePath)) {
-      if (auto* variable = probe(module, dotted.symbol)) {
+  if (!qualifiedName.scopePath.empty()) {
+    if (auto* module = lookupModuleScope(qualifiedName.scopePathString())) {
+      if (auto* variable = probe(module, name)) {
         return variable;
       }
     }

@@ -233,7 +233,7 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
         for (size_t i = 0; i < packSize; ++i) {
           record.parameters.push_back(table_.registerDeclaration(
               DeclarationKind::Parameter,
-              proto.getVariadicParam().elementName(i), owner, module, {},
+              proto.getVariadicParam().getElementLabel(i), owner, module, {},
               sourceRecord ? sourceParameters.at(proto.getArgs().size())
                            : DeclarationId{},
               "variadic-element", i));

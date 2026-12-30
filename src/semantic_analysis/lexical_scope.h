@@ -41,7 +41,6 @@ struct VariableInfo {
   sun::types::TypePtr type;
   bool isGlobal;         // Declared at module level (not inside a function)
   bool isFunctionParam;  // Is it a parameter vs let binding
-  bool isMoved = false;  // Has ownership been transferred (move semantics)
   // Set when the name is a lambda/function capture rather than an ordinary
   // local, and says how it was taken. Empty for everything else.
   std::optional<sun::semantic_analysis::CaptureKind> captureKind;
@@ -406,8 +405,8 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * Existing entries remain reusable. New non-module children remain mutable
    * until frozen, but cannot add modules beneath a frozen root. The session
    * also rejects new file-index entries once its root is frozen.
-   * Type and lifetime parameters, nominal and alias names, and function names
-   * are also guarded. Variable bindings and registry records are not yet guarded.
+   * Type and lifetime parameters, nominal and alias names, function names,
+   * and variable bindings are also guarded. Registry records are not yet guarded.
    * Requires exclusive access; does not publish contents to other tasks.
    */
   void freezeLookupBindings();
@@ -565,6 +564,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   DeclarationId findGenericFunction(const std::string& name) const;
   /** Set module access and storage metadata on a prepared variable.
+   * Identical metadata is reusable; changes fail after lookup bindings freeze.
    * For example, bare and qualified reads of app.value share its visibility.
    * @param qualifiedName Qualified source name of the prepared variable.
    * @param visibility Access rule for the module variable.
@@ -577,7 +577,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /** Record a variable here, checking reserved names and global shadowing.
    * For example, a mutable local uses false for both isParam and isConst.
    * A name already declared in this scope is rejected; nested scopes can
-   * shadow local variables.
+   * shadow local variables. New bindings fail after lookup bindings freeze.
    * @param context Requesting analysis context supplying declarations and
    * diagnostics.
    * @param name Unqualified variable name used for lookup in this scope.
@@ -589,11 +589,15 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * to retain declaration identity, locate diagnostics, and distinguish a
    * global's own registration from shadowing. An absent local ID is allowed
    * only for lexical bindings; this method does not allocate one.
+   * @param captureKind Capture mode, or absent for an ordinary variable.
+   * @param isCatchBinding Whether the binding names a caught exception.
    */
   void declareVariable(
       const AccessContext& context, const std::string& name,
       sun::types::TypePtr type, bool isParam = false, bool isConst = false,
-      sun::semantic_analysis::DeclarationId declarationId = {});
+      sun::semantic_analysis::DeclarationId declarationId = {},
+      std::optional<CaptureKind> captureKind = std::nullopt,
+      bool isCatchBinding = false);
   /** Register an imported binding using the same name and shadowing checks.
    * For example, collecting and later visiting one library global is a no-op
    * on the second registration. Another declaration with that name is rejected.
@@ -611,8 +615,6 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * @return Borrowed frontend view, or null when no variable is prepared.
    */
   const VariableInfo* findVariable(const std::string& name) const;
-  /** Borrow a mutable prepared variable view from this scope. */
-  VariableInfo* findVariable(const std::string& name);
   /** Copy this scope's prepared variable views for diagnostic scope dumps. */
   std::map<std::string, VariableInfo> getVariables() const;
 
@@ -728,8 +730,19 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * @param location Use-site location for an access-denied diagnostic.
    * @return Accessible binding, or null if absent. Private-only matches throw.
    */
-  VariableInfo* lookupVariable(
+  const VariableInfo* lookupVariable(
       const std::string& name,
+      std::optional<sun::support::SourceLocation> location = std::nullopt);
+  /** Resolve a structured variable name from this lexical environment.
+   * For example, {"L"}, "value" resolves L using the caller's module aliases.
+   * @param name Caller-relative module path and literal base name. An empty
+   * path performs lexical lookup. The base name must not contain dots.
+   * @param location Use-site location for an access-denied diagnostic.
+   * @return Accessible binding carrying the selected declaration local ID,
+   * or null if absent. Private-only matches throw.
+   */
+  const VariableInfo* lookupQualifiedVariable(
+      const QualifiedName& name,
       std::optional<sun::support::SourceLocation> location = std::nullopt);
   /**
    * The not-yet-analyzed global that `name` refers to from this scope, and
@@ -938,12 +951,18 @@ struct FunctionScope : LexicalScope {
   sun::types::TypePtr functionReturnType;
   // for return-position type inference
 
-  // Variadic parameter pack for this function, when it is a specialized
-  // variadic body. Holds the pack's name (e.g. "args") and the resolved type of
-  // each expanded element. Used to expand `args...` into concrete, typed
-  // argument nodes during call analysis.
-  std::optional<std::pair<std::string, std::vector<sun::types::TypePtr>>>
-      variadicParam;
+  /** Elements available to a specialized function's pack expansion.
+   * For example, `args...` expands to the parameter local IDs in order;
+   * element labels do not participate in lexical lookup.
+   */
+  struct VariadicPack {
+    std::string name;
+    std::vector<sun::types::TypePtr> types;
+    std::vector<DeclarationId> parameters;
+  };
+
+  /** Present even for an empty pack; elements are not lexical bindings. */
+  std::optional<VariadicPack> variadicPack;
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Function; }

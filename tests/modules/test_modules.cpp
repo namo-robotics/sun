@@ -2828,10 +2828,9 @@ TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
   scope.declareImportedVariable(context, "value", info);
   auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
-  original->isMoved = true;
+  info.isConst = false;
   scope.declareImportedVariable(context, "value", info);
   EXPECT_EQ(scope.lookupVariable("value"), original);
-  EXPECT_TRUE(original->isMoved);
   EXPECT_TRUE(original->isConst);
 }
 

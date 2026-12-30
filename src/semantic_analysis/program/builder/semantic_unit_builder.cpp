@@ -2831,7 +2831,7 @@ void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
                                           .getSourceParameters(proto)
                                           .at(i);
     ParameterDeclarationRecord parameter;
-    parameter.name = packed ? proto.getVariadicParam().elementName(packIndex)
+    parameter.name = packed ? proto.getVariadicParam().getElementLabel(packIndex)
                             : proto.getArgs()[i].first;
     parameter.owner = id;
     parameter.module = record.module;

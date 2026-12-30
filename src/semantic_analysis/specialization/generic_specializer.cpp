@@ -924,7 +924,7 @@ void GenericSpecializer::analyzeCallableBody(
                               paramTypes),
       context.expressionFacts().name(proto), proto.canThrow(), returnType,
       /*isGenericSpecialization=*/true);
-  declareVariadicPack(analyzer, proto);
+  prepareVariadicPack(analyzer, proto);
   if (isMethod) {
     context.declareVariable("this", classType, true, proto.isConstMethod(),
                             analyzer.builder().semanticReceiver(ast));
@@ -949,7 +949,7 @@ void GenericSpecializer::analyzeCallableBody(
 // Value packs
 // -------------------------------------------------------------------
 
-void GenericSpecializer::declareVariadicPack(SemanticAnalyzer& analyzer,
+void GenericSpecializer::prepareVariadicPack(SemanticAnalyzer& analyzer,
                                              const PrototypeAST& proto) {
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
@@ -965,18 +965,14 @@ void GenericSpecializer::declareVariadicPack(SemanticAnalyzer& analyzer,
   const auto& types = context.state().getCallableVariadicTypes(
       context.state().declarationRegistry.getDeclarationId(proto));
 
-  // The pack itself, so `args...` in the body can be expanded into concrete
-  // typed arguments. Recorded even when empty — an empty pack expands to no
-  // arguments, which is different from having no pack. context.exitScope()
-  // drops it.
-  fnScope->variadicParam = {pack.name, types};
-
-  // Its elements, under the names codegen gives the parameters. The expansion
-  // rewrites `args...` into references to exactly these.
-  for (size_t i = 0; i < types.size(); ++i) {
-    context.declareVariable(
-        pack.elementName(i), types[i], true, false,
-        context.declarationRegistry().getVariadicParameters(proto).at(i));
+  // Keep the pack available even when it has no elements. Source lookup never
+  // exposes the generated parameter labels.
+  fnScope->variadicPack = {
+      pack.name, types, context.declarationRegistry().getVariadicParameters(proto)};
+  for (const auto parameter : fnScope->variadicPack->parameters) {
+    if (!context.state().getDeclarationConstruction(parameter).definitionScope) {
+      context.state().registerDeclarationDefinitionScope(parameter, fnScope);
+    }
   }
 }
 

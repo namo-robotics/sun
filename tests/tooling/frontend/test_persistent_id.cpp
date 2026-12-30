@@ -193,10 +193,10 @@ TEST(Tooling_Frontend_PersistentIdentity,
   table.bindPersistentId(parameter,
                          PersistentDeclarationId::original(bundle, 3));
   auto first =
-      table.registerDeclaration(DeclarationKind::Parameter, "args.0", enclosed,
+      table.registerDeclaration(DeclarationKind::Parameter, "_args_0", enclosed,
                                 {}, {}, parameter, "variadic-element", 0);
   auto second =
-      table.registerDeclaration(DeclarationKind::Parameter, "args.1", enclosed,
+      table.registerDeclaration(DeclarationKind::Parameter, "_args_1", enclosed,
                                 {}, {}, parameter, "variadic-element", 1);
   EXPECT_NE(key(first), key(second));
 }

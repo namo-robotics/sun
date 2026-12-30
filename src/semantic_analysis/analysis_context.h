@@ -222,7 +222,7 @@ class AnalysisContext : public AccessContext {
 
   /** Look up a variable from the retained lexical origin with use-site
    * diagnostics. */
-  VariableInfo *lookupVariable(const std::string &name);
+  const VariableInfo *lookupVariable(const std::string &name);
 
   /** The global scope, for debugging and visualization. */
   LexicalScope &rootScope() { return *state_->rootScope; }
@@ -377,10 +377,11 @@ class AnalysisContext : public AccessContext {
   // ---- Variables ---------------------------------------------------------
 
   /**
-   * Find a variable by its dotted name (`a.b.x`). An undotted name is an
-   * ordinary variable lookup.
+   * Resolve a caller-relative module path and literal variable name.
+   * An empty path performs lexical lookup. The result retains the selected
+   * declaration local ID; callers need not resolve its name again.
    */
-  VariableInfo *lookupQualifiedVariable(const std::string &qualifiedName);
+  const VariableInfo *lookupQualifiedVariable(const QualifiedName &qualifiedName);
   /**
    * Narrow a variable's type for the rest of the current scope, after an
    * `_is<T>` guard proved it holds a T.
@@ -480,10 +481,14 @@ class AnalysisContext : public AccessContext {
    * @param isParam Whether the binding is a function parameter.
    * @param isConst Whether assignment to the binding is prohibited.
    * @param declarationId Reserved identity, or absent for a synthetic binding.
+   * @param captureKind Capture mode, or absent for an ordinary variable.
+   * @param isCatchBinding Whether the binding names a caught exception.
    */
   void declareVariable(const std::string &name, sun::types::TypePtr type,
                        bool isParam = false, bool isConst = false,
-                       DeclarationId declarationId = {});
+                       DeclarationId declarationId = {},
+                       std::optional<CaptureKind> captureKind = std::nullopt,
+                       bool isCatchBinding = false);
   /** Read a callable's current contract for scope lookup. */
   CallableInputs readCallable(DeclarationId id) const override;
 

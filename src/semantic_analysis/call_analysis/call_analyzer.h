@@ -308,8 +308,8 @@ class CallAnalyzer {
       DeclarationId *selected = nullptr);
   /**
    * Expand a variadic pack (`args...`) in a call's argument list into
-   * concrete, already-typed VariableReferenceAST nodes ("args.0", "args.1",
-   * ...), using the enclosing function scope's recorded variadic param. No-op
+   * typed references bound to parameter declaration local IDs, using the
+   * enclosing function scope's recorded variadic pack. No-op
    * when there is no enclosing variadic param or no pack argument is present.
    */
   void expandPackArguments(std::vector<std::unique_ptr<ExprAST>> &args);

@@ -171,8 +171,12 @@ independently of the creating context.
 and child scopes; module fragments refer to registry-owned module names. Lookup
 preserves the originating scope's visibility and import rules while reading
 canonical declaration and type records. `ParameterScope` holds type and lifetime
-bindings. Prepared lookup bindings are partly frozen before body analysis, and
-child attachment is synchronized; these protections do not yet permit concurrent
+bindings. Qualified variable lookup takes a caller-relative `QualifiedName`;
+selected bindings carry declaration local IDs retained by expression facts.
+Variable lookup returns read-only views; capture and catch metadata
+are set when bindings are constructed. Prepared lexical bindings are frozen
+before body analysis, and child attachment is synchronized. Registry-owned
+module names still need guards; these protections do not yet permit concurrent
 analysis. See the [scope ownership design](../../parallel-module-compilation-plan.md#scope-ownership-and-name-lookup)
 for preparation, navigation, and remaining mutation boundaries.
 

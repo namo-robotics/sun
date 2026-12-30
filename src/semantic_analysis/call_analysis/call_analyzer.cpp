@@ -1,6 +1,7 @@
 /** @file Resolves callable targets, arguments, intrinsics, and results. */
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -1006,49 +1007,38 @@ std::optional<std::vector<TypePtr>> CallAnalyzer::resolveConstructorParams(
 void CallAnalyzer::expandPackArguments(
     std::vector<std::unique_ptr<ExprAST>>& args) {
   auto* fnScope = ctx_.currentFunctionScope();
-  if (!fnScope || !fnScope->variadicParam) {
+  if (!fnScope || !fnScope->variadicPack) {
     return;
   }
-  const auto& [packName, types] = *fnScope->variadicParam;
+  const auto& [packName, types, parameters] = *fnScope->variadicPack;
 
-  // Is there a pack expansion for this function's variadic param to expand?
-  auto isPack = [&](const std::unique_ptr<ExprAST>& a) {
-    return a->getType() == ASTNodeType::PACK_EXPANSION &&
-           static_cast<const sun::ast::PackExpansionAST&>(*a).getPackName() ==
-               packName;
+  /** Match an expansion of the current function's pack. */
+  const auto isPackExpansion = [&](const std::unique_ptr<ExprAST>& argument) {
+    return argument->getType() == ASTNodeType::PACK_EXPANSION &&
+           static_cast<const sun::ast::PackExpansionAST&>(*argument)
+                   .getPackName() == packName;
   };
-  bool hasPack = false;
-  for (const auto& a : args) {
-    if (isPack(a)) {
-      hasPack = true;
-      break;
-    }
-  }
-  if (!hasPack) {
+  if (std::none_of(args.begin(), args.end(), isPackExpansion)) {
     return;
   }
 
-  // Rewrite `args...` into concrete, already-typed references to the elements
-  // the pack was materialized as ("args.0", "args.1", ...). Other args pass
-  // through unchanged.
+  // Bind generated references directly to the pack's parameter local IDs.
+  // Their labels do not participate in source-name lookup.
   std::vector<std::unique_ptr<ExprAST>> rebuilt;
   rebuilt.reserve(args.size() + types.size());
-  for (auto& a : args) {
-    if (isPack(a)) {
+  for (auto& argument : args) {
+    if (isPackExpansion(argument)) {
       for (size_t i = 0; i < types.size(); ++i) {
-        auto vref = std::make_unique<VariableReferenceAST>(packName + "." +
-                                                           std::to_string(i));
-        const auto* binding = ctx_.lookupVariable(vref->getName());
-        if (!binding || !binding->declarationId) {
-          logAndThrowError("Variadic element has no declaration identity");
-        }
-        ctx_.expressionFacts().setTarget(*(vref), binding->declarationId);
-        ctx_.expressionFacts().setExpressionType(*(vref), types[i]);
-        sema_.builder().constructRead(*vref, binding->declarationId);
-        rebuilt.push_back(std::move(vref));
+        const auto parameter = parameters.at(i);
+        auto reference = std::make_unique<VariableReferenceAST>(
+            ctx_.declarationRegistry().getDeclarationRecord(parameter).name);
+        ctx_.expressionFacts().setTarget(*reference, parameter);
+        ctx_.expressionFacts().setExpressionType(*reference, types[i]);
+        sema_.builder().constructRead(*reference, parameter);
+        rebuilt.push_back(std::move(reference));
       }
     } else {
-      rebuilt.push_back(std::move(a));
+      rebuilt.push_back(std::move(argument));
     }
   }
   args = std::move(rebuilt);

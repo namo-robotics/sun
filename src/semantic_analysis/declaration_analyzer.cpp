@@ -1534,13 +1534,13 @@ std::vector<sun::semantic_analysis::Capture> DeclarationAnalyzer::buildCaptures(
 
   // Every name in the capture list must be a variable the body actually uses
   auto checkListedName = [&](const std::string& name,
-                             bool byRef) -> VariableInfo* {
+                             bool byRef) -> const VariableInfo* {
     if (!freeVars.count(name)) {
       logAndThrowError("Capture list names '" + name +
                            "' but the lambda body does not use it",
                        lambda.getLocation());
     }
-    VariableInfo* varInfo = ctx_.lookupVariable(name);
+    const VariableInfo* varInfo = ctx_.lookupVariable(name);
     if (!varInfo || !varInfo->type) {
       logAndThrowError("Unknown variable '" + name + "' in lambda capture list",
                        lambda.getLocation());
@@ -1579,7 +1579,7 @@ std::vector<sun::semantic_analysis::Capture> DeclarationAnalyzer::buildCaptures(
   std::vector<sun::semantic_analysis::Capture> captures;
   for (const auto& var : freeVars) {
     // Look up the variable's type
-    VariableInfo* varInfo = ctx_.lookupVariable(var);
+    const VariableInfo* varInfo = ctx_.lookupVariable(var);
     if (varInfo && varInfo->type) {
       if (varInfo->isGlobal) {
         continue;  // Skip global variables - they don't need to be captured

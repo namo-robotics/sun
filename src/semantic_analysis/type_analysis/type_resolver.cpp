@@ -330,11 +330,14 @@ size_t TypeResolver::resolveArrayDimension(
   };
 
   // A global may be used before the line that declares it
-  VariableInfo* info = nullptr;
+  const VariableInfo* info = nullptr;
   if (auto dot = name.rfind('.'); dot != std::string::npos) {
-    sema_.declarations().ensureModuleGlobalAnalyzed(name.substr(0, dot),
-                                                    name.substr(dot + 1));
-    info = ctx_.lookupQualifiedVariable(name);
+    const auto modulePath = name.substr(0, dot);
+    const QualifiedName qualifiedName(splitModulePath(modulePath),
+                                       name.substr(dot + 1));
+    sema_.declarations().ensureModuleGlobalAnalyzed(modulePath,
+                                                    qualifiedName.baseName);
+    info = ctx_.lookupQualifiedVariable(qualifiedName);
   } else {
     sema_.declarations().ensureGlobalAnalyzed(name);
     info = ctx_.lookupVariable(name);

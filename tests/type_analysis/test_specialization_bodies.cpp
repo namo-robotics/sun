@@ -2263,6 +2263,78 @@ TEST_F(TypeAnalysis_SpecializationBodies,
                sun::support::SunError);
 }
 
+/** Qualified lookup requires the module path separately from the base name. */
+TEST_F(TypeAnalysis_SpecializationBodies, QualifiedVariablesRejectDottedBaseNames) {
+  EXPECT_THROW(context.lookupQualifiedVariable(QualifiedName({}, "Values.value")),
+               sun::support::SunError);
+}
+
+/** A module alias and its original path select the same declaration local ID. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       QualifiedVariableAliasesSelectSameDeclaration) {
+  auto& file = context.currentScope();
+  auto& original = file.declareModule("Original");
+  file.declareModule("Alias", original.declarationId);
+  const auto id = results->declarationRegistry.registerDeclaration(
+      DeclarationKind::Variable, "value", original.declarationId,
+      original.declarationId);
+  original.declareVariable(context, "value", Types::Int32(), false, false, id);
+  original.setModuleVariableMetadata(QualifiedName({"Original"}, "value"),
+                                     Visibility::Public, false, id);
+  const auto* selected =
+      context.lookupQualifiedVariable(QualifiedName({"Alias"}, "value"));
+  ASSERT_NE(selected, nullptr);
+  EXPECT_EQ(selected->declarationId, id);
+  EXPECT_EQ(context.lookupQualifiedVariable(
+                QualifiedName({"Original"}, "value")),
+            selected);
+}
+
+/** Variable bindings in new body children remain writable until frozen. */
+TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalVariablesPreserveLookup) {
+  auto& parent = context.currentScope();
+  parent.freezeLookupBindings();
+  context.createAndEnterScope();
+  auto& scope = context.currentScope();
+  context.declareVariable("value", Types::Int32());
+  parent.freezeLookupBindings();
+  EXPECT_THROW(context.declareVariable("later", Types::Int32()),
+               sun::support::SunError);
+  EXPECT_FALSE(scope.findVariable("later"));
+  const auto* value = scope.lookupVariable("value");
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(value->type, Types::Int32());
+}
+
+/** Body entry prevents variable additions and changes to prepared metadata. */
+TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesVariableBindings) {
+  parse(R"(
+    module Values {
+      /** A prepared global binding. */
+      public var value: i32 = 1;
+    }
+  )");
+  const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  auto* scope = context.lookupModuleScope("Values");
+  ASSERT_NE(scope, nullptr);
+  const auto* original = scope->findVariable("value");
+  ASSERT_NE(original, nullptr);
+  const auto metadata = *original;
+  EXPECT_NO_THROW(scope->declareImportedVariable(context, "value", metadata));
+  EXPECT_NO_THROW(scope->setModuleVariableMetadata(
+      metadata.qualifiedName, metadata.visibility, metadata.isCExtern,
+      metadata.declarationId));
+  EXPECT_THROW(scope->declareImportedVariable(context, "later", metadata),
+               sun::support::SunError);
+  EXPECT_TRUE(results->declarationRegistry.lookupModuleBindings(
+      scope->getEnclosingModuleId(), "later").empty());
+  EXPECT_THROW(scope->setModuleVariableMetadata(
+      metadata.qualifiedName, Visibility::Private, metadata.isCExtern,
+      metadata.declarationId),
+      sun::support::SunError);
+  EXPECT_EQ(original->visibility, Visibility::Public);
+}
+
 /** New children can bind aliases beneath a frozen parent until frozen in turn. */
 TEST_F(TypeAnalysis_SpecializationBodies, FrozenLexicalAliasesPreserveLookup) {
   const auto alias = results->declarationRegistry.registerDeclaration(

@@ -476,7 +476,7 @@ const VariableInfo* BodyAnalyzer::resolveVariableAssignmentTarget(
     sun::ast::VariableAssignmentAST& varAssign) {
   // Look up the variable's type first for expected type propagation
   sema_.declarations().ensureGlobalAnalyzed(varAssign.getName());
-  VariableInfo* varInfo = ctx_.lookupVariable(varAssign.getName());
+  const VariableInfo* varInfo = ctx_.lookupVariable(varAssign.getName());
   if (varInfo) {
     if (varInfo->isCatchBinding) {
       logAndThrowError(
@@ -526,7 +526,7 @@ void BodyAnalyzer::analyzeCompoundAssignment(
   if (compound.getTarget()->getType() == ASTNodeType::VARIABLE_REFERENCE) {
     const auto& varRef = static_cast<const sun::ast::VariableReferenceAST&>(
         *compound.getTarget());
-    VariableInfo* varInfo = ctx_.lookupVariable(varRef.getName());
+    const VariableInfo* varInfo = ctx_.lookupVariable(varRef.getName());
     if (varInfo) {
       sema_.expressions().checkCaptureWrite(*varInfo, varRef.getName(),
                                             compound.getLocation());
@@ -972,11 +972,7 @@ void BodyAnalyzer::declareCaptures(const PrototypeAST& proto) {
   for (const auto& cap : ctx_.state().getCallableCaptures(
            ctx_.state().declarationRegistry.getDeclarationId(proto))) {
     ctx_.declareVariable(cap.name, cap.type, false, cap.isConst,
-                         cap.declarationId);
-    if (VariableInfo* vi = ctx_.lookupVariable(cap.name)) {
-      vi->captureKind = cap.kind;
-      vi->isConst = cap.isConst;
-    }
+                         cap.declarationId, cap.kind);
   }
 }
 
@@ -1170,8 +1166,8 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
       sema_.builder().beginCatchConstruction(binding, type);
       ctx_.declareVariable(
           binding.getName(), type, false, false,
-          ctx_.declarationRegistry().getDeclarationId(binding));
-      ctx_.lookupVariable(binding.getName())->isCatchBinding = true;
+          ctx_.declarationRegistry().getDeclarationId(binding), std::nullopt,
+          true);
     } else {
       catchAll = true;
     }

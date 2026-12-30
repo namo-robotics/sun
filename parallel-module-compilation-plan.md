@@ -2299,3 +2299,50 @@ Validation after review cleanup: the full build, four focused regressions, and
 complete CTest suite pass with zero failures, six skipped tests, and two disabled tests. Focused
 checks ran inside the sandbox; native linking and the full suite used access
 outside it. Compiler caching was disabled for the build.
+
+
+### Freeze variable bindings and use structured lookup names
+
+Variable lookup returns const views through lexical scopes and analysis contexts.
+Capture modes and catch-binding metadata are supplied during binding construction.
+Frozen scopes reject new variable bindings and module-variable metadata changes
+before changing storage. Identical metadata and repeated imported declarations
+remain reusable. New body children can construct their own variables until frozen.
+
+Qualified variable lookup accepts a caller-relative `QualifiedName` with an
+undotted base name. Selected bindings retain declaration local IDs, which
+qualified expression analysis records as its resolved targets. String variable
+lookup splits dotted names into a module path and base name; module-path and
+callable lookup still have string interfaces. Declaration-name storage is
+unchanged.
+
+Regressions cover child construction, body-entry freezing, rejected mutations,
+module alias identity, and dotted base-name rejection. Existing import, capture,
+catch, and visibility tests cover the surrounding behavior. The unused variable
+move flag and redundant lookup and metadata assertions have been removed.
+
+### Bind variadic elements by declaration local ID
+
+Specialized function scopes retain each pack's ordered parameter local IDs and
+types. Pack expansion creates reads using those local IDs directly. Generated
+parameters use labels such as `_args_0` in records and diagnostics, without
+introducing lexical bindings. Sun reserves leading underscores for builtins;
+these labels are not source-visible names. Parameter definition scopes remain
+retained for construction and diagnostics.
+
+`prepareVariadicPack()` prepares this environment, and `getElementLabel()` names
+its generated records. Variable lookup no longer probes dotted strings as literal
+local names. A regression rejects source reads of generated labels; existing
+variadic tests cover forwarding, empty packs, methods, and imported templates.
+The redundant similarly-spelled-local test and obsolete dotted-local test are
+removed.
+
+This continues phase 1a serially. Registry-owned module names and frontend
+storage still need their own guards; task-private construction data, synchronized
+publication, and concurrent module workers remain outstanding. No speedup is
+claimed.
+
+Validation after review cleanup: the full build, six focused checks, and complete
+CTest suite pass with zero failures, six skipped tests, and two disabled tests.
+Focused checks ran inside the sandbox; native linking and the full suite used
+access outside it. Compiler caching was disabled for the build.
