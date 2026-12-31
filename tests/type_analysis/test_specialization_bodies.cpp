@@ -5,6 +5,7 @@
 #include <barrier>
 #include <exception>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,7 @@
 #include "ast/module_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
+#include "borrow_checker/borrow_checker.h"
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
@@ -4114,6 +4116,198 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   first.state().expressionFacts().clearTree(firstFunction);
   EXPECT_FALSE(first.state().expressionFacts().get(firstStatement));
   EXPECT_TRUE(second.state().expressionFacts().get(secondStatement));
+}
+
+/** Module construction combines reopened fragments without nested definitions. */
+TEST_F(TypeAnalysis_SpecializationBodies, BuildsLogicalModuleUnits) {
+  parse(R"(
+    /** Belongs to the global module. */
+    function root() i32 { return 0; }
+    /** Combines definitions from multiple fragments. */
+    module A {
+      /** Belongs to the first fragment. */
+      function first() i32 { return 1; }
+      /** Owns definitions independently of its parent. */
+      module Child {
+        /** Belongs to a separate nested module. */
+        function child() i32 { return 2; }
+      }
+    }
+    /** Reopens the same logical module. */
+    module A {
+      /** Belongs to the reopened fragment. */
+      function second() i32 { return 3; }
+    }
+  )");
+  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& modules = checked->programInterface().getSourceModuleIds();
+  const std::vector<std::set<std::string>> expected = {
+      {"root"}, {"first", "second"}, {"child"}};
+  ASSERT_EQ(modules.size(), expected.size());
+  for (size_t index = 0; index < modules.size(); ++index) {
+    const auto unit =
+        program::SemanticUnitBuilder::buildModule(*checked, modules[index]);
+    std::set<std::string> functions;
+    for (const auto id : unit->declarations().getDeclarationIds()) {
+      const auto& record = unit->declarations().getDefinedRecord(id);
+      if (record.getKind() == DeclarationKind::Function) {
+        EXPECT_TRUE(unit->getCallableBody(id));
+        functions.insert(record.name);
+      }
+    }
+    EXPECT_EQ(functions, expected[index]);
+    EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*unit));
+  }
+}
+
+/** Cross-module calls retain signatures after all frontend storage is released. */
+TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainMutualCallContracts) {
+  parse(R"(
+    /** Supplies one side of the mutual dependency. */
+    module A {
+      /** Calls a function whose body belongs to B. */
+      public function first(value: i32) i32 { return B.second(value); }
+    }
+    /** Supplies the other side of the mutual dependency. */
+    module B {
+      /** Calls a function whose body belongs to A. */
+      public function second(value: i32) i32 { return A.first(value); }
+    }
+  )");
+  std::unique_ptr<const program::SemanticUnit> firstUnit, secondUnit;
+  DeclarationId firstId, secondId;
+  std::weak_ptr<const ProgramInterface> interface;
+  {
+    SemanticAnalyzer producer;
+    const auto checked = producer.analyzeProgram(*tree, std::string(64, 'f'));
+    interface = checked->interface;
+    const auto& modules = checked->programInterface().getSourceModuleIds();
+    ASSERT_EQ(checked->functionOrder.size(), 2u);
+    firstId = checked->declarationRegistry().getDeclarationId(
+        *checked->functionOrder[0]);
+    secondId = checked->declarationRegistry().getDeclarationId(
+        *checked->functionOrder[1]);
+    firstUnit = program::SemanticUnitBuilder::buildModule(*checked, modules[1]);
+    secondUnit = program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+    EXPECT_EQ(checked->declarationRegistry()
+                  .getDeclarationRecord(firstId).definition,
+              DefinitionKind::Executable);
+    EXPECT_EQ(checked->declarationRegistry()
+                  .getDeclarationRecord(secondId).definition,
+              DefinitionKind::Executable);
+  }
+  tree.reset();
+  EXPECT_TRUE(interface.expired());
+  EXPECT_TRUE(firstUnit->getCallableBody(firstId));
+  EXPECT_FALSE(firstUnit->getCallableBody(secondId));
+  EXPECT_TRUE(secondUnit->getCallableBody(secondId));
+  EXPECT_FALSE(secondUnit->getCallableBody(firstId));
+  EXPECT_EQ(firstUnit->declarations().getDefinedRecord(secondId).definition,
+            DefinitionKind::Imported);
+  EXPECT_EQ(secondUnit->declarations().getDefinedRecord(firstId).definition,
+            DefinitionKind::Imported);
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*firstUnit));
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*secondUnit));
+}
+
+/** Late specializations are defined in the origin module, not the caller's. */
+TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsOwnLateSpecializations) {
+  parse(R"(
+    /** Owns the generic function and its specializations. */
+    module A {
+      /** Specializations belong to A even when requested while checking B. */
+      public function identity<T>(value: T) T { return value; }
+    }
+    /** Requests generated work after the origin module has been checked. */
+    module B {
+      /** Requests a specialization after A's source task finishes. */
+      function use() i32 { return A.identity<i32>(3); }
+    }
+  )");
+  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& modules = checked->programInterface().getSourceModuleIds();
+  DeclarationId specialization;
+  for (const auto* function : checked->functionOrder) {
+    const auto id = checked->declarationRegistry().getDeclarationId(*function);
+    const auto& record = checked->declarationRegistry().getDeclarationRecord(id);
+    if (record.getSpecialization()) {
+      specialization = id;
+    }
+  }
+  ASSERT_TRUE(specialization);
+  const auto origin =
+      program::SemanticUnitBuilder::buildModule(*checked, modules[1]);
+  const auto caller =
+      program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+  EXPECT_TRUE(origin->getCallableBody(specialization));
+  EXPECT_FALSE(caller->getCallableBody(specialization));
+  EXPECT_EQ(caller->declarations().getDefinedRecord(specialization).definition,
+            DefinitionKind::Imported);
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*origin));
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*caller));
+}
+
+/** Module initializers preserve prepared order and borrow external globals. */
+TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainOwnedInitializers) {
+  parse(R"(
+    /** Owns storage read by another module's initializer. */
+    module A {
+      public var input: i32 = 7;
+    }
+    /** Owns two ordered runtime initializers. */
+    module B {
+      var first: i32 = A.input;
+      var second: i32 = first + 1;
+    }
+  )");
+  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& modules = checked->programInterface().getSourceModuleIds();
+  const std::vector<std::vector<std::string>> expected = {
+      {}, {"input"}, {"first", "second"}};
+  ASSERT_EQ(modules.size(), expected.size());
+  for (size_t index = 0; index < modules.size(); ++index) {
+    const auto unit =
+        program::SemanticUnitBuilder::buildModule(*checked, modules[index]);
+    std::vector<std::string> initializers;
+    for (const auto& initialization : unit->initializationOrder()) {
+      initializers.push_back(unit->declarations()
+                                 .getDefinedRecord(initialization.declaration)
+                                 .name);
+    }
+    EXPECT_EQ(initializers, expected[index]);
+    EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*unit));
+  }
+}
+
+/** A module retains a dependency's nominal layout and method signatures. */
+TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainNominalDependencies) {
+  parse(R"(
+    /** Owns the class implementation. */
+    module A {
+      /** Supplies a layout and callable contract used by B. */
+      public class Box {
+        var value: i32;
+        /** Reads the stored value. */
+        public method read() i32 { return this.value; }
+      }
+    }
+    /** Uses the class through its prepared contract. */
+    module B {
+      /** Calls a method whose implementation remains in A. */
+      function use(value: ref A.Box) i32 { return value.read(); }
+    }
+  )");
+  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& modules = checked->programInterface().getSourceModuleIds();
+  const auto unit =
+      program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+  for (const auto* function : checked->functionOrder) {
+    const auto id = checked->declarationRegistry().getDeclarationId(*function);
+    EXPECT_EQ(unit->declarations().contains(id) && bool(unit->getCallableBody(id)),
+              checked->declarationRegistry().getDeclarationRecord(id).module ==
+                  modules[2]);
+  }
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*unit));
 }
 
 /** Declaration collection rejects body entry before visiting its statements. */

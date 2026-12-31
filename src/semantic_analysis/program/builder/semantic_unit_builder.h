@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "semantic_analysis/constants/global_init.h"
@@ -37,6 +38,8 @@ class SemanticUnitBuilder {
   /** Borrow checked results; their retained source must outlive this builder.
    */
   const ProgramAnalysisResult *analysisResult_ = nullptr;
+  /** Definition owner for module output; absent for whole-program output. */
+  std::optional<DeclarationId> module_;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
   /** Representation facts needed while nominal declarations are incomplete. */
@@ -65,6 +68,15 @@ class SemanticUnitBuilder {
   static std::unique_ptr<const SemanticUnit> build(
       const ProgramAnalysisResult &checked,
       std::unique_ptr<const SemanticSnapshot> *partial = nullptr);
+  /** Construct one source module and retain contracts for its dependencies.
+   * For example, reopened fragments share a unit while nested modules have
+   * separate units. Generated functions follow their declaration's module.
+   * @param checked Completed program analysis, including late generated work.
+   * @param module Source module local ID, or the absent local ID for globals.
+   * @return Independent unit containing only this module's definitions.
+   */
+  static std::unique_ptr<const SemanticUnit> buildModule(
+      const ProgramAnalysisResult &checked, DeclarationId module);
   /** Construct editor output from the decisions completed before an analysis
    * error. */
   static std::unique_ptr<const SemanticSnapshot> buildSnapshot(
@@ -1184,6 +1196,11 @@ class SemanticUnitBuilder {
   std::unique_ptr<const SemanticSnapshot> takeSnapshot();
 
  private:
+  /** Copy prepared inputs and limit definition ownership when a module is set. */
+  SemanticUnitBuilder(const ProgramAnalysisResult &checked,
+                      std::optional<DeclarationId> module);
+  /** Whether this output owns a declaration's body or global initializer. */
+  bool ownsDefinition(DeclarationId declaration) const;
   /** Traverse checked syntax and materialize its retained decisions. */
   void constructFromAnalysis(const ProgramAnalysisResult &checked);
   /** Select already prepared declaration metadata before visiting bodies. */

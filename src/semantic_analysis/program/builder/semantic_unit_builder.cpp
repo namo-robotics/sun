@@ -2340,6 +2340,15 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     DeclarationId id) {
   const bool inserted = construction_.declarations.insert(id).second;
   if (inserted) {
+    if (!ownsDefinition(id)) {
+      auto& record = registry_->getMutableDeclarationRecord(id);
+      const bool global = record.getKind() == DeclarationKind::Variable &&
+                          isGlobalVariable(id);
+      if (record.definition == DefinitionKind::Executable ||
+          (global && record.definition == DefinitionKind::Data)) {
+        record.definition = DefinitionKind::Imported;
+      }
+    }
     const auto& identity =
         analysisResults().declarationRegistry().getDeclarationRecord(id);
     const auto specialization =
@@ -4306,6 +4315,19 @@ std::unique_ptr<const SemanticSnapshot> SemanticUnitBuilder::buildSnapshot(
   return builder.takeConstructionSnapshot();
 }
 
+std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::buildModule(
+    const ProgramAnalysisResult& checked, DeclarationId module) {
+  require(checked.complete, "Semantic construction requires completed analysis");
+  SemanticUnitBuilder builder(checked, module);
+  builder.constructFromAnalysis(checked);
+  return builder.finishProgramConstruction();
+}
+
+bool SemanticUnitBuilder::ownsDefinition(DeclarationId declaration) const {
+  return !module_ ||
+         registry_->getDeclarationRecord(declaration).module == *module_;
+}
+
 void SemanticUnitBuilder::selectPreparedDeclaration(DeclarationId id) {
   const auto& record = registry_->getDeclarationRecord(id);
   const auto* syntax = analysisResults().getDeclarationSyntax(id);
@@ -4348,6 +4370,13 @@ void SemanticUnitBuilder::selectPreparedDeclaration(DeclarationId id) {
     }
   } else if (record.getKind() == DeclarationKind::Module && syntax) {
     beginDeclarationConstruction(*syntax);
+  } else if (record.getKind() == DeclarationKind::Variable &&
+             !ownsDefinition(id) && isGlobalVariable(id)) {
+    reserveSemanticDeclaration(id);
+    selectTypeForOutput(record.getType());
+    if (state(id) != RecordState::Complete) {
+      retainDeclarationContract(id);
+    }
   } else {
     reserveSemanticDeclaration(id);
   }
@@ -4359,7 +4388,9 @@ void SemanticUnitBuilder::constructFromAnalysis(
     addImportedRoot(id);
   }
   for (auto id : checked.selectedDeclarations) {
-    selectPreparedDeclaration(id);
+    if (ownsDefinition(id)) {
+      selectPreparedDeclaration(id);
+    }
   }
   std::set<const ast::ExprAST*> visited;
   /** Translate one typed analysis decision into its semantic operation. */
@@ -4504,6 +4535,11 @@ void SemanticUnitBuilder::constructFromAnalysis(
           if (found == checked.functions.end()) {
             return;
           }
+          if (module_ &&
+              !ownsDefinition(checked.declarationRegistry().getDeclarationId(
+                  *function))) {
+            return;
+          }
           beginFunctionConstruction(*function);
           if (function->hasBody()) {
             visit(function->getBody());
@@ -4556,19 +4592,41 @@ void SemanticUnitBuilder::constructFromAnalysis(
           }
         }
       };
-  if (checked.source) {
+  if (module_) {
+    for (const auto& fragment :
+         checked.programInterface().getSourceModuleFragments(*module_)) {
+      for (const auto& expression : fragment.body->getBody()) {
+        switch (expression->getType()) {
+          case ast::ASTNodeType::MODULE:
+          case ast::ASTNodeType::MOON_SCOPE:
+          case ast::ASTNodeType::SOURCE_FILE:
+            continue;
+          default:
+            visit(*expression);
+        }
+      }
+    }
+  } else if (checked.source) {
     visit(*checked.source);
   }
   for (const auto* function : checked.functionOrder) {
     visit(*function);
   }
   for (const auto& [variable, decision] : checked.globals) {
-    constructGlobalInitialization(*variable, decision);
+    if (!module_ ||
+        ownsDefinition(checked.declarationRegistry().getDeclarationId(*variable))) {
+      constructGlobalInitialization(*variable, decision);
+    }
   }
 }
 
 SemanticUnitBuilder::SemanticUnitBuilder(const ProgramAnalysisResult& checked)
+    : SemanticUnitBuilder(checked, std::nullopt) {}
+
+SemanticUnitBuilder::SemanticUnitBuilder(
+    const ProgramAnalysisResult& checked, std::optional<DeclarationId> module)
     : analysisResult_(&checked),
+      module_(module),
       ownedRegistry_(checked.declarationRegistry().copyRecords()),
       registry_(ownedRegistry_.get()),
       program_(new SemanticUnit(checked.types().copyRecords(*registry_))) {

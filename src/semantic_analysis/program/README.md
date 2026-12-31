@@ -60,6 +60,15 @@ operations, source mappings, and template export environments without modifying
 analysis records or calling analysis services. Interrupted checked results can be
 constructed into an editor snapshot with `buildSnapshot`.
 
+`SemanticUnitBuilder::buildModule(checked, moduleId)` constructs one logical
+source module from completed program results. Reopened fragments share the unit;
+nested modules have separate units. Bodies and initializers follow declaration
+module ownership, including late specializations. Dependencies retain private
+contract copies without their bodies or initializers. The unit preserves its
+subset of the prepared initialization order; program-wide startup coordination
+still belongs to the final join. This API supports serial module construction;
+the driver still uses `build`, and module-owned analysis results remain pending.
+
 Temporary expression mappings and construction traversal state belong to
 `SourceConstructionState`; checking facts and lexical position belong to
 `AnalysisContext`. Lower-level `build*` operations assemble nodes, conversions,

@@ -81,8 +81,20 @@ delegating adapter. This is the explicit driver boundary; mutable nominal views
 and late construction still need isolation for a transitively immutable handle
 and independent module workers.
 
+`SemanticUnitBuilder::buildModule(checked, moduleId)` now constructs a source
+module's unit from completed program analysis. Reopened fragments share output;
+nested modules and the global module remain separate. Function bodies, including
+late specializations, follow their declaration's module owner. Cross-module
+callables and globals are retained as imported contracts in private output copies,
+and each unit retains its ordered subset of the prepared initialization plan.
+Tests cover mutual calls, generated ownership, nominal dependencies, and borrow
+checking after releasing frontend storage. This entry point still consumes the
+whole-program checked result; independently retained module results and
+construction before the final join remain unfinished. The driver continues to
+use whole-program construction.
+
 Semantic analysis is still serial. Construction state and nominal frontend views
-remain mutable, and `SemanticUnitBuilder` publishes a whole semantic unit.
+remain mutable.
 Freezing registration metadata does not make contracts immutable or registries
 thread-safe. Private construction, synchronized publication, module workers,
 and direct module emission are the remaining work.
