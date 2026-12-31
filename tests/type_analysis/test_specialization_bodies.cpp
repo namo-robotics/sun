@@ -20,6 +20,7 @@
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
 #include "ast/module_ast.h"
+#include "ast/return_expr_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
 #include "borrow_checker/borrow_checker.h"
@@ -4145,8 +4146,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, BuildsLogicalModuleUnits) {
       {"root"}, {"first", "second"}, {"child"}};
   ASSERT_EQ(modules.size(), expected.size());
   for (size_t index = 0; index < modules.size(); ++index) {
-    const auto unit =
-        program::SemanticUnitBuilder::buildModule(*checked, modules[index]);
+    const auto unit = program::SemanticUnitBuilder::buildModule(
+        *checked->extractModuleResult(modules[index]));
     std::set<std::string> functions;
     for (const auto id : unit->declarations().getDeclarationIds()) {
       const auto& record = unit->declarations().getDefinedRecord(id);
@@ -4158,6 +4159,59 @@ TEST_F(TypeAnalysis_SpecializationBodies, BuildsLogicalModuleUnits) {
     EXPECT_EQ(functions, expected[index]);
     EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*unit));
   }
+}
+
+/** Module decisions survive release of the aggregate and exclude other bodies. */
+TEST_F(TypeAnalysis_SpecializationBodies, RetainsIndependentModuleDecisions) {
+  parse(R"(
+    /** Owns the retained function. */
+    module A {
+      /** Reads a contract from a different module. */
+      function first() i32 {
+        var value: i32 = B.second();
+        var read = [const ref value]() => i32 { return value; };
+        return read();
+      }
+    }
+    /** Owns decisions that must not enter A's result. */
+    module B {
+      /** Supplies a callable dependency. */
+      public function second() i32 { return 7; }
+    }
+  )");
+  std::unique_ptr<const ModuleAnalysisResult> retained;
+  const sun::ast::ExprAST* excludedExpression = nullptr;
+  DeclarationId firstId, secondId;
+  {
+    SemanticAnalyzer producer;
+    const auto checked = producer.analyzeProgram(*tree, std::string(64, 'f'));
+    ASSERT_EQ(checked->functionOrder.size(), 2u);
+    const auto* first = checked->functionOrder[0];
+    const auto* second = checked->functionOrder[1];
+    firstId = checked->declarationRegistry().getDeclarationId(*first);
+    secondId = checked->declarationRegistry().getDeclarationId(*second);
+    const auto& returned = static_cast<const sun::ast::ReturnExprAST&>(
+        *second->getBody().getBody().front());
+    excludedExpression = returned.getValue();
+    ASSERT_TRUE(checked->facts.get(*excludedExpression));
+    retained = checked->extractModuleResult(
+        checked->programInterface().getSourceModuleIds()[1]);
+  }
+  EXPECT_FALSE(retained->expressionFacts().get(*excludedExpression));
+  const auto unit = program::SemanticUnitBuilder::buildModule(*retained);
+  retained.reset();
+  tree.reset();
+  EXPECT_TRUE(unit->getCallableBody(firstId));
+  EXPECT_FALSE(unit->getCallableBody(secondId));
+  EXPECT_NO_THROW(sun::borrow_checker::BorrowChecker().check(*unit));
+}
+
+/** Module extraction cannot mistake an interrupted program for completed work. */
+TEST_F(TypeAnalysis_SpecializationBodies, RejectsIncompleteModuleResults) {
+  ProgramAnalysisResult checked(std::make_shared<ProgramInterface>());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      checked.extractModuleResult(ProgramInterface::getGlobalModuleId()),
+      "completed program analysis");
 }
 
 /** Cross-module calls retain signatures after all frontend storage is released. */
@@ -4187,8 +4241,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainMutualCallContracts) 
         *checked->functionOrder[0]);
     secondId = checked->declarationRegistry().getDeclarationId(
         *checked->functionOrder[1]);
-    firstUnit = program::SemanticUnitBuilder::buildModule(*checked, modules[1]);
-    secondUnit = program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+    firstUnit = program::SemanticUnitBuilder::buildModule(
+        *checked->extractModuleResult(modules[1]));
+    secondUnit = program::SemanticUnitBuilder::buildModule(
+        *checked->extractModuleResult(modules[2]));
     EXPECT_EQ(checked->declarationRegistry()
                   .getDeclarationRecord(firstId).definition,
               DefinitionKind::Executable);
@@ -4235,10 +4291,10 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsOwnLateSpecializations) {
     }
   }
   ASSERT_TRUE(specialization);
-  const auto origin =
-      program::SemanticUnitBuilder::buildModule(*checked, modules[1]);
-  const auto caller =
-      program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+  const auto origin = program::SemanticUnitBuilder::buildModule(
+      *checked->extractModuleResult(modules[1]));
+  const auto caller = program::SemanticUnitBuilder::buildModule(
+      *checked->extractModuleResult(modules[2]));
   EXPECT_TRUE(origin->getCallableBody(specialization));
   EXPECT_FALSE(caller->getCallableBody(specialization));
   EXPECT_EQ(caller->declarations().getDefinedRecord(specialization).definition,
@@ -4266,8 +4322,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainOwnedInitializers) {
       {}, {"input"}, {"first", "second"}};
   ASSERT_EQ(modules.size(), expected.size());
   for (size_t index = 0; index < modules.size(); ++index) {
-    const auto unit =
-        program::SemanticUnitBuilder::buildModule(*checked, modules[index]);
+    const auto unit = program::SemanticUnitBuilder::buildModule(
+        *checked->extractModuleResult(modules[index]));
     std::vector<std::string> initializers;
     for (const auto& initialization : unit->initializationOrder()) {
       initializers.push_back(unit->declarations()
@@ -4299,8 +4355,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainNominalDependencies) 
   )");
   const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
   const auto& modules = checked->programInterface().getSourceModuleIds();
-  const auto unit =
-      program::SemanticUnitBuilder::buildModule(*checked, modules[2]);
+  const auto unit = program::SemanticUnitBuilder::buildModule(
+      *checked->extractModuleResult(modules[2]));
   for (const auto* function : checked->functionOrder) {
     const auto id = checked->declarationRegistry().getDeclarationId(*function);
     EXPECT_EQ(unit->declarations().contains(id) && bool(unit->getCallableBody(id)),

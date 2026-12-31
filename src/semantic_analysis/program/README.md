@@ -60,14 +60,16 @@ operations, source mappings, and template export environments without modifying
 analysis records or calling analysis services. Interrupted checked results can be
 constructed into an editor snapshot with `buildSnapshot`.
 
-`SemanticUnitBuilder::buildModule(checked, moduleId)` constructs one logical
-source module from completed program results. Reopened fragments share the unit;
-nested modules have separate units. Bodies and initializers follow declaration
-module ownership, including late specializations. Dependencies retain private
-contract copies without their bodies or initializers. The unit preserves its
-subset of the prepared initialization order; program-wide startup coordination
-still belongs to the final join. This API supports serial module construction;
-the driver still uses `build`, and module-owned analysis results remain pending.
+`checked.extractModuleResult(moduleId)` copies a source module's checking
+decisions and expression facts into a `ModuleAnalysisResult`. After the aggregate
+result and analyzer are released, `SemanticUnitBuilder::buildModule(moduleResult)` constructs
+the unit, combining reopened fragments and keeping nested modules separate.
+Bodies, including late specializations, follow declaration module ownership;
+initializers retain their prepared order. Dependencies retain private contracts
+without bodies or initializers. The driver must retain source syntax; the result
+retains the shared interface for generated syntax and frontend types. Extraction
+requires completed program analysis, and shared contracts still require serial
+access. The driver continues to use whole-program `build`.
 
 Temporary expression mappings and construction traversal state belong to
 `SourceConstructionState`; checking facts and lexical position belong to

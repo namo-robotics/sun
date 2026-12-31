@@ -15,6 +15,11 @@
 
 /** Retains analysis decisions without constructing semantic tree operations. */
 namespace sun::semantic_analysis {
+class ModuleAnalysisResult;
+/** Constructs semantic output from retained checking decisions. */
+namespace program {
+class SemanticUnitBuilder;
+}
 /** Source expressions remain identities in checked results. */
 using ast::ExprAST;
 
@@ -412,6 +417,16 @@ class ProgramAnalysisResult {
       std::shared_ptr<const ProgramInterface> prepared)
       : interface(std::move(prepared)) {}
 
+  /** Copy one source module's decisions after all generated work has joined.
+   * For example, a specialization requested by B is retained with its origin A.
+   * Source syntax remains borrowed from the driver's retained tree. Shared
+   * frontend contracts still require serial access.
+   * @param module Prepared source module local ID, or the global module ID.
+   * @return Independently retained decisions for module construction.
+   */
+  std::unique_ptr<const ModuleAnalysisResult> extractModuleResult(
+      DeclarationId module) const;
+
   /** Enable concrete checking decisions, suspending them for abstract
    * templates. */
   bool setRecordingEnabled(bool enabled) {
@@ -657,5 +672,30 @@ class ProgramAnalysisResult {
   /** Retain the checked operands and decisions for later construction. */
   void recordReturn(const ast::ReturnExprAST& returned,
                     sun::types::TypePtr resultType);
+};
+
+/** Owns one module's checked decisions independently of the aggregate result.
+ * For example, release ProgramAnalysisResult before constructing module A.
+ * The driver must retain source syntax; the retained interface owns generated
+ * syntax and shared frontend types. This is not a concurrent publication API.
+ */
+class ModuleAnalysisResult {
+ private:
+  DeclarationId module_;
+  ProgramAnalysisResult checked_;
+  friend class ProgramAnalysisResult;
+  friend class program::SemanticUnitBuilder;
+
+ public:
+  /** Read the logical owner of the retained definitions. */
+  DeclarationId getModuleId() const { return module_; }
+  /** Read expression decisions owned by this module result. */
+  const ExpressionFacts& expressionFacts() const { return checked_.facts; }
+
+ private:
+  /** Initialize private result storage for a prepared source module. */
+  ModuleAnalysisResult(DeclarationId module,
+                       std::shared_ptr<const ProgramInterface> interface)
+      : module_(module), checked_(std::move(interface)) {}
 };
 }  // namespace sun::semantic_analysis

@@ -14,6 +14,7 @@
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {
 class ProgramAnalysisResult;
+class ModuleAnalysisResult;
 }
 
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -68,15 +69,14 @@ class SemanticUnitBuilder {
   static std::unique_ptr<const SemanticUnit> build(
       const ProgramAnalysisResult &checked,
       std::unique_ptr<const SemanticSnapshot> *partial = nullptr);
-  /** Construct one source module and retain contracts for its dependencies.
+  /** Construct one source module from independently retained decisions.
    * For example, reopened fragments share a unit while nested modules have
    * separate units. Generated functions follow their declaration's module.
-   * @param checked Completed program analysis, including late generated work.
-   * @param module Source module local ID, or the absent local ID for globals.
+   * @param checked Module result whose borrowed source syntax remains alive.
    * @return Independent unit containing only this module's definitions.
    */
   static std::unique_ptr<const SemanticUnit> buildModule(
-      const ProgramAnalysisResult &checked, DeclarationId module);
+      const ModuleAnalysisResult &checked);
   /** Construct editor output from the decisions completed before an analysis
    * error. */
   static std::unique_ptr<const SemanticSnapshot> buildSnapshot(

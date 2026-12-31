@@ -81,17 +81,23 @@ delegating adapter. This is the explicit driver boundary; mutable nominal views
 and late construction still need isolation for a transitively immutable handle
 and independent module workers.
 
-`SemanticUnitBuilder::buildModule(checked, moduleId)` now constructs a source
-module's unit from completed program analysis. Reopened fragments share output;
+`SemanticUnitBuilder::buildModule(moduleResult)` constructs a source module's unit
+from independently retained module decisions. Reopened fragments share output;
 nested modules and the global module remain separate. Function bodies, including
 late specializations, follow their declaration's module owner. Cross-module
 callables and globals are retained as imported contracts in private output copies,
 and each unit retains its ordered subset of the prepared initialization plan.
 Tests cover mutual calls, generated ownership, nominal dependencies, and borrow
-checking after releasing frontend storage. This entry point still consumes the
-whole-program checked result; independently retained module results and
-construction before the final join remain unfinished. The driver continues to
-use whole-program construction.
+checking after releasing frontend storage. Completed program results now expose
+`extractModuleResult(moduleId)`, which copies module-owned expression facts,
+checking decisions, generated storage, and ordered initializers into a read-only
+`ModuleAnalysisResult`. `SemanticUnitBuilder::buildModule(moduleResult)` consumes
+that result after the aggregate result and analyzer have been released. Source
+syntax remains explicitly borrowed from the driver's retained tree; generated
+syntax and frontend types remain retained through the shared interface. The
+extraction requires completed program analysis so late specializations are not
+lost. Shared contract isolation and construction before the final join remain
+unfinished. The driver continues to use whole-program construction.
 
 Semantic analysis is still serial. Construction state and nominal frontend views
 remain mutable.
@@ -282,8 +288,10 @@ including incomplete work after failure. Retain the tree until dumping finishes.
 The serial driver-owned boundary is implemented. Before adding concurrency,
 extend it to independently retained module results and synchronized publication:
 
-1. Split `ProgramAnalysisResult` into module-owned results while preserving the explicit
-   analysis-then-construction sequence and retained prerequisite decisions.
+1. Extend the completed-program `ModuleAnalysisResult` extraction to publication
+   at module completion while preserving the explicit analysis-then-construction
+   sequence and retained prerequisite decisions. Remove the aggregate result's
+   duplicate decision storage when worker ownership replaces serial extraction.
 2. Freeze or copy the shared declaration and type inputs each result references;
    a const handle alone does not make frontend views immutable.
 3. Keep generated-work ownership and final global initialization coordination

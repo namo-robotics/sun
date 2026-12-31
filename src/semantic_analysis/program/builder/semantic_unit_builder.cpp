@@ -4316,10 +4316,9 @@ std::unique_ptr<const SemanticSnapshot> SemanticUnitBuilder::buildSnapshot(
 }
 
 std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::buildModule(
-    const ProgramAnalysisResult& checked, DeclarationId module) {
-  require(checked.complete, "Semantic construction requires completed analysis");
-  SemanticUnitBuilder builder(checked, module);
-  builder.constructFromAnalysis(checked);
+    const ModuleAnalysisResult& checked) {
+  SemanticUnitBuilder builder(checked.checked_, checked.getModuleId());
+  builder.constructFromAnalysis(checked.checked_);
   return builder.finishProgramConstruction();
 }
 

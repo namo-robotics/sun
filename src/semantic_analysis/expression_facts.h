@@ -150,6 +150,18 @@ class ExpressionFacts {
   /** Clear expression facts throughout a body before reanalyzing it. */
   void clearTree(const ast::ExprAST& expression);
 
+  /** Copy one expression's recorded decisions into independently owned storage.
+   * @param expression Syntax whose decisions should be retained.
+   * @param destination Facts receiving a copy when the expression was checked.
+   */
+  void copyExpression(const ast::ExprAST& expression,
+                      ExpressionFacts& destination) const {
+    const auto found = facts_.find(expression.syntaxIdentity());
+    if (found != facts_.end()) {
+      destination.facts_.insert_or_assign(found->first, found->second);
+    }
+  }
+
   /** Read argument types in their source evaluation order. */
   std::vector<sun::types::TypePtr> arguments(
       const std::vector<std::unique_ptr<ast::ExprAST>>& arguments) const {

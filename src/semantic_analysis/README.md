@@ -288,6 +288,7 @@ published output.
 | [DeclarationNames](declaration_names.h) | Session-owned source and generated declaration names, independent of body facts. |
 | [ExpressionFacts](expression_facts.h) | Context-owned checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
 | [ProgramAnalysisResult](program_analysis_result.h) | Read-only handoff retaining typed decisions, checked prerequisite bodies, and the prepared interface for separate construction. |
+| [ModuleAnalysisResult](program_analysis_result.h) | Independently retained decisions for one source module, extracted after the final analysis join; source syntax remains borrowed and frontend contracts remain shared. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |
 
 [RecordState](program/record_state.h) tracks whether a type or operation is

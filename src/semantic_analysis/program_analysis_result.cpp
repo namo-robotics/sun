@@ -2,7 +2,9 @@
  */
 #include "semantic_analysis/program_analysis_result.h"
 
+#include "ast/ast_children.h"
 #include "semantic_analysis/type_registry.h"
+#include "support/error.h"
 #include "types/argument_compatibility.h"
 #include "types/array_type.h"
 #include "types/class_type.h"
@@ -11,6 +13,83 @@
 
 /** Separates the recorded results of checking from semantic construction. */
 namespace sun::semantic_analysis {
+std::unique_ptr<const ModuleAnalysisResult>
+ProgramAnalysisResult::extractModuleResult(DeclarationId module) const {
+  if (!complete) {
+    support::logAndThrowError("Module results require completed program analysis");
+  }
+  const auto& fragments = programInterface().getSourceModuleFragments(module);
+  auto result = std::unique_ptr<ModuleAnalysisResult>(
+      new ModuleAnalysisResult(module, interface));
+  auto& retained = result->checked_;
+  std::set<const ast::ExprAST*> moduleSyntax;
+  /** Retain only syntax within this module, excluding nested module boundaries. */
+  const auto visit = [&](auto&& self, const ast::ExprAST& expression) -> void {
+    switch (expression.getType()) {
+      case ast::ASTNodeType::MODULE:
+      case ast::ASTNodeType::MOON_SCOPE:
+      case ast::ASTNodeType::SOURCE_FILE:
+        return;
+      default:
+        break;
+    }
+    if (!moduleSyntax.insert(&expression).second) {
+      return;
+    }
+    facts.copyExpression(expression, retained.facts);
+    ast::forEachChild(expression,
+                      [&](const ast::ExprAST& child) { self(self, child); });
+  };
+  for (const auto& fragment : fragments) {
+    for (const auto& expression : fragment.body->getBody()) {
+      visit(visit, *expression);
+    }
+  }
+  /** Generated bodies follow their declaration owner rather than the requester. */
+  const auto ownsDeclaration = [&](DeclarationId id) {
+    return declarationRegistry().getDeclarationRecord(id).module == module;
+  };
+  for (const auto* function : functionOrder) {
+    if (ownsDeclaration(declarationRegistry().getDeclarationId(*function))) {
+      retained.functionOrder.push_back(function);
+      visit(visit, *function);
+    }
+  }
+  /** Copy typed decisions only when their syntax belongs to this result. */
+  const auto copyDecisions = [&](const auto& original, auto& destination) {
+    for (const auto& entry : original) {
+      if (moduleSyntax.contains(entry.first)) {
+        destination.insert(entry);
+      }
+    }
+  };
+  copyDecisions(operations, retained.operations);
+  copyDecisions(patterns, retained.patterns);
+  copyDecisions(iterationBindings, retained.iterationBindings);
+  copyDecisions(lambdas, retained.lambdas);
+  copyDecisions(functions, retained.functions);
+  copyDecisions(fieldInitializations, retained.fieldInitializations);
+  for (const auto& initialization : globals) {
+    if (ownsDeclaration(
+            declarationRegistry().getDeclarationId(*initialization.first))) {
+      retained.globals.push_back(initialization);
+    }
+  }
+  for (const auto id : selectedDeclarations) {
+    if (ownsDeclaration(id)) {
+      retained.selectedDeclarations.insert(id);
+    }
+  }
+  for (const auto& entry : generatedStorage) {
+    if (ownsDeclaration(entry.first.first)) {
+      retained.generatedStorage.insert(entry);
+    }
+  }
+  retained.importedRoots = importedRoots;
+  retained.nominalBorrows = nominalBorrows;
+  return result;
+}
+
 void ProgramAnalysisResult::recordNominalBorrowCompatibility() {
   std::vector<std::pair<program::TypeId, sun::types::TypePtr>> nominal;
   for (auto id : declarationRegistry().getDeclarationIds()) {
