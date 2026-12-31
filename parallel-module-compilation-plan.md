@@ -29,25 +29,52 @@ prerequisites and freezes prepared scopes and registration metadata.
 Declaration names now have session-owned storage separate from expression facts.
 Clearing body-checking facts preserves source and generated declaration names;
 resolved reference and call names remain body-checking facts. Expression facts
-now belong to each worker's `AnalysisState`. Constant evaluation uses the
+now belong to each worker's `AnalysisContext`. Constant evaluation uses the
 requesting state's facts while completed global initialization results stay in a
 session-owned cache keyed by declaration local ID. Tests cover reuse after
 body-fact cleanup and serial two-module construction and publication from
-separate builders sharing one session. Each `AnalysisState` owns its expression
+separate builders sharing one session. Each `AnalysisContext` owns its expression
 facts and scope position; its builder owns body construction and imports
 parameter storage types from prepared contracts. Completing a prepared callable copies its contract into the
-output without redefining the session signature. Private contract construction
-and synchronized session publication remain unfinished.
+output without redefining the session signature. Named function, function
+template, and intrinsic records are now constructed privately and copied into
+session storage before readiness is exposed. Failed function construction leaves
+the registered function record unchanged and does not mark the builder's
+signature work complete. Parameter preparation still writes shared records;
+lambda and nominal contracts, unresolved inputs, and synchronized session
+publication remain unfinished.
 
 `ProgramInterface` now owns session registries, prepared names and environments,
 completed constants, and the remaining serial preparation services. Each
-analyzer owns an `AnalysisState` that combines private expression facts, active
+analyzer owns an `AnalysisContext` that combines private expression facts, active
 scope/file/class position, diagnostics, collection depth, analysis phase, and
 prerequisite-body tracking with lookup and scope-navigation operations. There is
 no separate context wrapper. `programInterface()` exposes shared data through a
-const reference; existing registration and publication use the explicit
-`prepareProgramInterface()` path. The driver retains the interface separately
-from the analyzer's private state.
+const reference. Initial `AnalysisContext::prepareProgramInterface()` access is
+private to the analyzer and state and rejects requests after the shared
+preparation boundary.
+Late construction uses individual state operations for generated identities,
+definition scopes, callable inputs, class progress, and constant publication.
+Constant evaluation reads the interface and publishes through the state’s
+constant cache operation. The driver retains the interface separately from private state.
+
+The driver now calls `SemanticAnalyzer::prepareProgramInterface()` to construct
+the initial contracts and required constants and receive a
+`shared_ptr<const ProgramInterface>`. It explicitly passes that interface to
+`analyzeModule(interface, moduleId)` for each logical source module, then calls
+`finishProgram(interface)` or `finishLibrary(interface)`. Preparation records a
+source-ordered module list with the global module first. The global module uses
+the absent declaration local ID and checks only global declarations. Reopened
+fragments share a task; nested modules have separate tasks. Each task drains its
+owned specialization work. Completion rejects missing source tasks and drains
+late generated work before initialization and publication. Tasks currently run
+sequentially with one analyzer and builder. The serial analyzer retains its source,
+artifact identity, builder, prerequisite bodies, and queued work between calls;
+the next stage rejects foreign, unprepared, or consumed handoffs. An abandoned
+prepared analyzer discards queued work. Existing whole-program callers use a
+delegating adapter. This is the explicit driver boundary; mutable nominal views
+and late construction still need isolation for a transitively immutable handle
+and independent module workers.
 
 Semantic analysis is still serial. Construction state and nominal frontend views
 remain mutable, and `SemanticUnitBuilder` publishes a whole semantic unit.
@@ -76,7 +103,7 @@ flowchart LR
    genuine dependency cycles and preserve constant-evaluation rules and limits.
 3. Finish shared preparation before dispatching ordinary module workers. All
    required initial contracts and lookup scopes must be ready and read-only.
-4. Run module analysis synchronously with a private `AnalysisState` and builder
+4. Run module analysis synchronously with a private `AnalysisContext` and builder
    per module task, reading the shared `ProgramInterface`. Ordinary cross-module
    calls read the callee's signature without waiting for its body, so mutually
    calling modules can run concurrently.
@@ -93,22 +120,31 @@ and newly requested specializations through the shared registry services.
 | --- | --- |
 | Driver | Session lifetime, one bounded worker pool, phase boundaries, joining, and linking |
 | ProgramInterface | Shared declaration/type registries, prepared names and scopes, completed constants, specialization requests, and published results |
-| Module task | Private AnalysisState, active scope stack, expression facts, temporary syntax, builders, and borrow-checker state |
+| Module task | Private AnalysisContext, active scope stack, expression facts, temporary syntax, builders, and borrow-checker state |
 | Native task | Private LLVM context, module, target state, and code-generation caches |
 
 Each worker receives a read-only view of the shared `ProgramInterface` and owns
-its `AnalysisState` and `SemanticUnitBuilder`. Do not share private state or put
+its `AnalysisContext` and `SemanticUnitBuilder`. Do not share private state or put
 a global mutex around it. Task state belongs to the logical task, not the
-operating-system thread. `AnalysisState` combines private data, lookup operations,
+operating-system thread. `AnalysisContext` combines private data, lookup operations,
 and scope guards; do not introduce a separate context wrapper.
 
 The initial `ProgramInterface` supplies the full prepared program interface:
 source and imported declaration contracts, types and layouts, completed constant
 results, and definition-site lookup environments. Workers read these shared
 records without making mutable local copies. Missing specializations and other
-late declarations use explicit reservation and publication services. The current
-broad `prepareProgramInterface()` access is a serial migration path, not permission
-for workers to mutate published records after dispatch.
+late declarations use explicit reservation and publication services.
+
+Keep one `SemanticAnalyzer` implementation for preparation and module analysis;
+do not add separate preparation, module, or checker orchestrator classes. Initial
+preparation and later checking must be separated by ownership and API access.
+The current serial pipeline closes initial preparation explicitly before body
+entry, and checking helpers cannot obtain the whole mutable interface through
+`AnalysisContext`. Completing the strict read-only handoff still requires removing
+mutable aliases from nominal views and prepared records and isolating late
+contract construction. A const reference and a runtime phase check alone do not
+provide that final guarantee. Module analyzers must eventually accept only the
+prepared read-only handle and controlled late-publication services.
 
 At the output boundary, each module produces a self-contained `SemanticUnit` for
 borrow checking and code generation. Its builder retains independent copies of
@@ -159,10 +195,10 @@ including incomplete work after failure. Retain the tree until dumping finishes.
 
 ### 1. Isolate construction and publish contracts
 
-Audit `ProgramInterface`, `AnalysisState`, `DeclarationRegistry`, `TypeRegistry`,
+Audit `ProgramInterface`, `AnalysisContext`, `DeclarationRegistry`, `TypeRegistry`,
 nominal frontend views, and `SemanticUnitBuilder`. Expression facts, active
 scope/file/class state, diagnostics, and phase tracking already belong to each
-`AnalysisState`; body construction belongs to its builder. Finish isolating
+`AnalysisContext`; body construction belongs to its builder. Finish isolating
 mutable syntax, unresolved inputs, and contract construction from shared
 preparation storage. Keep completed contracts and lookup data in
 `ProgramInterface`, with explicit services for publication.
@@ -174,9 +210,18 @@ adapter for existing consumers.
 
 **Serial isolation milestone completed:** collect two ordinary functions in
 separate modules, then construct and publish their bodies with separate
-`AnalysisState` objects and builders on one worker. Tests verify unchanged
+`AnalysisContext` objects and builders on one worker. Tests verify unchanged
 prepared signatures and independent expression facts, bodies, and scope positions.
 This does not complete immutable contract construction or concurrent publication.
+
+**Private function-record construction completed:** named functions, function
+templates, and intrinsics assemble their function records outside session
+storage. Publication copies completed contents before updating readiness, and
+the builder tracks successful construction only after publication. A regression
+test interrupts construction after a parameter is prepared and verifies that the
+registered function is unchanged and a corrected retry completes. This is a
+serial migration step: parameter records and unresolved inputs remain shared,
+and lambda and nominal contract construction still need isolation.
 
 ### 2. Implement concurrent registries and specialization coordination
 
@@ -185,7 +230,7 @@ publication, retained failure, and synchronized type interning. Extend the
 existing distinction between specialization signatures and queued bodies.
 
 The requesting task constructs a missing specialization contract inline in a
-private `AnalysisState` and builder, then publishes it before checking its body. A concurrent reader
+private `AnalysisContext` and builder, then publishes it before checking its body. A concurrent reader
 may wait for that contract only if its producer is already running; it must not
 wait for a queued producer behind blocked workers. Detect same-thread and
 cross-thread dependency cycles. `--jobs 1` performs this work without self-waits.

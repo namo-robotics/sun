@@ -119,7 +119,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   if (ctx_.expressionFacts().get(enumDef)) {
     return;
   }
-  ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
+  ctx_.registerDeclarationDefinitionScope(
       ctx_.declarationRegistry().getDeclarationId(enumDef),
       &ctx_.currentScope());
   validateEnumDeclaration(enumDef);
@@ -177,7 +177,7 @@ void EnumAnalyzer::validateEnumDeclaration(
   std::set<int64_t> seenValues;
   std::set<std::string> seenVariants;
   for (const auto& variant : enumDef.getVariants()) {
-    ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
+    ctx_.registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(variant.declaration),
         &ctx_.currentScope());
     validateNotReserved(variant.name, "Enum variant name", variant.location);
@@ -370,8 +370,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   // in that context, including literal byte views and numeric literals.
   if (auto expected =
           std::dynamic_pointer_cast<EnumType>(unwrapRef(expectedType));
-      expected && expected->sourceDeclaration(
-                      ctx_.prepareProgramInterface().declarationRegistry) ==
+      expected && expected->sourceDeclaration(ctx_.declarationRegistry()) ==
                       templateDeclaration) {
     ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
                                              expected);
@@ -444,9 +443,7 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   EnumType* expectedEnum = nullptr;
   if (expected && expected->isEnum()) {
     auto* et = static_cast<EnumType*>(expected.get());
-    if (et->sourceDeclaration(
-            ctx_.prepareProgramInterface().declarationRegistry) ==
-        genericEnum) {
+    if (et->sourceDeclaration(ctx_.declarationRegistry()) == genericEnum) {
       expectedEnum = et;
     }
   }
@@ -611,8 +608,7 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
         const auto genericEnum = ctx_.lookupGenericEnum(enumName);
         if (genericEnum) {
           if (genericEnum !=
-              enumType->sourceDeclaration(
-                  ctx_.prepareProgramInterface().declarationRegistry)) {
+              enumType->sourceDeclaration(ctx_.declarationRegistry())) {
             logAndThrowError("Pattern does not match discriminant enum '" +
                                  enumType->getDisplayName() + "'",
                              arm.pattern->getLocation());

@@ -1031,7 +1031,8 @@ std::vector<DeclarationId> DeclarationRegistry::getVariadicParameters(
 }
 
 void DeclarationRegistry::defineDeclaration(DeclarationId id,
-                                            const DeclarationRecord& record) {
+                                            const DeclarationRecord& record,
+                                            DeclarationState state) {
   auto& entry = entries_[getDeclarationPosition(id)];
   const auto key = getPersistentId(id);
   const auto bundleHash =
@@ -1178,7 +1179,7 @@ void DeclarationRegistry::defineDeclaration(DeclarationId id,
     entry.declaration->bundleHash = bundleHash;
   }
   entry.reservedPersistentId.reset();
-  entry.state = DeclarationState::Defined;
+  entry.state = state;
 }
 
 DeclarationId DeclarationRegistry::getSpecializationOrigin(

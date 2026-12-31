@@ -21,7 +21,7 @@
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
 #include "ast/variable_reference_ast.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -112,7 +112,7 @@ class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
   std::shared_ptr<ProgramInterface> results =
       std::make_shared<ProgramInterface>();
   SemanticAnalyzer analyzer{results};
-  AnalysisState& context = analyzer.state();
+  AnalysisContext& context = analyzer.state();
   BlockExprAST tree;
 
   /** Adds one already loaded bundle to the complete AST. */
@@ -544,7 +544,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
   auto* scope = context.lookupModuleScope(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
   ASSERT_NE(scope, nullptr);
-  AnalysisState::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   EXPECT_EQ(context.findTypeAlias("Scalar"), sun::types::Types::Int32());
 }
 
@@ -581,7 +581,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
   auto* scope = context.lookupModuleScope(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
   ASSERT_NE(scope, nullptr);
-  AnalysisState::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   const auto generic = context.lookupGenericFunction("retained");
   ASSERT_TRUE(generic);
   ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(

@@ -44,7 +44,7 @@
 #include "support/error.h"
 #include "support/source_file.h"
 
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::AnalysisContext;
 using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
@@ -374,7 +374,7 @@ class LibraryMetadataBuilder {
    * @param program Published declarations and types.
    * @param bundleHash Identity of the bundle being exported.
    */
-  LibraryMetadataBuilder(AnalysisState& context,
+  LibraryMetadataBuilder(AnalysisContext& context,
                          const program::SemanticUnit& program,
                          const std::string& bundleHash)
       : context_(context),
@@ -403,9 +403,9 @@ class LibraryMetadataBuilder {
   void collectBlock(const BlockExprAST& block, const std::string& path,
                     DeclarationId module, Visibility visibility) {
     for (const auto& statement : block.getBody()) {
-      AnalysisState::SourceFileGuard file(context_,
+      AnalysisContext::SourceFileGuard file(context_,
                                           statement->getSourceFileId());
-      AnalysisState::LocationGuard location(context_, statement->getLocation());
+      AnalysisContext::LocationGuard location(context_, statement->getLocation());
       if (statement->getType() == sun::ast::ASTNodeType::SOURCE_FILE) {
         collectBlock(static_cast<const BlockExprAST&>(*statement), path, module,
                      visibility);
@@ -427,7 +427,7 @@ class LibraryMetadataBuilder {
     if (!bundle.isOwnBundle()) {
       return;
     }
-    AnalysisState::ScopeSwitchGuard scope(
+    AnalysisContext::ScopeSwitchGuard scope(
         context_, context_.lookupModuleScope(bundle.getContentHash()));
     collectBlock(bundle.getBody(), "", {}, Visibility::Private);
   }
@@ -443,7 +443,7 @@ class LibraryMetadataBuilder {
     const auto id = declarations_.getDeclarationId(module);
     getModuleMetadata(path, id, module)
         .set_visibility(module.isPublic() ? pbc::PUBLIC : pbc::PRIVATE);
-    AnalysisState::ScopeSwitchGuard scope(
+    AnalysisContext::ScopeSwitchGuard scope(
         context_, &context_.currentScope().getModuleScope(module.getName()));
     collectBlock(module.getBody(), path, id, module.getVisibility());
   }
@@ -617,7 +617,7 @@ class LibraryMetadataBuilder {
               : std::string{};
   }
 
-  AnalysisState& context_;
+  AnalysisContext& context_;
   const DeclarationRegistry& declarations_;
   ExportRecords records_;
   ASTSerializer serializer_;
@@ -631,7 +631,7 @@ class LibraryMetadataBuilder {
 }  // namespace
 
 std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
-    const BlockExprAST& program, AnalysisState& context,
+    const BlockExprAST& program, AnalysisContext& context,
     const program::SemanticUnit& semanticUnit, const std::string& bundleHash) {
   return LibraryMetadataBuilder(context, semanticUnit, bundleHash)
       .build(program);

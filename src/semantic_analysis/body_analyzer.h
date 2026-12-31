@@ -1,6 +1,6 @@
 #pragma once
 
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -10,12 +10,12 @@ class SemanticAnalyzer;
 /** Check prepared statements and manage function-body scopes.
  */
 class BodyAnalyzer {
-  AnalysisState &ctx_;
+  AnalysisContext &ctx_;
   SemanticAnalyzer &sema_;
 
  public:
   /** Borrow the shared context and checking helpers. */
-  BodyAnalyzer(AnalysisState &context, SemanticAnalyzer &analyzer)
+  BodyAnalyzer(AnalysisContext &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
   /** Check a prepared block in source order. */

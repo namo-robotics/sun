@@ -2,8 +2,11 @@
  */
 #include "semantic_analysis/program_interface.h"
 
+#include "ast/block_expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "support/error.h"
 
@@ -34,6 +37,68 @@ ProgramInterface::ProgramInterface()
 }
 
 ProgramInterface::~ProgramInterface() = default;
+
+void ProgramInterface::prepareSourceModules(const ast::BlockExprAST& block) {
+  if (isDeclarationPreparationFinished()) {
+    logAndThrowError("Cannot index source modules after preparation");
+  }
+  std::vector<DeclarationId> modules;
+  std::map<DeclarationId, std::vector<SourceModuleFragment>> fragments;
+  /** Retain namespace boundaries without descending into callable bodies. */
+  const auto visit = [&](auto&& self, const ast::BlockExprAST& body,
+                         DeclarationId module, const ast::ExprAST* boundary,
+                         sun::support::SourceFileId file) -> void {
+    auto [entry, inserted] = fragments.try_emplace(module);
+    if (inserted) {
+      modules.push_back(module);
+    }
+    entry->second.push_back({&body, boundary, file});
+    for (const auto& expression : body.getBody()) {
+      const auto sourceFile =
+          expression->getSourceFileId() ? expression->getSourceFileId() : file;
+      if (expression->getType() == ast::ASTNodeType::SOURCE_FILE) {
+        self(self, static_cast<const ast::BlockExprAST&>(*expression), module,
+             expression.get(), sourceFile);
+      } else if (const auto* nested =
+                     dynamic_cast<const ast::ModuleAST*>(expression.get())) {
+        const auto id = declarationRegistry.getDeclarationId(*nested);
+        if (!id) {
+          logAndThrowError("Source module has no registered local ID");
+        }
+        self(self, nested->getBody(), id, nested, sourceFile);
+      } else if (const auto* moon =
+                     dynamic_cast<const ast::MoonScopeAST*>(expression.get());
+                 moon && moon->isOwnBundle()) {
+        const auto id = moon->getContentHash().empty()
+                            ? module
+                            : declarationRegistry.getDeclarationId(*moon);
+        self(self, moon->getBody(), id, moon, sourceFile);
+      }
+    }
+  };
+  visit(visit, block, getGlobalModuleId(), nullptr, block.getSourceFileId());
+  sourceModuleIds_ = std::move(modules);
+  sourceModules_ = std::move(fragments);
+}
+
+const std::vector<DeclarationId>& ProgramInterface::getSourceModuleIds() const {
+  if (!isDeclarationPreparationFinished()) {
+    logAndThrowError("Source modules require a prepared program interface");
+  }
+  return sourceModuleIds_;
+}
+
+const std::vector<SourceModuleFragment>&
+ProgramInterface::getSourceModuleFragments(DeclarationId module) const {
+  if (!isDeclarationPreparationFinished()) {
+    logAndThrowError("Source modules require a prepared program interface");
+  }
+  const auto found = sourceModules_.find(module);
+  if (found == sourceModules_.end()) {
+    logAndThrowError("Module local ID is not a prepared source module");
+  }
+  return found->second;
+}
 
 void ProgramInterface::finishDeclarationPreparation() {
   if (declarationRegistry.isRegistrationFrozen()) {

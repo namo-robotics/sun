@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
@@ -246,13 +246,13 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
     }
   )");
   auto results = std::make_shared<ProgramInterface>();
-  AnalysisState context(results);
+  AnalysisContext context(results);
   passes::DeclarationIdentityPass(*results).run(*tree);
   passes::DeclarationNamingPass(results->declarationNames).run(*tree);
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
 
-  AnalysisState::SourceFileGuard file(
+  AnalysisContext::SourceFileGuard file(
       context, tree->getBody().front()->getSourceFileId());
   ASSERT_NE(context.lookupModuleScope("declarations"), nullptr);
   context.enterModuleScope("declarations");
@@ -284,7 +284,7 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
  protected:
   std::shared_ptr<ProgramInterface> results =
       std::make_shared<ProgramInterface>();
-  AnalysisState context{results};
+  AnalysisContext context{results};
   std::unique_ptr<sun::ast::BlockExprAST> tree;
 
   /** Register source identities and optionally scope bindings.
@@ -320,14 +320,14 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   prepare("/** Local class template. */ class Box<T> {}", false);
   const auto file = tree->getSourceFileId();
   results->prepareFileScope(file);
-  AnalysisState::SourceFileGuard source(context, file);
+  AnalysisContext::SourceFileGuard source(context, file);
   context.createAndEnterScope();
   passes::TypeRegistrationPass(context).run(*tree);
   const auto box = context.lookupGenericClass("Box");
   ASSERT_TRUE(box);
   context.exitScope();
 
-  AnalysisState reader(results);
+  AnalysisContext reader(results);
   reader.createAndEnterScope();
   EXPECT_FALSE(reader.lookupGenericClass("Box"));
   reader.currentScope().registerTypeDeclaration("SelectedBox", box, "class",
@@ -415,7 +415,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
-  AnalysisState::ScopeSwitchGuard scope(context, &another);
+  AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto binding = lookup("Item");
   ASSERT_TRUE(binding);
   EXPECT_EQ(binding->definitionScope,
@@ -448,7 +448,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
-  AnalysisState::ScopeSwitchGuard scope(context, &another);
+  AnalysisContext::ScopeSwitchGuard scope(context, &another);
   const auto pending = lookup("Number");
   ASSERT_TRUE(pending);
   ASSERT_NE(pending->syntax, nullptr);
@@ -456,7 +456,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
             &results->getModuleFragment(original->getEnclosingModuleId(),
                                         pending->syntax->getSourceFileId()));
   SemanticAnalyzer requester(results);
-  AnalysisState::ScopeSwitchGuard requestScope(requester.state(), &another);
+  AnalysisContext::ScopeSwitchGuard requestScope(requester.state(), &another);
   EXPECT_EQ(requester.declarations().resolveTypeAlias("Number"),
             sun::types::Types::Int32());
   EXPECT_EQ(&requester.state().currentScope(), &another);
@@ -530,11 +530,11 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   UsingBinding binding("LocalItem", source, "Item");
   results->prepareFileScope(1);
   {
-    AnalysisState::SourceFileGuard file(context, 1);
+    AnalysisContext::SourceFileGuard file(context, 1);
     context.addUsingBinding(binding);
   }
   EXPECT_FALSE(lookup("LocalItem"));
-  AnalysisState::SourceFileGuard file(context, 1);
+  AnalysisContext::SourceFileGuard file(context, 1);
   const auto found = lookup("LocalItem");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Class);

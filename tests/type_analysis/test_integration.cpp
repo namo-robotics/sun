@@ -9,7 +9,7 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/nodes/call_node.h"
@@ -182,7 +182,7 @@ TEST(TypeAnalysis_Integration, ReplacementBuilderPreservesTypeFailure) {
   using namespace sun::semantic_analysis;
   using namespace sun::semantic_analysis::program;
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   TypeId failed;
   {
     SemanticUnitBuilder builder(context);

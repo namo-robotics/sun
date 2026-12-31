@@ -6,7 +6,7 @@
 
 /** Resolves declarations and checks the meaning of Sun programs. */
 namespace sun::semantic_analysis {
-class AnalysisState;
+class AnalysisContext;
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace passes {
@@ -14,11 +14,11 @@ namespace passes {
 /** Validate exact import requirements after every bundle record is registered.
  */
 class ImportDependencyValidationPass {
-  AnalysisState& context_;
+  AnalysisContext& context_;
 
  public:
   /** Borrow the analysis session's context. */
-  explicit ImportDependencyValidationPass(AnalysisState& context)
+  explicit ImportDependencyValidationPass(AnalysisContext& context)
       : context_(context) {}
 
   /** Validate exact import requirements after every bundle record is

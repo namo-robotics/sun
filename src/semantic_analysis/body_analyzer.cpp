@@ -798,7 +798,7 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
 
   sema_.requireBodyAnalysisAllowed(func);
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
-  AnalysisState::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.programInterface().getDeclarationParameterScope(declaration));
   DefinitionGuard definition(ctx_.declarationRegistry(), declaration,
                              sema_.builder().constructionEnabled());
@@ -847,7 +847,7 @@ bool BodyAnalyzer::requiresFunctionBodyAnalysis(
                        func.getLocation());
     }
     if (func.isCExtern()) {
-      validateExternSignature(ctx_.prepareProgramInterface(), func);
+      validateExternSignature(ctx_.programInterface(), func);
     }
     return false;
   }
@@ -936,8 +936,7 @@ void BodyAnalyzer::enterGenericParameterScope(const PrototypeAST& proto) {
   for (size_t index = 0; index < parameters.size(); ++index) {
     names.push_back(parameters[index].name);
     types.push_back(sun::semantic_analysis::makeTypeParameter(
-        parameters[index], ctx_.prepareProgramInterface().declarationRegistry,
-        parameterIds.at(index)));
+        parameters[index], ctx_.declarationRegistry(), parameterIds.at(index)));
   }
   ctx_.enterTypeParamScope(names, types);
 }
@@ -952,8 +951,7 @@ void BodyAnalyzer::declareParameters(const PrototypeAST& proto,
        {&parameters, &variadicParameters, &identity.getTypeParameters(),
         &identity.getLifetimeParameters()}) {
     for (const auto id : *ids) {
-      ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
-          id, &ctx_.currentScope());
+      ctx_.registerDeclarationDefinitionScope(id, &ctx_.currentScope());
     }
   }
   // Declare parameters
@@ -998,7 +996,7 @@ void BodyAnalyzer::analyzeFunctionStatements(
 void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   sema_.requireBodyAnalysisAllowed(lambda);
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
-  AnalysisState::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.programInterface().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(lambda)));
 
@@ -1031,10 +1029,10 @@ void BodyAnalyzer::analyzeMethodBody(
     sun::ast::FunctionAST& methodFunc,
     std::shared_ptr<sun::types::ClassType> classType) {
   sema_.requireBodyAnalysisAllowed(methodFunc);
-  AnalysisState::ScopeSwitchGuard parameters(
+  AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.programInterface().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(methodFunc)));
-  AnalysisState::SourceFileGuard sourceFile(ctx_, methodFunc.getSourceFileId());
+  AnalysisContext::SourceFileGuard sourceFile(ctx_, methodFunc.getSourceFileId());
   // Set class context for member access through this.
   auto savedClass = ctx_.getCurrentClass();
   if (classType) {

@@ -26,6 +26,11 @@
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/program_interface.h"
 
+/** Supplies private evaluation facts and controlled constant publication. */
+namespace sun::semantic_analysis {
+class AnalysisContext;
+}
+
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
 
@@ -44,7 +49,10 @@ class ConstantEvaluator {
   /** A program's file-scope variables, in the order startup runs them. */
   using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
   // Finds the node that declares a variable an initializer reads.
-  ProgramInterface& analysis_;
+  const ProgramInterface& analysis_;
+  /** Publishes completed decisions through the state's constant cache service.
+   */
+  AnalysisContext& state_;
   const DeclarationRegistry& declarations_;
   const ExpressionFacts& expressionFacts_;
   // The first obstacle met while evaluating the current initializer.
@@ -63,22 +71,15 @@ class ConstantEvaluator {
   std::vector<const sun::ast::VariableCreationAST*> deciding_;
 
  public:
-  /**
-   * Evaluate constants using the requesting context's checking decisions.
-   * For example, prerequisite body checks populate the same facts read here.
-   * @param analysis Session supplying syntax and cached initialization results;
-   * must outlive this evaluator.
-   * @param expressionFacts Checked expression decisions; must outlive this
-   * evaluator. Prerequisite checking may populate them through prepareBody.
+  /** Evaluate using private facts and the state's constant publication service.
+   * For example, body checking can cache a global without reopening interface
+   * preparation.
+   * @param state Requesting state, which must outlive this evaluator.
    * @param prepareBody Optional synchronous prerequisite body checker.
    */
-  ConstantEvaluator(
-      ProgramInterface& analysis, const ExpressionFacts& expressionFacts,
-      std::function<void(const sun::ast::FunctionAST&)> prepareBody = {})
-      : analysis_(analysis),
-        declarations_(analysis.declarationRegistry),
-        expressionFacts_(expressionFacts),
-        prepareBody_(std::move(prepareBody)) {}
+  explicit ConstantEvaluator(
+      AnalysisContext& state,
+      std::function<void(const sun::ast::FunctionAST&)> prepareBody = {});
 
   /**
    * Decides every file-scope variable in the block, in source order, looking

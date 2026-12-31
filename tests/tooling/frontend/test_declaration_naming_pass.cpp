@@ -19,7 +19,7 @@
 #include "ast/variable_creation_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
@@ -168,7 +168,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   const auto& local =
       static_cast<const sun::ast::VariableCreationAST&>(*body.getBody()[1]);
   EXPECT_FALSE(declarationNames.hasName(choice));
-  sun::semantic_analysis::AnalysisState context(
+  sun::semantic_analysis::AnalysisContext context(
       std::make_shared<ProgramInterface>());
   context.enterFunctionScope("work(i32)",
                              sun::semantic_analysis::QualifiedName({}, "work"));

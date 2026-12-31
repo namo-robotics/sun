@@ -1,6 +1,6 @@
 /** @file Navigates session-owned scopes using private worker state. */
 
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 
 #include <algorithm>
 #include <cassert>
@@ -20,6 +20,7 @@
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
+#include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/qualified_name.h"
@@ -47,7 +48,7 @@ using sun::semantic_analysis::moduleRef;
 
 // isLibraryScope() is provided by lexical_scope.h
 
-AnalysisState::AnalysisState(std::shared_ptr<ProgramInterface> programInterface)
+AnalysisContext::AnalysisContext(std::shared_ptr<ProgramInterface> programInterface)
     : programInterface_(std::move(programInterface)) {
   if (!programInterface_) {
     logAndThrowError("Analysis state requires a program interface");
@@ -56,8 +57,106 @@ AnalysisState::AnalysisState(std::shared_ptr<ProgramInterface> programInterface)
   registerBuiltinFunctions();
 }
 
-AnalysisState::DeclarationScopeGuard::DeclarationScopeGuard(
-    AnalysisState& context, DeclarationId declaration)
+ProgramInterface& AnalysisContext::prepareProgramInterface() {
+  if (programInterface_->isDeclarationPreparationFinished()) {
+    logAndThrowError("Program interface preparation is already finished");
+  }
+  return *programInterface_;
+}
+
+const ProgramInterface& AnalysisContext::finishDeclarationPreparation() {
+  programInterface_->finishDeclarationPreparation();
+  return *programInterface_;
+}
+
+void AnalysisContext::registerGeneratedDeclarations(
+    const ast::ExprAST& expression, DeclarationId owner,
+    const ast::ExprAST* origin) {
+  passes::DeclarationIdentityPass(*programInterface_)
+      .run(expression, owner,
+           owner ? declarationRegistry().getDeclarationRecord(owner).module
+                 : DeclarationId{},
+           origin);
+}
+
+void AnalysisContext::bindDeclarationParameterScope(DeclarationId id,
+                                                  ParameterScope& scope) {
+  declarationRegistry().getDeclarationRecord(id);
+  auto& construction = programInterface_->declarations[id];
+  if (construction.parameterScope && construction.parameterScope != &scope) {
+    logAndThrowError("Cannot replace a declaration's parameter scope");
+  }
+  construction.parameterScope = &scope;
+}
+
+void AnalysisContext::completeCallablePreparation(DeclarationId id) {
+  programInterface_->pendingCallables.erase(id);
+}
+
+void AnalysisContext::cacheTypeDeclaration(DeclarationId id,
+                                         sun::types::TypePtr type) {
+  declarationRegistry().getDeclarationRecord(id);
+  const auto [entry, inserted] =
+      programInterface_->preparedTypeDeclarations.try_emplace(id, type);
+  if (!inserted && !entry->second->equals(*type)) {
+    logAndThrowError("Cannot replace a prepared type declaration");
+  }
+}
+
+void AnalysisContext::registerDeclarationDefinitionScope(DeclarationId id,
+                                                       LexicalScope* scope) {
+  programInterface_->registerDeclarationDefinitionScope(id, scope);
+}
+
+void AnalysisContext::bindDeclarationSyntax(DeclarationId id,
+                                          const ast::ExprAST* syntax) {
+  programInterface_->bindDeclarationSyntax(id, syntax);
+}
+
+ParameterScope* AnalysisContext::prepareDeclarationParameterScope(
+    DeclarationId id) {
+  return programInterface_->prepareDeclarationParameterScope(id);
+}
+
+void AnalysisContext::setCallableParamTypes(
+    DeclarationId id, std::vector<sun::types::TypePtr> types) {
+  programInterface_->setCallableParamTypes(id, std::move(types));
+}
+
+void AnalysisContext::setCallableReturnType(DeclarationId id,
+                                          sun::types::TypePtr type) {
+  programInterface_->setCallableReturnType(id, std::move(type));
+}
+
+void AnalysisContext::setCallableVariadicTypes(
+    DeclarationId id, std::vector<sun::types::TypePtr> types) {
+  programInterface_->setCallableVariadicTypes(id, std::move(types));
+}
+
+void AnalysisContext::setCallableCaptures(DeclarationId id,
+                                        const std::vector<Capture>& captures) {
+  programInterface_->setCallableCaptures(id, captures);
+}
+
+bool AnalysisContext::beginClassShapePreparation(DeclarationId id) {
+  return programInterface_->beginClassShapePreparation(id);
+}
+
+void AnalysisContext::completeClassShapePreparation(DeclarationId id) {
+  programInterface_->completeClassShapePreparation(id);
+}
+
+void AnalysisContext::failClassShapePreparation(DeclarationId id) {
+  programInterface_->failClassShapePreparation(id);
+}
+
+const constants::GlobalInitRecord& AnalysisContext::cacheGlobalInitializer(
+    const ast::ExprAST& global, constants::GlobalInitRecord record) {
+  return programInterface_->cacheGlobalInitializer(global, std::move(record));
+}
+
+AnalysisContext::DeclarationScopeGuard::DeclarationScopeGuard(
+    AnalysisContext& context, DeclarationId declaration)
     : scope_(context, context.programInterface().getDeclarationDefinitionScope(
                           declaration)),
       file_(context,
@@ -65,7 +164,7 @@ AnalysisState::DeclarationScopeGuard::DeclarationScopeGuard(
                 ? context.getDeclarationSyntax(declaration)->getSourceFileId()
                 : 0) {}
 
-void AnalysisState::declareVariable(const std::string& name, TypePtr type,
+void AnalysisContext::declareVariable(const std::string& name, TypePtr type,
                                     bool isParam, bool isConst,
                                     DeclarationId declarationId,
                                     std::optional<CaptureKind> captureKind,
@@ -75,12 +174,11 @@ void AnalysisState::declareVariable(const std::string& name, TypePtr type,
   if (declarationId && !programInterface()
                             .getDeclarationConstruction(declarationId)
                             .definitionScope) {
-    prepareProgramInterface().registerDeclarationDefinitionScope(
-        declarationId, &currentScope());
+    registerDeclarationDefinitionScope(declarationId, &currentScope());
   }
 }
 
-std::optional<SourceLocation> AnalysisState::currentLocation() const {
+std::optional<SourceLocation> AnalysisContext::currentLocation() const {
   if (locationStack_.empty()) {
     return std::nullopt;
   }
@@ -91,7 +189,7 @@ std::optional<SourceLocation> AnalysisState::currentLocation() const {
 // Scope navigation
 // -------------------------------------------------------------------
 
-ParameterScope& AnalysisState::enterTypeParamScope(
+ParameterScope& AnalysisContext::enterTypeParamScope(
     const std::vector<std::string>& params, const std::vector<TypePtr>& args) {
   createAndEnterScope(ScopeType::Parameters);
   auto& scope = *currentScope().asParameters();
@@ -99,23 +197,30 @@ ParameterScope& AnalysisState::enterTypeParamScope(
   return scope;
 }
 
-LexicalScope& AnalysisState::prepareScopeForFile(SourceFileId file) {
+LexicalScope& AnalysisContext::prepareScopeForFile(SourceFileId file) {
   auto& scope = currentScope();
   if (!file || scope.getSourceFileId() == file) {
     return scope;
   }
   switch (scope.getType()) {
     case ScopeType::Module:
+      if (programInterface_->isDeclarationPreparationFinished()) {
+        return programInterface().getModuleFragment(
+            static_cast<ModuleScope&>(scope).declarationId, file);
+      }
       return prepareProgramInterface().prepareModuleFragment(scope, file);
     case ScopeType::File:
     case ScopeType::Global:
+      if (programInterface_->isDeclarationPreparationFinished()) {
+        return programInterface().getFileScope(file);
+      }
       return prepareProgramInterface().prepareFileScope(file);
     default:
       logAndThrowError("Source-file preparation requires a namespace scope");
   }
 }
 
-void AnalysisState::selectSourceFile(SourceFileId file) {
+void AnalysisContext::selectSourceFile(SourceFileId file) {
   if (currentScope_->getSourceFileId() == file) {
     return;
   }
@@ -133,7 +238,7 @@ void AnalysisState::selectSourceFile(SourceFileId file) {
   }
 }
 
-void AnalysisState::enterScope(LexicalScope& scope) {
+void AnalysisContext::enterScope(LexicalScope& scope) {
   if (scope.getType() == ScopeType::Global) {
     currentScope_ = &programInterface().getFileScope(sourceFileId_);
   } else {
@@ -141,7 +246,7 @@ void AnalysisState::enterScope(LexicalScope& scope) {
   }
 }
 
-void AnalysisState::createAndEnterScope(ScopeType type) {
+void AnalysisContext::createAndEnterScope(ScopeType type) {
   std::shared_ptr<LexicalScope> child;
   switch (type) {
     case ScopeType::Global:
@@ -175,15 +280,15 @@ void AnalysisState::createAndEnterScope(ScopeType type) {
   currentScope_ = child.get();
 }
 
-void AnalysisState::enterModuleScope(const std::string& moduleName) {
+void AnalysisContext::enterModuleScope(const std::string& moduleName) {
   enterScope(currentScope().getModuleScope(moduleName));
 }
 
-void AnalysisState::enterOrCreateModuleScope(const std::string& moduleName) {
+void AnalysisContext::enterOrCreateModuleScope(const std::string& moduleName) {
   enterScope(currentScope().declareModule(moduleName));
 }
 
-void AnalysisState::enterClassScope(const QualifiedName& className) {
+void AnalysisContext::enterClassScope(const QualifiedName& className) {
   auto classScope =
       std::make_shared<ClassScope>(declarationRegistry(), *types());
   classScope->classBaseName = className.baseName;
@@ -194,7 +299,7 @@ void AnalysisState::enterClassScope(const QualifiedName& className) {
   currentScope_ = classScope.get();
 }
 
-void AnalysisState::enterInterfaceScope(const QualifiedName& interfaceName) {
+void AnalysisContext::enterInterfaceScope(const QualifiedName& interfaceName) {
   auto ifaceScope =
       std::make_shared<InterfaceScope>(declarationRegistry(), *types());
   ifaceScope->interfaceBaseName = interfaceName.baseName;
@@ -205,7 +310,7 @@ void AnalysisState::enterInterfaceScope(const QualifiedName& interfaceName) {
   currentScope_ = ifaceScope.get();
 }
 
-void AnalysisState::enterFunctionScope(const std::string& funcSig,
+void AnalysisContext::enterFunctionScope(const std::string& funcSig,
                                        const QualifiedName& funcName,
                                        bool canThrow, TypePtr returnType,
                                        bool isGenericSpecialization) {
@@ -227,7 +332,7 @@ void AnalysisState::enterFunctionScope(const std::string& funcSig,
   currentScope_ = funcScope.get();
 }
 
-TypePtr AnalysisState::currentFunctionReturnType() const {
+TypePtr AnalysisContext::currentFunctionReturnType() const {
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (s->getType() == ScopeType::Function) {
       return static_cast<const FunctionScope*>(s)->functionReturnType;
@@ -236,28 +341,28 @@ TypePtr AnalysisState::currentFunctionReturnType() const {
   return nullptr;
 }
 
-void AnalysisState::exitScope() {
+void AnalysisContext::exitScope() {
   if (currentScope_->parent) {
     currentScope_ = currentScope_->parent;
   }
 }
 
-std::vector<std::string> AnalysisState::getCurrentScopePath() const {
+std::vector<std::string> AnalysisContext::getCurrentScopePath() const {
   return currentScope().getCurrentScopePath();
 }
 
-bool AnalysisState::isInUnsafeBlock() const {
+bool AnalysisContext::isInUnsafeBlock() const {
   return currentScope_ && currentScope_->inUnsafeContext;
 }
 
-void AnalysisState::enterUnsafeBlock() {
+void AnalysisContext::enterUnsafeBlock() {
   if (currentScope_) {
     currentScope_->unsafeBlockDepth++;
     currentScope_->inUnsafeContext = true;
   }
 }
 
-void AnalysisState::exitUnsafeBlock() {
+void AnalysisContext::exitUnsafeBlock() {
   if (currentScope_ && currentScope_->unsafeBlockDepth > 0) {
     currentScope_->unsafeBlockDepth--;
     if (currentScope_->unsafeBlockDepth == 0) {
@@ -271,11 +376,11 @@ void AnalysisState::exitUnsafeBlock() {
   }
 }
 
-bool AnalysisState::isModuleName(const std::string& name) const {
+bool AnalysisContext::isModuleName(const std::string& name) const {
   return currentScope_->isModuleName(name);
 }
 
-LexicalScope* AnalysisState::lookupModuleScope(
+LexicalScope* AnalysisContext::lookupModuleScope(
     const std::string& dotPath) const {
   if (!currentScope_) {
     return nullptr;
@@ -283,7 +388,7 @@ LexicalScope* AnalysisState::lookupModuleScope(
   return currentScope_->lookupModuleScope(dotPath);
 }
 
-std::vector<UsingStatementInfo> AnalysisState::getActiveUsingStatements()
+std::vector<UsingStatementInfo> AnalysisContext::getActiveUsingStatements()
     const {
   return currentScope_->getActiveUsingStatements();
 }
@@ -294,7 +399,7 @@ std::vector<UsingStatementInfo> AnalysisState::getActiveUsingStatements()
 // Throws on ambiguity (same name in multiple library scopes)
 // -------------------------------------------------------------------
 
-SymbolMatch AnalysisState::findSymbolInModule(
+SymbolMatch AnalysisContext::findSymbolInModule(
     const std::string& modulePath, const std::string& name,
     SymbolKind filterKind, const std::vector<TypePtr>* argTypes) const {
   // Get visible module path for searching across all matching scopes
@@ -546,12 +651,12 @@ SymbolMatch AnalysisState::findSymbolInModule(
 // Type narrowing (from _is<T> type guards)
 // -------------------------------------------------------------------
 
-void AnalysisState::narrowVariable(const std::string& varName,
+void AnalysisContext::narrowVariable(const std::string& varName,
                                    TypePtr narrowedType) {
   currentScope_->narrowedTypes[varName] = std::move(narrowedType);
 }
 
-TypePtr AnalysisState::getNarrowedType(const std::string& varName,
+TypePtr AnalysisContext::getNarrowedType(const std::string& varName,
                                        TypePtr originalType) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
@@ -567,17 +672,17 @@ TypePtr AnalysisState::getNarrowedType(const std::string& varName,
 // Function registration
 // -------------------------------------------------------------------
 
-DeclarationId AnalysisState::lookupGenericFunction(
+DeclarationId AnalysisContext::lookupGenericFunction(
     const std::string& name) const {
   return currentScope_->lookupGenericFunction(*this, name);
 }
 
-std::vector<DeclarationId> AnalysisState::getAllFunctions(
+std::vector<DeclarationId> AnalysisContext::getAllFunctions(
     const std::string& name) const {
   return currentScope_->getAllFunctions(*this, name);
 }
 
-std::optional<DeclarationId> AnalysisState::lookupFunction(
+std::optional<DeclarationId> AnalysisContext::lookupFunction(
     const std::string& name, const std::vector<FunctionArgumentType>& argTypes,
     std::optional<SourceLocation> loc) const {
   return currentScope_->lookupFunction(*this, name, argTypes, loc);
@@ -587,7 +692,7 @@ std::optional<DeclarationId> AnalysisState::lookupFunction(
 // Builtin function registration
 // -------------------------------------------------------------------
 
-CallableInputs AnalysisState::readCallable(DeclarationId id) const {
+CallableInputs AnalysisContext::readCallable(DeclarationId id) const {
   auto signature = programInterface().getCallableSignature(id);
   const auto owner = declarationRegistry().getDeclarationRecord(id).owner;
   if (owner &&
@@ -598,7 +703,7 @@ CallableInputs AnalysisState::readCallable(DeclarationId id) const {
   return signature;
 }
 
-void AnalysisState::registerBuiltinFunctions() {
+void AnalysisContext::registerBuiltinFunctions() {
   for (const auto* proto : sun::intrinsics::intrinsicDeclarations()) {
     if (declarationRegistry().getDeclarationId(*proto)) {
       continue;
@@ -608,8 +713,7 @@ void AnalysisState::registerBuiltinFunctions() {
     declarationRegistry().setDeclarationId(*proto, declaration);
     prepareProgramInterface().declarations[declaration].intrinsicPrototype =
         proto;
-    prepareProgramInterface().registerDeclarationDefinitionScope(
-        declaration, &currentScope());
+    registerDeclarationDefinitionScope(declaration, &currentScope());
     declarationNames().setName(*proto, QualifiedName({}, proto->getName()));
     if (proto->isGeneric()) {
       currentScope().declareGenericFunction(proto->getName(), declaration);
@@ -631,11 +735,11 @@ void AnalysisState::registerBuiltinFunctions() {
 // Namespace-qualified symbols (separate from scope-based lookup)
 // -------------------------------------------------------------------
 
-const VariableInfo* AnalysisState::lookupVariable(const std::string& name) {
+const VariableInfo* AnalysisContext::lookupVariable(const std::string& name) {
   return currentScope().lookupVariable(name, currentLocation());
 }
 
-const VariableInfo* AnalysisState::lookupQualifiedVariable(
+const VariableInfo* AnalysisContext::lookupQualifiedVariable(
     const QualifiedName& qualifiedName) {
   return currentScope().lookupQualifiedVariable(qualifiedName,
                                                 currentLocation());
@@ -643,7 +747,7 @@ const VariableInfo* AnalysisState::lookupQualifiedVariable(
 
 // Helper: Get the full module path including library scope hashes
 // e.g., "b" -> "$hash$.b" if b is inside a library scope
-std::string AnalysisState::getFullModulePath(
+std::string AnalysisContext::getFullModulePath(
     const std::string& visiblePath) const {
   if (auto* scope = lookupModuleScope(visiblePath)) {
     return QualifiedName(scope->scopePath, "").scopePathString();
@@ -651,67 +755,67 @@ std::string AnalysisState::getFullModulePath(
   return visiblePath;
 }
 
-DeclarationId AnalysisState::lookupQualifiedFunction(
+DeclarationId AnalysisContext::lookupQualifiedFunction(
     const std::string& qualifiedName) const {
   return currentScope_->lookupQualifiedFunction(*this, qualifiedName);
 }
 
-QualifiedName AnalysisState::resolveNameWithUsings(
+QualifiedName AnalysisContext::resolveNameWithUsings(
     const std::string& name) const {
   return currentScope_->resolveNameWithUsings(*this, name);
 }
 
-void AnalysisState::addUsingStatement(const UsingStatementInfo& statement) {
+void AnalysisContext::addUsingStatement(const UsingStatementInfo& statement) {
   currentScope().addUsingStatement(statement);
 }
 
-void AnalysisState::addUsingBinding(const UsingBinding& binding) {
+void AnalysisContext::addUsingBinding(const UsingBinding& binding) {
   currentScope().addUsingBinding(binding);
 }
 
-std::shared_ptr<ClassType> AnalysisState::lookupClass(
+std::shared_ptr<ClassType> AnalysisContext::lookupClass(
     const std::string& name) const {
   return currentScope_->lookupClass(*this, name);
 }
 
-void AnalysisState::setCurrentClass(std::shared_ptr<ClassType> classType) {
+void AnalysisContext::setCurrentClass(std::shared_ptr<ClassType> classType) {
   currentClass_ = std::move(classType);
 }
 
-std::shared_ptr<ClassType> AnalysisState::getCurrentClass() const {
+std::shared_ptr<ClassType> AnalysisContext::getCurrentClass() const {
   return currentClass_;
 }
 
-DeclarationId AnalysisState::lookupGenericClass(const std::string& name) const {
+DeclarationId AnalysisContext::lookupGenericClass(const std::string& name) const {
   return currentScope_->lookupGenericClass(*this, name);
 }
 
-DeclarationId AnalysisState::lookupGenericClass(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericClass(DeclarationId id) const {
   return programInterface().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Class)
              ? id
              : DeclarationId{};
 }
 
-DeclarationId AnalysisState::lookupGenericInterface(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericInterface(DeclarationId id) const {
   return programInterface().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Interface)
              ? id
              : DeclarationId{};
 }
 
-DeclarationId AnalysisState::lookupGenericEnum(DeclarationId id) const {
+DeclarationId AnalysisContext::lookupGenericEnum(DeclarationId id) const {
   return programInterface().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Enum)
              ? id
              : DeclarationId{};
 }
 
-TypePtr AnalysisState::findTypeParameter(const std::string& name) const {
+TypePtr AnalysisContext::findTypeParameter(const std::string& name) const {
   return currentScope().findTypeParameter(name);
 }
 
-TypePtr AnalysisState::findTypeAlias(const std::string& name) const {
+TypePtr AnalysisContext::findTypeAlias(const std::string& name) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (const auto id = s->findTypeAliasDeclaration(name)) {
@@ -724,37 +828,37 @@ TypePtr AnalysisState::findTypeAlias(const std::string& name) const {
   return nullptr;
 }
 
-std::shared_ptr<InterfaceType> AnalysisState::lookupInterface(
+std::shared_ptr<InterfaceType> AnalysisContext::lookupInterface(
     const std::string& name) const {
   return currentScope_->lookupInterface(*this, name);
 }
 
-DeclarationId AnalysisState::lookupGenericInterface(
+DeclarationId AnalysisContext::lookupGenericInterface(
     const std::string& name) const {
   return currentScope_->lookupGenericInterface(*this, name);
 }
 
-std::shared_ptr<sun::types::EnumType> AnalysisState::lookupEnum(
+std::shared_ptr<sun::types::EnumType> AnalysisContext::lookupEnum(
     const std::string& name) const {
   return currentScope_->lookupEnum(*this, name);
 }
 
-DeclarationId AnalysisState::lookupGenericEnum(const std::string& name) const {
+DeclarationId AnalysisContext::lookupGenericEnum(const std::string& name) const {
   return currentScope_->lookupGenericEnum(*this, name);
 }
 
-DeclarationId AnalysisState::currentModuleId() const {
+DeclarationId AnalysisContext::currentModuleId() const {
   return currentScope_->getEnclosingModuleId();
 }
 
-void AnalysisState::denyAccess(
+void AnalysisContext::denyAccess(
     const sun::semantic_analysis::ItemRef& item) const {
   auto loc = currentLocation();
   sun::support::logSemanticError(
       sun::semantic_analysis::denialMessage(item, declarationRegistry()), loc);
 }
 
-const sun::types::ClassField* AnalysisState::accessibleField(
+const sun::types::ClassField* AnalysisContext::accessibleField(
     const ClassType& cls, const std::string& name,
     const SourceLocation& loc) const {
   const auto* f = cls.getField(name);
@@ -764,7 +868,7 @@ const sun::types::ClassField* AnalysisState::accessibleField(
   return f;
 }
 
-const sun::types::ClassMethod* AnalysisState::accessibleMethod(
+const sun::types::ClassMethod* AnalysisContext::accessibleMethod(
     const ClassType& cls, const std::string& name,
     const SourceLocation& loc) const {
   const auto* m = cls.getMethod(name);
@@ -774,7 +878,7 @@ const sun::types::ClassMethod* AnalysisState::accessibleMethod(
   return m;
 }
 
-const sun::types::ClassMethod* AnalysisState::accessibleMethodForArgs(
+const sun::types::ClassMethod* AnalysisContext::accessibleMethodForArgs(
     const ClassType& cls, const std::string& name,
     const std::vector<TypePtr>& argTypes, const SourceLocation& loc) const {
   const auto* m = cls.getMethodForArgs(name, argTypes);
@@ -784,7 +888,7 @@ const sun::types::ClassMethod* AnalysisState::accessibleMethodForArgs(
   return m;
 }
 
-const sun::types::InterfaceField* AnalysisState::accessibleField(
+const sun::types::InterfaceField* AnalysisContext::accessibleField(
     const InterfaceType& iface, const std::string& name,
     const SourceLocation& loc) const {
   const auto* f = iface.getField(name);
@@ -794,7 +898,7 @@ const sun::types::InterfaceField* AnalysisState::accessibleField(
   return f;
 }
 
-const sun::types::InterfaceMethod* AnalysisState::accessibleMethod(
+const sun::types::InterfaceMethod* AnalysisContext::accessibleMethod(
     const InterfaceType& iface, const std::string& name,
     const SourceLocation& loc) const {
   const auto* m = iface.getMethod(name);
@@ -804,7 +908,7 @@ const sun::types::InterfaceMethod* AnalysisState::accessibleMethod(
   return m;
 }
 
-void AnalysisState::requireModuleAccessible(const LexicalScope& moduleScope,
+void AnalysisContext::requireModuleAccessible(const LexicalScope& moduleScope,
                                             const SourceLocation& loc) const {
   for (auto* s = &moduleScope; s && s->getType() == ScopeType::Module;
        s = s->parent) {
@@ -815,7 +919,7 @@ void AnalysisState::requireModuleAccessible(const LexicalScope& moduleScope,
   }
 }
 
-LexicalScope* AnalysisState::lookupModuleScope(DeclarationId id) const {
+LexicalScope* AnalysisContext::lookupModuleScope(DeclarationId id) const {
   if (!id) {
     logAndThrowError(
         "Imported module identity is missing; import the required exact "
@@ -834,7 +938,7 @@ LexicalScope* AnalysisState::lookupModuleScope(DeclarationId id) const {
   return result;
 }
 
-DeclarationId AnalysisState::requireDeclaration(
+DeclarationId AnalysisContext::requireDeclaration(
     const sun::semantic_analysis::PersistentDeclarationId& key,
     const std::string& exporter,
     std::optional<sun::types::Type::Kind> expectedKind,

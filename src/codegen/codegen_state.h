@@ -13,8 +13,8 @@
 //                               emitter currently is.
 //
 // Every codegen component takes CodegenState by reference, the way every
-// semantic component takes AnalysisState
-// (semantic_analysis/analysis_state.h). The state answers only positional
+// semantic component takes AnalysisContext
+// (semantic_analysis/analysis_context.h). The state answers only positional
 // questions: what module is being built, what function is being written, what
 // `this` means right now. It never walks the AST — that needs CodegenVisitor,
 // which depends on this and not the other way round.

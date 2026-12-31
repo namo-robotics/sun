@@ -27,6 +27,17 @@ struct FileScope;
 struct ModuleScope;
 struct ParameterScope;
 
+/** One source fragment belonging directly to a logical module.
+ * For example, reopened App declarations in two files retain separate bodies
+ * and file environments while sharing App's module local ID. Syntax is borrowed
+ * from the driver's retained program tree.
+ */
+struct SourceModuleFragment {
+  const ast::BlockExprAST* body = nullptr;
+  const ast::ExprAST* boundary = nullptr;
+  sun::support::SourceFileId sourceFile = 0;
+};
+
 /** Frontend progress for a class's fields and explicit method signatures.
  * Ready describes the shape only; conformance and bodies may still be pending.
  * This state belongs to frontend construction data, not a published record. */
@@ -62,9 +73,10 @@ struct DeclarationConstructionData {
 
 /** Owns contracts and definition environments shared by a program's analyzers.
  * For example, two module workers read the same callable signature and cached
- * constant while keeping their checking facts in separate AnalysisState
- * objects. AnalysisState exposes a const view for reads and an explicit
- * preparation service for writes. Registration inputs, nominal frontend views,
+ * constant while keeping their checking facts in separate AnalysisContext
+ * objects. AnalysisContext exposes a const view for reads and individual services
+ * for late construction. Whole-interface preparation access is private to the
+ * initial pipeline. Registration inputs, nominal frontend views,
  * and late specialization publication still require serial access; this
  * ownership split does not yet make the frontend safe for concurrent workers.
  */
@@ -101,6 +113,12 @@ struct ProgramInterface {
   GenericSpecializer specializer{declarationRegistry};
 
  private:
+  friend class SemanticAnalyzer;
+  /** Logical source modules in first-occurrence order, including global scope.
+   */
+  std::vector<DeclarationId> sourceModuleIds_;
+  /** Direct source fragments; nested modules have their own entries. */
+  std::map<DeclarationId, std::vector<SourceModuleFragment>> sourceModules_;
   /** Completed decisions exposed only through const access; references remain
    * valid when the cache grows. Publication still requires serial access. */
   std::unordered_map<DeclarationId, constants::GlobalInitRecord>
@@ -115,6 +133,22 @@ struct ProgramInterface {
   std::map<std::string, ModuleScope*> namedModuleFragments_;
 
  public:
+  /** Return the existing absent-local-ID convention for global declarations. */
+  static DeclarationId getGlobalModuleId() { return {}; }
+
+  /** Read source module local IDs in deterministic first-occurrence order.
+   * Global scope is first, even when empty. Reopened fragments share an entry;
+   * nested modules and the bundle being built have separate entries. Imported
+   * bundles are excluded. Available after initial preparation finishes.
+   */
+  const std::vector<DeclarationId>& getSourceModuleIds() const;
+
+  /** Read the direct fragments of one prepared source module.
+   * @param module Source module local ID, including getGlobalModuleId().
+   * @return Retained fragments in source order; unknown or imported IDs fail.
+   */
+  const std::vector<SourceModuleFragment>& getSourceModuleFragments(
+      DeclarationId module) const;
   /** Read a completed initialization decision without requiring body facts.
    * For example, another module can reuse a constant prepared by this session.
    * @param global Syntax of the registered global declaration.
@@ -142,6 +176,13 @@ struct ProgramInterface {
    * publication.
    */
   void finishDeclarationPreparation();
+
+  /** Whether initial declaration and lookup preparation has finished.
+   * This reports the existing registration boundary, not a second freeze state.
+   */
+  bool isDeclarationPreparationFinished() const {
+    return declarationRegistry.isRegistrationFrozen();
+  }
 
   /** Prepare a file beneath the session root before body analysis.
    * For example, registration retains one file scope for each source file.
@@ -376,6 +417,10 @@ struct ProgramInterface {
   ProgramInterface& operator=(const ProgramInterface&) = delete;
 
  private:
+  /** Index source namespaces before closing initial preparation.
+   * @param block Retained program syntax, including source files and imports.
+   */
+  void prepareSourceModules(const ast::BlockExprAST& block);
   /** Construct a partial member's class/parameter ancestry in its source file.
    * Returned scopes are owned by the session tree and recorded on the
    * declaration.

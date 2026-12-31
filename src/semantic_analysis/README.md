@@ -23,16 +23,21 @@ a snapshot of completed records for editor queries.
 
 ```mermaid
 flowchart LR
-    Syntax["BlockExprAST"] --> Analyze["SemanticAnalyzer<br/>analyzeProgram()"]
-    Analyze --> Program["SemanticUnit"]
+    Syntax["BlockExprAST"] --> Prepare["SemanticAnalyzer<br/>prepareProgramInterface()"]
+    Prepare --> Interface["shared_ptr&lt;const ProgramInterface&gt;"]
+    Interface --> Analyze["SemanticAnalyzer<br/>analyzeModule(interface, moduleId)"]
+    Analyze --> Finish["finishProgram(interface)"]
+    Finish --> Program["SemanticUnit"]
+    Prepare -.-> Error["SunError"]
     Analyze -.-> Error["SunError"]
+    Finish -.-> Error
 
     classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef operation fill:#ffedd5,stroke:#ea580c,stroke-width:2px,color:#431407
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class Syntax input
-    class Analyze operation
+    class Syntax,Interface input
+    class Prepare,Analyze,Finish operation
     class Program output
     class Error failure
 ```
@@ -59,19 +64,21 @@ flowchart TB
         direction LR
         subgraph Operations["Operations"]
             direction TB
-            Analyze["analyzeProgram()"] --> Prepare["importMoonLibraries()"]
+            Analyze["prepareProgramInterface()"] --> Prepare["importMoonLibraries()"]
             Prepare --> Register["registerDeclarations()"]
             Register --> Bind["bindUsingStatements()"]
             Bind --> Merge["mergePartialClasses()"]
             Merge --> Collect["collectDeclarations()"]
             Collect --> Constants["evaluateConstants()"]
-            Constants --> Bodies["analyzeBodies()"]
-            Bodies --> Globals["evaluateGlobalInitializers()"]
+            Constants --> Prepared["Return prepared ProgramInterface"]
+            Prepared --> Bodies["analyzeModule(interface, moduleId)"]
+            Bodies --> Finish["finishProgram(interface)<br/>Drain remaining generated work"]
+            Finish --> Globals["evaluateGlobalInitializers()"]
             Globals --> Assertions["checkLibraryAssertions()"]
             Assertions --> Publish["SemanticUnitBuilder::<br/>finishProgramConstruction()"]
         end
 
-        subgraph Session["Shared ProgramInterface via AnalysisState"]
+        subgraph Session["Shared ProgramInterface via AnalysisContext"]
             direction TB
             Declarations["DeclarationRegistry"]
             Types["TypeRegistry"]
@@ -101,7 +108,7 @@ flowchart TB
     classDef operation fill:#ffedd5,stroke:#ea580c,color:#431407
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class Source,Libraries,Declarations,Types,Specializer input
+    class Source,Libraries,Declarations,Types,Specializer,Prepared input
     class Analyze,Prepare,Register,Bind,Merge,Collect,Constants,Bodies,Globals,Assertions,Publish operation
     class Unit,Snapshot output
     class Failure failure
@@ -117,13 +124,23 @@ flowchart TB
 Solid arrows show execution order and data access; dashed arrows show failure
 and optional partial output. Blue marks inputs and shared state, orange marks
 analysis operations, green marks output, and red marks failure. `ProgramInterface`
-is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisState`
+is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisContext`
 for its checking facts and lexical position.
 
-`SemanticAnalyzer::analyzeProgram()` enables construction and runs the phases
-below in order. On failure it discards queued specializations, optionally captures
-partial results, and rethrows the exception. After successful publication, the
-driver runs borrow checking before code generation.
+The driver first calls `SemanticAnalyzer::prepareProgramInterface()`, which
+enables construction, resolves the initial contracts and required constants,
+and returns `shared_ptr<const ProgramInterface>` after closing preparation.
+The driver visits `getSourceModuleIds()` and calls
+`analyzeModule(interface, moduleId)` for each logical source module, then calls
+`finishProgram(interface)` or `finishLibrary(interface)`. Reopened fragments share
+one task; nested modules have separate tasks. The global module uses the absent
+declaration local ID and checks only global declarations. Completion requires all
+source tasks, drains late generated work, and runs initialization and publication.
+The analyzer retains prerequisite operations and queued specializations between
+calls and rejects unprepared, foreign, or consumed interfaces. Each stage can
+preserve partial results on failure; abandoning preparation discards queued work.
+The whole-program convenience method delegates to these entry points. After publication, the driver runs
+borrow checking before code generation.
 
 1. `importMoonLibraries()` validates loaded Moon dependencies and prepares their
    scopes, bindings, types, and declaration contracts.
@@ -135,10 +152,11 @@ driver runs borrow checking before code generation.
    pending declarations, and queues specialization bodies for later checking.
 6. `evaluateConstants()` resolves required constants and pending contracts,
    analyzing prerequisite bodies as needed. Unresolved declarations are errors.
-7. `analyzeBodies()` calls `ProgramInterface::finishDeclarationPreparation()` before
-   draining specializations or checking bodies. This boundary rejects unfinished
-   prerequisite work and freezes prepared scopes, module lookup, and declaration
-   registration together. Repeated calls leave new construction unchanged.
+7. `AnalysisContext::finishDeclarationPreparation()` closes initial preparation
+   before `analyzeModule()` drains owned specializations or checks direct bodies. This boundary
+   rejects unfinished prerequisites and freezes prepared scopes, module lookup,
+   and declaration registration together. Initial preparation cannot restart;
+   repeated boundary calls leave late construction unchanged.
 8. `evaluateGlobalInitializers()` determines computed initial values and startup
    operations for globals.
 9. `checkLibraryAssertions()` checks top-level assertions in imported libraries.
@@ -157,15 +175,18 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 [ProgramInterface](program_interface.h) owns the shared declaration and type
 registries, retained lexical tree and scope indexes, declaration names, completed
 constant decisions, and remaining serial preparation services. Analyzers read it
-through `programInterface()` and use explicit `prepareProgramInterface()` access
-for registration and publication. `finishDeclarationPreparation()` validates
+through `programInterface()`. Mutable whole-interface access is private to
+`AnalysisContext` and `SemanticAnalyzer` and rejects calls after preparation.
+Checking helpers use individual state operations for late construction and
+constant publication. `finishDeclarationPreparation()` validates
 prerequisites and freezes prepared lookup bindings and registration metadata;
 mutable nominal views and late contracts still prevent concurrent analysis.
-Published semantic units own independent records.
+The const lookup view is not yet a transitively immutable interface; published
+semantic units own independent records.
 
-### AnalysisState
+### AnalysisContext
 
-[AnalysisState](analysis_state.h) combines one worker's private data with lookup
+[AnalysisContext](analysis_context.h) combines one worker's private data with lookup
 and traversal operations. Each analyzer owns a noncopyable state, exposed through
 `state()`, containing expression facts, active scope and class, source and
 diagnostic positions, collection depth, analysis phase, and prerequisite-body
@@ -210,6 +231,10 @@ local ID and the module's shared visibility; source-name bindings live in a
 separate index. Reads do not create storage and expose only const metadata.
 Preparation and updates use registry APIs guarded by the same freeze boundary.
 Declaration records still require separate mutation controls.
+Named function, function template, and intrinsic preparation assemble private
+function records before copying completed contents and exposing readiness.
+Parameter preparation, lambda and nominal contracts, and publication still
+require serial access.
 
 ### TypeRegistry
 

@@ -403,20 +403,23 @@ Driver::CompilationOutput Driver::runSemanticAnalysis(
     BlockExprAST& blockAst, std::shared_ptr<ProgramInterface> programInterface,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  SemanticAnalyzer analyzer(programInterface
-                                ? std::move(programInterface)
-                                : std::make_shared<ProgramInterface>());
-  analyzer.state().prepareProgramInterface().groupModuleInitializers =
-      groupModuleInitializers_;
+  SemanticAnalyzer analyzer(std::move(programInterface));
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {
     TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
+    const auto artifactHash = ownBundleHash_.empty()
+                                  ? computeOwnSourceHash(blockAst)
+                                  : ownBundleHash_;
+    const auto preparedInterface = analyzer.prepareProgramInterface(
+        blockAst, artifactHash, partial, groupModuleInitializers_);
+    for (const auto module : preparedInterface->getSourceModuleIds()) {
+      analyzer.analyzeModule(*preparedInterface, module, partial);
+    }
     if (ownBundleHash_.empty()) {
-      result.semanticUnit = analyzer.analyzeProgram(
-          blockAst, computeOwnSourceHash(blockAst), partial);
+      result.semanticUnit = analyzer.finishProgram(*preparedInterface, partial);
     } else {
-      auto output = analyzer.analyzeLibrary(blockAst, ownBundleHash_);
+      auto output = analyzer.finishLibrary(*preparedInterface, partial);
       result.libraryMetadata = std::move(output.syntaxMetadata);
       result.semanticUnit = std::move(output.program);
     }

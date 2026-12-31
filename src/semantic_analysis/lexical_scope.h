@@ -902,9 +902,12 @@ struct FileScope : LexicalScope {
  * ===================================================================
  */
 struct GlobalScope : LexicalScope {
+ private:
+  friend struct LexicalScope;
   /** Borrowed session owning this tree and its scope indexes. */
   ProgramInterface& programInterface;
 
+ public:
   /** Construct the session root, borrowing its registries and scope indexes. */
   explicit GlobalScope(ProgramInterface& programInterface);
 

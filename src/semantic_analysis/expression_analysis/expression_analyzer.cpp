@@ -448,7 +448,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         if (matches.empty()) {
           if (const auto generic =
                   ctx_.lookupGenericFunction(resolved.baseName);
-              generic && !ctx_.prepareProgramInterface()
+              generic && !ctx_.programInterface()
                               .getDeclarationConstruction(generic)
                               .intrinsicPrototype) {
             ctx_.expressionFacts().setName(
@@ -844,8 +844,7 @@ void ExpressionAnalyzer::checkIntegerDivision(
       !rightType->isIntegral()) {
     return;
   }
-  constants::ConstantEvaluator evaluator(ctx_.prepareProgramInterface(),
-                                         ctx_.expressionFacts());
+  constants::ConstantEvaluator evaluator(ctx_);
   auto divisor = evaluator.evaluateExpression(rhs);
   if (!divisor || !divisor->isInteger()) {
     return;
@@ -1079,7 +1078,7 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                          memberAccess.getMemberName(),
                                          SymbolKind::GenericFunction);
   if (generic.genericFunction &&
-      !ctx_.prepareProgramInterface()
+      !ctx_.programInterface()
            .getDeclarationConstruction(generic.genericFunction)
            .intrinsicPrototype) {
     ctx_.expressionFacts().setName(
@@ -1964,7 +1963,7 @@ void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
 }
 
 void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
-  ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
+  ctx_.registerDeclarationDefinitionScope(
       ctx_.declarationRegistry().getDeclarationId(lambda),
       &ctx_.currentScope());
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());

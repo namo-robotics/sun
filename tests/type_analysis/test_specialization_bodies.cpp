@@ -5,6 +5,7 @@
 #include <exception>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -22,7 +23,7 @@
 #include "driver/execution_utils.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/declarations/records/field_declaration_record.h"
@@ -58,13 +59,20 @@ namespace {
 using namespace sun::semantic_analysis;
 using sun::types::Types;
 
+/** Detect accidental exposure of initial preparation through worker state. */
+template <typename State>
+concept ExposesProgramPreparation =
+    requires(State& state) { state.prepareProgramInterface(); };
+
+static_assert(!ExposesProgramPreparation<AnalysisContext>);
+
 /** Prepare declarations without checking source or specialization bodies. */
 class TypeAnalysis_SpecializationBodies : public ::testing::Test {
  protected:
   std::shared_ptr<ProgramInterface> results =
       std::make_shared<ProgramInterface>();
   SemanticAnalyzer analyzer{results};
-  AnalysisState& context = analyzer.state();
+  AnalysisContext& context = analyzer.state();
   std::unique_ptr<sun::ast::BlockExprAST> tree;
   std::vector<std::unique_ptr<sun::ast::BlockExprAST>> earlierTrees;
 
@@ -99,7 +107,7 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
       analyzer.builder().setConstructionEnabled(true);
     }
     {
-      AnalysisState::CollectDeclarationsGuard collection(context);
+      AnalysisContext::CollectDeclarationsGuard collection(context);
       analyzer.declarations().bindUsingStatements(*tree);
       analyzer.declarations().mergePartialClasses(*tree);
     }
@@ -352,6 +360,52 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       Types::Int32());
 }
 
+/** Failed signature construction leaves the registered function unchanged and
+ * does not make the builder skip a subsequent complete construction. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FailedFunctionConstructionPreservesRegisteredContract) {
+  parse(R"(
+    /** Returns the supplied value. */
+    function identity(value: i32) i32 { return value; }
+  )");
+  passes::DeclarationIdentityPass(*results).run(*tree);
+  passes::DeclarationNamingPass(results->declarationNames).run(*tree);
+  passes::TypeRegistrationPass(context).run(*tree);
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
+  auto& registry = results->declarationRegistry;
+  const auto id = registry.getDeclarationId(function);
+  const auto original =
+      registry.getDeclarationRecord<FunctionDeclarationRecord>(id);
+  const auto originalState = registry.getDeclarationState(id);
+  results->setCallableReturnType(id, Types::Int32());
+  // An extra resolved parameter has no registered source or pack binder. The
+  // error occurs after the first parameter and result lifetime are constructed.
+  results->setCallableParamTypes(id, {Types::Int32(), Types::Int32()});
+  EXPECT_THROW(analyzer.builder().beginFunctionDeclarationConstruction(id),
+               std::out_of_range);
+  const auto& unchanged =
+      registry.getDeclarationRecord<FunctionDeclarationRecord>(id);
+  EXPECT_EQ(unchanged.type, original.type);
+  EXPECT_EQ(unchanged.qualifiedName, original.qualifiedName);
+  EXPECT_EQ(unchanged.origins.size(), original.origins.size());
+  EXPECT_EQ(unchanged.lifetimes.results.size(),
+            original.lifetimes.results.size());
+  EXPECT_EQ(unchanged.lifetimes.parameters.size(),
+            original.lifetimes.parameters.size());
+  EXPECT_EQ(registry.getDeclarationState(id), originalState);
+
+  results->setCallableParamTypes(id, {Types::Int32()});
+  ASSERT_NO_THROW(analyzer.builder().beginFunctionDeclarationConstruction(id));
+  EXPECT_EQ(registry.getDeclarationState(id), DeclarationState::Declared);
+  const auto& prepared =
+      registry.getDeclaredRecord<FunctionDeclarationRecord>(id);
+  ASSERT_TRUE(prepared.type);
+  EXPECT_EQ(prepared.lifetimes.results.size(), 1u);
+  EXPECT_EQ(prepared.lifetimes.parameters.size(), 1u);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
+}
+
 /** Artifact naming can finish after a source contract is already prepared. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        AddsLinkageWithoutRebuildingContract) {
@@ -396,7 +450,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
                         function.getProto()))
                 .definitionScope,
             definitionScope);
-  AnalysisState::ScopeSwitchGuard restore(context, &context.currentScope());
+  AnalysisContext::ScopeSwitchGuard restore(context, &context.currentScope());
   context.createAndEnterScope();
   const auto localAlias = results->declarationRegistry.registerDeclaration(
       DeclarationKind::Alias, "Number");
@@ -947,7 +1001,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ResolvesAliasInDefinitionScope) {
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int64());
   auto* scope = context.lookupModuleScope("nested");
   ASSERT_NE(scope, nullptr);
-  AnalysisState::ScopeSwitchGuard definitionScope(context, scope);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
   EXPECT_EQ(context.findTypeAlias("Scalar"), Types::Int32());
   EXPECT_EQ(context.findTypeAlias("First"), Types::Int32());
   EXPECT_TRUE(context.lookupFunction("accept", {{Types::Int32(), {}}}));
@@ -1809,17 +1863,17 @@ TEST_F(TypeAnalysis_SpecializationBodies, DrainsNestedAndRecursiveJobs) {
 
 /** Preparing a file returns its scope without entering it or changing position.
  */
-TEST(AnalysisState, FilePreparationAndEntryAreSeparate) {
+TEST(AnalysisContext, FilePreparationAndEntryAreSeparate) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   auto* original = &context.currentScope();
   auto& file = context.prepareScopeForFile(11);
   EXPECT_EQ(&file, &state->getFileScope(11));
   EXPECT_EQ(&context.currentScope(), original);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
   {
-    AnalysisState::ScopeSwitchGuard enterFile(context, &file);
-    AnalysisState::SourceFileGuard sourceFile(context, 11);
+    AnalysisContext::ScopeSwitchGuard enterFile(context, &file);
+    AnalysisContext::SourceFileGuard sourceFile(context, 11);
     EXPECT_EQ(&context.currentScope(), &file);
     EXPECT_EQ(context.currentSourceFileId(), 11u);
   }
@@ -1828,12 +1882,12 @@ TEST(AnalysisState, FilePreparationAndEntryAreSeparate) {
 }
 
 /** Reading missing environments cannot create scopes or module bindings. */
-TEST(AnalysisState, NavigationRequiresPreparedFragments) {
+TEST(AnalysisContext, NavigationRequiresPreparedFragments) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   auto* initial = &context.currentScope();
   const auto children = context.rootScope().getChildrenSnapshot().size();
-  EXPECT_THROW((AnalysisState::SourceFileGuard(context, 11)),
+  EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
                sun::support::SunError);
   EXPECT_THROW(context.enterModuleScope("Missing"), sun::support::SunError);
   EXPECT_EQ(&context.currentScope(), initial);
@@ -1851,15 +1905,15 @@ TEST(AnalysisState, NavigationRequiresPreparedFragments) {
   EXPECT_EQ(state->findModuleFragment(innerId, 11), nullptr);
   EXPECT_EQ(state->findModuleFragmentForLookup(innerId, 11), inner);
   EXPECT_THROW(state->getModuleFragment(innerId, 11), sun::support::SunError);
-  EXPECT_THROW((AnalysisState::SourceFileGuard(context, 11)),
+  EXPECT_THROW((AnalysisContext::SourceFileGuard(context, 11)),
                sun::support::SunError);
   EXPECT_EQ(&context.currentScope(), inner);
   EXPECT_EQ(context.currentSourceFileId(), 0u);
   EXPECT_TRUE(file.getDeclaredModuleChildren().empty());
   auto& prepared = context.prepareScopeForFile(11);
   EXPECT_EQ(&context.currentScope(), inner);
-  AnalysisState::ScopeSwitchGuard enterFragment(context, &prepared);
-  AnalysisState::SourceFileGuard selected(context, 11);
+  AnalysisContext::ScopeSwitchGuard enterFragment(context, &prepared);
+  AnalysisContext::SourceFileGuard selected(context, 11);
   EXPECT_EQ(&context.currentScope(), &prepared);
   EXPECT_EQ(state->findModuleFragment(innerId, 11), &prepared);
   EXPECT_EQ(&state->getModuleFragment(innerId, 0), inner);
@@ -1868,7 +1922,7 @@ TEST(AnalysisState, NavigationRequiresPreparedFragments) {
 }
 
 /** Module aliases reuse a file's canonical fragment without reparenting it. */
-TEST(AnalysisState, ModuleAliasesReuseIndexedFragment) {
+TEST(AnalysisContext, ModuleAliasesReuseIndexedFragment) {
   auto state = std::make_shared<ProgramInterface>();
   auto& file = state->getFileScope(0);
   auto& original = file.declareModule("Original");
@@ -1887,9 +1941,9 @@ TEST(AnalysisState, ModuleAliasesReuseIndexedFragment) {
 
 /** Concurrent scope entry publishes parent links before readers see children.
  */
-TEST(AnalysisState, ConcurrentChildRetentionPreservesParentLinks) {
+TEST(AnalysisContext, ConcurrentChildRetentionPreservesParentLinks) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState preparation(state);
+  AnalysisContext preparation(state);
   auto* parent = &preparation.currentScope();
   constexpr size_t workerCount = 4;
   constexpr size_t childCount = 32;
@@ -1899,7 +1953,7 @@ TEST(AnalysisState, ConcurrentChildRetentionPreservesParentLinks) {
   for (size_t worker = 0; worker < workerCount; ++worker) {
     /** Contexts are prepared serially; each thread enters its own body scopes.
      */
-    workers.emplace_back([&, context = std::make_unique<AnalysisState>(state)] {
+    workers.emplace_back([&, context = std::make_unique<AnalysisContext>(state)] {
       for (size_t child = 0; child < childCount; ++child) {
         start.arrive_and_wait();
         context->createAndEnterScope();
@@ -1920,9 +1974,9 @@ TEST(AnalysisState, ConcurrentChildRetentionPreservesParentLinks) {
 }
 
 /** A child already retained by the session cannot be attached again. */
-TEST(AnalysisState, ChildRetentionRejectsReparenting) {
+TEST(AnalysisContext, ChildRetentionRejectsReparenting) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   auto* parent = &context.currentScope();
   context.createAndEnterScope();
   const auto children = parent->getChildrenSnapshot();
@@ -1935,9 +1989,9 @@ TEST(AnalysisState, ChildRetentionRejectsReparenting) {
 }
 
 /** Imported module identities stay separate even in the same source file. */
-TEST(AnalysisState, ModuleFragmentSelectionPreservesArtifactBoundary) {
+TEST(AnalysisContext, ModuleFragmentSelectionPreservesArtifactBoundary) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   auto& first =
       context.currentScope().declareModule("$first$").declareModule("Shared");
   auto& second =
@@ -1950,15 +2004,15 @@ TEST(AnalysisState, ModuleFragmentSelectionPreservesArtifactBoundary) {
   EXPECT_NE(firstFile.parent, secondFile.parent);
   EXPECT_EQ(firstFile.parent->parent, &state->getFileScope(11));
   EXPECT_EQ(secondFile.parent->parent, &state->getFileScope(11));
-  AnalysisState::ScopeSwitchGuard scope(context, &second);
-  AnalysisState::SourceFileGuard file(context, 11);
+  AnalysisContext::ScopeSwitchGuard scope(context, &second);
+  AnalysisContext::SourceFileGuard file(context, 11);
   EXPECT_EQ(&context.currentScope(), &secondFile);
 }
 
 /** Declaration preparation retains a partial member's class and parameters. */
-TEST(AnalysisState, RetainsPartialMemberDefinitionEnvironment) {
+TEST(AnalysisContext, RetainsPartialMemberDefinitionEnvironment) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   context.enterOrCreateModuleScope("Owner");
   auto* module = &context.currentScope();
   context.enterClassScope({{"Owner"}, "Box"});
@@ -1990,15 +2044,15 @@ TEST(AnalysisState, RetainsPartialMemberDefinitionEnvironment) {
 }
 
 /** Session ownership retains definition scopes after their creator exits. */
-TEST(AnalysisState, RetainsDefinitionScopesAfterContextDestruction) {
+TEST(AnalysisContext, RetainsDefinitionScopesAfterContextDestruction) {
   auto state = std::make_shared<ProgramInterface>();
   DeclarationId declaration;
   DeclarationId module;
   {
-    AnalysisState creator(state);
+    AnalysisContext creator(state);
     auto& fileScope = creator.prepareScopeForFile(11);
-    AnalysisState::ScopeSwitchGuard enterFile(creator, &fileScope);
-    AnalysisState::SourceFileGuard file(creator, 11);
+    AnalysisContext::ScopeSwitchGuard enterFile(creator, &fileScope);
+    AnalysisContext::SourceFileGuard file(creator, 11);
     creator.enterOrCreateModuleScope("Retained");
     module = creator.currentModuleId();
     creator.enterTypeParamScope({"T"}, {Types::Int32()});
@@ -2007,8 +2061,8 @@ TEST(AnalysisState, RetainsDefinitionScopesAfterContextDestruction) {
     state->registerDeclarationDefinitionScope(declaration,
                                               &creator.currentScope());
   }
-  AnalysisState reader(state);
-  AnalysisState::DeclarationScopeGuard definition(reader, declaration);
+  AnalysisContext reader(state);
+  AnalysisContext::DeclarationScopeGuard definition(reader, declaration);
   EXPECT_EQ(reader.currentModuleId(), module);
   EXPECT_EQ(reader.lookupModuleScope(module), reader.currentScope().parent);
   EXPECT_EQ(reader.findTypeParameter("T"), Types::Int32());
@@ -2040,9 +2094,9 @@ TEST_F(TypeAnalysis_SpecializationBodies, KeepsTypeBodyWithFirstRequester) {
   ASSERT_EQ(results->declarationRegistry.getDeclarationCount(),
             declarationCount);
   requesterB.builder().setConstructionEnabled(true);
-  AnalysisState::ScopeSwitchGuard scopeB(requesterB.state(),
+  AnalysisContext::ScopeSwitchGuard scopeB(requesterB.state(),
                                          context.lookupModuleScope("B"));
-  AnalysisState::ScopeSwitchGuard scopeC(requesterC.state(),
+  AnalysisContext::ScopeSwitchGuard scopeC(requesterC.state(),
                                          context.lookupModuleScope("C"));
   auto& generics = analyzer.generics();
   const auto typeB =
@@ -2082,16 +2136,16 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingModule) {
   auto* scopeB = context.lookupModuleScope("B");
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
-  AnalysisState::ScopeSwitchGuard originalScope(context, scopeB);
-  AnalysisState::ScopeSwitchGuard requestingScope(requester.state(), scopeA);
+  AnalysisContext::ScopeSwitchGuard originalScope(context, scopeB);
+  AnalysisContext::ScopeSwitchGuard requestingScope(requester.state(), scopeA);
   EXPECT_TRUE(requester.state().lookupFunction("hidden", {}));
   EXPECT_THROW(context.lookupQualifiedFunction("A.hidden"),
                sun::support::SunError);
   EXPECT_EQ(&context.currentScope(), scopeB);
   EXPECT_EQ(&requester.state().currentScope(), scopeA);
   {
-    AnalysisState::ScopeSwitchGuard originalAccess(context, scopeA);
-    AnalysisState::ScopeSwitchGuard requestingAccess(requester.state(), scopeB);
+    AnalysisContext::ScopeSwitchGuard originalAccess(context, scopeA);
+    AnalysisContext::ScopeSwitchGuard requestingAccess(requester.state(), scopeB);
     EXPECT_TRUE(context.lookupFunction("hidden", {}));
     EXPECT_THROW(requester.state().lookupQualifiedFunction("A.hidden"),
                  sun::support::SunError);
@@ -2120,9 +2174,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   auto* scopeB = context.lookupModuleScope("B");
   ASSERT_NE(scopeA, nullptr);
   ASSERT_NE(scopeB, nullptr);
-  auto& retained =
-      context.prepareProgramInterface().prepareModuleFragment(*scopeA, 22);
-  AnalysisState::ScopeSwitchGuard services(context, scopeB);
+  auto& retained = results->prepareModuleFragment(*scopeA, 22);
+  AnalysisContext::ScopeSwitchGuard services(context, scopeB);
   const auto function = retained.lookupFunction(context, "hidden", {});
   ASSERT_TRUE(function);
   EXPECT_EQ(retained.lookupQualifiedFunction(context, "A.hidden"), *function);
@@ -2135,7 +2188,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainedScopesKeepLookupAccess) {
   EXPECT_EQ(retained.resolveNameWithUsings(context, "hidden").display(),
             "A.hidden");
   {
-    AnalysisState::ScopeSwitchGuard privilegedServices(context, scopeA);
+    AnalysisContext::ScopeSwitchGuard privilegedServices(context, scopeA);
     scopeB->addUsingBinding(UsingBinding::wildcard(scopeA));
     scopeB->addUsingStatement(UsingStatementInfo("A", "*"));
     EXPECT_THROW(scopeB->lookupFunction(context, "hidden", {}),
@@ -2238,7 +2291,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_NE(target, nullptr);
   const auto selected = target->lookupFunction(context, "value", {});
   ASSERT_TRUE(selected);
-  AnalysisState::ScopeSwitchGuard scope(context, target);
+  AnalysisContext::ScopeSwitchGuard scope(context, target);
   EXPECT_NO_THROW(context.addUsingBinding(UsingBinding::wildcard(source)));
   EXPECT_NO_THROW(context.addUsingStatement(UsingStatementInfo("Source", "*")));
   EXPECT_THROW(context.addUsingBinding(UsingBinding("alias", source, "value")),
@@ -2572,21 +2625,21 @@ TEST_F(TypeAnalysis_SpecializationBodies, LookupUsesRequestingSourceFile) {
           true);
   auto* shared = context.lookupModuleScope("Shared");
   ASSERT_NE(shared, nullptr);
-  context.prepareProgramInterface().prepareModuleFragment(*shared, 11);
-  context.prepareProgramInterface().prepareModuleFragment(*shared, 22);
-  AnalysisState::ScopeSwitchGuard originalScope(context, shared);
-  AnalysisState::SourceFileGuard originalFile(context, 11);
+  results->prepareModuleFragment(*shared, 11);
+  results->prepareModuleFragment(*shared, 22);
+  AnalysisContext::ScopeSwitchGuard originalScope(context, shared);
+  AnalysisContext::SourceFileGuard originalFile(context, 11);
   context.addUsingBinding(
       UsingBinding::wildcard(context.lookupModuleScope("First")));
   context.addUsingStatement(UsingStatementInfo("First", "*"));
   {
-    AnalysisState::SourceFileGuard secondFile(context, 22);
+    AnalysisContext::SourceFileGuard secondFile(context, 22);
     context.addUsingBinding(
         UsingBinding::wildcard(context.lookupModuleScope("Second")));
     context.addUsingStatement(UsingStatementInfo("Second", "*"));
   }
   SemanticAnalyzer requester{results};
-  AnalysisState::SourceFileGuard requestingFile(requester.state(), 22);
+  AnalysisContext::SourceFileGuard requestingFile(requester.state(), 22);
   requester.state().enterModuleScope("Shared");
   const auto first = context.lookupFunction("value", {});
   const auto second = requester.state().lookupFunction("value", {});
@@ -2628,20 +2681,19 @@ TEST_F(TypeAnalysis_SpecializationBodies, FileScopesRetainVariableImports) {
   ASSERT_NE(second, nullptr);
   const auto firstFileId = shared->getSourceFileId() + 1;
   const auto secondFileId = firstFileId + 1;
-  context.prepareProgramInterface().prepareModuleFragment(*shared, firstFileId);
-  context.prepareProgramInterface().prepareModuleFragment(*shared,
-                                                          secondFileId);
-  AnalysisState::ScopeSwitchGuard scope(context, shared);
+  results->prepareModuleFragment(*shared, firstFileId);
+  results->prepareModuleFragment(*shared, secondFileId);
+  AnalysisContext::ScopeSwitchGuard scope(context, shared);
   LexicalScope* body = nullptr;
   {
-    AnalysisState::SourceFileGuard file(context, firstFileId);
+    AnalysisContext::SourceFileGuard file(context, firstFileId);
     context.addUsingBinding(UsingBinding("local", first, "value"));
     context.createAndEnterScope(ScopeType::Function);
     body = &context.currentScope();
     context.exitScope();
   }
   {
-    AnalysisState::SourceFileGuard file(context, secondFileId);
+    AnalysisContext::SourceFileGuard file(context, secondFileId);
     context.addUsingBinding(UsingBinding("local", second, "value"));
   }
   auto& firstFile = context.programInterface().getModuleFragment(
@@ -2726,15 +2778,15 @@ TEST_F(TypeAnalysis_SpecializationBodies, RequesterBodyUsesDefinitionAccess) {
           true);
   DeclarationId generic;
   {
-    AnalysisState::ScopeSwitchGuard definitionScope(
+    AnalysisContext::ScopeSwitchGuard definitionScope(
         context, context.lookupModuleScope("A"));
     generic = context.lookupGenericFunction("fetch");
   }
   ASSERT_TRUE(generic);
   auto* scopeB = context.lookupModuleScope("B");
-  AnalysisState::ScopeSwitchGuard originalScope(context, scopeB);
+  AnalysisContext::ScopeSwitchGuard originalScope(context, scopeB);
   SemanticAnalyzer requester{results};
-  AnalysisState::ScopeSwitchGuard requestingScope(requester.state(), scopeB);
+  AnalysisContext::ScopeSwitchGuard requestingScope(requester.state(), scopeB);
   requester.builder().setConstructionEnabled(true);
   const auto instance = analyzer.generics().instantiateGenericFunction(
       requester, generic, {Types::Int32()});
@@ -2859,7 +2911,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RestoresFunctionBodyLifetimes) {
   const ProgramInterface& session = *results;
   EXPECT_TRUE(session.getDeclarationParameterScope(*instance)
                   ->findLifetime("definition"));
-  AnalysisState::ScopeSwitchGuard caller(context, &context.currentScope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerParameterScope();
   EXPECT_EQ(analyzer.generics().analyzeQueuedSpecializationBatch(analyzer), 1u);
   EXPECT_TRUE(analyzer.builder().getCallableBody(instance.value()));
@@ -2912,7 +2964,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterBodyLifetime) {
           true);
   analyzer.generics().instantiateGenericFunction(
       analyzer, context.lookupGenericFunction("invalid"), {Types::Int32()});
-  AnalysisState::ScopeSwitchGuard caller(context, &context.currentScope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerParameterScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -2933,7 +2985,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsRequesterReceiverLifetime) {
   )",
           true);
   function("invalid");
-  AnalysisState::ScopeSwitchGuard caller(context, &context.currentScope());
+  AnalysisContext::ScopeSwitchGuard caller(context, &context.currentScope());
   enterCallerParameterScope();
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       analyzer.generics().analyzeQueuedSpecializationBatch(analyzer),
@@ -2979,7 +3031,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, ClaimsCollectedInterfaceDefaults) {
   ASSERT_TRUE(generic);
   std::shared_ptr<sun::types::InterfaceType> collected;
   {
-    AnalysisState::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     collected = generics.instantiateGenericInterface(analyzer, generic,
                                                      {Types::Int32()});
   }
@@ -3061,7 +3113,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, DefersDiscoveredBodiesToNextBatch) {
   auto& generics = analyzer.generics();
   DeclarationId first;
   {
-    AnalysisState::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     first = function("first");
   }
   SemanticAnalyzer requester{results};
@@ -3127,7 +3179,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, BatchesBodiesByDefinitionModule) {
   )");
   DeclarationId first;
   {
-    AnalysisState::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("caller"));
     first = function("first");
   }
@@ -3178,11 +3230,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, GroupsReopenedModuleBodies) {
   DeclarationId second;
   DeclarationId inner;
   {
-    AnalysisState::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("library"));
     first = function("first");
     second = function("second");
-    AnalysisState::ScopeSwitchGuard nestedScope(
+    AnalysisContext::ScopeSwitchGuard nestedScope(
         context, context.lookupModuleScope("nested"));
     inner = function("inner");
   }
@@ -3224,13 +3276,13 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   {
-    AnalysisState::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("later"));
     function("discover");
     function("bad");
   }
   {
-    AnalysisState::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("earlier"));
     function("bad");
   }
@@ -3240,11 +3292,11 @@ TEST_F(TypeAnalysis_SpecializationBodies,
       generics.analyzeQueuedSpecializationBatch(analyzer), "missingLater");
   EXPECT_TRUE(generics.getQueuedSpecializationModules().empty());
   {
-    AnalysisState::ScopeSwitchGuard scope(context,
+    AnalysisContext::ScopeSwitchGuard scope(context,
                                           context.lookupModuleScope("later"));
     EXPECT_SUN_ERROR_WITH_MESSAGE(function("next"), "missingLater");
   }
-  AnalysisState::ScopeSwitchGuard scope(context,
+  AnalysisContext::ScopeSwitchGuard scope(context,
                                         context.lookupModuleScope("earlier"));
   EXPECT_SUN_ERROR_WITH_MESSAGE(function("bad"), "missingLater");
 }
@@ -3500,7 +3552,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, WorkersReuseCompletedConstants) {
     function calculate() i32 { return 42; }
     const answer: i32 = calculate();
   )");
-  AnalysisState consumer(results);
+  AnalysisContext consumer(results);
   analyzer.analyzeProgram(*tree, std::string(64, 'f'));
   const auto& global =
       static_cast<const sun::ast::VariableCreationAST&>(*tree->getBody()[1]);
@@ -3512,8 +3564,270 @@ TEST_F(TypeAnalysis_SpecializationBodies, WorkersReuseCompletedConstants) {
   context.expressionFacts().clearTree(*tree);
   EXPECT_FALSE(consumer.expressionFacts().get(global));
 
-  constants::ConstantEvaluator evaluator(*results, consumer.expressionFacts());
+  constants::ConstantEvaluator evaluator(consumer);
   EXPECT_EQ(&evaluator.evaluateGlobalInitializer(global), cached);
+}
+
+/** Preparation returns a const interface before an ordinary body can fail. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparationReturnsInterfaceBeforeCheckingOrdinaryBodies) {
+  parse(R"(
+    /** Its signature is valid but its body is intentionally invalid. */
+    function invalid() i32 { return missing; }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  static_assert(std::is_same_v<typename decltype(prepared)::element_type,
+                               const ProgramInterface>);
+  ASSERT_TRUE(prepared->isDeclarationPreparationFinished());
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  const auto id = prepared->declarationRegistry.getDeclarationId(function);
+  EXPECT_EQ(prepared->declarationRegistry.getDeclarationState(id),
+            DeclarationState::Declared);
+  EXPECT_FALSE(context.expressionFacts().get(*function.getBody().getBody()[0]));
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
+
+  std::unique_ptr<const program::SemanticSnapshot> partial;
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId(),
+                             &partial),
+      "missing");
+  EXPECT_NE(partial, nullptr);
+  EXPECT_FALSE(analyzer.builder().constructionEnabled());
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** A prerequisite body retains its exact operations across the driver handoff.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparedProgramReusesPrerequisiteBody) {
+  parse(R"(
+    /** Supplies a dimension required during interface construction. */
+    function size() i64 { return 2; }
+    const count: i64 = size();
+    declare Pair = array<i32, count>;
+    var values: Pair = [3, 4];
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
+  ASSERT_TRUE(analyzer.hasPrerequisiteBody(function));
+  const auto id = prepared->declarationRegistry.getDeclarationId(function);
+  const auto prerequisite = analyzer.builder().getCallableBody(id);
+  ASSERT_TRUE(prerequisite);
+  analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId());
+  const auto output = analyzer.finishProgram(*prepared);
+  EXPECT_EQ(output->getCallableBody(id), prerequisite);
+}
+
+/** Passing another session's interface does not consume valid prepared work. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparedProgramRejectsForeignInterface) {
+  parse(R"(
+    /** Supplies a valid body for the intended session. */
+    function value() i32 { return 7; }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  ProgramInterface unrelated;
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeModule(unrelated, ProgramInterface::getGlobalModuleId()),
+      "another analysis session");
+  EXPECT_NO_THROW(
+      analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId()));
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+}
+
+/** A downstream entry point cannot silently perform interface preparation. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparedProgramRejectsUnpreparedInterface) {
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeModule(*results, ProgramInterface::getGlobalModuleId()),
+      "unconsumed prepared program interface");
+  EXPECT_FALSE(results->isDeclarationPreparationFinished());
+  EXPECT_FALSE(analyzer.builder().constructionEnabled());
+}
+
+/** Publication consumes the serial analyzer's retained construction exactly
+ * once.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies, FinishConsumesPreparedProgram) {
+  parse(R"(
+    /** Supplies a body to publish once. */
+    function value() i32 { return 7; }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId());
+  ASSERT_NO_THROW(analyzer.finishProgram(*prepared));
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared),
+                                "unconsumed prepared program interface");
+}
+
+/** Reopened fragments share a task while nested modules retain their own task.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       SourceModuleTasksGroupReopenedFragments) {
+  parse(R"(
+    module A { function first() i32 { return 1; }
+      module Child { function child() i32 { return 2; } }
+    }
+    module A { function second() i32 { return 3; } }
+    module B { function sibling() i32 { return 4; } }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto& modules = prepared->getSourceModuleIds();
+  ASSERT_EQ(modules.size(), 4u);
+  EXPECT_EQ(modules.front(), ProgramInterface::getGlobalModuleId());
+  EXPECT_EQ(prepared->getSourceModuleFragments(modules[1]).size(), 2u);
+  for (const auto module : modules) {
+    analyzer.analyzeModule(*prepared, module);
+  }
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+}
+
+/** Checking a parent module does not check invalid bodies in its child. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       SourceModuleTaskExcludesNestedBodies) {
+  parse(R"(
+    module A { function valid() i32 { return 1; }
+      module Child { function invalid() i32 { return missing; } }
+    }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto modules = prepared->getSourceModuleIds();
+  ASSERT_EQ(modules.size(), 3u);
+  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[0]));
+  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[1]));
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeModule(*prepared, modules[2]), "missing");
+}
+
+/** An incomplete finish leaves the remaining module available for analysis. */
+TEST_F(TypeAnalysis_SpecializationBodies, FinishRequiresEverySourceModule) {
+  parse("module A { function value() i32 { return 1; } }");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto modules = prepared->getSourceModuleIds();
+  analyzer.analyzeModule(*prepared, modules[0]);
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared),
+                                "every source module");
+  analyzer.analyzeModule(*prepared, modules[1]);
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+}
+
+/** Rejecting a duplicate task preserves the completed body for publication. */
+TEST_F(TypeAnalysis_SpecializationBodies, SourceModuleTaskRejectsDuplicate) {
+  parse("function value() i32 { return 1; }");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto global = ProgramInterface::getGlobalModuleId();
+  analyzer.analyzeModule(*prepared, global);
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeModule(*prepared, global),
+                                "already been analyzed");
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+}
+
+/** Completion checks specializations requested after their owner's source task.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       FinishChecksLateModuleSpecialization) {
+  parse(R"(
+    module A { public function identity<T>(value: T) T { return value; } }
+    module B { function use() i32 { return A.identity<i32>(3); } }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto& owner =
+      static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*owner.getBody().getBody()[0]);
+  const auto templateId =
+      prepared->declarationRegistry.getDeclarationId(function);
+  for (const auto module : prepared->getSourceModuleIds()) {
+    analyzer.analyzeModule(*prepared, module);
+  }
+  const auto instances = prepared->specializer.getFunctionInstances(templateId);
+  ASSERT_EQ(instances.size(), 1u);
+  EXPECT_FALSE(analyzer.builder().getCallableBody(instances.begin()->first));
+  const auto output = analyzer.finishProgram(*prepared);
+  EXPECT_TRUE(output->getCallableBody(instances.begin()->first));
+}
+
+/** Abandoning a prepared analyzer releases queued jobs while retaining its
+ * handle.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       AbandonedPreparationDiscardsQueuedWork) {
+  parse(R"(
+    /** Its concrete method is queued while preparing the signature below. */
+    class Box<T> {
+      var value: T;
+      /** Remains unchecked until the subsequent body stage. */
+      method read() T { return this.value; }
+    }
+    /** Requests a concrete class while preparing its parameter contract. */
+    function read(value: ref Box<i32>) i32 { return value.read(); }
+  )");
+  std::shared_ptr<const ProgramInterface> prepared;
+  {
+    SemanticAnalyzer producer;
+    prepared = producer.prepareProgramInterface(*tree, std::string(64, 'f'));
+    ASSERT_TRUE(prepared->specializer.hasQueuedSpecializations());
+  }
+  EXPECT_TRUE(prepared->isDeclarationPreparationFinished());
+  EXPECT_FALSE(prepared->specializer.hasQueuedSpecializations());
+}
+
+/** Closing preparation prevents another analyzer from restarting source setup.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       RejectsInitialPreparationAfterSharedBoundary) {
+  prepare(R"(
+    /** Its signature is prepared without checking the body. */
+    function value() i32 { return 7; }
+  )",
+          true);
+  const auto& prepared = context.finishDeclarationPreparation();
+  EXPECT_EQ(&prepared, results.get());
+  ASSERT_TRUE(prepared.isDeclarationPreparationFinished());
+  const auto count = prepared.declarationRegistry.getDeclarationCount();
+  SemanticAnalyzer later(results);
+  EXPECT_THROW(later.analyzeProgram(*tree, std::string(64, 'f')),
+               sun::support::SunError);
+  EXPECT_FALSE(later.builder().constructionEnabled());
+  EXPECT_EQ(prepared.declarationRegistry.getDeclarationCount(), count);
+}
+
+/** Body-local closures and new specializations use late construction services.
+ */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       ConstructsLateDeclarationsAfterSharedBoundary) {
+  prepare(R"(
+    /** Supplies a specialization first requested during body checking. */
+    function identity<T>(value: T) T { return value; }
+    /** Introduces a closure and requests a concrete generic callable. */
+    function value() i32 {
+      var read = []() => i32 { return identity<i32>(7); };
+      return read();
+    }
+  )",
+          true);
+  context.finishDeclarationPreparation();
+  const auto before = results->declarationRegistry.getDeclarationCount();
+  analyzer.analyzeExpr(*tree);
+  analyzer.generics().analyzeQueuedSpecializations(analyzer);
+  const auto program = analyzer.builder().finishProgramConstruction();
+  ASSERT_TRUE(program);
+  EXPECT_GT(results->declarationRegistry.getDeclarationCount(), before);
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
+  const auto id =
+      results->declarationRegistry.getDeclarationId(*tree->getBody()[1]);
+  EXPECT_TRUE(program->getCallableBody(id));
 }
 
 /** Separate builders publish bodies while preserving prepared signatures. */
@@ -3607,7 +3921,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsFunctionBodyDuringCollection) {
       static_cast<sun::ast::FunctionAST&>(*tree->getBody().front());
   auto* scope = &context.currentScope();
   {
-    AnalysisState::CollectDeclarationsGuard collection(context);
+    AnalysisContext::CollectDeclarationsGuard collection(context);
     try {
       analyzer.bodies().analyzeFunction(function);
       FAIL() << "Expected body entry to fail during declaration collection";
@@ -3632,7 +3946,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function value<T>() i32 { return 7; }
   )");
   auto callable = function("value");
-  AnalysisState::CollectDeclarationsGuard collection(context);
+  AnalysisContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.generics().analyzeQueuedSpecializations(analyzer);
     FAIL() << "Expected the specialization drain to reject body entry";
@@ -3678,7 +3992,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, RejectsLambdaBodyDuringCollection) {
           "", std::vector<std::pair<std::string, sun::ast::TypeAnnotation>>{}),
       std::make_unique<sun::ast::BlockExprAST>());
   auto* scope = &context.currentScope();
-  AnalysisState::CollectDeclarationsGuard collection(context);
+  AnalysisContext::CollectDeclarationsGuard collection(context);
   try {
     analyzer.bodies().analyzeLambda(lambda);
     FAIL() << "Expected lambda entry to fail during declaration collection";

@@ -24,7 +24,7 @@
 #include "lsp/hover.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/program_interface.h"
 
 using sun::driver::Driver;
@@ -846,9 +846,9 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeMetadata) {
 /** Fixed builtins retain their types and do not become unresolved declarations.
  */
 TEST(Tooling_Lsp_Hover, IntrinsicPreludeRegistration) {
-  using sun::semantic_analysis::AnalysisState;
+  using sun::semantic_analysis::AnalysisContext;
   using sun::semantic_analysis::ProgramInterface;
-  AnalysisState context(std::make_shared<ProgramInterface>());
+  AnalysisContext context(std::make_shared<ProgramInterface>());
   auto overloads = context.getAllFunctions("_println_str");
   ASSERT_EQ(overloads.size(), 2u);
   for (const auto declaration : overloads) {

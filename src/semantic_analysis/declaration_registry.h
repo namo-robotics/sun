@@ -692,9 +692,15 @@ class DeclarationRegistry {
   static std::unique_ptr<DeclarationRecord> createRecord(DeclarationKind kind);
   /** Build ownership and local-ID indexes after publication validation. */
   void buildIndexes();
-  /** Copy a definition into canonical session storage without retaining
-   * aliases. */
-  void defineDeclaration(DeclarationId id, const DeclarationRecord& record);
+  /** Copy completed contents into canonical session storage before readiness.
+   * For example, a callable contract becomes Declared without completing its
+   * body. This publication still requires serial access.
+   * @param id Reserved declaration local ID.
+   * @param record Privately constructed contents to copy into session storage.
+   * @param state Readiness to expose after copying the contents.
+   */
+  void defineDeclaration(DeclarationId id, const DeclarationRecord& record,
+                         DeclarationState state = DeclarationState::Defined);
   /** Evaluate identity inputs without inspecting declaration bodies.
    * For example, Box<i32> requires Box's key and the primitive i32 encoding.
    * @param id Declaration whose record or reservation owns the identity inputs.

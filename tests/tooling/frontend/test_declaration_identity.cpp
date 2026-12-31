@@ -33,7 +33,7 @@
 #include "driver/driver.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
@@ -74,7 +74,7 @@ using sun::ast::FunctionAST;
 using sun::ast::LambdaAST;
 using sun::ast::ModuleAST;
 using sun::driver::Driver;
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::AnalysisContext;
 using sun::semantic_analysis::SemanticAnalyzer;
 
 /** Keeps test fixtures and helpers local to this source file. */
@@ -1035,7 +1035,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
           analyzer, enumTemplate, {Types::Reference(Types::Int32(), false)}));
   auto variant = parse("Choice.None;");
   {
-    sun::semantic_analysis::AnalysisState::ScopeSwitchGuard scope(
+    sun::semantic_analysis::AnalysisContext::ScopeSwitchGuard scope(
         analyzer.state(),
         analyzer.state().programInterface().getDeclarationDefinitionScope(
             enumTemplate));

@@ -717,7 +717,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.programInterface().getCallableReturnType(specialized);
         parameters = ctx_.programInterface().getCallableParamTypes(specialized);
       } else {
-        AnalysisState::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -756,7 +756,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
         result = ctx_.programInterface().getCallableReturnType(specialized);
         parameters = ctx_.programInterface().getCallableParamTypes(specialized);
       } else {
-        AnalysisState::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
+        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -1329,7 +1329,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   // The callee's own signature, which says whether it ends in a pack.
   const sun::ast::PrototypeAST* calleeProto =
       ctx_.programInterface().getDeclarationSyntax<FunctionAST>(genFuncInfo)
-          ? &ctx_.prepareProgramInterface()
+          ? &ctx_.programInterface()
                  .getDeclarationSyntax<FunctionAST>(genFuncInfo)
                  ->getProto()
           : nullptr;
@@ -1343,7 +1343,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   std::vector<TypePtr> argTypes;
   if (calleeTakesPack ||
       ctx_.expressionFacts().typeArguments(genericCall).size() <
-          ctx_.prepareProgramInterface()
+          ctx_.programInterface()
               .getDeclarationPrototype(genFuncInfo)
               .getTypeParameters()
               .size()) {
@@ -1360,7 +1360,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
     argTypes = ctx_.expressionFacts().arguments(args);
     argsAnalyzed = true;
     if (ctx_.expressionFacts().typeArguments(genericCall).size() <
-        ctx_.prepareProgramInterface()
+        ctx_.programInterface()
             .getDeclarationPrototype(genFuncInfo)
             .getTypeParameters()
             .size()) {
@@ -1676,11 +1676,11 @@ TypePtr CallAnalyzer::resolveGenericFunctionCallType(
 
   // No specialization - type args contain type parameters
   // Compute return type from generic function's declared return type
-  if (ctx_.prepareProgramInterface()
+  if (ctx_.programInterface()
           .getDeclarationPrototype(genFuncInfo)
           .getReturnType()
           .has_value()) {
-    AnalysisState::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
+    AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
     auto typeParams =
         sun::ast::typeParameterNames(ctx_.programInterface()
                                          .getDeclarationPrototype(genFuncInfo)

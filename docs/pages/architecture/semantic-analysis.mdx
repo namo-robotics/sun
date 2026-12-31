@@ -1,8 +1,8 @@
 # Semantic Analysis
 
-Semantic analysis turns source syntax into a checked, immutable `SemanticUnit`.
-It resolves declarations and types, evaluates required constants, and checks
-bodies. Borrow checking, code generation, and editor queries consume the result.
+Semantic analysis resolves declarations and types, evaluates constants, and checks
+bodies. It produces an immutable `SemanticUnit` for borrow checking, code
+generation, and editor queries.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ flowchart TD
     AST["Source AST and Moon libraries"] --> Analyzer
     subgraph Analysis["Semantic analysis"]
         Analyzer["SemanticAnalyzer<br/>coordinates declaration, type, and body checks"]
-        State["AnalysisState<br/>private facts and lexical position"]
+        State["AnalysisContext<br/>private facts and lexical position"]
         Interface["ProgramInterface<br/>shared declarations, types, constants, and scopes"]
         State --> Interface
         Builder["SemanticUnitBuilder<br/>populates records and constructs operations"]
@@ -30,28 +30,36 @@ flowchart TD
 
 | Structure | Purpose |
 | --- | --- |
-| `ProgramInterface` | Shared declarations, types, completed constants, retained definition scopes, and serial preparation services for one compilation. |
-| `AnalysisState` | One worker's private facts, scope position, diagnostics, and phase tracking, together with lookup and navigation operations. Retains the shared `ProgramInterface`. |
-| `SourceFileAST` | Retains a file's declarations and module fragments. Analysis enters its prepared file environment; reopened modules share a registry identity without merging their syntax. |
+| `ProgramInterface` | Shared declarations, types, constants, and definition scopes. |
+| `AnalysisContext` | Private checking facts, lexical position, diagnostics, and phase tracking. |
+| `SourceFileAST` | A file's declarations and module fragments. |
 | `DeclarationRegistry` | Declaration contracts, readiness, local IDs, and persistent IDs. |
-| `TypeRegistry` | Frontend type views and generic specializations. Class, interface, and enum types borrow their defining declaration records. |
-| `ExpressionFacts` | Private checked types, selected declarations, and expression decisions. |
-| `SemanticUnit` | Published declarations, types, operations, source mappings, and initialization order. Independent of the source AST and analysis session. |
-| `SemanticSnapshot` | Completed semantic output retained for editor queries when analysis stops at a diagnostic. |
+| `TypeRegistry` | Frontend types and generic specializations. |
+| `ExpressionFacts` | Checked types, selected declarations, and expression decisions. |
+| `SemanticUnit` | Published declarations, operations, and initialization order, independent of frontend state. |
+| `SemanticSnapshot` | Partial semantic output for editor queries after a diagnostic. |
 
 ## High-level operations
 
-`SemanticAnalyzer::analyzeProgram()` coordinates these operations in order:
+The driver uses one `SemanticAnalyzer` for three stages:
+
+1. `prepareProgramInterface()` constructs and returns a const program interface.
+2. `analyzeModule(interface, moduleId)` checks each source module. Reopened
+   fragments share a task; nested modules have separate tasks.
+3. `finishProgram(interface)` completes generated work, validates initialization,
+   and publishes the result. `finishLibrary(interface)` also produces export metadata.
+
+Execution is serial. Internal mutable type views still prevent concurrent analysis.
 
 | Operation | Responsibility |
 | --- | --- |
-| `ImportMoonLibraries` | Register and complete declarations and lookup information from already loaded Moon libraries. |
-| `RegisterDeclarations` | Assign source identities and names, create frontend type objects, and register globals, types, and templates in their scopes. |
-| `BindUsingStatements` | Bind source using statements to declarations in their target scopes. |
-| `MergePartialClasses` | Merge partial-class methods after using statements are bound. |
-| `CollectDeclarations` | Resolve available signatures, fields, storage types, and source class/interface conformance into declaration records. Mark declarations needing constants or initializer type inference as pending. |
-| `EvaluateConstants` | Complete pending declarations, checking only the bodies needed to evaluate their constants. Report dependency cycles. |
-| `AnalyzeBodies` | Check remaining bodies and initializers, attaching semantic operations to the existing records. Reuse bodies already checked during constant evaluation. |
-| `EvaluateGlobalInitializers` | Determine constant values and startup initialization work. |
+| `ImportMoonLibraries` | Register declarations from loaded Moon libraries. |
+| `RegisterDeclarations` | Assign identities and names and register source declarations. |
+| `BindUsingStatements` | Resolve using statements in their scopes. |
+| `MergePartialClasses` | Merge partial-class methods. |
+| `CollectDeclarations` | Resolve declaration contracts and record pending dependencies. |
+| `EvaluateConstants` | Complete pending contracts, checking prerequisite bodies as needed. |
+| `AnalyzeBodies` | Check remaining bodies and initializers, reusing prerequisite results. |
+| `EvaluateGlobalInitializers` | Determine constant values and startup work. |
 | `CheckLibraryAssertions` | Check Moon library ABI assertions. |
 | `PublishProgram` | Validate and publish the completed `SemanticUnit`. |

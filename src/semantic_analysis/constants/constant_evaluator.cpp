@@ -42,6 +42,7 @@
 #include "ast/variable_reference_ast.h"
 #include "ast/while_expr_ast.h"
 #include "parsing/lexer.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/evaluation_limits.h"
 #include "semantic_analysis/constants/global_init.h"
@@ -71,6 +72,15 @@ using sun::types::TypePtr;
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
+
+ConstantEvaluator::ConstantEvaluator(
+    AnalysisContext& state,
+    std::function<void(const sun::ast::FunctionAST&)> prepareBody)
+    : analysis_(state.programInterface()),
+      state_(state),
+      declarations_(state.declarationRegistry()),
+      expressionFacts_(state.expressionFacts()),
+      prepareBody_(std::move(prepareBody)) {}
 
 /** Helpers private to the evaluator. */
 namespace {
@@ -369,7 +379,7 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
   }
   blocker_ = std::move(interrupted);
   deciding_.pop_back();
-  return analysis_.cacheGlobalInitializer(global, std::move(record));
+  return state_.cacheGlobalInitializer(global, std::move(record));
 }
 
 void ConstantEvaluator::recordBlocker(std::string message,

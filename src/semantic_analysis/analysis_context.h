@@ -47,16 +47,16 @@ enum class SemanticAnalysisPhase {
  * fragments without changing each other's facts or current scope. AccessContext
  * supplies lookup services; visibility follows each lookup's lexical origin.
  */
-class AnalysisState : public AccessContext {
+class AnalysisContext : public AccessContext {
  public:
   /** Track nested declaration collection independently of specialization jobs.
    */
   class CollectDeclarationsGuard {
-    AnalysisState &context_;
+    AnalysisContext &context_;
 
    public:
     /** Enter declaration collection for this context. */
-    explicit CollectDeclarationsGuard(AnalysisState &context)
+    explicit CollectDeclarationsGuard(AnalysisContext &context)
         : context_(context) {
       ++context_.collectDeclarationsDepth_;
     }
@@ -73,13 +73,13 @@ class AnalysisState : public AccessContext {
 
   /** Restore source context after declaration analysis or specialization. */
   struct SourceFileGuard {
-    AnalysisState &ctx;
+    AnalysisContext &ctx;
     SourceFileId saved;
     LexicalScope *savedScope;
 
     /** Select a prepared file environment; leave the context intact on failure.
      */
-    SourceFileGuard(AnalysisState &c, SourceFileId id)
+    SourceFileGuard(AnalysisContext &c, SourceFileId id)
         : ctx(c), saved(c.sourceFileId_), savedScope(c.currentScope_) {
       if (id) {
         ctx.selectSourceFile(id);
@@ -108,11 +108,11 @@ class AnalysisState : public AccessContext {
    * a template's body in the scope the template was declared in.
    */
   struct ScopeSwitchGuard {
-    AnalysisState &ctx;
+    AnalysisContext &ctx;
     LexicalScope *saved;
 
     /** Temporarily switches semantic lookup to another scope. */
-    ScopeSwitchGuard(AnalysisState &c, LexicalScope *target)
+    ScopeSwitchGuard(AnalysisContext &c, LexicalScope *target)
         : ctx(c), saved(c.currentScope_) {
       if (target) {
         ctx.enterScope(*target);
@@ -143,7 +143,7 @@ class AnalysisState : public AccessContext {
      * @param context Analysis context owning the declaration's frontend inputs.
      * @param declaration Reserved declaration identity.
      */
-    DeclarationScopeGuard(AnalysisState &context, DeclarationId declaration);
+    DeclarationScopeGuard(AnalysisContext &context, DeclarationId declaration);
   };
 
   /**
@@ -151,11 +151,11 @@ class AnalysisState : public AccessContext {
    * denial raised deep inside a lookup can still point at source.
    */
   struct LocationGuard {
-    AnalysisState &ctx;
+    AnalysisContext &ctx;
 
     /** Changes the diagnostic source position and saves the previous position.
      */
-    LocationGuard(AnalysisState &c, const sun::support::SourceLocation &loc)
+    LocationGuard(AnalysisContext &c, const sun::support::SourceLocation &loc)
         : ctx(c) {
       ctx.locationStack_.push_back(&loc);
     }
@@ -205,12 +205,12 @@ class AnalysisState : public AccessContext {
   }
 
   /** Start in the session's default file environment with builtin functions. */
-  explicit AnalysisState(std::shared_ptr<ProgramInterface> programInterface);
+  explicit AnalysisContext(std::shared_ptr<ProgramInterface> programInterface);
 
   /** Keep checking facts and scope positions owned by exactly one worker. */
-  AnalysisState(const AnalysisState &) = delete;
+  AnalysisContext(const AnalysisContext &) = delete;
   /** Prevent replacing a worker's state through another worker's aliases. */
-  AnalysisState &operator=(const AnalysisState &) = delete;
+  AnalysisContext &operator=(const AnalysisContext &) = delete;
 
   // ---- Shared state ------------------------------------------------------
 
@@ -224,15 +224,62 @@ class AnalysisState : public AccessContext {
     return *programInterface_;
   }
 
-  /** Access serial registration and publication services.
-   * This explicit mutation path remains necessary until contract construction
-   * and late specialization publication are isolated and synchronized.
+  /** Validate and close initial registration before ordinary body checking.
+   * For example, every analyzer sharing this session loses preparation access
+   * together. Completed prerequisite facts and operations remain owned here.
+   * @return Shared interface for subsequent lookup.
    */
-  ProgramInterface &prepareProgramInterface() { return *programInterface_; }
+  const ProgramInterface &finishDeclarationPreparation();
+
+  /** Reserve identities for generated syntax without reopening source setup.
+   * @param expression Generated declaration or subtree to register.
+   * @param owner Enclosing declaration local ID, if any.
+   * @param origin Original syntax providing generated identity provenance.
+   */
+  void registerGeneratedDeclarations(const ast::ExprAST &expression,
+                                     DeclarationId owner,
+                                     const ast::ExprAST *origin);
+
+  /** Register the retained definition environment of a new declaration. */
+  void registerDeclarationDefinitionScope(DeclarationId id,
+                                          LexicalScope *scope);
+  /** Associate generated syntax with its reserved declaration local ID. */
+  void bindDeclarationSyntax(DeclarationId id, const ast::ExprAST *syntax);
+  /** Retain a specialization's freshly constructed parameter environment. */
+  void bindDeclarationParameterScope(DeclarationId id, ParameterScope &scope);
+  /** Prepare lifetime bindings in a declaration's retained environment. */
+  ParameterScope *prepareDeclarationParameterScope(DeclarationId id);
+  /** Supply fixed parameter types, preserving already prepared signatures. */
+  void setCallableParamTypes(DeclarationId id,
+                             std::vector<sun::types::TypePtr> types);
+  /** Supply a result type, preserving an already prepared signature. */
+  void setCallableReturnType(DeclarationId id, sun::types::TypePtr type);
+  /** Supply resolved parameter-pack elements for a specialization. */
+  void setCallableVariadicTypes(DeclarationId id,
+                                std::vector<sun::types::TypePtr> types);
+  /** Supply captures, preserving an already prepared closure contract. */
+  void setCallableCaptures(DeclarationId id,
+                           const std::vector<Capture> &captures);
+  /** Discard unfinished inputs after the canonical callable is published. */
+  void completeCallablePreparation(DeclarationId id);
+  /** Start resolving a new class shape, or reuse its completed shape. */
+  bool beginClassShapePreparation(DeclarationId id);
+  /** Mark the class's fields and explicit method signatures ready. */
+  void completeClassShapePreparation(DeclarationId id);
+  /** Retain a class-shape failure for subsequent requests. */
+  void failClassShapePreparation(DeclarationId id);
+  /** Retain a resolved alias without replacing a previously prepared target. */
+  void cacheTypeDeclaration(DeclarationId id, sun::types::TypePtr type);
+  /** Publish a completed constant or startup decision without replacing it. */
+  const constants::GlobalInitRecord &cacheGlobalInitializer(
+      const ast::ExprAST &global, constants::GlobalInitRecord record);
+
+  /** Request and finish generated work through the session's serial service. */
+  GenericSpecializer &specializer() { return programInterface_->specializer; }
 
   /** Access session-owned names during declaration preparation. */
   DeclarationNames &declarationNames() {
-    return prepareProgramInterface().declarationNames;
+    return programInterface_->declarationNames;
   }
 
   /** Read prepared source and generated declaration names. */
@@ -552,7 +599,7 @@ class AnalysisState : public AccessContext {
   /** Access declaration bindings while resolving source and generated syntax.
    */
   sun::semantic_analysis::DeclarationRegistry &declarationRegistry() {
-    return prepareProgramInterface().declarationRegistry;
+    return programInterface_->declarationRegistry;
   }
 
   /** Read the declaration table used for lookup and access checking. */
@@ -617,6 +664,13 @@ class AnalysisState : public AccessContext {
                                const sun::support::SourceLocation &loc) const;
 
  private:
+  /** Access initial registration before the shared preparation boundary.
+   * For example, source passes register modules before body checking starts.
+   * Throws after any analyzer finishes preparation of this shared interface.
+   * Late construction must use the individual state operations.
+   */
+  ProgramInterface &prepareProgramInterface();
+
   /** Select an existing namespace fragment without preparing its environment.
    */
   void selectSourceFile(SourceFileId file);

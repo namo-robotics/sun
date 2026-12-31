@@ -18,7 +18,7 @@ class MemberAccessAST;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-class AnalysisState;
+class AnalysisContext;
 class SemanticAnalyzer;
 class GenericSpecializer;
 
@@ -40,7 +40,7 @@ class InterfaceAnalyzer {
     std::vector<sun::types::TypePtr> requiredParamTypes;
   };
 
-  AnalysisState &ctx_;
+  AnalysisContext &ctx_;
   SemanticAnalyzer &sema_;
   GenericSpecializer &specializer_;
   type_analysis::TypeResolver &resolver_;
@@ -53,7 +53,7 @@ class InterfaceAnalyzer {
 
  public:
   /** Borrows the context and analysis helpers for this compilation. */
-  InterfaceAnalyzer(AnalysisState &ctx, SemanticAnalyzer &sema,
+  InterfaceAnalyzer(AnalysisContext &ctx, SemanticAnalyzer &sema,
                     GenericSpecializer &specializer,
                     type_analysis::TypeResolver &resolver)
       : ctx_(ctx),

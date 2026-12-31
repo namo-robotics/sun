@@ -12,7 +12,7 @@
 
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {
-class AnalysisState;
+class AnalysisContext;
 }
 
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -37,7 +37,7 @@ class SemanticUnitBuilder {
   /** Contract preparation does not select declarations for output. */
   bool contractOnly_ = false;
   /** Borrow checked facts; the analysis context must outlive this builder. */
-  AnalysisState *analysisState_ = nullptr;
+  AnalysisContext *analysisContext_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
   /** Representation facts needed while nominal declarations are incomplete. */
@@ -71,7 +71,7 @@ class SemanticUnitBuilder {
    * For example, analysis enables construction after preparing declarations.
    * @param state Checked facts and scopes that outlive this builder.
    */
-  explicit SemanticUnitBuilder(AnalysisState &state);
+  explicit SemanticUnitBuilder(AnalysisContext &state);
   /** Enable or suspend source construction; return the previous setting.
    * Template checks suspend output while retaining the surrounding program.
    * @param enabled Whether checked source operations should be constructed.
@@ -102,8 +102,11 @@ class SemanticUnitBuilder {
   /** Report whether a deferred body belongs to source or a used import. */
   bool needsSemanticBody(DeclarationId id) const;
   /** Reserve a concrete signature before its queued body or recursive calls.
-   * Successful concrete signature construction marks the declaration Declared;
-   * beginning its body requires that state instead of establishing it.
+   * Builds the function record privately and copies completed contents into
+   * the session before exposing readiness; parameter preparation remains
+   * serial. Successful concrete signature construction marks the declaration
+   * Declared; beginning its body requires that state instead of establishing
+   * it.
    * @param declaration Reserved identity with registered signature inputs.
    */
   void beginFunctionDeclarationConstruction(DeclarationId declaration);
@@ -1240,7 +1243,7 @@ class SemanticUnitBuilder {
   }
 
   /** Access the worker state supplied for source construction. */
-  AnalysisState &analysisState() const;
+  AnalysisContext &analysisContext() const;
   /** Associate a completed result with its source expression.
    * For example, a reference-returning call records addressable referent
    * storage.

@@ -4,20 +4,20 @@
 #include <memory>
 
 #include "ast/bool_literal_ast.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program_interface.h"
 
 /** Keeps source construction tests independent of the analyzer orchestrator. */
 namespace {
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::AnalysisContext;
 using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::program::SemanticUnitBuilder;
 
 /** Builders sharing checked facts retain separate source mappings. */
 TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   SemanticUnitBuilder first(context);
   SemanticUnitBuilder second(context);
   first.setConstructionEnabled(true);
@@ -37,7 +37,7 @@ TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
  */
 TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   SemanticUnitBuilder builder(context);
   builder.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST concrete(true);
@@ -57,7 +57,7 @@ TEST(Tooling_Frontend_SourceConstruction, SuspensionPreservesConcreteOutput) {
 /** Copying syntax into semantic origins preserves both ends of its range. */
 TEST(Tooling_Frontend_SourceConstruction, OriginsPreserveCompleteSourceRanges) {
   auto state = std::make_shared<ProgramInterface>();
-  AnalysisState context(state);
+  AnalysisContext context(state);
   SemanticUnitBuilder builder(context);
   builder.setConstructionEnabled(true);
   sun::ast::BoolLiteralAST literal(true);

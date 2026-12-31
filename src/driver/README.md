@@ -15,7 +15,14 @@ File-list startup retains module-first initialization order through a separate
 initializer traversal; retaining file syntax does not change execution order.
 
 Compiler and editor requests use the same `SemanticAnalyzer` and its normal
-handlers to produce owned semantic records. Executable and Moon compilation pass
+handlers to produce owned semantic records. `runSemanticAnalysis()` first calls
+`prepareProgramInterface()` and receives a shared const interface, then passes
+it to `analyzeModule(interface, moduleId)` for each source module in the prepared
+interface. It then calls `finishProgram(interface)` or `finishLibrary(interface)`.
+Module tasks run sequentially and group reopened fragments under one local ID;
+nested modules are separate tasks. Completion checks task coverage and drains
+late generated work before publication. The serial analyzer retains prerequisite
+bodies and queued work across those calls. Executable and Moon compilation pass
 the published program through `BorrowChecker::check(const SemanticUnit&)`
 before `CodegenVisitor::codegen(const SemanticUnit&)`. The driver retains
 ownership throughout. Borrow checking validates the program without modifying it

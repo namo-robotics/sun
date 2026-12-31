@@ -248,9 +248,8 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        const auto templateDeclaration =
-            ctx_.lookupGenericInterface(it->sourceDeclaration(
-                ctx_.prepareProgramInterface().declarationRegistry));
+        const auto templateDeclaration = ctx_.lookupGenericInterface(
+            it->sourceDeclaration(ctx_.declarationRegistry()));
         if (!templateDeclaration) {
           logAndThrowError("Selected generic interface is not registered");
         }
@@ -277,9 +276,8 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        const auto templateDeclaration =
-            ctx_.lookupGenericEnum(et->sourceDeclaration(
-                ctx_.prepareProgramInterface().declarationRegistry));
+        const auto templateDeclaration = ctx_.lookupGenericEnum(
+            et->sourceDeclaration(ctx_.declarationRegistry()));
         if (!templateDeclaration) {
           logAndThrowError("Selected generic enum is not registered");
         }
@@ -359,7 +357,7 @@ size_t TypeResolver::resolveArrayDimension(
   using sun::semantic_analysis::constants::GlobalInitKind;
   const auto& declarations = ctx_.declarationRegistry();
   const auto* declaration =
-      findVariableNode(ctx_.prepareProgramInterface(), info->declarationId);
+      findVariableNode(ctx_.programInterface(), info->declarationId);
   if (!declaration) {
     reject(
         "must be known at compile time, but the compiler has no value for '" +
@@ -776,9 +774,8 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
     if (!changed) {
       return type;
     }
-    const auto templateDeclaration =
-        ctx_.lookupGenericEnum(enumType->sourceDeclaration(
-            ctx_.prepareProgramInterface().declarationRegistry));
+    const auto templateDeclaration = ctx_.lookupGenericEnum(
+        enumType->sourceDeclaration(ctx_.declarationRegistry()));
     if (!templateDeclaration) {
       logAndThrowError("Selected generic enum is not registered");
     }

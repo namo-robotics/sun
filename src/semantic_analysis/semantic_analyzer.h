@@ -16,13 +16,14 @@ struct SourceLocation;
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
@@ -56,15 +57,14 @@ using QualifiedName = sun::semantic_analysis::QualifiedName;
 
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
-  AnalysisState state_;
+  AnalysisContext state_;
   /** Own construction independently of the checking helpers. */
   std::unique_ptr<program::SemanticUnitBuilder> builder_ =
       std::make_unique<program::SemanticUnitBuilder>(state_);
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodyAnalyzer_{state_, *this};
   // Builds and caches every specialization the program asks for.
-  GenericSpecializer &genericSpecializer_ =
-      state_.prepareProgramInterface().specializer;
+  GenericSpecializer &genericSpecializer_ = state_.specializer();
   // Resolve written types and scoped substitutions, requesting specializations
   // as needed.
   type_analysis::TypeResolver typeResolver_{state_, genericSpecializer_, *this};
@@ -78,14 +78,26 @@ class SemanticAnalyzer {
   ExpressionAnalyzer expressionAnalyzer_{state_, *this};
   // Resolves and checks every form of call.
   CallAnalyzer callAnalyzer_{state_, *this, genericSpecializer_, typeResolver_};
+  /** Source retained through module checking and program publication. */
+  ast::BlockExprAST *preparedProgram_ = nullptr;
+  /** Artifact identity retained with the prepared source, never recomputed. */
+  std::string preparedArtifactHash_;
+  /** Source tasks completed by this serial analyzer's shared builder. */
+  std::set<DeclarationId> analyzedSourceModules_;
 
  public:
-  /** Create private worker state and checking helpers over a shared interface.
+  /** Create private checking state with fresh or caller-retained session
+   * storage. Passing no storage starts a new program whose interface is
+   * constructed by prepareProgramInterface().
    */
   explicit SemanticAnalyzer(
       std::shared_ptr<sun::semantic_analysis::ProgramInterface>
-          programInterface)
-      : state_(std::move(programInterface)) {}
+          programInterface = nullptr)
+      : state_(programInterface ? std::move(programInterface)
+                                : std::make_shared<ProgramInterface>()) {}
+
+  /** Discard queued work if a prepared program is abandoned before checking. */
+  ~SemanticAnalyzer();
 
   /** Reports the active operation; OutsideProgramAnalysis also covers direct
    * helper invocations.
@@ -123,15 +135,55 @@ class SemanticAnalyzer {
   SemanticAnalyzer &operator=(const SemanticAnalyzer &) = delete;
 
   /** Scopes, symbol tables and the type registry of this analysis run. */
-  AnalysisState &state() { return state_; }
+  AnalysisContext &state() { return state_; }
 
   /** Inspect retained scopes and session facts without changing analysis state.
    */
-  const AnalysisState &state() const { return state_; }
+  const AnalysisContext &state() const { return state_; }
 
-  /** Analyze prepared syntax and publish its owned semantic unit.
+  /** Construct the complete initial interface without checking ordinary bodies.
+   * For example, an array dimension can require a constant function's body;
+   * that body's facts and operations remain in this analyzer for later reuse.
+   * Initial registration is closed before the read-only handle is returned.
+   * @param block Source and imported syntax, retained through subsequent
+   * stages.
+   * @param artifactHash Identity assigned to this compilation's declarations.
+   * @param partial Optional destination for completed records after an error.
+   * @param groupModuleInitializers Whether startup follows the input file list.
+   * @return Shared ownership of the prepared interface through a const handle.
+   */
+  std::shared_ptr<const ProgramInterface> prepareProgramInterface(
+      ast::BlockExprAST &block, const std::string &artifactHash,
+      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr,
+      bool groupModuleInitializers = false);
+
+  /** Check exactly one logical module, including its reopened source fragments.
+   * Nested modules require their own calls. Generated bodies owned by other
+   * modules remain queued for their module task or final program completion.
+   * @param programInterface Prepared interface returned by this analyzer.
+   * @param module Source module local ID, including getGlobalModuleId().
+   * @param partial Optional destination for completed records after an error.
+   */
+  void analyzeModule(
+      const ProgramInterface &programInterface, DeclarationId module,
+      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+
+  /** Complete generated work and publish after all source modules are checked.
+   * For example, a later caller can request a specialization owned by an
+   * already checked module. Finalization drains it before validating global
+   * initialization and the completed semantic graph.
+   * @param programInterface Prepared interface returned by this analyzer.
+   * @param partial Optional destination for completed records after an error.
+   * @return Validated whole-program output owned independently of this
+   * analyzer.
+   */
+  std::unique_ptr<const program::SemanticUnit> finishProgram(
+      const ProgramInterface &programInterface,
+      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+
+  /** Prepare, check every source module, and publish in one call.
    * For example, a scalar function produces owned declarations and operations.
-   * Frontend facts remain private to the analysis session.
+   * Uses the same preparation, module analysis, and completion entry points.
    * @param block Prepared syntax analyzed by the existing handlers.
    * @param artifactHash Identity assigned to this compilation's declarations.
    * @param partial Optional destination for completed records after an error.
@@ -140,15 +192,16 @@ class SemanticAnalyzer {
   std::unique_ptr<const program::SemanticUnit> analyzeProgram(
       sun::ast::BlockExprAST &block, const std::string &artifactHash,
       std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
-  /** Analyze a library and finish retained syntax bindings in its definition
+  /** Finish an analyzed library and retain syntax bindings in its definition
    * scopes. For example, an exported template keeps exact imported module
    * identities.
-   * @param block Prepared source and imported declaration syntax.
-   * @param artifactHash Identity of the library being compiled.
+   * @param programInterface Prepared interface returned by this analyzer.
+   * @param partial Optional destination for completed records after an error.
    * @return Independent semantic records and owned export metadata.
    */
-  LibraryAnalysisOutput analyzeLibrary(sun::ast::BlockExprAST &block,
-                                       const std::string &artifactHash);
+  LibraryAnalysisOutput finishLibrary(
+      const ProgramInterface &programInterface,
+      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
   /** Check a source template without publishing abstract operations.
    * Imported templates are not rechecked during Moon-library importing;
    * concrete specializations still undergo body analysis when requested.
@@ -210,6 +263,10 @@ class SemanticAnalyzer {
                    sun::types::TypePtr expectedType = nullptr);
 
  private:
+  /** Require a live preparation owned by this analyzer before consuming it. */
+  void requirePreparedProgram(const ProgramInterface &programInterface) const;
+  /** Release queued work and construction storage after success or failure. */
+  void resetProgramConstruction();
   /** Check one evaluator-requested source body in its definition scope.
    * @param function Non-generic source callable selected by constant
    * evaluation.
@@ -261,9 +318,6 @@ class SemanticAnalyzer {
    * declaration is ready; report dependency cycles and evaluation failures.
    */
   void evaluateConstants();
-  /** Check specializations requested by signatures, then bodies and their
-   * requests. */
-  void analyzeBodies(sun::ast::BlockExprAST &block);
   /** Determine constant values and startup work after bodies are available. */
   void evaluateGlobalInitializers(sun::ast::BlockExprAST &block);
 };

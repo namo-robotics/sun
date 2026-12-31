@@ -53,7 +53,7 @@ owns mutable frontend work. Do not introduce another callable registry.
 | Resolved callable type, including result, parameter types, and effects | The canonical type record referenced by `CallableDeclarationRecord::type` |
 | Parameter identities, lifetime contracts, and capture descriptions | Callable and parameter declaration records |
 | Method properties, foreign linkage, and template metadata | Existing declaration records and their appropriate metadata |
-| Syntax references and a borrowed defining scope | Common `DeclarationConstructionData` in module-owned `AnalysisState`, keyed by `DeclarationId` |
+| Syntax references and a borrowed defining scope | Common `DeclarationConstructionData` in module-owned `AnalysisContext`, keyed by `DeclarationId` |
 | Pending return inference, capture discovery, and pack expansion | The same module-owned construction data, only while unresolved |
 | Other declaration syntax, class construction, and frontend specialization arguments | Module analysis state, keyed by `DeclarationId` |
 | Contract/body readiness and retained failures | Declaration registry entries |
@@ -79,7 +79,7 @@ store of captured variable identities or capture initialization expressions.
 ## Types to create, change, and remove
 
 Use common `DeclarationConstructionData` in a `DeclarationId`-keyed collection
-in module-owned `AnalysisState` for the borrowed syntax and defining scope
+in module-owned `AnalysisContext` for the borrowed syntax and defining scope
 of every declaration. Callable-specific construction data, when needed, contains
 only unfinished inference, capture discovery, or pack expansion. Do not attach it to the registry's
 `SourceDeclarationData`, and do not store the collection directly on
@@ -129,7 +129,7 @@ Remove, after their consumers migrate:
   construction data, and resolved template information through records.
 - `SpecializedFunctionInfo`; return the specialized declaration ID and obtain
   its record and retained syntax through their existing owners.
-- `PrototypeSignature`, `PrototypeFacts`, and `AnalysisState::prototypes`.
+- `PrototypeSignature`, `PrototypeFacts`, and `AnalysisContext::prototypes`.
 - `applyFunctionInfoToProto()` and builder interfaces that accept duplicate
   signature objects.
 - Registry-owned `SourceDeclarationData` and APIs exposing frontend construction
@@ -316,11 +316,11 @@ task. Workers read completed immutable contracts from those registries; ordinary
 cross-module access does not require separate worker registries or ID remapping.
 
 Each module analysis context owns its mutable construction data, private scopes,
-expression facts, and body construction. Its `AnalysisState` holds the
+expression facts, and body construction. Its `AnalysisContext` holds the
 common declaration construction collection. The shared registry coordinates identity,
 readiness, retained failures, and publication; it does not own frontend construction
 entries for callables or other declarations. Split existing state ownership as needed rather than making
-the whole current `AnalysisState` shared.
+the whole current `AnalysisContext` shared.
 
 Published module bindings and scope parents are shared read-only. Private lookup
 indexes and generated local bindings remain with their analysis contexts. The

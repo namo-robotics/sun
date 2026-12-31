@@ -50,13 +50,13 @@ flowchart TD
 when analysis starts. Handlers resolve names, types, lifetime contracts and
 operands during traversal, then call its `construct...()` or paired
 `begin...Construction()` / `finish...Construction()` operations. Source-facing
-operations read checked facts from an explicitly supplied `AnalysisState` and
+operations read checked facts from an explicitly supplied `AnalysisContext` and
 retain source mappings inside the builder. They never invoke the analyzer,
 resolve written type annotations, or select overloads. Lower-level `build*`
 operations assemble nodes, conversions, storage and closures from resolved inputs.
 Temporary expression mappings, pending declarations and traversal state belong
 to the builder's `SourceConstructionState`; checking facts and traversal position
-belong to its worker's private `AnalysisState`. Both use the shared
+belong to its worker's private `AnalysisContext`. Both use the shared
 `ProgramInterface` for prepared declarations, types, and completed constants.
 
 Declaration collection calls the builder as each contract becomes ready, so the
