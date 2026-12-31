@@ -60,7 +60,7 @@ enum class DeclarationState {
  * Frontend construction inputs belong to the owning analysis state.
  */
 class DeclarationRegistry {
-  friend struct AnalysisState;
+  friend struct ProgramInterface;
   friend class TypeRegistry;
   friend class program::SemanticUnit;
   friend class program::SemanticUnitBuilder;

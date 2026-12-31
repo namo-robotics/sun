@@ -22,7 +22,6 @@
 #include "ast/variable_reference_ast.h"
 #include "codegen/intrinsics/intrinsics.h"
 #include "intrinsics/intrinsic.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/argument_conversion.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
 #include "semantic_analysis/declaration_id.h"
@@ -34,6 +33,7 @@
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
@@ -402,7 +402,7 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveCallee(
       sema_.analyzeExpr(callee);
       if (callee.getType() == ASTNodeType::QUALIFIED_NAME &&
           ctx_.expressionFacts().target(callee) &&
-          ctx_.state().declarationRegistry.getSourceKind(
+          ctx_.programInterface().declarationRegistry.getSourceKind(
               ctx_.expressionFacts().target(callee)) ==
               DeclarationKind::Function) {
         ctx_.expressionFacts().setTarget(callExpr,
@@ -468,15 +468,18 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveNamedCallee(
   if (const auto genericFunc = ctx_.lookupGenericFunction(resolved.baseName)) {
     coercePromotedIntegerArguments(
         ctx_.expressionFacts(),
-        ctx_.state().getDeclarationPrototype(genericFunc), callExpr.getArgs());
+        ctx_.programInterface().getDeclarationPrototype(genericFunc),
+        callExpr.getArgs());
     GenericCallTarget target = resolveGenericCallTarget(
         genericFunc, ctx_.expressionFacts().arguments(callExpr.getArgs()),
         /*writtenTypeArgs=*/{}, varRef.getName(), callExpr.getLocation());
     out.takesPack = target.takesPack;
     if (target.specialized) {
-      out.function = ctx_.state().getCallableSignature(*target.specialized);
+      out.function =
+          ctx_.programInterface().getCallableSignature(*target.specialized);
       ctx_.expressionFacts().setName(
-          varRef, ctx_.state().getDeclarationName(*target.specialized));
+          varRef,
+          ctx_.programInterface().getDeclarationName(*target.specialized));
       ctx_.expressionFacts().setTarget(varRef, out.function->declarationId);
       ctx_.expressionFacts().setTarget(callExpr, out.function->declarationId);
     }
@@ -711,10 +714,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       TypePtr result;
       std::vector<TypePtr> parameters;
       if (specialized) {
-        result = ctx_.state().getCallableReturnType(specialized);
-        parameters = ctx_.state().getCallableParamTypes(specialized);
+        result = ctx_.programInterface().getCallableReturnType(specialized);
+        parameters = ctx_.programInterface().getCallableParamTypes(specialized);
       } else {
-        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
+        AnalysisState::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, typeArgPtrs);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -750,10 +753,10 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
       if (specialized) {
         ctx_.expressionFacts().setTarget(memberAccess, specialized);
         out.methodDeclaration = specialized;
-        result = ctx_.state().getCallableReturnType(specialized);
-        parameters = ctx_.state().getCallableParamTypes(specialized);
+        result = ctx_.programInterface().getCallableReturnType(specialized);
+        parameters = ctx_.programInterface().getCallableParamTypes(specialized);
       } else {
-        AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
+        AnalysisState::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
         ctx_.enterTypeParamScope(method->typeParameters, arguments);
         result = resolver_.substituteTypeParameters(method->returnType);
         for (const auto& parameter : method->paramTypes) {
@@ -1083,7 +1086,8 @@ CallAnalyzer::resolveModuleQualifiedGenericCall(
 
   coercePromotedIntegerArguments(
       ctx_.expressionFacts(),
-      ctx_.state().getDeclarationPrototype(match.genericFunction), args);
+      ctx_.programInterface().getDeclarationPrototype(match.genericFunction),
+      args);
   auto loc = memberAccess.getLocation();
   GenericCallTarget target = resolveGenericCallTarget(
       match.genericFunction, ctx_.expressionFacts().arguments(args),
@@ -1094,7 +1098,8 @@ CallAnalyzer::resolveModuleQualifiedGenericCall(
   if (target.specialized) {
     // Codegen calls the name recorded here; it never spells one itself.
     ctx_.expressionFacts().setName(
-        memberAccess, ctx_.state().getDeclarationName(*target.specialized));
+        memberAccess,
+        ctx_.programInterface().getDeclarationName(*target.specialized));
     ctx_.expressionFacts().setTarget(memberAccess, *target.specialized);
   }
   ctx_.expressionFacts().setExpressionType(memberAccess, target.calleeType);
@@ -1112,16 +1117,16 @@ QualifiedName CallAnalyzer::resolveGenericFunctionValue(
     const sun::types::FunctionType& expected) {
   auto target = resolveGenericCallTarget(
       generic, expected.getParamTypes(), {},
-      ctx_.state().getDeclarationName(generic).display(),
+      ctx_.programInterface().getDeclarationName(generic).display(),
       reference.getLocation());
   ctx_.expressionFacts().setExpressionType(reference, target.calleeType);
   if (!target.specialized) {
-    return ctx_.state().getDeclarationName(generic);
+    return ctx_.programInterface().getDeclarationName(generic);
   }
   const auto selected = *target.specialized;
   ctx_.expressionFacts().setTarget(reference, selected);
   sema_.builder().constructRead(reference, selected);
-  return ctx_.state().getDeclarationName(*target.specialized);
+  return ctx_.programInterface().getDeclarationName(*target.specialized);
 }
 
 CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
@@ -1129,12 +1134,15 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
     const std::vector<TypePtr>& writtenTypeArgs, const std::string& displayName,
     std::optional<SourceLocation> loc) {
   GenericCallTarget target;
-  if (ctx_.state().getDeclarationConstruction(genericInfo).intrinsicPrototype) {
+  if (ctx_.programInterface()
+          .getDeclarationConstruction(genericInfo)
+          .intrinsicPrototype) {
     target.calleeType = resolveDeclaredIntrinsicSignature(genericInfo, argTypes,
                                                           writtenTypeArgs, loc);
     return target;
   }
-  const auto& prototype = ctx_.state().getDeclarationPrototype(genericInfo);
+  const auto& prototype =
+      ctx_.programInterface().getDeclarationPrototype(genericInfo);
   target.typeArgs = writtenTypeArgs;
   if (target.typeArgs.size() < prototype.getTypeParameters().size()) {
     target.typeArgs = sun::semantic_analysis::resolveGenericTypeArguments(
@@ -1157,7 +1165,8 @@ CallAnalyzer::GenericCallTarget CallAnalyzer::resolveGenericCallTarget(
   }
   target.specialized = specializer_.requireGenericSpecialization(
       sema_, genericInfo, target.typeArgs, displayName, loc, packArgTypes);
-  target.calleeType = ctx_.state().getCallableType(*target.specialized);
+  target.calleeType =
+      ctx_.programInterface().getCallableType(*target.specialized);
   return target;
 }
 
@@ -1308,7 +1317,9 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
                      genericCall.getLocation());
   }
 
-  if (ctx_.state().getDeclarationConstruction(genFuncInfo).intrinsicPrototype) {
+  if (ctx_.programInterface()
+          .getDeclarationConstruction(genFuncInfo)
+          .intrinsicPrototype) {
     analyzeDeclaredIntrinsicCall(genericCall, genFuncInfo);
     return;
   }
@@ -1317,8 +1328,8 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
 
   // The callee's own signature, which says whether it ends in a pack.
   const sun::ast::PrototypeAST* calleeProto =
-      ctx_.state().getDeclarationSyntax<FunctionAST>(genFuncInfo)
-          ? &ctx_.state()
+      ctx_.programInterface().getDeclarationSyntax<FunctionAST>(genFuncInfo)
+          ? &ctx_.prepareProgramInterface()
                  .getDeclarationSyntax<FunctionAST>(genFuncInfo)
                  ->getProto()
           : nullptr;
@@ -1332,7 +1343,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   std::vector<TypePtr> argTypes;
   if (calleeTakesPack ||
       ctx_.expressionFacts().typeArguments(genericCall).size() <
-          ctx_.state()
+          ctx_.prepareProgramInterface()
               .getDeclarationPrototype(genFuncInfo)
               .getTypeParameters()
               .size()) {
@@ -1345,11 +1356,11 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
     }
     coercePromotedIntegerArguments(
         ctx_.expressionFacts(),
-        ctx_.state().getDeclarationPrototype(genFuncInfo), args);
+        ctx_.programInterface().getDeclarationPrototype(genFuncInfo), args);
     argTypes = ctx_.expressionFacts().arguments(args);
     argsAnalyzed = true;
     if (ctx_.expressionFacts().typeArguments(genericCall).size() <
-        ctx_.state()
+        ctx_.prepareProgramInterface()
             .getDeclarationPrototype(genFuncInfo)
             .getTypeParameters()
             .size()) {
@@ -1358,8 +1369,8 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
       ctx_.expressionFacts().setTypeArguments(
           genericCall,
           sun::semantic_analysis::resolveGenericTypeArguments(
-              ctx_.state().getDeclarationPrototype(genFuncInfo), argTypes,
-              funcName, genericCall.getLocation(), given));
+              ctx_.programInterface().getDeclarationPrototype(genFuncInfo),
+              argTypes, funcName, genericCall.getLocation(), given));
     }
   }
   const auto& typeArgs = ctx_.expressionFacts().typeArguments(genericCall);
@@ -1385,10 +1396,11 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
         packArgTypes);
     // Fixed parameters followed by the pack's elements, so the checks below
     // line up positionally with the expanded argument list.
-    expectedParamTypes =
-        ctx_.state().getCallableSignature(specializedFunc).paramTypes;
+    expectedParamTypes = ctx_.programInterface()
+                             .getCallableSignature(specializedFunc)
+                             .paramTypes;
     ctx_.expressionFacts().setCalleeType(
-        genericCall, ctx_.state().getCallableType(specializedFunc));
+        genericCall, ctx_.programInterface().getCallableType(specializedFunc));
     selectedFunction = specializedFunc;
     ctx_.expressionFacts().setTarget(genericCall, selectedFunction);
   }
@@ -1664,16 +1676,20 @@ TypePtr CallAnalyzer::resolveGenericFunctionCallType(
 
   // No specialization - type args contain type parameters
   // Compute return type from generic function's declared return type
-  if (ctx_.state()
+  if (ctx_.prepareProgramInterface()
           .getDeclarationPrototype(genFuncInfo)
           .getReturnType()
           .has_value()) {
-    AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
-    auto typeParams = sun::ast::typeParameterNames(
-        ctx_.state().getDeclarationPrototype(genFuncInfo).getTypeParameters());
+    AnalysisState::DeclarationScopeGuard definitionScope(ctx_, genFuncInfo);
+    auto typeParams =
+        sun::ast::typeParameterNames(ctx_.programInterface()
+                                         .getDeclarationPrototype(genFuncInfo)
+                                         .getTypeParameters());
     ctx_.enterTypeParamScope(typeParams, typeArgs);
     TypePtr returnType = resolver_.typeAnnotationToType(
-        *ctx_.state().getDeclarationPrototype(genFuncInfo).getReturnType());
+        *ctx_.programInterface()
+             .getDeclarationPrototype(genFuncInfo)
+             .getReturnType());
     ctx_.exitScope();
     return returnType;
   }
@@ -1770,8 +1786,9 @@ TypePtr CallAnalyzer::resolveDeclaredIntrinsicSignature(
     DeclarationId intrinsic, const std::vector<TypePtr>& arguments,
     const std::vector<TypePtr>& explicitTypes,
     std::optional<sun::support::SourceLocation> location) {
-  const auto& declaration =
-      *ctx_.state().getDeclarationConstruction(intrinsic).intrinsicPrototype;
+  const auto& declaration = *ctx_.programInterface()
+                                 .getDeclarationConstruction(intrinsic)
+                                 .intrinsicPrototype;
   const auto fixed = declaration.getArgs().size();
   if ((!declaration.hasVariadicParam() && arguments.size() != fixed) ||
       arguments.size() < fixed) {

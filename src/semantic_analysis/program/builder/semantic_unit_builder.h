@@ -12,7 +12,7 @@
 
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {
-class AnalysisContext;
+class AnalysisState;
 }
 
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -37,7 +37,7 @@ class SemanticUnitBuilder {
   /** Contract preparation does not select declarations for output. */
   bool contractOnly_ = false;
   /** Borrow checked facts; the analysis context must outlive this builder. */
-  AnalysisContext *context_ = nullptr;
+  AnalysisState *analysisState_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
   /** Representation facts needed while nominal declarations are incomplete. */
@@ -69,9 +69,9 @@ class SemanticUnitBuilder {
                                     bool imported = false);
   /** Bind checked source facts without enabling output during import checks.
    * For example, analysis enables construction after preparing declarations.
-   * @param context Checked facts and scopes that outlive this builder.
+   * @param state Checked facts and scopes that outlive this builder.
    */
-  explicit SemanticUnitBuilder(AnalysisContext &context);
+  explicit SemanticUnitBuilder(AnalysisState &state);
   /** Enable or suspend source construction; return the previous setting.
    * Template checks suspend output while retaining the surrounding program.
    * @param enabled Whether checked source operations should be constructed.
@@ -1201,16 +1201,21 @@ class SemanticUnitBuilder {
   std::unique_ptr<const SemanticSnapshot> takeSnapshot();
 
  private:
+  /** Copy a completed contract and its binders into this builder's output.
+   * For example, finishing a prepared function retains its signature without
+   * rewriting the session signature fields.
+   * @param id Reserved declaration local ID with a prepared session contract.
+   */
+  void retainDeclarationContract(DeclarationId id);
   /** Select a prepared callable and its canonical parameter/type dependencies.
    */
   void selectCallableForOutput(DeclarationId id);
   /** Drop types whose declarations were not selected, preserving local IDs. */
   void selectPublishedTypes();
 
-  /** Access the canonical session record while constructing its semantic
-   * fields. For example, a function signature and body update the same
-   * registered function. The caller must not expose this reference after
-   * publication.
+  /** Mutate a canonical declaration during serial contract construction.
+   * For example, signature preparation adds parameter types to a function.
+   * The caller must not retain this reference after publication.
    */
   template <typename Record>
   Record &mutableDeclaration(DeclarationId id) {
@@ -1234,8 +1239,8 @@ class SemanticUnitBuilder {
     return mutableDeclaration<Record>(id);
   }
 
-  /** Read the explicitly supplied context of checked source facts. */
-  AnalysisContext &sourceContext() const;
+  /** Access the worker state supplied for source construction. */
+  AnalysisState &analysisState() const;
   /** Associate a completed result with its source expression.
    * For example, a reference-returning call records addressable referent
    * storage.

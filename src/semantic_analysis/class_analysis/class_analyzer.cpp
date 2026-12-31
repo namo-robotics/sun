@@ -15,7 +15,6 @@
 #include "ast/member_assignment_ast.h"
 #include "ast/prototype_ast.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/method_signature_set.h"
 #include "semantic_analysis/class_analysis/field_initialization.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
@@ -24,6 +23,7 @@
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/config.h"
 #include "support/error.h"
@@ -56,7 +56,7 @@ sun::ast::ClassDefinitionAST& ClassAnalyzer::resolvePartialClassTarget(
   }
   const auto& registry = ctx_.declarationRegistry();
   const auto& primary = registry.getDeclarationRecord(classId);
-  const auto* syntax = ctx_.state().getDeclarationSyntax(classId);
+  const auto* syntax = ctx_.programInterface().getDeclarationSyntax(classId);
   if (primary.definition == DefinitionKind::Imported ||
       (syntax && syntax->isPrecompiled())) {
     logAndThrowError("Partial classes cannot extend imported class '" +
@@ -134,8 +134,8 @@ void ClassAnalyzer::analyzeClassDefinition(
   ctx_.setCurrentClass(classType);
 
   // Member scopes descend from the class's declared parameter environment.
-  AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.state().getDeclarationParameterScope(
+  AnalysisState::ScopeSwitchGuard parameters(
+      ctx_, ctx_.programInterface().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(classDef)));
   ctx_.enterClassScope(qualifiedClass);
   declareClassMethods(classDef, classType);
@@ -200,8 +200,8 @@ void ClassAnalyzer::validateClassDeclaration(
   rejectDuplicateLifetimes(classDef.getLifetimeParameters(),
                            " on class '" + baseName + "'");
   {
-    AnalysisContext::ScopeSwitchGuard parameters(
-        ctx_, ctx_.state().prepareDeclarationParameterScope(
+    AnalysisState::ScopeSwitchGuard parameters(
+        ctx_, ctx_.prepareProgramInterface().prepareDeclarationParameterScope(
                   ctx_.declarationRegistry().getDeclarationId(classDef)));
     for (const auto& field : classDef.getFields()) {
       sema_.declarations().checkAnnotationLifetimes(field.type, field.location);
@@ -237,15 +237,17 @@ void ClassAnalyzer::declareClassMethods(
     std::string methodNameForScope = proto.getName();
     std::vector<TypePtr> methodParamTypes;
     methodParamTypes.push_back(classType);  // this parameter
-    for (const auto& pt : ctx_.state().getCallableParamTypes(
-             ctx_.state().declarationRegistry.getDeclarationId(proto))) {
+    for (const auto& pt : ctx_.programInterface().getCallableParamTypes(
+             ctx_.programInterface().declarationRegistry.getDeclarationId(
+                 proto))) {
       methodParamTypes.push_back(pt);
     }
     TypePtr returnType =
-        ctx_.state().hasCallableReturnType(
-            ctx_.state().declarationRegistry.getDeclarationId(proto))
-            ? ctx_.state().getCallableReturnType(
-                  ctx_.state().declarationRegistry.getDeclarationId(proto))
+        ctx_.programInterface().hasCallableReturnType(
+            ctx_.programInterface().declarationRegistry.getDeclarationId(proto))
+            ? ctx_.programInterface().getCallableReturnType(
+                  ctx_.programInterface().declarationRegistry.getDeclarationId(
+                      proto))
             : Types::Void();
     CallableInputs methodInfo{returnType, methodParamTypes, {}};
     methodInfo.declarationId =
@@ -259,9 +261,9 @@ void ClassAnalyzer::declareClassMethods(
 void ClassAnalyzer::analyzeClassMethods(
     sun::ast::ClassDefinitionAST& classDef,
     const std::shared_ptr<sun::types::ClassType>& classType) {
-  const auto& prototypes = ctx_.state();
+  const auto& prototypes = ctx_.prepareProgramInterface();
   for (const auto& methodDecl : classDef.getMethods()) {
-    AnalysisContext::DeclarationScopeGuard definitionScope(
+    AnalysisState::DeclarationScopeGuard definitionScope(
         ctx_,
         ctx_.declarationRegistry().getDeclarationId(*methodDecl.function));
     const auto& proto = methodDecl.function->getProto();
@@ -303,8 +305,8 @@ void ClassAnalyzer::checkClassConstructors(
         continue;
       }
       sun::semantic_analysis::checkFieldInitialization(
-          ctx_.expressionFacts(), ctx_.state(), *methodDecl.function,
-          *classType, classDef.getMethods(),
+          ctx_.expressionFacts(), ctx_.prepareProgramInterface(),
+          *methodDecl.function, *classType, classDef.getMethods(),
           [&](const sun::ast::MemberAssignmentAST& assignment,
               bool startsLife) {
             sema_.builder().constructFieldInitialization(assignment,
@@ -342,13 +344,13 @@ void ClassAnalyzer::analyzePartialClass(
     ctx_.setCurrentClass(existingClass);
 
     // Extension methods retain the primary class's parameter environment.
-    AnalysisContext::ScopeSwitchGuard parameters(
-        ctx_, ctx_.state().getDeclarationParameterScope(
+    AnalysisState::ScopeSwitchGuard parameters(
+        ctx_, ctx_.programInterface().getDeclarationParameterScope(
                   existingClass->getDeclarationId()));
     ctx_.enterClassScope(existingClass->getQualifiedName());
 
     for (const auto& method : classDef.getMethods()) {
-      ctx_.state().registerDeclarationDefinitionScope(
+      ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
           ctx_.declarationRegistry().getDeclarationId(*method.function),
           &ctx_.currentScope());
     }
@@ -457,13 +459,15 @@ void ClassAnalyzer::registerClassShape(
     const std::shared_ptr<sun::types::ClassType>& classType) {
   auto& registry = ctx_.declarationRegistry();
   const auto declaration = registry.getDeclarationId(classDef);
-  if (!ctx_.state().beginClassShapePreparation(declaration)) {
+  if (!ctx_.prepareProgramInterface().beginClassShapePreparation(declaration)) {
     return;
   }
-  auto retainFailure = llvm::make_scope_exit(
-      [&] { ctx_.state().failClassShapePreparation(declaration); });
-  AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.state().prepareDeclarationParameterScope(declaration));
+  auto retainFailure = llvm::make_scope_exit([&] {
+    ctx_.prepareProgramInterface().failClassShapePreparation(declaration);
+  });
+  AnalysisState::ScopeSwitchGuard parameters(
+      ctx_, ctx_.prepareProgramInterface().prepareDeclarationParameterScope(
+                declaration));
 
   /** Expose declared lifetimes before resolving member annotations. */
   classType->setLifetimeParams(
@@ -486,7 +490,8 @@ void ClassAnalyzer::registerClassShape(
       }
     }
     const auto* definition = dynamic_cast<const ast::ClassDefinitionAST*>(
-        ctx_.state().getDeclarationSyntax(parent->getDeclarationId()));
+        ctx_.programInterface().getDeclarationSyntax(
+            parent->getDeclarationId()));
     if (!parent->getFields().empty() ||
         (definition && !definition->getFields().empty())) {
       logAndThrowError(
@@ -498,7 +503,7 @@ void ClassAnalyzer::registerClassShape(
   }
   // Fields
   for (const auto& field : classDef.getFields()) {
-    ctx_.state().registerDeclarationDefinitionScope(
+    ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(field.declaration),
         &ctx_.currentScope());
     if (classType->hasField(field.name)) {
@@ -552,11 +557,11 @@ void ClassAnalyzer::registerClassShape(
 
   /** Retain the class context as the lexical definition scope of its methods.
    */
-  AnalysisContext::ScopeSwitchGuard methodDefinitionScope(ctx_,
-                                                          &ctx_.currentScope());
+  AnalysisState::ScopeSwitchGuard methodDefinitionScope(ctx_,
+                                                        &ctx_.currentScope());
   ctx_.enterClassScope(classType->getQualifiedName());
   for (const auto& method : classDef.getMethods()) {
-    ctx_.state().registerDeclarationDefinitionScope(
+    ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(*method.function),
         &ctx_.currentScope());
   }
@@ -591,7 +596,7 @@ void ClassAnalyzer::registerClassShape(
     method.isSynthesizedConstructor =
         methodDecl.function->isSynthesizedConstructor();
   }
-  ctx_.state().completeClassShapePreparation(declaration);
+  ctx_.prepareProgramInterface().completeClassShapePreparation(declaration);
   retainFailure.release();
 }
 
@@ -602,15 +607,15 @@ void ClassAnalyzer::completeClassContract(
   if (preparedClassContracts_.contains(id)) {
     return;
   }
-  AnalysisContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
-  AnalysisContext::LocationGuard location(ctx_, classDef.getLocation());
-  AnalysisContext::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
+  AnalysisState::SourceFileGuard file(ctx_, classDef.getSourceFileId());
+  AnalysisState::LocationGuard location(ctx_, classDef.getLocation());
+  AnalysisState::ScopeSwitchGuard scope(ctx_, &ctx_.currentScope());
   const auto previousClass = ctx_.getCurrentClass();
   ctx_.setCurrentClass(classType);
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
-  AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.state().getDeclarationParameterScope(id));
+  AnalysisState::ScopeSwitchGuard parameters(
+      ctx_, ctx_.programInterface().getDeclarationParameterScope(id));
   ctx_.enterClassScope(ctx_.declarationNames().name(classDef));
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);
   // Inherited defaults can add generic methods while completing the contract.

@@ -2,7 +2,7 @@
 
 #include <unordered_set>
 
-#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/callable_signature.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
@@ -13,7 +13,7 @@ namespace sun::semantic_analysis {
 /** Detect duplicate method signatures, comparing generic binders by position.
  */
 class MethodSignatureSet {
-  AnalysisContext& context_;
+  AnalysisState& context_;
   type_analysis::TypeResolver& resolver_;
   std::vector<sun::semantic_analysis::DeclarationId> binders_;
   std::unordered_set<sun::semantic_analysis::CallableSignature,
@@ -22,8 +22,7 @@ class MethodSignatureSet {
 
  public:
   /** Use the declaration's context to substitute generic parameter bindings. */
-  MethodSignatureSet(AnalysisContext& context,
-                     type_analysis::TypeResolver& types)
+  MethodSignatureSet(AnalysisState& context, type_analysis::TypeResolver& types)
       : context_(context), resolver_(types) {}
 
   /** Return false when an equivalent source method has already been recorded.
@@ -32,7 +31,7 @@ class MethodSignatureSet {
               const std::vector<sun::types::TypePtr>& parameters) {
     sun::semantic_analysis::CallableSignature signature{prototype.getName(),
                                                         parameters};
-    AnalysisContext::ScopeSwitchGuard scope(context_, &context_.currentScope());
+    AnalysisState::ScopeSwitchGuard scope(context_, &context_.currentScope());
     const auto& binders = prototype.getTypeParameters();
     if (!binders.empty()) {
       for (size_t i = binders_.size(); i < binders.size(); ++i) {

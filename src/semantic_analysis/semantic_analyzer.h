@@ -16,14 +16,12 @@ struct SourceLocation;
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include "ast/type_annotation.h"
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
@@ -38,6 +36,7 @@ struct SourceLocation;
 #include "semantic_analysis/library_analysis_output.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -55,65 +54,43 @@ using sun::ast::PrototypeAST;
  */
 using QualifiedName = sun::semantic_analysis::QualifiedName;
 
-/** Identifies the active frontend operation and restricts body analysis.
- * For example, CollectDeclarations must not enter callable bodies.
- * These phases do not imply immutable contract publication.
- */
-enum class SemanticAnalysisPhase {
-  OutsideProgramAnalysis,
-  ImportMoonLibraries,
-  RegisterDeclarations,
-  BindUsingStatements,
-  MergePartialClasses,
-  CollectDeclarations,
-  EvaluateConstants,
-  AnalyzeBodies,
-  EvaluateGlobalInitializers,
-  CheckLibraryAssertions,
-  PublishProgram
-};
-
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
-  AnalysisContext ctx_;
-  SemanticAnalysisPhase phase_ = SemanticAnalysisPhase::OutsideProgramAnalysis;
-  /** Functions completed as prerequisites, skipped by ordinary body traversal.
-   */
-  std::set<const ast::FunctionAST *> prerequisiteBodies_;
-  /** Active prerequisite bodies, used to reject value/layout dependency cycles.
-   */
-  std::set<const ast::FunctionAST *> prerequisiteBodiesInProgress_;
+  AnalysisState state_;
   /** Own construction independently of the checking helpers. */
   std::unique_ptr<program::SemanticUnitBuilder> builder_ =
-      std::make_unique<program::SemanticUnitBuilder>(ctx_);
+      std::make_unique<program::SemanticUnitBuilder>(state_);
   // Recursively checks statements and manages function scopes.
-  BodyAnalyzer bodyAnalyzer_{ctx_, *this};
+  BodyAnalyzer bodyAnalyzer_{state_, *this};
   // Builds and caches every specialization the program asks for.
-  GenericSpecializer &genericSpecializer_ = ctx_.state().specializer;
+  GenericSpecializer &genericSpecializer_ =
+      state_.prepareProgramInterface().specializer;
   // Resolve written types and scoped substitutions, requesting specializations
   // as needed.
-  type_analysis::TypeResolver typeResolver_{ctx_, genericSpecializer_, *this};
+  type_analysis::TypeResolver typeResolver_{state_, genericSpecializer_, *this};
   // Checks enum definitions, variant construction, and match patterns.
-  EnumAnalyzer enumAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
+  EnumAnalyzer enumAnalyzer_{state_, *this, genericSpecializer_, typeResolver_};
   // Resolves interface contracts and checks their implementations.
-  InterfaceAnalyzer interfaceAnalyzer_{ctx_, *this, genericSpecializer_,
+  InterfaceAnalyzer interfaceAnalyzer_{state_, *this, genericSpecializer_,
                                        typeResolver_};
-  DeclarationAnalyzer declarationAnalyzer_{ctx_, *this};
-  ClassAnalyzer classAnalyzer_{ctx_, *this};
-  ExpressionAnalyzer expressionAnalyzer_{ctx_, *this};
+  DeclarationAnalyzer declarationAnalyzer_{state_, *this};
+  ClassAnalyzer classAnalyzer_{state_, *this};
+  ExpressionAnalyzer expressionAnalyzer_{state_, *this};
   // Resolves and checks every form of call.
-  CallAnalyzer callAnalyzer_{ctx_, *this, genericSpecializer_, typeResolver_};
+  CallAnalyzer callAnalyzer_{state_, *this, genericSpecializer_, typeResolver_};
 
  public:
-  /** Create the shared context and checking helpers for a program. */
+  /** Create private worker state and checking helpers over a shared interface.
+   */
   explicit SemanticAnalyzer(
-      std::shared_ptr<sun::semantic_analysis::AnalysisState> state)
-      : ctx_(std::move(state)) {}
+      std::shared_ptr<sun::semantic_analysis::ProgramInterface>
+          programInterface)
+      : state_(std::move(programInterface)) {}
 
   /** Reports the active operation; OutsideProgramAnalysis also covers direct
    * helper invocations.
    */
-  SemanticAnalysisPhase phase() const { return phase_; }
+  SemanticAnalysisPhase phase() const { return state_.phase_; }
 
   /** Evaluate a declaration's required constant, preparing only needed bodies.
    * @param global Checked global whose value determines a declaration's type.
@@ -128,7 +105,7 @@ class SemanticAnalyzer {
    * @return Whether its checked semantic body is already constructed.
    */
   bool hasPrerequisiteBody(const ast::FunctionAST &function) const {
-    return prerequisiteBodies_.contains(&function);
+    return state_.prerequisiteBodies_.contains(&function);
   }
 
   /** Rejects callable body entry during preparation or publication.
@@ -146,11 +123,11 @@ class SemanticAnalyzer {
   SemanticAnalyzer &operator=(const SemanticAnalyzer &) = delete;
 
   /** Scopes, symbol tables and the type registry of this analysis run. */
-  AnalysisContext &context() { return ctx_; }
+  AnalysisState &state() { return state_; }
 
   /** Inspect retained scopes and session facts without changing analysis state.
    */
-  const AnalysisContext &context() const { return ctx_; }
+  const AnalysisState &state() const { return state_; }
 
   /** Analyze prepared syntax and publish its owned semantic unit.
    * For example, a scalar function produces owned declarations and operations.
@@ -221,7 +198,7 @@ class SemanticAnalyzer {
   CallAnalyzer &calls() { return callAnalyzer_; }
 
   /** The global scope, for debugging and visualization. */
-  const LexicalScope &getRootScope() const { return ctx_.rootScope(); }
+  const LexicalScope &getRootScope() const { return state_.rootScope(); }
 
   /**
    * Check an expression after declaration passes have run. Resolve its type

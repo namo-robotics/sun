@@ -400,12 +400,14 @@ std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
 }
 
 Driver::CompilationOutput Driver::runSemanticAnalysis(
-    BlockExprAST& blockAst, std::shared_ptr<AnalysisState> state,
+    BlockExprAST& blockAst, std::shared_ptr<ProgramInterface> programInterface,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  SemanticAnalyzer analyzer(state ? std::move(state)
-                                  : std::make_shared<AnalysisState>());
-  analyzer.context().state().groupModuleInitializers = groupModuleInitializers_;
+  SemanticAnalyzer analyzer(programInterface
+                                ? std::move(programInterface)
+                                : std::make_shared<ProgramInterface>());
+  analyzer.state().prepareProgramInterface().groupModuleInitializers =
+      groupModuleInitializers_;
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {

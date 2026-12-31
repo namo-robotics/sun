@@ -1,7 +1,7 @@
 #include "semantic_analysis/passes/global_initializer_evaluation_pass.h"
 
 #include "ast/block_expr_ast.h"
-#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 
@@ -11,7 +11,8 @@ namespace sun::semantic_analysis::passes {
 void GlobalInitializerEvaluationPass::run(
     const sun::ast::BlockExprAST& block,
     const constants::GlobalInitializationObserver& observer) const {
-  constants::ConstantEvaluator(context_.state(), context_.expressionFacts())
+  constants::ConstantEvaluator(context_.prepareProgramInterface(),
+                               context_.expressionFacts())
       .evaluateGlobals(block, observer);
 }
 

@@ -19,7 +19,7 @@
 #include "moon_bundling/proto_importer.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/display_path.h"
 #include "support/error.h"
@@ -31,7 +31,7 @@ using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::support::logAndThrowError;
 using sun::support::SourceManager;
 using sun::support::SunError;
@@ -168,7 +168,7 @@ Driver::CompilationOutput Driver::compileString(const std::string& source,
 Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
                                               const std::string& filePath) {
   AnalyzedProgram result;
-  result.state = std::make_shared<AnalysisState>();
+  result.programInterface = std::make_shared<ProgramInterface>();
   try {
     auto parser = prepareStringParser(source, filePath);
     result.ast = parser.parseProgram();
@@ -176,7 +176,8 @@ Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
       sun::parsing::attachDocComments(*result.ast, source);
       result.ast = prepareProgramForAnalysis(std::move(result.ast), parser);
       result.semantic =
-          runSemanticAnalysis(*result.ast, result.state, &result.partial)
+          runSemanticAnalysis(*result.ast, result.programInterface,
+                              &result.partial)
               .semanticUnit;
     }
   } catch (const SunError& error) {
@@ -191,15 +192,15 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     const std::vector<std::string>& protoFiles,
     const std::map<std::string, std::string>& sourceOverrides) {
   AnalyzedProgram result;
-  result.state = std::make_shared<AnalysisState>();
+  result.programInterface = std::make_shared<ProgramInterface>();
   moonImports_ = moonImports;
   try {
     result.ast = parseSourceFiles(sourceFiles, protoFiles, sourceOverrides);
     auto stubParser = Parser::createStringParser("");
     result.ast = prepareProgramForAnalysis(std::move(result.ast), stubParser);
-    result.semantic =
-        runSemanticAnalysis(*result.ast, result.state, &result.partial)
-            .semanticUnit;
+    result.semantic = runSemanticAnalysis(*result.ast, result.programInterface,
+                                          &result.partial)
+                          .semanticUnit;
   } catch (const SunError& error) {
     result.error = error;
   }

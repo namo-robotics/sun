@@ -4,18 +4,18 @@
 
 /** Resolves declarations and checks the meaning of Sun programs. */
 namespace sun::semantic_analysis {
-class AnalysisContext;
+class AnalysisState;
 
 /** Provides the ordered passes for semantic analysis. */
 namespace passes {
 
 /** Evaluate global initializers after all source bodies have been checked. */
 class GlobalInitializerEvaluationPass {
-  AnalysisContext& context_;
+  AnalysisState& context_;
 
  public:
   /** Borrow the requesting context's session and private checking decisions. */
-  explicit GlobalInitializerEvaluationPass(AnalysisContext& context)
+  explicit GlobalInitializerEvaluationPass(AnalysisState& context)
       : context_(context) {}
 
   /** Evaluate global initializers after all source bodies have been checked. */

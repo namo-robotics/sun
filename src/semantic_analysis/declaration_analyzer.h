@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -54,13 +54,13 @@ class DeclarationAnalyzer {
       preparedGlobalTypes_;
   // Shared by source and imported declarations for this analysis session.
   std::map<std::string, NativeFunctionSignature> nativeFunctions_;
-  AnalysisContext &ctx_;
+  AnalysisState &ctx_;
   SemanticAnalyzer &sema_;
   std::vector<const sun::ast::VariableCreationAST *> globalsInProgress_;
 
  public:
   /** Borrows the session context and the cooperating analysis services. */
-  DeclarationAnalyzer(AnalysisContext &context, SemanticAnalyzer &analyzer)
+  DeclarationAnalyzer(AnalysisState &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
   /** Bind using statements throughout the module tree before resolving

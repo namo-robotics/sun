@@ -28,7 +28,7 @@ class ScopeTreeGenerator {
    */
   std::string generateHtml(
       const sun::semantic_analysis::LexicalScope& root,
-      const sun::semantic_analysis::AnalysisState& analysis);
+      const sun::semantic_analysis::ProgramInterface& analysis);
 
  private:
   /** Prepared aliases grouped by their retained definition scope for rendering.

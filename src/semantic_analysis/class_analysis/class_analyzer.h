@@ -3,7 +3,7 @@
 #include <memory>
 #include <set>
 
-#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
@@ -16,12 +16,12 @@ class ClassAnalyzer {
   std::set<const sun::ast::ClassDefinitionAST *> mergedSourceExtensions_;
   /** Classes whose conformance and inherited method contracts are complete. */
   std::set<DeclarationId> preparedClassContracts_;
-  AnalysisContext &ctx_;
+  AnalysisState &ctx_;
   SemanticAnalyzer &sema_;
 
  public:
   /** Borrows the session context and the cooperating analysis services. */
-  ClassAnalyzer(AnalysisContext &context, SemanticAnalyzer &analyzer)
+  ClassAnalyzer(AnalysisState &context, SemanticAnalyzer &analyzer)
       : ctx_(context), sema_(analyzer) {}
 
   /** Resolve a registered concrete class's fields, signatures, and conformance.

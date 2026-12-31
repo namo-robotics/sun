@@ -16,11 +16,11 @@
 #include "ast/ast_common.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_reference_ast.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declaration_rules.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
@@ -119,7 +119,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   if (ctx_.expressionFacts().get(enumDef)) {
     return;
   }
-  ctx_.state().registerDeclarationDefinitionScope(
+  ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
       ctx_.declarationRegistry().getDeclarationId(enumDef),
       &ctx_.currentScope());
   validateEnumDeclaration(enumDef);
@@ -177,7 +177,7 @@ void EnumAnalyzer::validateEnumDeclaration(
   std::set<int64_t> seenValues;
   std::set<std::string> seenVariants;
   for (const auto& variant : enumDef.getVariants()) {
-    ctx_.state().registerDeclarationDefinitionScope(
+    ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
         ctx_.declarationRegistry().getDeclarationId(variant.declaration),
         &ctx_.currentScope());
     validateNotReserved(variant.name, "Enum variant name", variant.location);
@@ -337,7 +337,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
     const std::string& genericName, DeclarationId templateDeclaration,
     TypePtr expectedType) {
   const auto* templateSyntax =
-      ctx_.state().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
+      ctx_.programInterface().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
           templateDeclaration);
   if (!templateSyntax) {
     logAndThrowError("Generic enum has no declaration");
@@ -370,9 +370,9 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
   // in that context, including literal byte views and numeric literals.
   if (auto expected =
           std::dynamic_pointer_cast<EnumType>(unwrapRef(expectedType));
-      expected &&
-      expected->sourceDeclaration(ctx_.state().declarationRegistry) ==
-          templateDeclaration) {
+      expected && expected->sourceDeclaration(
+                      ctx_.prepareProgramInterface().declarationRegistry) ==
+                      templateDeclaration) {
     ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(),
                                              expected);
     analyzeEnumVariantConstruction(callExpr, memberAccess, expected);
@@ -444,7 +444,8 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   EnumType* expectedEnum = nullptr;
   if (expected && expected->isEnum()) {
     auto* et = static_cast<EnumType*>(expected.get());
-    if (et->sourceDeclaration(ctx_.state().declarationRegistry) ==
+    if (et->sourceDeclaration(
+            ctx_.prepareProgramInterface().declarationRegistry) ==
         genericEnum) {
       expectedEnum = et;
     }
@@ -610,7 +611,8 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
         const auto genericEnum = ctx_.lookupGenericEnum(enumName);
         if (genericEnum) {
           if (genericEnum !=
-              enumType->sourceDeclaration(ctx_.state().declarationRegistry)) {
+              enumType->sourceDeclaration(
+                  ctx_.prepareProgramInterface().declarationRegistry)) {
             logAndThrowError("Pattern does not match discriminant enum '" +
                                  enumType->getDisplayName() + "'",
                              arm.pattern->getLocation());

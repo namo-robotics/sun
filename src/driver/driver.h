@@ -19,8 +19,8 @@
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -29,7 +29,7 @@ namespace sun::driver {
 using sun::ast::BlockExprAST;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::SemanticAnalyzer;
 
 /**
@@ -237,7 +237,7 @@ class Driver {
    */
   CompilationOutput runSemanticAnalysis(
       BlockExprAST& blockAst,
-      std::shared_ptr<AnalysisState> state = nullptr,
+      std::shared_ptr<ProgramInterface> programInterface = nullptr,
       std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
           partial = nullptr);
 
@@ -357,10 +357,11 @@ class Driver {
    */
   struct AnalyzedProgram {
     /**
-     * Retains frontend working data for callers inspecting the analysis
-     * session. Semantic output and editor queries do not depend on this state.
+     * Retains the shared program interface for session inspection. Private
+     * worker state belongs to the analyzer. Semantic output and editor queries
+     * own their records independently of both.
      */
-    std::shared_ptr<AnalysisState> state;
+    std::shared_ptr<ProgramInterface> programInterface;
     /** Complete semantic output when analysis succeeds; absent after an error.
      */
     std::unique_ptr<const semantic_analysis::program::SemanticUnit> semantic;

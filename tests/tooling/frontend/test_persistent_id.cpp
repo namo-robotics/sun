@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
@@ -19,6 +18,7 @@
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/type.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/error.h"
@@ -32,7 +32,7 @@ using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
 using sun::semantic_analysis::GenericSpecializer;
-using sun::semantic_analysis::AnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::TypeRegistry;
 using sun::types::TypePtr;
 using sun::types::Types;
@@ -141,7 +141,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_instances_ignore_allocation_order) {
   auto make = [&](bool reverse) {
-    AnalysisState registryResults;
+    ProgramInterface registryResults;
     TypeRegistry& registry = *registryResults.types;
     auto& table = registryResults.declarationRegistry;
     if (reverse) {
@@ -169,7 +169,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_packs_and_enclosing_owners_are_distinct) {
-  AnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto& table = registryResults.declarationRegistry;
   auto source = table.registerDeclaration(DeclarationKind::Function, "apply");
@@ -257,7 +257,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_conversion_rejects_missing_and_foreign_identity) {
-  AnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto& table = registryResults.declarationRegistry;
   auto id = table.registerDeclaration(DeclarationKind::Class, "Private");
@@ -265,7 +265,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
   EXPECT_ANY_THROW(PersistentTypeId::fromType(*type, table));
   table.bindPersistentId(id, PersistentDeclarationId::original(bundle, 1));
   EXPECT_NO_THROW(PersistentTypeId::fromType(*type, table));
-  AnalysisState otherResults;
+  ProgramInterface otherResults;
   TypeRegistry& other = *otherResults.types;
   auto otherId = otherResults.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Private");
@@ -300,7 +300,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      interned_instances_preserve_nested_pointer_layouts) {
-  AnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto source = registryResults.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Box");
@@ -439,7 +439,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
  * interned. */
 TEST(Tooling_Frontend_PersistentIdentity,
      assigns_instance_id_before_body_analysis) {
-  AnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic =
       table.registerDeclaration(DeclarationKind::Function, "identity");
@@ -482,7 +482,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
  * members. */
 TEST(Tooling_Frontend_PersistentIdentity,
      source_assignment_wakes_generated_declarations) {
-  AnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic = table.registerDeclaration(DeclarationKind::Class, "Box");
   auto fieldOrigin =
@@ -513,7 +513,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 /** A caller cannot supply an unrelated ID while an instance waits for its
  * source. */
 TEST(Tooling_Frontend_PersistentIdentity, cannot_override_waiting_instance_id) {
-  AnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic =
       table.registerDeclaration(DeclarationKind::Function, "identity");
@@ -632,7 +632,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
   std::unique_ptr<const program::SemanticUnit> published;
   sun::semantic_analysis::DeclarationId id;
   {
-    AnalysisState results;
+    ProgramInterface results;
     id = results.declarationRegistry.getOrCreateModule("example");
     program::SemanticUnitBuilder builder(results.declarationRegistry);
     EXPECT_EQ(builder.reserveDeclaration(id), id);
@@ -669,7 +669,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
 TEST(Tooling_Frontend_DeclarationRegistry,
      FrontendAssignmentReachesPublishedTypes) {
   namespace program = sun::semantic_analysis::program;
-  AnalysisState results;
+  ProgramInterface results;
   auto id = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Person");
   program::SemanticUnitBuilder builder(results.declarationRegistry);

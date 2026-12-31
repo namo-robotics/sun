@@ -38,15 +38,16 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
                                 ? block.getSourceFileId()
                                 : 0;
   auto& preparedScope = ctx_.prepareScopeForFile(sourceFileId);
-  AnalysisContext::ScopeSwitchGuard enterScope(ctx_, &preparedScope);
-  AnalysisContext::SourceFileGuard sourceFile(ctx_, sourceFileId);
+  AnalysisState::ScopeSwitchGuard enterScope(ctx_, &preparedScope);
+  AnalysisState::SourceFileGuard sourceFile(ctx_, sourceFileId);
   for (const auto& expr : block.getBody()) {
     if (expr->getType() == ASTNodeType::SOURCE_FILE) {
       run(static_cast<BlockExprAST&>(*expr));
       continue;
     }
     if (const auto id = ctx_.declarationRegistry().getDeclarationId(*expr)) {
-      ctx_.state().registerDeclarationDefinitionScope(id, &ctx_.currentScope());
+      ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
+          id, &ctx_.currentScope());
     }
     switch (expr->getType()) {
       case ASTNodeType::DECLARE_TYPE: {
@@ -139,7 +140,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         auto& function = static_cast<FunctionAST&>(*expr);
         const auto& prototype = function.getProto();
         if (!prototype.getName().empty() &&
-            ctx_.state().isTemplate(prototype)) {
+            ctx_.programInterface().isTemplate(prototype)) {
           ctx_.currentScope().declareGenericFunction(
               prototype.getName(),
               ctx_.declarationRegistry().getDeclarationId(function),
@@ -152,7 +153,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         auto& scope = ctx_.currentScope().declareModule(
             module, ctx_.declarationNames().name(module),
             ctx_.declarationRegistry().getDeclarationId(module));
-        AnalysisContext::ScopeSwitchGuard enterModule(ctx_, &scope);
+        AnalysisState::ScopeSwitchGuard enterModule(ctx_, &scope);
         run(const_cast<BlockExprAST&>(module.getBody()));
         break;
       }
@@ -182,8 +183,8 @@ void TypeRegistrationPass::run(
   for (auto* moon : imports) {
     const auto file = moon->getSourceFileId();
     auto& importedScope = ctx_.prepareScopeForFile(file);
-    AnalysisContext::ScopeSwitchGuard enterImport(ctx_, &importedScope);
-    AnalysisContext::SourceFileGuard sourceFile(ctx_, file);
+    AnalysisState::ScopeSwitchGuard enterImport(ctx_, &importedScope);
+    AnalysisState::SourceFileGuard sourceFile(ctx_, file);
     if (!moon->getContentHash().empty()) {
       ctx_.enterOrCreateModuleScope(moon->getContentHash());
       ctx_.currentScope().isEmbeddedDependency = moon->isEmbeddedDependency();

@@ -10,9 +10,9 @@
 #include "moon_bundling/semantic_metadata_types.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/semantic_unit.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
 /** Keeps published-program fixtures local to these serialization checks. */
@@ -26,8 +26,7 @@ std::unique_ptr<const SemanticUnit> analyzeMetadata(const std::string& source) {
   auto parser = sun::parsing::Parser::createStringParser(source);
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
-  auto results =
-      std::make_shared<sun::semantic_analysis::AnalysisState>();
+  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
 }

@@ -374,8 +374,8 @@ void Driver::writeDebugScopes(const SemanticAnalyzer& analyzer) {
   // Debug mode: generate scope tree HTML after semantic analysis
   if (debugMode_ && !debugFolder_.empty()) {
     sun::debug::ScopeTreeGenerator scopeGen;
-    std::string html = scopeGen.generateHtml(analyzer.getRootScope(),
-                                             analyzer.context().state());
+    std::string html = scopeGen.generateHtml(
+        analyzer.getRootScope(), analyzer.state().programInterface());
     std::string scopePath = debugFolder_ + "/scope_tree.html";
     std::ofstream scopeFile(scopePath);
     if (scopeFile) {

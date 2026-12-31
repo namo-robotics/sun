@@ -50,20 +50,27 @@ flowchart TD
 when analysis starts. Handlers resolve names, types, lifetime contracts and
 operands during traversal, then call its `construct...()` or paired
 `begin...Construction()` / `finish...Construction()` operations. Source-facing
-operations read checked facts from an explicitly supplied `AnalysisContext` and
+operations read checked facts from an explicitly supplied `AnalysisState` and
 retain source mappings inside the builder. They never invoke the analyzer,
 resolve written type annotations, or select overloads. Lower-level `build*`
 operations assemble nodes, conversions, storage and closures from resolved inputs.
 Temporary expression mappings, pending declarations and traversal state belong
-to the builder's `SourceConstructionState`, not to `AnalysisState`.
+to the builder's `SourceConstructionState`; checking facts and traversal position
+belong to its worker's private `AnalysisState`. Both use the shared
+`ProgramInterface` for prepared declarations, types, and completed constants.
 
 Declaration collection calls the builder as each contract becomes ready, so the
 canonical declaration record receives its signature, fields, or storage type in
 that phase. Constant evaluation fills the same records for pending declarations.
 There is no later traversal that transfers all signatures from scope tables.
 Body analysis stores callable roots separately from declaration records and
-completes global initializers. Template records retain their syntax during
-collection and their environment at publication.
+completes global initializers. Finishing a prepared callable copies its contract
+and binders into the builder's output without redefining the session signature;
+only its completion state advances. Selecting a prepared callable also fills
+the builder's private parameter and receiver storage types. Separate builders can
+publish ordinary module bodies serially on one session, while contract
+construction and registry updates still require serial access. Template records
+retain their syntax during collection and their environment at publication.
 
 Lambda construction has an explicit lifecycle. `beginLambdaConstruction` receives resolved
 captures and returns a `LambdaConstruction` containing their operations and the

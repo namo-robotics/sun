@@ -17,7 +17,7 @@
 //   IntrinsicsGenerator compiler intrinsics and libc built-ins
 //
 // They all share the one CodegenState by reference and reach each other back
-// through this class, the way the semantic components share AnalysisContext
+// through this class, the way the semantic components share AnalysisState
 // and reach back through SemanticAnalyzer.
 //
 // What is left here is the walk itself: the node dispatch, and the expression

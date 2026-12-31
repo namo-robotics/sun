@@ -160,8 +160,9 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
     }
     /** Reopened modules have no unique node; generated syntax may already have
      * a reserved record before this traversal reaches it. */
-    if (kind != DeclarationKind::Module && !state_.getDeclarationSyntax(id)) {
-      state_.bindDeclarationSyntax(id, &root);
+    if (kind != DeclarationKind::Module &&
+        !programInterface_.getDeclarationSyntax(id)) {
+      programInterface_.bindDeclarationSyntax(id, &root);
     }
     return id;
   };
@@ -231,7 +232,8 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
       }
       if (proto.hasVariadicParam() &&
           parameters.size() == fixedParameterCount) {
-        const auto packSize = state_.getCallableVariadicTypes(owner).size();
+        const auto packSize =
+            programInterface_.getCallableVariadicTypes(owner).size();
         for (size_t i = 0; i < packSize; ++i) {
           parameters.push_back(table_.registerDeclaration(
               DeclarationKind::Parameter,

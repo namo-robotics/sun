@@ -71,7 +71,7 @@ flowchart TB
             Assertions --> Publish["SemanticUnitBuilder::<br/>finishProgramConstruction()"]
         end
 
-        subgraph Session["Shared state via AnalysisContext<br/>AnalysisState"]
+        subgraph Session["Shared ProgramInterface via AnalysisState"]
             direction TB
             Declarations["DeclarationRegistry"]
             Types["TypeRegistry"]
@@ -116,9 +116,9 @@ flowchart TB
 
 Solid arrows show execution order and data access; dashed arrows show failure
 and optional partial output. Blue marks inputs and shared state, orange marks
-analysis operations, green marks output, and red marks failure. The state is
-grouped inside the analyzer to show its use via `AnalysisContext`; it is shared
-and can outlive the analyzer.
+analysis operations, green marks output, and red marks failure. `ProgramInterface`
+is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisState`
+for its checking facts and lexical position.
 
 `SemanticAnalyzer::analyzeProgram()` enables construction and runs the phases
 below in order. On failure it discards queued specializations, optionally captures
@@ -135,7 +135,7 @@ driver runs borrow checking before code generation.
    pending declarations, and queues specialization bodies for later checking.
 6. `evaluateConstants()` resolves required constants and pending contracts,
    analyzing prerequisite bodies as needed. Unresolved declarations are errors.
-7. `analyzeBodies()` calls `AnalysisState::finishDeclarationPreparation()` before
+7. `analyzeBodies()` calls `ProgramInterface::finishDeclarationPreparation()` before
    draining specializations or checking bodies. This boundary rejects unfinished
    prerequisite work and freezes prepared scopes, module lookup, and declaration
    registration together. Repeated calls leave new construction unchanged.
@@ -152,27 +152,27 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 
 ## Core Data Structures
 
+### ProgramInterface
+
+[ProgramInterface](program_interface.h) owns the shared declaration and type
+registries, retained lexical tree and scope indexes, declaration names, completed
+constant decisions, and remaining serial preparation services. Analyzers read it
+through `programInterface()` and use explicit `prepareProgramInterface()` access
+for registration and publication. `finishDeclarationPreparation()` validates
+prerequisites and freezes prepared lookup bindings and registration metadata;
+mutable nominal views and late contracts still prevent concurrent analysis.
+Published semantic units own independent records.
+
 ### AnalysisState
 
-[AnalysisState](analysis_state.h) owns the session's declaration and type
-registries, lexical tree and scope indexes, declaration names, completed global
-initialization decisions, construction inputs, and specializer. Analyzers share
-this state; published output owns separate records.
-`finishDeclarationPreparation()` owns the one-time boundary between shared
-preparation and body construction. New scopes and declarations remain mutable
-under their constructing task; the boundary does not yet publish contracts or
-bodies to concurrent readers.
-
-### AnalysisContext
-
-[AnalysisContext](analysis_context.h) tracks one analyzer's active scope, class,
-source file, diagnostic stack, analysis flags, and private expression facts.
-Guards restore that position on success or failure. Navigation enters prepared
-scopes; construction explicitly creates scopes in the session-owned tree, where
-they remain alive independently of the creating context. Constant evaluation
-reads the requesting context's facts; prerequisite body checking can populate
-them. Completed global initialization decisions are cached in the session for
-reuse by other contexts.
+[AnalysisState](analysis_state.h) combines one worker's private data with lookup
+and traversal operations. Each analyzer owns a noncopyable state, exposed through
+`state()`, containing expression facts, active scope and class, source and
+diagnostic positions, collection depth, analysis phase, and prerequisite-body
+tracking. Guards restore its position on success or failure. It retains the
+shared `ProgramInterface` until its private facts are destroyed. Each worker
+constructs its local scope bindings; the session tree retains their storage for
+definition lookup and debug output after the worker finishes.
 
 ### LexicalScope
 
@@ -247,8 +247,8 @@ published output.
 
 | Type | Purpose |
 | --- | --- |
-| [DeclarationConstructionData](analysis_state.h) | Syntax and definition context used by immediate and deferred declaration work. |
-| [ClassConstructionData](analysis_state.h) | Readiness of class fields and method signatures. |
+| [DeclarationConstructionData](program_interface.h) | Syntax and definition context used by immediate and deferred declaration work. |
+| [ClassConstructionData](program_interface.h) | Readiness of class fields and method signatures. |
 | [CallableAnalysisState](callable_analysis_state.h) | Unfinished callable inputs until a canonical contract is prepared. |
 | [CallableInputs](lexical_scope.h) | Temporary signature view used for checking calls and overloads. |
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |
@@ -283,7 +283,7 @@ for ownership and completion details.
 [ConstantValue](constants/constant_value.h) represents a typed compile-time value.
 [GlobalInitRecord](constants/global_init.h) records whether a global has a computed
 initial value or requires startup code. Completed decisions are retained by
-`AnalysisState`, keyed by declaration local ID, independently of expression facts.
+`ProgramInterface`, keyed by declaration local ID, independently of expression facts.
 Cache publication remains serial. Initialization order is retained in the
 published unit.
 

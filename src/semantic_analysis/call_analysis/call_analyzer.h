@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
@@ -89,7 +89,7 @@ class CallAnalyzer {
     bool takesPack = false;
   };
 
-  AnalysisContext &ctx_;
+  AnalysisState &ctx_;
   SemanticAnalyzer &sema_;
   GenericSpecializer &specializer_;
   type_analysis::TypeResolver &resolver_;
@@ -99,7 +99,7 @@ class CallAnalyzer {
    * Connects call checking to semantic analysis, generic specialization, and
    * type resolution.
    */
-  CallAnalyzer(AnalysisContext &ctx, SemanticAnalyzer &sema,
+  CallAnalyzer(AnalysisState &ctx, SemanticAnalyzer &sema,
                GenericSpecializer &specializer,
                type_analysis::TypeResolver &types)
       : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(types) {}

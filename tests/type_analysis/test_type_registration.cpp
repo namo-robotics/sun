@@ -9,12 +9,12 @@
 #include <vector>
 
 #include "parsing/parser.h"
-#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/error.h"
@@ -87,7 +87,7 @@ TEST(TypeAnalysis_TypeRegistration, NominalLookupChecksReadiness) {
 /** Recreating a type view preserves the definition owned by its declaration. */
 TEST(TypeAnalysis_TypeRegistration, ClassDefinitionSurvivesTypeCacheReset) {
   using namespace sun::semantic_analysis;
-  AnalysisState state;
+  ProgramInterface state;
   auto& declarations = state.declarationRegistry;
   auto& types = *state.types;
   auto& scope = *state.rootScope;
@@ -245,14 +245,14 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
       function identity<T>(value: T) T { return value; }
     }
   )");
-  auto results = std::make_shared<AnalysisState>();
-  AnalysisContext context(results);
+  auto results = std::make_shared<ProgramInterface>();
+  AnalysisState context(results);
   passes::DeclarationIdentityPass(*results).run(*tree);
   passes::DeclarationNamingPass(results->declarationNames).run(*tree);
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
 
-  AnalysisContext::SourceFileGuard file(
+  AnalysisState::SourceFileGuard file(
       context, tree->getBody().front()->getSourceFileId());
   ASSERT_NE(context.lookupModuleScope("declarations"), nullptr);
   context.enterModuleScope("declarations");
@@ -282,9 +282,9 @@ using namespace sun::semantic_analysis;
 /** Registers names without collecting contracts or checking bodies. */
 class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
  protected:
-  std::shared_ptr<AnalysisState> results =
-      std::make_shared<AnalysisState>();
-  AnalysisContext context{results};
+  std::shared_ptr<ProgramInterface> results =
+      std::make_shared<ProgramInterface>();
+  AnalysisState context{results};
   std::unique_ptr<sun::ast::BlockExprAST> tree;
 
   /** Register source identities and optionally scope bindings.
@@ -320,14 +320,14 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   prepare("/** Local class template. */ class Box<T> {}", false);
   const auto file = tree->getSourceFileId();
   results->prepareFileScope(file);
-  AnalysisContext::SourceFileGuard source(context, file);
+  AnalysisState::SourceFileGuard source(context, file);
   context.createAndEnterScope();
   passes::TypeRegistrationPass(context).run(*tree);
   const auto box = context.lookupGenericClass("Box");
   ASSERT_TRUE(box);
   context.exitScope();
 
-  AnalysisContext reader(results);
+  AnalysisState reader(results);
   reader.createAndEnterScope();
   EXPECT_FALSE(reader.lookupGenericClass("Box"));
   reader.currentScope().registerTypeDeclaration("SelectedBox", box, "class",
@@ -415,7 +415,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup,
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
-  AnalysisContext::ScopeSwitchGuard scope(context, &another);
+  AnalysisState::ScopeSwitchGuard scope(context, &another);
   const auto binding = lookup("Item");
   ASSERT_TRUE(binding);
   EXPECT_EQ(binding->definitionScope,
@@ -448,7 +448,7 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
   const auto module = static_cast<ModuleScope*>(original)->declarationId;
   auto& another = results->prepareModuleFragment(*original, 0);
   ASSERT_NE(&another, original);
-  AnalysisContext::ScopeSwitchGuard scope(context, &another);
+  AnalysisState::ScopeSwitchGuard scope(context, &another);
   const auto pending = lookup("Number");
   ASSERT_TRUE(pending);
   ASSERT_NE(pending->syntax, nullptr);
@@ -456,10 +456,10 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, ModuleFragmentsShareAliasBindings) {
             &results->getModuleFragment(original->getEnclosingModuleId(),
                                         pending->syntax->getSourceFileId()));
   SemanticAnalyzer requester(results);
-  AnalysisContext::ScopeSwitchGuard requestScope(requester.context(), &another);
+  AnalysisState::ScopeSwitchGuard requestScope(requester.state(), &another);
   EXPECT_EQ(requester.declarations().resolveTypeAlias("Number"),
             sun::types::Types::Int32());
-  EXPECT_EQ(&requester.context().currentScope(), &another);
+  EXPECT_EQ(&requester.state().currentScope(), &another);
   EXPECT_EQ(context.findTypeAlias("Number"), sun::types::Types::Int32());
   const auto ready = lookup("Number");
   ASSERT_TRUE(ready);
@@ -530,11 +530,11 @@ TEST_F(TypeAnalysis_TypeDeclarationLookup, RenamedImportRetainsFileBoundary) {
   UsingBinding binding("LocalItem", source, "Item");
   results->prepareFileScope(1);
   {
-    AnalysisContext::SourceFileGuard file(context, 1);
+    AnalysisState::SourceFileGuard file(context, 1);
     context.addUsingBinding(binding);
   }
   EXPECT_FALSE(lookup("LocalItem"));
-  AnalysisContext::SourceFileGuard file(context, 1);
+  AnalysisState::SourceFileGuard file(context, 1);
   const auto found = lookup("LocalItem");
   ASSERT_TRUE(found);
   EXPECT_EQ(found->kind, DeclarationKind::Class);

@@ -15,12 +15,12 @@
 
 #include "ast/type_annotation.h"
 #include "ast/type_constraint.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/lexical_scope.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -248,8 +248,9 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        const auto templateDeclaration = ctx_.lookupGenericInterface(
-            it->sourceDeclaration(ctx_.state().declarationRegistry));
+        const auto templateDeclaration =
+            ctx_.lookupGenericInterface(it->sourceDeclaration(
+                ctx_.prepareProgramInterface().declarationRegistry));
         if (!templateDeclaration) {
           logAndThrowError("Selected generic interface is not registered");
         }
@@ -276,8 +277,9 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        const auto templateDeclaration = ctx_.lookupGenericEnum(
-            et->sourceDeclaration(ctx_.state().declarationRegistry));
+        const auto templateDeclaration =
+            ctx_.lookupGenericEnum(et->sourceDeclaration(
+                ctx_.prepareProgramInterface().declarationRegistry));
         if (!templateDeclaration) {
           logAndThrowError("Selected generic enum is not registered");
         }
@@ -356,14 +358,15 @@ size_t TypeResolver::resolveArrayDimension(
 
   using sun::semantic_analysis::constants::GlobalInitKind;
   const auto& declarations = ctx_.declarationRegistry();
-  const auto* declaration = findVariableNode(ctx_.state(), info->declarationId);
+  const auto* declaration =
+      findVariableNode(ctx_.prepareProgramInterface(), info->declarationId);
   if (!declaration) {
     reject(
         "must be known at compile time, but the compiler has no value for '" +
         name + "'");
   }
   const auto& constant = *declaration;
-  const auto* decision = ctx_.state().getGlobalInitializer(constant);
+  const auto* decision = ctx_.programInterface().getGlobalInitializer(constant);
   if (!decision) {
     decision = &sema_.evaluateDeclarationConstant(constant);
   }
@@ -400,7 +403,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.state().declarationRegistry.getSourceKind(id);
+    auto kind = ctx_.programInterface().declarationRegistry.getSourceKind(id);
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
         const auto templateDeclaration = ctx_.lookupGenericClass(id);
@@ -715,7 +718,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // contexts)
     return Types::TypeParameter(
         annot.baseName, {}, templateDeclaration,
-        ctx_.state().declarationRegistry.getSessionIdentity());
+        ctx_.programInterface().declarationRegistry.getSessionIdentity());
   }
 
   // Check for user-defined interface types
@@ -773,8 +776,9 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
     if (!changed) {
       return type;
     }
-    const auto templateDeclaration = ctx_.lookupGenericEnum(
-        enumType->sourceDeclaration(ctx_.state().declarationRegistry));
+    const auto templateDeclaration =
+        ctx_.lookupGenericEnum(enumType->sourceDeclaration(
+            ctx_.prepareProgramInterface().declarationRegistry));
     if (!templateDeclaration) {
       logAndThrowError("Selected generic enum is not registered");
     }

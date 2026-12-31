@@ -1,396 +1,628 @@
-/** @file Owns session registries, construction inputs, and instantiated syntax. */
+/** @file Owns private worker facts and navigates shared program environments.
+ * ProgramInterface retains shared contracts. Explicit preparation access
+ * remains serial until publication is synchronized.
+ */
+
 #pragma once
 
 #include <cstddef>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
-#include <tuple>
-#include <unordered_map>
 #include <vector>
 
-#include "ast/ast_fwd.h"
-#include "semantic_analysis/callable_analysis_state.h"
-#include "semantic_analysis/constants/global_init.h"
-#include "semantic_analysis/declaration_names.h"
-#include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/specialization/generic_specializer.h"
+#include "semantic_analysis/access_checker.h"
+#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/lexical_scope.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/type_registry.h"
+#include "support/source_location.h"
 
-/** Source syntax referenced only while analysis is active. */
-namespace sun::ast {
-class ExprAST;
-}
-
-/** Resolves source syntax into owned semantic records. */
+/** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-struct CallableInputs;
-struct LexicalScope;
-struct GlobalScope;
-struct FileScope;
-struct ModuleScope;
-struct ParameterScope;
+using sun::support::SourceFileId;
 
-/** Frontend progress for a class's fields and explicit method signatures.
- * Ready describes the shape only; conformance and bodies may still be pending.
- * This state belongs to frontend construction data, not a published record. */
-enum class ClassShapePreparationState { Unprepared, Preparing, Ready, Failed };
-
-/** Frontend work retained while constructing a class declaration.
- * For example, Preparing detects an unexpected second preparation request
- * before the first finishes. This data is allocated only when class preparation
- * starts.
+/** Identifies the active frontend operation and restricts body analysis.
+ * For example, CollectDeclarations must not enter callable bodies.
+ * These phases do not imply immutable contract publication.
  */
-struct ClassConstructionData {
-  /** Progress resolving fields and explicit method signatures. */
-  ClassShapePreparationState shapeState =
-      ClassShapePreparationState::Unprepared;
+enum class SemanticAnalysisPhase {
+  OutsideProgramAnalysis,
+  ImportMoonLibraries,
+  RegisterDeclarations,
+  BindUsingStatements,
+  MergePartialClasses,
+  CollectDeclarations,
+  EvaluateConstants,
+  AnalyzeBodies,
+  EvaluateGlobalInitializers,
+  CheckLibraryAssertions,
+  PublishProgram
 };
 
-/** Inputs borrowed while resolving a declaration in its owning context.
- * For example, a method in Box<i32> retains the scope that binds T to i32.
- * The session retains these scopes through deferred signature and body work.
+/**
+ * Owns one worker's checking facts, lexical position, and lookup operations.
+ * For example, two workers share a ProgramInterface but enter different module
+ * fragments without changing each other's facts or current scope. AccessContext
+ * supplies lookup services; visibility follows each lookup's lexical origin.
  */
-struct DeclarationConstructionData {
-  /** Borrowed syntax, absent for declarations without an individual node. */
-  const ast::ExprAST* syntax = nullptr;
-  /** Compiler-owned prototype for an intrinsic without an expression node. */
-  const ast::PrototypeAST* intrinsicPrototype = nullptr;
-  /** Lexical context registered before declaration resolution begins. */
-  LexicalScope* definitionScope = nullptr;
-  /** Original environment before selecting a partial member's source file. */
-  LexicalScope* definitionScopeOrigin = nullptr;
-  /** Retained declaration parameter scope, owned by the lexical scope tree. */
-  ParameterScope* parameterScope = nullptr;
-};
+class AnalysisState : public AccessContext {
+ public:
+  /** Track nested declaration collection independently of specialization jobs.
+   */
+  class CollectDeclarationsGuard {
+    AnalysisState &context_;
 
-/** Owns the mutable working data for one semantic analysis session.
- * For example, resolving a variable records its frontend type and constructs
- * its semantic storage through a separate builder. Contexts own expression
- * facts; the session retains declaration inputs for later consumers.
- * Published programs and editor snapshots own their data.
- */
-struct AnalysisState {
-  /** Preserve file-list startup order without merging the source syntax. */
-  bool groupModuleInitializers = false;
-  /** Common frontend inputs keyed by reserved declaration identity. */
-  std::unordered_map<DeclarationId, DeclarationConstructionData> declarations;
-  /** Prepared declare targets keyed by declaration local ID, including unnamed
-   * requests. Frontend types stay outside published declaration records.
+   public:
+    /** Enter declaration collection for this context. */
+    explicit CollectDeclarationsGuard(AnalysisState &context)
+        : context_(context) {
+      ++context_.collectDeclarationsDepth_;
+    }
+
+    /** Restore collection depth on success or failure. */
+    ~CollectDeclarationsGuard() { --context_.collectDeclarationsDepth_; }
+
+    /** Keep each collection interval owned by one guard. */
+    CollectDeclarationsGuard(const CollectDeclarationsGuard &) = delete;
+    /** Prevent duplicate collection interval ownership. */
+    CollectDeclarationsGuard &operator=(const CollectDeclarationsGuard &) =
+        delete;
+  };
+
+  /** Restore source context after declaration analysis or specialization. */
+  struct SourceFileGuard {
+    AnalysisState &ctx;
+    SourceFileId saved;
+    LexicalScope *savedScope;
+
+    /** Select a prepared file environment; leave the context intact on failure.
+     */
+    SourceFileGuard(AnalysisState &c, SourceFileId id)
+        : ctx(c), saved(c.sourceFileId_), savedScope(c.currentScope_) {
+      if (id) {
+        ctx.selectSourceFile(id);
+        ctx.sourceFileId_ = id;
+      }
+    }
+
+    /** Restore the lexical entry point and its source file. */
+    ~SourceFileGuard() {
+      ctx.sourceFileId_ = saved;
+      ctx.currentScope_ = savedScope;
+    }
+
+    /** Changes the active source file and saves the previous source context. */
+    SourceFileGuard(const SourceFileGuard &) = delete;
+    /** Disallows assignment so ownership and object identity cannot be
+     * duplicated. */
+    SourceFileGuard &operator=(const SourceFileGuard &) = delete;
+  };
+
+  // ---- Scope and location guards -----------------------------------------
+
+  /**
+   * Make `target` the current scope for the enclosed block (restored on
+   * exit, including by exception). Generic instantiation uses it to analyze
+   * a template's body in the scope the template was declared in.
    */
-  std::unordered_map<DeclarationId, sun::types::TypePtr>
-      preparedTypeDeclarations;
-  /** Class preparation work, allocated only when a shape is requested. */
-  std::unordered_map<DeclarationId, ClassConstructionData> classConstruction;
-  // Who is declared: the identity of every declaration in the program.
-  // Declared before `types`, which is built on top of it.
-  DeclarationRegistry declarationRegistry;
-  /** Prepared declaration names retained independently of body facts. */
-  DeclarationNames declarationNames;
-  /** Unfinished callable inputs, erased when canonical contracts are ready. */
-  std::unordered_map<DeclarationId, CallableAnalysisState> pendingCallables;
-  // What types exist: declared classes, interfaces and enums, and the
-  // specializations of generic ones. Shared, because a nominal type can
-  // outlive the code that looked it up.
-  std::shared_ptr<TypeRegistry> types =
-      std::make_shared<TypeRegistry>(declarationRegistry);
-  /** Owns retained file, module, parameter, and body scopes for this session.
-   * Contexts borrow these environments; their destruction does not invalidate
-   * declaration construction inputs. Scope construction remains serial.
+  struct ScopeSwitchGuard {
+    AnalysisState &ctx;
+    LexicalScope *saved;
+
+    /** Temporarily switches semantic lookup to another scope. */
+    ScopeSwitchGuard(AnalysisState &c, LexicalScope *target)
+        : ctx(c), saved(c.currentScope_) {
+      if (target) {
+        ctx.enterScope(*target);
+      }
+    }
+
+    /** Restores the semantic scope active before the guard was created. */
+    ~ScopeSwitchGuard() { ctx.currentScope_ = saved; }
+
+    /** Temporarily switches semantic lookup to another scope. */
+    ScopeSwitchGuard(const ScopeSwitchGuard &) = delete;
+    /** Disallows assignment so ownership and object identity cannot be
+     * duplicated. */
+    ScopeSwitchGuard &operator=(const ScopeSwitchGuard &) = delete;
+  };
+
+  /** Resolve a declaration in its registered scope and source file.
+   * For example, specializing an imported template retains its private using
+   * statements. Both contexts are restored when the guard leaves scope,
+   * including on failure.
    */
-  std::unique_ptr<GlobalScope> rootScope;
-  /** Owns specialization identities, generated syntax, and deferred bodies. */
-  GenericSpecializer specializer{declarationRegistry};
+  class DeclarationScopeGuard {
+    ScopeSwitchGuard scope_;
+    SourceFileGuard file_;
+
+   public:
+    /** Enter the defining context; missing scope registration is an error.
+     * @param context Analysis context owning the declaration's frontend inputs.
+     * @param declaration Reserved declaration identity.
+     */
+    DeclarationScopeGuard(AnalysisState &context, DeclarationId declaration);
+  };
+
+  /**
+   * Record the expression being analyzed for the enclosed block, so an access
+   * denial raised deep inside a lookup can still point at source.
+   */
+  struct LocationGuard {
+    AnalysisState &ctx;
+
+    /** Changes the diagnostic source position and saves the previous position.
+     */
+    LocationGuard(AnalysisState &c, const sun::support::SourceLocation &loc)
+        : ctx(c) {
+      ctx.locationStack_.push_back(&loc);
+    }
+
+    /** Restores the source position used for subsequent diagnostics. */
+    ~LocationGuard() { ctx.locationStack_.pop_back(); }
+
+    /** Changes the diagnostic source position and saves the previous position.
+     */
+    LocationGuard(const LocationGuard &) = delete;
+    /** Disallows assignment so ownership and object identity cannot be
+     * duplicated. */
+    LocationGuard &operator=(const LocationGuard &) = delete;
+  };
 
  private:
-  /** Completed decisions exposed only through const access; references remain
-   * valid when the cache grows. Publication still requires serial access. */
-  std::unordered_map<DeclarationId, constants::GlobalInitRecord>
-      globalInitializers_;
-  /** Borrowed file scopes indexed by source-file local ID; the root owns them.
-   */
-  std::map<sun::support::SourceFileId, FileScope*> fileScopes_;
-  /** Borrowed fragments; lexical parents retain their storage. */
-  std::map<DeclarationId, std::map<sun::support::SourceFileId, ModuleScope*>>
-      moduleFragments_;
-  /** Qualified paths used for explicit artifact-qualified module lookup. */
-  std::map<std::string, ModuleScope*> namedModuleFragments_;
+  friend class SemanticAnalyzer;
+
+  /** Keep shared storage alive until all private facts have been destroyed. */
+  std::shared_ptr<ProgramInterface> programInterface_;
+  sun::support::SourceFileId sourceFileId_ = 0;
+  size_t collectDeclarationsDepth_ = 0;
+  ExpressionFacts expressionFacts_;
+  LexicalScope *currentScope_ = nullptr;
+  std::shared_ptr<sun::types::ClassType> currentClass_;
+  std::vector<const sun::support::SourceLocation *> locationStack_;
+  int moonScopeDepth_ = 0;
+  SemanticAnalysisPhase phase_ = SemanticAnalysisPhase::OutsideProgramAnalysis;
+  /** Completed prerequisite bodies whose operations belong to this worker. */
+  std::set<const ast::FunctionAST *> prerequisiteBodies_;
+  /** Active prerequisite requests used to reject dependency cycles. */
+  std::set<const ast::FunctionAST *> prerequisiteBodiesInProgress_;
 
  public:
-  /** Read a completed initialization decision without requiring body facts.
-   * For example, another module can reuse a constant prepared by this session.
-   * @param global Syntax of the registered global declaration.
-   * @return Session-owned decision, or null before evaluation completes.
+  /** Return the scope to enter for a file, preparing it when needed.
+   * For example, return App's fragment in b.sun without leaving App in a.sun.
+   * Namespace scopes may prepare another file or module fragment; local scopes
+   * can only reuse their current file. This does not enter the returned scope.
+   * @param file Source-file local ID; zero keeps the current scope.
+   * @return Existing or newly prepared scope for an explicit scope switch.
    */
-  const constants::GlobalInitRecord* getGlobalInitializer(
-      const ast::ExprAST& global) const;
+  LexicalScope &prepareScopeForFile(SourceFileId file);
 
-  /** Retain a completed decision for reuse by every context in this session.
-   * For example, clearing the producer's expression facts preserves this value.
-   * Requires serial access until registry publication is synchronized.
-   * @param global Syntax of the registered global declaration.
-   * @param record Completed compile-time value or startup decision.
-   * @return Canonical decision; an existing decision is never replaced.
-   */
-  const constants::GlobalInitRecord& cacheGlobalInitializer(
-      const ast::ExprAST& global, constants::GlobalInitRecord record);
-
-  /** Finish shared declaration and scope preparation before checking bodies.
-   * For example, module names and template parameter bindings become read-only,
-   * while a new specialization can still construct its own registration data.
-   * Rejects unresolved or failed prerequisites before freezing anything. Repeated
-   * calls do nothing; they do not freeze newly constructed scopes or declarations.
-   * Requires exclusive access and does not yet synchronize worker publication.
-   */
-  void finishDeclarationPreparation();
-
-  /** Prepare a file beneath the session root before body analysis.
-   * For example, registration retains one file scope for each source file.
-   * @param file Source-file local ID, including zero for synthetic source.
-   * @return Existing or newly retained scope; a frozen root rejects creation.
-   */
-  FileScope& prepareFileScope(sun::support::SourceFileId file);
-
-  /** Read an already prepared file without changing the tree.
-   * @param file Source-file local ID.
-   * @return Retained scope; throws when the file has not been prepared.
-   */
-  FileScope& getFileScope(sun::support::SourceFileId file) const;
-
-  /** Prepare a logical module's fragment in another file of the same boundary.
-   * Nested modules retain the corresponding enclosing fragments.
-   * @param module Existing fragment providing identity and lexical ancestry.
-   * @param file Source-file local ID.
-   * @return Existing or newly prepared fragment; frozen indexes reject
-   * creation.
-   */
-  ModuleScope& prepareModuleFragment(LexicalScope& module,
-                                     sun::support::SourceFileId file);
-
-  /** Select an exact file fragment, preserving module and import boundaries.
-   * @param module Module declaration local ID.
-   * @param file Required source-file local ID; no other file is a fallback.
-   * @return Prepared fragment; throws when absent.
-   */
-  ModuleScope& getModuleFragment(DeclarationId module,
-                                 sun::support::SourceFileId file) const;
-
-  /** Read an exact module/file pair without preparing a scope.
-   * @param module Module declaration local ID.
-   * @param file Required source-file local ID.
-   * @return Retained fragment, or null when the pair has not been prepared.
-   */
-  ModuleScope* findModuleFragment(DeclarationId module,
-                                  sun::support::SourceFileId file) const;
-
-  /** Select a fragment for shared declaration lookup, preferring the given
-   * file. Unlike file navigation, declaration lookup can use another retained
-   * fragment.
-   * @param module Module declaration local ID.
-   * @param file Preferred source-file local ID.
-   * @return Preferred fragment, another retained fragment, or null.
-   */
-  ModuleScope* findModuleFragmentForLookup(
-      DeclarationId module, sun::support::SourceFileId file) const;
-
-  /** Read a retained fragment by its explicit artifact-qualified path. */
-  ModuleScope* findModuleFragmentByPath(const std::string& path) const;
-
-  /** Index a retained fragment during serial module preparation.
-   * For example, an alias adds another path to the same module/file fragment.
-   * @param fragment Scope already retained by its lexical parent.
-   * @param path Qualified lookup path, including any artifact prefix.
-   */
-  void registerModuleFragment(ModuleScope& fragment, const std::string& path);
-
-  /** Associate borrowed syntax with an already reserved declaration.
-   * @param id Declaration identity belonging to this analysis.
-   * @param syntax Source or generated syntax retained by the owning context.
-   */
-  void bindDeclarationSyntax(DeclarationId id, const ast::ExprAST* syntax) {
-    declarationRegistry.getDeclarationRecord(id);
-    declarations[id].syntax = syntax;
+  /** Whether type declarations are being collected before body analysis. */
+  bool isCollectingDeclarations() const {
+    return collectDeclarationsDepth_ != 0;
   }
 
-  /** Register the lexical scope before resolving a declaration.
-   * For example, class preparation supplies a scope with its type bindings.
-   * @param id Reserved declaration identity.
-   * @param definitionScope Borrowed scope retained by this analysis session.
-   */
-  void registerDeclarationDefinitionScope(DeclarationId id,
-                                          LexicalScope* definitionScope);
+  /** Start in the session's default file environment with builtin functions. */
+  explicit AnalysisState(std::shared_ptr<ProgramInterface> programInterface);
 
-  /** Prepare the lexical lifetime bindings for a declaration.
-   * For example, a method's scope inherits its class's lifetime parameters.
-   * @param id Declaration whose signature or body needs its parameter scope.
-   * @return Retained scope binding existing lifetime declaration local IDs.
-   */
-  ParameterScope* prepareDeclarationParameterScope(DeclarationId id);
+  /** Keep checking facts and scope positions owned by exactly one worker. */
+  AnalysisState(const AnalysisState &) = delete;
+  /** Prevent replacing a worker's state through another worker's aliases. */
+  AnalysisState &operator=(const AnalysisState &) = delete;
 
-  /** Read an already prepared parameter environment without changing bindings.
-   * For example, body checking reuses the scope prepared for its signature.
-   * @param id Declaration whose parameter environment has been prepared.
-   * @return Retained scope; throws if preparation has not established it.
-   */
-  ParameterScope* getDeclarationParameterScope(DeclarationId id) const;
+  // ---- Shared state ------------------------------------------------------
 
-  /** Read declaration inputs without creating an entry for an unknown
-   * declaration. For example, an unregistered function has no defining scope.
-   * @param id Reserved declaration identity, or an absent identity.
-   * @return Registered inputs, or empty inputs before registration.
-   */
-  const DeclarationConstructionData& getDeclarationConstruction(
-      DeclarationId id) const {
-    static const DeclarationConstructionData empty;
-    const auto found = declarations.find(id);
-    return found == declarations.end() ? empty : found->second;
+  /** Frontend nominal types owned by the analysis session. */
+  const std::shared_ptr<sun::semantic_analysis::TypeRegistry> &types() const {
+    return programInterface().types;
   }
 
-  /** Read borrowed syntax of the requested kind; for example, a class
-   * definition.
-   * @param id Declaration identity, or an absent identity.
-   * @return Matching syntax, or null when absent or of another kind.
-   */
-  template <typename Syntax = ast::ExprAST>
-  const Syntax* getDeclarationSyntax(DeclarationId id) const {
-    return dynamic_cast<const Syntax*>(getDeclarationConstruction(id).syntax);
+  /** Read prepared contracts and lookup data shared by all analyzers. */
+  const ProgramInterface &programInterface() const {
+    return *programInterface_;
   }
 
-  /** Read the function, lambda, or intrinsic prototype retained by this
-   * context. For example, an intrinsic uses its compiler-owned prototype
-   * directly.
-   * @param id Registered callable identity.
-   * @return Borrowed prototype; missing callable syntax is an internal error.
+  /** Access serial registration and publication services.
+   * This explicit mutation path remains necessary until contract construction
+   * and late specialization publication are isolated and synchronized.
    */
-  const ast::PrototypeAST& getDeclarationPrototype(DeclarationId id) const;
+  ProgramInterface &prepareProgramInterface() { return *programInterface_; }
 
-  /** Read the source name retained during declaration naming.
-   * Callable names belong to their prototypes; nominal names belong to their
-   * definition syntax. The reference belongs to naming facts or imported
-   * syntax.
+  /** Access session-owned names during declaration preparation. */
+  DeclarationNames &declarationNames() {
+    return prepareProgramInterface().declarationNames;
+  }
+
+  /** Read prepared source and generated declaration names. */
+  const DeclarationNames &declarationNames() const {
+    return programInterface().declarationNames;
+  }
+
+  /** Access checking decisions owned by this analysis context. */
+  ExpressionFacts &expressionFacts() { return expressionFacts_; }
+
+  /** Read inferred types without modifying syntax or analysis state. */
+  const ExpressionFacts &expressionFacts() const { return expressionFacts_; }
+
+  /** Access the current lexical environment, including its file-local using
+   * bindings.
    */
-  const QualifiedName& getDeclarationName(DeclarationId id) const {
-    const auto kind = declarationRegistry.getDeclarationRecord(id).getKind();
-    if (kind == DeclarationKind::Function || kind == DeclarationKind::Lambda) {
-      return declarationNames.name(getDeclarationPrototype(id));
+  LexicalScope &currentScope() { return *currentScope_; }
+
+  /** Inspect the current lexical environment. */
+  const LexicalScope &currentScope() const { return *currentScope_; }
+
+  /** Look up a variable from the retained lexical origin with use-site
+   * diagnostics. */
+  const VariableInfo *lookupVariable(const std::string &name);
+
+  /** The global scope, for debugging and visualization. */
+  LexicalScope &rootScope() { return *programInterface().rootScope; }
+
+  /** Returns the outermost scope containing the analyzed program. */
+  const LexicalScope &rootScope() const {
+    return *programInterface().rootScope;
+  }
+
+  /** Set the class whose body is being analyzed, so `this` resolves to it. */
+  void setCurrentClass(std::shared_ptr<sun::types::ClassType> classType);
+  /** The class whose body is being analyzed, or null outside one. */
+  std::shared_ptr<sun::types::ClassType> getCurrentClass() const;
+  // ---- Scope navigation --------------------------------------------------
+
+  /** Create a child of the current scope and enter it.
+   * For example, the default creates a block scope for local declarations.
+   * @param type Kind of child scope; file and module scopes use preparation
+   * APIs.
+   */
+  void createAndEnterScope(ScopeType type = ScopeType::Block);
+
+  /** Make an existing scope current; the global scope requires a prepared
+   * active-file environment. Failure leaves the context intact.
+   */
+  void enterScope(LexicalScope &scope);
+
+  /** Create and enter an environment for type and lifetime parameters.
+   * For example, a specialization binds T to i32 beneath its definition scope.
+   * @param params Type parameter names to bind.
+   * @param args Types corresponding to those names.
+   * @return Retained parameter scope, now current in this context.
+   */
+  ParameterScope &enterTypeParamScope(
+      const std::vector<std::string> &params,
+      const std::vector<sun::types::TypePtr> &args);
+  /** Enter a prepared module fragment; fail without changing scopes if absent.
+   */
+  void enterModuleScope(const std::string &moduleName);
+  /** Enter a module fragment, creating it if absent during registration. */
+  void enterOrCreateModuleScope(const std::string &moduleName);
+  /** Enter a class scope with qualified name for proper scope path. */
+  void enterClassScope(const sun::semantic_analysis::QualifiedName &className);
+  /** Enter an interface scope with qualified name for proper scope path. */
+  void enterInterfaceScope(
+      const sun::semantic_analysis::QualifiedName &interfaceName);
+  /**
+   * Enter a function scope with the function's signature for nested function
+   * qualified names. The signature should be "funcName(paramType1,paramType2)".
+   * funcName is the qualified name of the function.
+   * Generic specializations may contain typed match arms absent from their
+   * result type.
+   */
+  void enterFunctionScope(const std::string &funcSig,
+                          const sun::semantic_analysis::QualifiedName &funcName,
+                          bool canThrow = false,
+                          sun::types::TypePtr returnType = nullptr,
+                          bool isGenericSpecialization = false);
+  /**
+   * Make the parent scope current again. The scope itself stays in the tree
+   * for debugging and visualization.
+   */
+  void exitScope();
+
+  /** True when not inside any function scope (i.e. at module/global level). */
+  bool isAtModuleLevel() const { return currentScope().isAtModuleLevel(); }
+
+  /** Nearest enclosing function scope, or nullptr at module/global level. */
+  FunctionScope *currentFunctionScope() const {
+    for (auto *s = currentScope_; s != nullptr; s = s->parent) {
+      if (s->getType() == ScopeType::Function) {
+        return static_cast<FunctionScope *>(s);
+      }
     }
-    const auto* syntax = getDeclarationSyntax(id);
-    if (!syntax) {
-      sun::support::logAndThrowError("Declaration has no source name");
+    return nullptr;
+  }
+
+  /**
+   * Return type of the nearest enclosing function scope (null outside
+   * functions or when unresolved); used for return-position inference.
+   */
+  sun::types::TypePtr currentFunctionReturnType() const;
+  // ---- Names and module paths -------------------------------------------
+
+  /**
+   * Get the current scope path as a vector of segments.
+   * e.g., inside "module A { module B { } }", returns {"A", "B"}.
+   */
+  std::vector<std::string> getCurrentScopePath() const;
+  /**
+   * True when the name refers to a module, so `x.y` can be read as a
+   * qualified name rather than a member access on a value.
+   */
+  bool isModuleName(const std::string &name) const;
+  /**
+   * Traverse retained module fragments to find a module by dot-separated
+   * path (e.g., "std" or "std.collections"). Returns nullptr if not found.
+   */
+  LexicalScope *lookupModuleScope(const std::string &dotPath) const;
+  /**
+   * Get the full module path including library scope hashes.
+   * e.g., "b" -> "$hash$.b" if b is inside a library scope.
+   */
+  std::string getFullModulePath(const std::string &visiblePath) const;
+  /**
+   * Find a symbol in a specific module path (dot-separated, user-visible),
+   * traversing library scopes transparently: findSymbolInModule("b",
+   * "get_version") finds b.get_version even if b is inside a library scope
+   * like $hash$.b. Optional filterKind restricts to a specific symbol type
+   * (None = any). Optional argTypes selects the matching overload when the
+   * symbol is a function; without it the first registered overload is
+   * returned. Throws when the same name is found in several libraries.
+   */
+  SymbolMatch findSymbolInModule(
+      const std::string &modulePath, const std::string &name,
+      SymbolKind filterKind = SymbolKind::None,
+      const std::vector<sun::types::TypePtr> *argTypes = nullptr) const;
+  /**
+   * Resolve a bare name against the `using` statements in scope, giving the
+   * qualified name it refers to (the name itself when nothing matches).
+   */
+  sun::semantic_analysis::QualifiedName resolveNameWithUsings(
+      const std::string &name) const;
+  /** Record the path and target of a using statement. */
+  void addUsingStatement(const UsingStatementInfo &statement);
+  /** Add a scope-based using binding. */
+  void addUsingBinding(const UsingBinding &binding);
+  /** Get all active using statements (from all enclosing scopes). */
+  std::vector<UsingStatementInfo> getActiveUsingStatements() const;
+  // ---- Unsafe context ---------------------------------------------------
+
+  /** Check if we're currently inside an unsafe block. */
+  bool isInUnsafeBlock() const;
+  /** Enter an unsafe block (increments the unsafe depth counter). */
+  void enterUnsafeBlock();
+  /** Leave an unsafe block (decrements the unsafe depth counter). */
+  void exitUnsafeBlock();
+
+  /**
+   * Are we analyzing the stubs a moon import carries? A stub keeps only its
+   * signature — the body is stripped to an empty block — so checks about what
+   * a body does (such as returning on every path) do not apply there.
+   */
+  bool isInMoonScope() const { return moonScopeDepth_ > 0; }
+
+  /** Enter a moon import's stub scope. */
+  void enterMoonScope() { ++moonScopeDepth_; }
+
+  /** Leave a moon import's stub scope. */
+  void exitMoonScope() {
+    if (moonScopeDepth_ > 0) {
+      --moonScopeDepth_;
     }
-    return declarationNames.name(*syntax);
   }
 
-  /** Read the prepared callable inputs without retaining another signature.
-   * For example, a specialized pack appends its resolved elements after the
-   * fixed parameters. The temporary value is used by one checker or diagnostic;
-   * lookup indexes retain only its declaration identity.
-   * @param id Prepared callable identity in this analysis context.
-   * @return The current signature and captures; absent result types are errors.
-   */
-  CallableInputs getCallableSignature(DeclarationId id) const;
-  /** Read a prepared callable's language type, including its throwing effect.
-   */
-  sun::types::TypePtr getCallableType(DeclarationId id) const;
-  /** Require the registered lexical context without using the requester's
-   * scope. For example, an imported template resolves private names in its
-   * definition.
-   * @param id Declaration whose frontend scope is required.
-   * @return Borrowed defining scope; missing registration reports an error.
-   */
-  LexicalScope* getDeclarationDefinitionScope(DeclarationId id) const;
-  /** Read class shape preparation progress without exposing mutable state. */
-  ClassShapePreparationState getClassShapePreparationState(
-      DeclarationId id) const;
-  /** Whether the class shape is ready for reuse.
-   * Active or failed preparation is diagnosed instead of treated as complete.
-   */
-  bool isClassShapePrepared(DeclarationId id) const;
-  /** Begin shape preparation unless it is already complete.
-   * For example, a later body pass reuses a ready shape without preparing it
-   * again. Re-entry during preparation and retries after failure are diagnosed.
-   * @param id Class declaration local ID.
-   * @return Whether this caller must prepare the shape; failures are diagnosed.
-   */
-  bool beginClassShapePreparation(DeclarationId id);
-  /** Mark a preparing class's fields and explicit signatures ready. */
-  void completeClassShapePreparation(DeclarationId id);
-  /** Retain failure when shape preparation exits without completing. */
-  void failClassShapePreparation(DeclarationId id);
+  // ---- Variables ---------------------------------------------------------
 
-  /** Read fixed parameter types, excluding the receiver and variadic pack.
-   * For example, a body checker reads the same types after pending inputs have
-   * been erased. Callable queries read pending inputs before preparation and
-   * decode the canonical declaration afterward.
-   * @param id Callable declaration local ID.
-   * @return Resolved fixed parameter types, or an empty list while unresolved.
+  /**
+   * Resolve a caller-relative module path and literal variable name.
+   * An empty path performs lexical lookup. The result retains the selected
+   * declaration local ID; callers need not resolve its name again.
    */
-  std::vector<sun::types::TypePtr> getCallableParamTypes(
-      DeclarationId id) const;
-  /** Whether fixed parameters have been resolved. */
-  bool hasCallableParamTypes(DeclarationId id) const;
-  /** Retain fixed parameters until preparation; afterward, reject differing
-   * types. */
-  void setCallableParamTypes(DeclarationId id,
-                             std::vector<sun::types::TypePtr> types);
-  /** Read the result type, or an absent type while unresolved. */
-  sun::types::TypePtr getCallableReturnType(DeclarationId id) const;
-  /** Whether the result has been resolved. */
-  bool hasCallableReturnType(DeclarationId id) const;
-  /** Retain the result until preparation; afterward, reject differing types. */
-  void setCallableReturnType(DeclarationId id, sun::types::TypePtr type);
-  /** Read resolved pack elements; an empty resolved pack is still distinct. */
-  std::vector<sun::types::TypePtr> getCallableVariadicTypes(
-      DeclarationId id) const;
-  /** Whether concrete pack expansion has completed. */
-  bool hasCallableVariadicTypes(DeclarationId id) const;
-  /** Retain pack types until generated parameter declarations are prepared. */
-  void setCallableVariadicTypes(DeclarationId id,
-                                std::vector<sun::types::TypePtr> types);
-  /** Read capture descriptions through their canonical declaration identities.
+  const VariableInfo *lookupQualifiedVariable(
+      const QualifiedName &qualifiedName);
+  /**
+   * Narrow a variable's type for the rest of the current scope, after an
+   * `_is<T>` guard proved it holds a T.
    */
-  std::vector<Capture> getCallableCaptures(DeclarationId id) const;
-  /** Retain capture discovery until preparation; afterward, reject differing
-   * captures. */
-  void setCallableCaptures(DeclarationId id,
-                           const std::vector<Capture>& captures);
-  /** Whether the callable needs a capture environment. */
-  bool hasCallableClosure(DeclarationId id) const;
-  /** Whether a captured environment depends on its creating frame. */
-  bool hasCallableRefCaptures(DeclarationId id) const;
+  void narrowVariable(const std::string &varName,
+                      sun::types::TypePtr narrowedType);
+  /**
+   * The narrowed type in effect for a variable, or its original type when no
+   * guard applies. The more specific of the two wins (class over interface).
+   */
+  sun::types::TypePtr getNarrowedType(const std::string &varName,
+                                      sun::types::TypePtr originalType) const;
+  // ---- Functions ---------------------------------------------------------
 
-  /** Whether a prototype still needs generic or pack specialization. */
-  bool isTemplate(const ast::PrototypeAST& prototype) const {
-    return prototype.isGeneric() ||
-           (prototype.hasVariadicParam() &&
-            !hasCallableVariadicTypes(
-                declarationRegistry.getDeclarationId(prototype)));
+  /**
+   * Select an overload by preferred argument types, then by their alternatives.
+   * Returns nullopt when no overload matches.
+   */
+  std::optional<DeclarationId> lookupFunction(
+      const std::string &name,
+      const std::vector<FunctionArgumentType> &argTypes,
+      std::optional<sun::support::SourceLocation> loc = std::nullopt) const;
+  /** Every overload declared under the given name. */
+  std::vector<DeclarationId> getAllFunctions(const std::string &name) const;
+  /** Find a function by its dotted name (`a.b.f`); undotted names never match.
+   */
+  DeclarationId lookupQualifiedFunction(const std::string &qualifiedName) const;
+  /**
+   * Look up a generic function by name. Tries the direct name first, then
+   * falls back to enclosing function prefix + name (for nested generic
+   * functions).
+   */
+  DeclarationId lookupGenericFunction(const std::string &name) const;
+  // ---- Types: classes, interfaces, enums and their templates -------------
+
+  /** Find a class by name in the scope chain (null when there is none). */
+  std::shared_ptr<sun::types::ClassType> lookupClass(
+      const std::string &name) const;
+  /** Find a generic class template by name in the scope chain. */
+  DeclarationId lookupGenericClass(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericClass(
+      sun::semantic_analysis::DeclarationId id) const;
+  /**
+   * Find an interface by name in the scope chain, falling back to the builtin
+   * interfaces (IError).
+   */
+  std::shared_ptr<sun::types::InterfaceType> lookupInterface(
+      const std::string &name) const;
+  /** Find a generic interface template by name in the scope chain. */
+  DeclarationId lookupGenericInterface(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericInterface(
+      sun::semantic_analysis::DeclarationId id) const;
+  /** Find an enum by name in the scope chain (null when there is none). */
+  std::shared_ptr<sun::types::EnumType> lookupEnum(
+      const std::string &name) const;
+  /** Find a generic enum template by name in the scope chain. */
+  DeclarationId lookupGenericEnum(const std::string &name) const;
+  /** Return the selected local ID when its record describes this template
+   * kind. */
+  DeclarationId lookupGenericEnum(
+      sun::semantic_analysis::DeclarationId id) const;
+  /** Retrieve a module already selected by its declaration identity. */
+  LexicalScope *lookupModuleScope(
+      sun::semantic_analysis::DeclarationId id) const;
+  /** Require the original nominal declaration, without source-name fallback. */
+  sun::semantic_analysis::DeclarationId requireDeclaration(
+      const sun::semantic_analysis::PersistentDeclarationId &key,
+      const std::string &exporter = "",
+      std::optional<sun::types::Type::Kind> expectedKind = std::nullopt,
+      const std::string &displayName = "") const;
+  // ---- Type parameters and aliases ---------------------------------------
+
+  /** The type a type parameter is bound to, searching outwards (null if none).
+   */
+  sun::types::TypePtr findTypeParameter(const std::string &name) const;
+  /** Read a prepared `declare` alias target, searching lexical parents.
+   * Returns null if the nearest alias is unprepared or no alias is bound.
+   */
+  sun::types::TypePtr findTypeAlias(const std::string &name) const;
+
+  /** The file whose using statements are visible during the current operation.
+   */
+  SourceFileId currentSourceFileId() const { return sourceFileId_; }
+
+  /** The innermost location a LocationGuard recorded, if any. */
+  std::optional<sun::support::SourceLocation> currentLocation() const;
+  /** Register a variable binding and retain its original declaration scope.
+   * For example, a catch binding records its handler scope, while capturing an
+   * existing variable does not change the scope where that variable was
+   * defined.
+   * @param name Name introduced in the current scope.
+   * @param type Resolved binding type.
+   * @param isParam Whether the binding is a function parameter.
+   * @param isConst Whether assignment to the binding is prohibited.
+   * @param declarationId Reserved identity, or absent for a synthetic binding.
+   * @param captureKind Capture mode, or absent for an ordinary variable.
+   * @param isCatchBinding Whether the binding names a caught exception.
+   */
+  void declareVariable(const std::string &name, sun::types::TypePtr type,
+                       bool isParam = false, bool isConst = false,
+                       DeclarationId declarationId = {},
+                       std::optional<CaptureKind> captureKind = std::nullopt,
+                       bool isCatchBinding = false);
+  /** Read a callable's current contract for scope lookup. */
+  CallableInputs readCallable(DeclarationId id) const override;
+
+  /** Read source syntax through its owning frontend state. */
+  const sun::ast::ExprAST *getDeclarationSyntax(
+      DeclarationId id) const override {
+    return programInterface().getDeclarationSyntax(id);
   }
 
-  /** Start a session with builtin types and no source declarations. */
-  AnalysisState();
-  /** Release retained scopes before the registries they borrow. */
-  ~AnalysisState();
-  /** Keep the registry at a stable address for types and the builder. */
-  AnalysisState(const AnalysisState&) = delete;
-  /** Keep the registry at a stable address for types and the builder. */
-  AnalysisState& operator=(const AnalysisState&) = delete;
+  // ---- Access control ----------------------------------------------------
+  //
+  // Module-level items are filtered inside the scope lookups (AccessFilter in
+  // lexical_scope.h) via the AccessContext this class implements; class and
+  // interface members are checked where they are resolved on the type.
+  // "Which module is asking" is always the nearest Module scope on the stack:
+  // generic bodies are analyzed inside their definition scope (see
+  // ScopeSwitchGuard), so no override is needed.
+
+  /** The module asking for access: the nearest module scope on the stack. */
+  sun::semantic_analysis::DeclarationId currentModuleId() const;
+
+  /** Access declaration bindings while resolving source and generated syntax.
+   */
+  sun::semantic_analysis::DeclarationRegistry &declarationRegistry() {
+    return prepareProgramInterface().declarationRegistry;
+  }
+
+  /** Read the declaration table used for lookup and access checking. */
+  const sun::semantic_analysis::DeclarationRegistry &declarationRegistry()
+      const override {
+    return programInterface().declarationRegistry;
+  }
+
+  /** Report that `item` is not reachable from here, pointing at source. */
+  [[noreturn]] void denyAccess(
+      const sun::semantic_analysis::ItemRef &item) const override;
+
+  /** Throw at `loc` unless `item` is reachable from the current module. */
+  void requireAccessible(const sun::semantic_analysis::ItemRef &item,
+                         const sun::support::SourceLocation &loc) const {
+    sun::semantic_analysis::requireAccessible(currentModuleId(), item, loc,
+                                              declarationRegistry());
+  }
+
+  /** The same, pointing at the innermost recorded location. */
+  void requireAccessible(const sun::semantic_analysis::ItemRef &item) const {
+    if (!isAccessible(item)) {
+      denyAccess(item);
+    }
+  }
+
+  /** True when `item` is reachable from the current module. */
+  bool isAccessible(const sun::semantic_analysis::ItemRef &item) const {
+    return sun::semantic_analysis::isAccessible(currentModuleId(), item,
+                                                declarationRegistry());
+  }
+
+  /**
+   * A class field by name: nullptr when it does not exist; throws when it
+   * exists but is not accessible from here.
+   */
+  const sun::types::ClassField *accessibleField(
+      const sun::types::ClassType &cls, const std::string &name,
+      const sun::support::SourceLocation &loc) const;
+  /** The same for a class method, taking the first overload of that name. */
+  const sun::types::ClassMethod *accessibleMethod(
+      const sun::types::ClassType &cls, const std::string &name,
+      const sun::support::SourceLocation &loc) const;
+  /** The same, picking the overload that matches the argument types. */
+  const sun::types::ClassMethod *accessibleMethodForArgs(
+      const sun::types::ClassType &cls, const std::string &name,
+      const std::vector<sun::types::TypePtr> &argTypes,
+      const sun::support::SourceLocation &loc) const;
+  /** An interface field by name, with the same access rules as a class's. */
+  const sun::types::InterfaceField *accessibleField(
+      const sun::types::InterfaceType &iface, const std::string &name,
+      const sun::support::SourceLocation &loc) const;
+  /** An interface method by name, with the same access rules as a class's. */
+  const sun::types::InterfaceMethod *accessibleMethod(
+      const sun::types::InterfaceType &iface, const std::string &name,
+      const sun::support::SourceLocation &loc) const;
+  /**
+   * A module named by user code (`a.b`, `using a.b;`, `b.f()`): every
+   * module on its path must be visible from here.
+   */
+  void requireModuleAccessible(const LexicalScope &moduleScope,
+                               const sun::support::SourceLocation &loc) const;
 
  private:
-  /** Construct a partial member's class/parameter ancestry in its source file.
-   * Returned scopes are owned by the session tree and recorded on the
-   * declaration.
+  /** Select an existing namespace fragment without preparing its environment.
    */
-  LexicalScope& prepareMemberDefinitionScope(LexicalScope& scope,
-                                             sun::support::SourceFileId file);
-  /** Whether the declaration already has its canonical callable type. */
-  bool isCallablePrepared(DeclarationId id) const;
-  /** Read unresolved inputs without allocating them. */
-  const CallableAnalysisState& getPendingCallableInputs(DeclarationId id) const;
-  /** Get unresolved inputs for a registered declaration. */
-  CallableAnalysisState& getPendingCallableInputs(DeclarationId id);
+  void selectSourceFile(SourceFileId file);
+
+  /** Register missing builtin declarations and bindings in the shared root. */
+  void registerBuiltinFunctions();
 };
 
 }  // namespace sun::semantic_analysis

@@ -31,8 +31,8 @@
 #include "moon_bundling/moon.h"
 #include "moon_bundling/moon_builder.h"
 #include "moon_bundling/moon_import.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/persistent_id.h"
+#include "semantic_analysis/program_interface.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
 #include "serialization/metadata_references.h"
@@ -105,7 +105,7 @@ TEST(Modules_FileImports, retains_source_files_and_module_fragments) {
   EXPECT_NE(first->getSourceFileId(), second->getSourceFileId());
   ASSERT_EQ(first->getBody().size(), 2u);
   ASSERT_EQ(second->getBody().size(), 1u);
-  const auto& declarations = program.state->declarationRegistry;
+  const auto& declarations = program.programInterface->declarationRegistry;
   const auto module = declarations.getDeclarationId(*first->getBody()[0]);
   ASSERT_TRUE(module);
   EXPECT_EQ(declarations.getDeclarationId(*first->getBody()[1]), module);

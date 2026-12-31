@@ -16,8 +16,8 @@
 #include <vector>
 
 #include "moon.pb.h"
-#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "support/error.h"
 #include "support/topological_sort.h"
 
@@ -181,9 +181,8 @@ std::string encode(const google::protobuf::Message& message, unsigned depth) {
 /** Uses the same builtin identities as a fresh semantic analysis session. */
 const std::vector<moon::DeclarationRecord>& builtinDeclarations() {
   static const auto records = [] {
-    auto results =
-        std::make_shared<sun::semantic_analysis::AnalysisState>();
-    sun::semantic_analysis::AnalysisContext context(results);
+    auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+    sun::semantic_analysis::AnalysisState context(results);
     const auto& table = results->declarationRegistry;
     std::vector<moon::DeclarationRecord> records;
     for (auto id : table.getDeclarationIds()) {

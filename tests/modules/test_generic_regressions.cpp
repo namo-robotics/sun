@@ -276,14 +276,15 @@ manifest { libraries: ["lib.moon"] }
   size_t compiled = 0;
   size_t fresh = 0;
   for (const auto& [instanceId, shape] :
-       analyzed.state->specializer.getClassInstances(
-           analyzed.state->declarationRegistry.getDeclarationId(*(box)))) {
+       analyzed.programInterface->specializer.getClassInstances(
+           analyzed.programInterface->declarationRegistry.getDeclarationId(
+               *(box)))) {
     ASSERT_NE(shape, nullptr);
     if (shape->isPrecompiled()) {
       ++compiled;
       EXPECT_TRUE(box->hasCompiledSpecialization(
           sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-              instanceId, analyzed.state->declarationRegistry)
+              instanceId, analyzed.programInterface->declarationRegistry)
               .encoding()));
       for (const auto& method : shape->getMethods()) {
         EXPECT_EQ(method.function->hasBody(),
@@ -294,7 +295,7 @@ manifest { libraries: ["lib.moon"] }
       ++fresh;
       EXPECT_FALSE(box->hasCompiledSpecialization(
           sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-              instanceId, analyzed.state->declarationRegistry)
+              instanceId, analyzed.programInterface->declarationRegistry)
               .encoding()));
       for (const auto& method : shape->getMethods()) {
         EXPECT_TRUE(method.function->hasBody());

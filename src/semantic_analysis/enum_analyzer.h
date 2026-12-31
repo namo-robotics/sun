@@ -21,7 +21,7 @@ class MemberAccessAST;
 namespace sun::semantic_analysis {
 
 class SemanticAnalyzer;
-class AnalysisContext;
+class AnalysisState;
 class GenericSpecializer;
 
 /** Resolves written types within the semantic session. */
@@ -31,14 +31,14 @@ class TypeResolver;
 
 /** Checks enum definitions, variant construction, and match patterns. */
 class EnumAnalyzer {
-  AnalysisContext &ctx_;
+  AnalysisState &ctx_;
   SemanticAnalyzer &sema_;
   GenericSpecializer &specializer_;
   type_analysis::TypeResolver &resolver_;
 
  public:
   /** Share the context and analysis helpers for this compilation. */
-  EnumAnalyzer(AnalysisContext &ctx, SemanticAnalyzer &sema,
+  EnumAnalyzer(AnalysisState &ctx, SemanticAnalyzer &sema,
                GenericSpecializer &specializer,
                type_analysis::TypeResolver &types)
       : ctx_(ctx), sema_(sema), specializer_(specializer), resolver_(types) {}

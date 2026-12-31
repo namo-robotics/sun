@@ -11,7 +11,9 @@ flowchart TD
     AST["Source AST and Moon libraries"] --> Analyzer
     subgraph Analysis["Semantic analysis"]
         Analyzer["SemanticAnalyzer<br/>coordinates declaration, type, and body checks"]
-        State["AnalysisState<br/>declaration registry, types, and temporary facts"]
+        State["AnalysisState<br/>private facts and lexical position"]
+        Interface["ProgramInterface<br/>shared declarations, types, constants, and scopes"]
+        State --> Interface
         Builder["SemanticUnitBuilder<br/>populates records and constructs operations"]
         Analyzer <--> State
         Analyzer --> Builder
@@ -28,12 +30,12 @@ flowchart TD
 
 | Structure | Purpose |
 | --- | --- |
-| `AnalysisState` | Mutable working data shared by the analyzers for one compilation. |
-| `AnalysisContext` | One analyzer's active scope, class, source file, diagnostic location, and analysis flags. Borrows the session-owned scope tree through `AnalysisState`. |
+| `ProgramInterface` | Shared declarations, types, completed constants, retained definition scopes, and serial preparation services for one compilation. |
+| `AnalysisState` | One worker's private facts, scope position, diagnostics, and phase tracking, together with lookup and navigation operations. Retains the shared `ProgramInterface`. |
 | `SourceFileAST` | Retains a file's declarations and module fragments. Analysis enters its prepared file environment; reopened modules share a registry identity without merging their syntax. |
-| `DeclarationRegistry` | Declaration records and their local IDs and persistent IDs. Records receive resolved types during collection and constant evaluation, then bodies or initializers during body analysis. |
+| `DeclarationRegistry` | Declaration contracts, readiness, local IDs, and persistent IDs. |
 | `TypeRegistry` | Frontend type views and generic specializations. Class, interface, and enum types borrow their defining declaration records. |
-| `ExpressionFacts` / `PrototypeFacts` | Temporary expression types, selected declarations, signatures, and captures. |
+| `ExpressionFacts` | Private checked types, selected declarations, and expression decisions. |
 | `SemanticUnit` | Published declarations, types, operations, source mappings, and initialization order. Independent of the source AST and analysis session. |
 | `SemanticSnapshot` | Completed semantic output retained for editor queries when analysis stops at a diagnostic. |
 

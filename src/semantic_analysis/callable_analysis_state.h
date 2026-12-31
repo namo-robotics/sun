@@ -10,7 +10,7 @@
 namespace sun::semantic_analysis {
 /** Inputs retained only until a callable signature has been prepared.
  * For example, a pack's types are known before its generated parameter IDs.
- * AnalysisState owns these inputs and erases them after preparation.
+ * ProgramInterface owns these inputs and erases them after preparation.
  */
 struct CallableAnalysisState {
   std::optional<std::vector<sun::types::TypePtr>> parameters;

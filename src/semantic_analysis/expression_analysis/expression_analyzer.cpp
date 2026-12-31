@@ -32,7 +32,6 @@
 #include "ast/unary_expr_ast.h"
 #include "ast/variable_reference_ast.h"
 #include "parsing/lexer.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/class_analysis/packed_layout.h"
@@ -44,6 +43,7 @@
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
@@ -448,7 +448,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         if (matches.empty()) {
           if (const auto generic =
                   ctx_.lookupGenericFunction(resolved.baseName);
-              generic && !ctx_.state()
+              generic && !ctx_.prepareProgramInterface()
                               .getDeclarationConstruction(generic)
                               .intrinsicPrototype) {
             ctx_.expressionFacts().setName(
@@ -844,7 +844,8 @@ void ExpressionAnalyzer::checkIntegerDivision(
       !rightType->isIntegral()) {
     return;
   }
-  constants::ConstantEvaluator evaluator(ctx_.state(), ctx_.expressionFacts());
+  constants::ConstantEvaluator evaluator(ctx_.prepareProgramInterface(),
+                                         ctx_.expressionFacts());
   auto divisor = evaluator.evaluateExpression(rhs);
   if (!divisor || !divisor->isInteger()) {
     return;
@@ -1078,7 +1079,7 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                          memberAccess.getMemberName(),
                                          SymbolKind::GenericFunction);
   if (generic.genericFunction &&
-      !ctx_.state()
+      !ctx_.prepareProgramInterface()
            .getDeclarationConstruction(generic.genericFunction)
            .intrinsicPrototype) {
     ctx_.expressionFacts().setName(
@@ -1221,7 +1222,8 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
     switch (match.kind) {
       case SymbolKind::Function:
         if (match.function) {
-          resolvedName = ctx_.state().getDeclarationName(match.function);
+          resolvedName =
+              ctx_.programInterface().getDeclarationName(match.function);
         }
         break;
       case SymbolKind::Variable:
@@ -1236,7 +1238,8 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         break;
       case SymbolKind::GenericClass:
         if (match.genericClass) {
-          resolvedName = ctx_.state().getDeclarationName(match.genericClass);
+          resolvedName =
+              ctx_.programInterface().getDeclarationName(match.genericClass);
         }
         break;
       case SymbolKind::Interface:
@@ -1317,7 +1320,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
       case SymbolKind::Function:
         ctx_.expressionFacts().setTarget(memberAccess, match.function);
         sema_.builder().constructRead(memberAccess, match.function);
-        return ctx_.state().getCallableType(match.function);
+        return ctx_.programInterface().getCallableType(match.function);
       case SymbolKind::GenericFunction: {
         // m.f<i32>(...): instantiate here, and point the call site at the
         // specialization rather than at the template's name. A call site
@@ -1353,10 +1356,11 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
             sema_, match.genericFunction, typeArgs, memberName,
             memberAccess.getLocation());
         ctx_.expressionFacts().setName(
-            memberAccess, ctx_.state().getDeclarationName(specialized));
+            memberAccess,
+            ctx_.programInterface().getDeclarationName(specialized));
         ctx_.expressionFacts().setTarget(memberAccess, specialized);
         sema_.builder().constructRead(memberAccess, specialized);
-        return ctx_.state().getCallableType(specialized);
+        return ctx_.programInterface().getCallableType(specialized);
       }
       case SymbolKind::Variable:
         ctx_.expressionFacts().setTarget(memberAccess,
@@ -1705,8 +1709,9 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
 }
 
 TypePtr ExpressionAnalyzer::resolveModuleReference(const ExprAST& expr) {
-  auto id = ctx_.state().declarationRegistry.findDeclarationByPersistentId(
-      *expr.getModuleDeclaration());
+  auto id =
+      ctx_.programInterface().declarationRegistry.findDeclarationByPersistentId(
+          *expr.getModuleDeclaration());
   auto* module = ctx_.lookupModuleScope(id);
   ctx_.requireModuleAccessible(*module, expr.getLocation());
   return Types::Module(
@@ -1959,7 +1964,7 @@ void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
 }
 
 void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
-  ctx_.state().registerDeclarationDefinitionScope(
+  ctx_.prepareProgramInterface().registerDeclarationDefinitionScope(
       ctx_.declarationRegistry().getDeclarationId(lambda),
       &ctx_.currentScope());
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
@@ -1978,8 +1983,9 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
   auto lambdaType =
       Types::Lambda(lambdaInfo.returnType, lambdaInfo.paramTypes,
                     proto.hasReturnType() && proto.getReturnType()->canError);
-  if (ctx_.state().hasCallableRefCaptures(
-          ctx_.state().declarationRegistry.getDeclarationId(proto)) ||
+  if (ctx_.programInterface().hasCallableRefCaptures(
+          ctx_.programInterface().declarationRegistry.getDeclarationId(
+              proto)) ||
       !proto.getRefCaptureNames().empty() ||
       !proto.getOwnedCaptureNames().empty()) {
     static_cast<LambdaType&>(*lambdaType).setHasRefCaptures(true);

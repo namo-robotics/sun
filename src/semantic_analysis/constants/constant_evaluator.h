@@ -20,11 +20,11 @@
 #include <vector>
 
 #include "ast.h"
-#include "semantic_analysis/analysis_state.h"
 #include "semantic_analysis/constants/evaluation_limits.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/program_interface.h"
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
@@ -44,7 +44,7 @@ class ConstantEvaluator {
   /** A program's file-scope variables, in the order startup runs them. */
   using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
   // Finds the node that declares a variable an initializer reads.
-  AnalysisState& analysis_;
+  ProgramInterface& analysis_;
   const DeclarationRegistry& declarations_;
   const ExpressionFacts& expressionFacts_;
   // The first obstacle met while evaluating the current initializer.
@@ -73,7 +73,7 @@ class ConstantEvaluator {
    * @param prepareBody Optional synchronous prerequisite body checker.
    */
   ConstantEvaluator(
-      AnalysisState& analysis, const ExpressionFacts& expressionFacts,
+      ProgramInterface& analysis, const ExpressionFacts& expressionFacts,
       std::function<void(const sun::ast::FunctionAST&)> prepareBody = {})
       : analysis_(analysis),
         declarations_(analysis.declarationRegistry),

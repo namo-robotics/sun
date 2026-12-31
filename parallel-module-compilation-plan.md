@@ -23,18 +23,31 @@ parallelization is already implemented and should be reused.
 The compiler already has declaration collection, constant dependency resolution,
 registry-owned module names, retained file/module scopes, separate callable body
 storage, and synchronized scope-child retention. The central
-`AnalysisState::finishDeclarationPreparation()` boundary validates tracked
+`ProgramInterface::finishDeclarationPreparation()` boundary validates tracked
 prerequisites and freezes prepared scopes and registration metadata.
 
 Declaration names now have session-owned storage separate from expression facts.
 Clearing body-checking facts preserves source and generated declaration names;
 resolved reference and call names remain body-checking facts. Expression facts
-now belong to each analysis context. Constant evaluation uses the requesting
-context's facts while completed global initialization results stay in a
+now belong to each worker's `AnalysisState`. Constant evaluation uses the
+requesting state's facts while completed global initialization results stay in a
 session-owned cache keyed by declaration local ID. Tests cover reuse after
-body-fact cleanup and serial two-module body-fact and scope-position isolation
-between analyzers sharing one session. Contract construction and publication
-from separate builders remain unfinished.
+body-fact cleanup and serial two-module construction and publication from
+separate builders sharing one session. Each `AnalysisState` owns its expression
+facts and scope position; its builder owns body construction and imports
+parameter storage types from prepared contracts. Completing a prepared callable copies its contract into the
+output without redefining the session signature. Private contract construction
+and synchronized session publication remain unfinished.
+
+`ProgramInterface` now owns session registries, prepared names and environments,
+completed constants, and the remaining serial preparation services. Each
+analyzer owns an `AnalysisState` that combines private expression facts, active
+scope/file/class position, diagnostics, collection depth, analysis phase, and
+prerequisite-body tracking with lookup and scope-navigation operations. There is
+no separate context wrapper. `programInterface()` exposes shared data through a
+const reference; existing registration and publication use the explicit
+`prepareProgramInterface()` path. The driver retains the interface separately
+from the analyzer's private state.
 
 Semantic analysis is still serial. Construction state and nominal frontend views
 remain mutable, and `SemanticUnitBuilder` publishes a whole semantic unit.
@@ -63,7 +76,8 @@ flowchart LR
    genuine dependency cycles and preserve constant-evaluation rules and limits.
 3. Finish shared preparation before dispatching ordinary module workers. All
    required initial contracts and lookup scopes must be ready and read-only.
-4. Run module analysis synchronously in private contexts. Ordinary cross-module
+4. Run module analysis synchronously with a private `AnalysisState` and builder
+   per module task, reading the shared `ProgramInterface`. Ordinary cross-module
    calls read the callee's signature without waiting for its body, so mutually
    calling modules can run concurrently.
 5. Join source and generated work, validate global initialization and semantic
@@ -78,13 +92,33 @@ and newly requested specializations through the shared registry services.
 | Owner | Data and responsibility |
 | --- | --- |
 | Driver | Session lifetime, one bounded worker pool, phase boundaries, joining, and linking |
-| Session | Declaration/type registries, prepared names and scopes, specialization requests, and published results |
-| Module task | Active scope stack, expression facts, temporary syntax, builders, and borrow-checker state |
+| ProgramInterface | Shared declaration/type registries, prepared names and scopes, completed constants, specialization requests, and published results |
+| Module task | Private AnalysisState, active scope stack, expression facts, temporary syntax, builders, and borrow-checker state |
 | Native task | Private LLVM context, module, target state, and code-generation caches |
 
-Do not share the existing mutable `AnalysisState` or `SemanticUnitBuilder`
-between workers, or put a global mutex around them. Task state belongs to the
-logical task, not the operating-system thread.
+Each worker receives a read-only view of the shared `ProgramInterface` and owns
+its `AnalysisState` and `SemanticUnitBuilder`. Do not share private state or put
+a global mutex around it. Task state belongs to the logical task, not the
+operating-system thread. `AnalysisState` combines private data, lookup operations,
+and scope guards; do not introduce a separate context wrapper.
+
+The initial `ProgramInterface` supplies the full prepared program interface:
+source and imported declaration contracts, types and layouts, completed constant
+results, and definition-site lookup environments. Workers read these shared
+records without making mutable local copies. Missing specializations and other
+late declarations use explicit reservation and publication services. The current
+broad `prepareProgramInterface()` access is a serial migration path, not permission
+for workers to mutate published records after dispatch.
+
+At the output boundary, each module produces a self-contained `SemanticUnit` for
+borrow checking and code generation. Its builder retains independent copies of
+the module's declarations and required dependency contracts, types, constants,
+and source mappings, alongside its bodies. Published units must remain usable
+after their worker state and shared interface are released. These output copies
+are distinct from the shared contracts workers read during analysis. Close final
+module definition sets only after all source and generated work has joined.
+This ownership also supports later extraction of module interfaces without
+requiring serialization or caching in the first implementation.
 
 Publishing means transferring a completed object into session-owned read-only
 storage and relinquishing mutable access to it. Publish contracts and bodies
@@ -125,19 +159,24 @@ including incomplete work after failure. Retain the tree until dumping finishes.
 
 ### 1. Isolate construction and publish contracts
 
-Audit `AnalysisState`, `AnalysisContext`, `DeclarationRegistry`, `TypeRegistry`,
-nominal frontend views, and `SemanticUnitBuilder`. Move expression facts, active
-scope/file/class state, mutable syntax, unresolved inputs, and body construction
-into private contexts. Keep completed contracts and lookup data in the session.
+Audit `ProgramInterface`, `AnalysisState`, `DeclarationRegistry`, `TypeRegistry`,
+nominal frontend views, and `SemanticUnitBuilder`. Expression facts, active
+scope/file/class state, diagnostics, and phase tracking already belong to each
+`AnalysisState`; body construction belongs to its builder. Finish isolating
+mutable syntax, unresolved inputs, and contract construction from shared
+preparation storage. Keep completed contracts and lookup data in
+`ProgramInterface`, with explicit services for publication.
 
 Reuse `finishDeclarationPreparation()` as the initial worker admission boundary.
 Strengthen immutable ownership and publication behind it rather than adding
-another freeze framework. Keep a whole-unit adapter for existing consumers.
+another freeze framework. Preserve self-contained output and a whole-program
+adapter for existing consumers.
 
-**First milestone:** collect two ordinary functions in separate modules, then
-construct their bodies with separate contexts/builders on one worker. Their
-published signatures must remain unchanged, and their expression facts and
-scope positions must remain independent.
+**Serial isolation milestone completed:** collect two ordinary functions in
+separate modules, then construct and publish their bodies with separate
+`AnalysisState` objects and builders on one worker. Tests verify unchanged
+prepared signatures and independent expression facts, bodies, and scope positions.
+This does not complete immutable contract construction or concurrent publication.
 
 ### 2. Implement concurrent registries and specialization coordination
 
@@ -146,7 +185,7 @@ publication, retained failure, and synchronized type interning. Extend the
 existing distinction between specialization signatures and queued bodies.
 
 The requesting task constructs a missing specialization contract inline in a
-private context, then publishes it before checking its body. A concurrent reader
+private `AnalysisState` and builder, then publishes it before checking its body. A concurrent reader
 may wait for that contract only if its producer is already running; it must not
 wait for a queued producer behind blocked workers. Detect same-thread and
 cross-thread dependency cycles. `--jobs 1` performs this work without self-waits.
@@ -217,7 +256,10 @@ Add focused tests with each milestone, then run the existing suite:
 - Preparation: unresolved required contracts prevent dispatch; ordinary bodies
   remain unchecked; prerequisite bodies are evaluated and retained exactly once.
 - Isolation: concurrent module bodies and mutual calls work without shared mutable
-  contexts, builders, scopes, type views, or LLVM objects.
+  analysis states, builders, local scope bindings, type views, or LLVM objects.
+- Output independence: module units retain their required dependency contracts,
+  types, constants, and source mappings; borrow checking and code generation
+  remain valid after releasing worker states and the shared interface.
 - Coordination: competing/nested specializations build once, contract readers do
   not wait for bodies, real cycles are diagnosed, and no worker waits on queued
   producers. Cover late compile-time dependencies, failure, and cancellation.
@@ -263,7 +305,7 @@ machines without eight available CPUs.
 ## Later: module interfaces and caching
 
 After measuring module workers, consider extracting dependency interfaces from
-immutable contracts. Include required transitive types/layouts, constants,
+the immutable contracts retained in self-contained module units. Include required transitive types/layouts, constants,
 visibility, generic syntax, and compile-time bodies. Use compiler records rather
 than generated header text that must be reparsed.
 
