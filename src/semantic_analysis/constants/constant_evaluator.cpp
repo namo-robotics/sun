@@ -262,14 +262,12 @@ void ConstantEvaluator::evaluateGlobals(
         });
   }
   for (const auto* global : order) {
-    if (!expressionFacts_.globalInitializer(*(global))) {
-      evaluateGlobalInitializer(*global);
-    }
+    evaluateGlobalInitializer(*global);
   }
   checkStartupOrder(order);
   if (observer) {
     for (const auto* global : order) {
-      observer(*global, *expressionFacts_.globalInitializer(*(global)));
+      observer(*global, *analysis_.getGlobalInitializer(*(global)));
     }
   }
 }
@@ -284,7 +282,7 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
   auto initializedAtStartup =
       [this](const sun::ast::VariableCreationAST& global) {
         const GlobalInitRecord* decision =
-            expressionFacts_.globalInitializer(global);
+            analysis_.getGlobalInitializer(global);
         return decision && decision->kind == GlobalInitKind::Startup &&
                !global.isPrecompiled() && !global.isCExtern();
       };
@@ -325,6 +323,9 @@ void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
 
 const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
     const sun::ast::VariableCreationAST& global) {
+  if (const auto* cached = analysis_.getGlobalInitializer(global)) {
+    return *cached;
+  }
   GlobalInitRecord record;
   record.isConst = global.isConst();
   // Deciding this variable may interrupt the evaluation of one that reads it
@@ -368,8 +369,7 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
   }
   blocker_ = std::move(interrupted);
   deciding_.pop_back();
-  expressionFacts_.setGlobalInitializer(global, std::move(record));
-  return *expressionFacts_.globalInitializer(global);
+  return analysis_.cacheGlobalInitializer(global, std::move(record));
 }
 
 void ConstantEvaluator::recordBlocker(std::string message,
@@ -510,10 +510,10 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateLiteral(
 const ConstantValue* ConstantEvaluator::findGlobalValue(
     DeclarationId target, const std::string& name,
     const SourceLocation& position) {
-  // The decision lives on the node that declares the variable being read.
+  // Completed decisions are shared even when another context checked the body.
   const GlobalInitRecord* record = nullptr;
   if (const auto* global = findVariableNode(analysis_, target)) {
-    record = expressionFacts_.globalInitializer(*(global));
+    record = analysis_.getGlobalInitializer(*(global));
     // Globals may be read before the line that declares them, so the one
     // read here may not have had its turn yet. Analysis has already refused
     // a variable that depends on itself.

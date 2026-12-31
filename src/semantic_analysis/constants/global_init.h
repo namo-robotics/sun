@@ -32,8 +32,7 @@ struct StartupReason {
 
 /**
  * What analysis decided about one file-scope variable. Stored on the
- * analysis session's expression facts and never
- * changed once made.
+ * analysis session's declaration-keyed cache and never changed once made.
  */
 struct GlobalInitRecord {
   GlobalInitKind kind = GlobalInitKind::Startup;

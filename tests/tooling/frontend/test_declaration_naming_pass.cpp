@@ -577,10 +577,10 @@ TEST(Tooling_Frontend_DeclarationNames,
   ASSERT_TRUE(choiceId);
   const auto preparedName = state->getDeclarationName(choiceId);
   ASSERT_FALSE(preparedName.empty());
-  ASSERT_TRUE(state->expressions.get(choice));
+  ASSERT_TRUE(analyzer.context().expressionFacts().get(choice));
 
-  state->expressions.clearTree(function);
+  analyzer.context().expressionFacts().clearTree(function);
 
-  EXPECT_FALSE(state->expressions.get(choice));
+  EXPECT_FALSE(analyzer.context().expressionFacts().get(choice));
   EXPECT_EQ(state->getDeclarationName(choiceId), preparedName);
 }

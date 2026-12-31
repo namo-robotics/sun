@@ -29,7 +29,12 @@ prerequisites and freezes prepared scopes and registration metadata.
 Declaration names now have session-owned storage separate from expression facts.
 Clearing body-checking facts preserves source and generated declaration names;
 resolved reference and call names remain body-checking facts. Expression facts
-still belong to the shared state and must move into private contexts.
+now belong to each analysis context. Constant evaluation uses the requesting
+context's facts while completed global initialization results stay in a
+session-owned cache keyed by declaration local ID. Tests cover reuse after
+body-fact cleanup and serial two-module body-fact and scope-position isolation
+between analyzers sharing one session. Contract construction and publication
+from separate builders remain unfinished.
 
 Semantic analysis is still serial. Construction state and nominal frontend views
 remain mutable, and `SemanticUnitBuilder` publishes a whole semantic unit.

@@ -23,6 +23,7 @@
 #include "parsing/parser.h"
 #include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/declarations/records/field_declaration_record.h"
 #include "semantic_analysis/declarations/records/function_declaration_record.h"
@@ -643,7 +644,7 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesGlobalRecord) {
   EXPECT_EQ(binding->type, Types::Int32());
   EXPECT_EQ(results->declarationRegistry.lookupModuleBindings({}, "value"),
             std::vector<DeclarationId>{id});
-  EXPECT_FALSE(results->expressions.get(*variable.getValue()));
+  EXPECT_FALSE(context.expressionFacts().get(*variable.getValue()));
   EXPECT_THROW(analyzer.declarations().analyzeVariableCreation(
                    const_cast<sun::ast::VariableCreationAST&>(variable)),
                sun::support::SunError);
@@ -3489,6 +3490,75 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
   }
   EXPECT_EQ(actual, expected);
   EXPECT_GT(drains, 0u);
+}
+
+/** Completed constants remain reusable after the producer clears its facts. */
+TEST_F(TypeAnalysis_SpecializationBodies, ContextsReuseCompletedConstants) {
+  parse(R"(
+    /** Computes the global constant's value. */
+    function calculate() i32 { return 42; }
+    const answer: i32 = calculate();
+  )");
+  AnalysisContext consumer(results);
+  analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto& global =
+      static_cast<const sun::ast::VariableCreationAST&>(*tree->getBody()[1]);
+  const auto* cached = results->getGlobalInitializer(global);
+  ASSERT_NE(cached, nullptr);
+  ASSERT_EQ(cached->kind, constants::GlobalInitKind::Image);
+  ASSERT_TRUE(cached->value);
+  context.expressionFacts().clearTree(*tree);
+  EXPECT_FALSE(consumer.expressionFacts().get(global));
+
+  constants::ConstantEvaluator evaluator(*results, consumer.expressionFacts());
+  EXPECT_EQ(&evaluator.evaluateGlobalInitializer(global), cached);
+}
+
+/** Separate body checkers retain independent facts after shared preparation. */
+TEST_F(TypeAnalysis_SpecializationBodies, ModuleContextsOwnBodyFacts) {
+  prepare(R"(
+    /** Owns the first ordinary function. */
+    module first {
+      /** Return a value checked by the first context. */
+      function value() i32 { return 11; }
+    }
+    /** Owns the second ordinary function. */
+    module second {
+      /** Return a value checked by the second context. */
+      function value() i32 { return 22; }
+    }
+  )", true);
+  SemanticAnalyzer first(results);
+  SemanticAnalyzer second(results);
+  results->finishDeclarationPreparation();
+  auto& firstModule =
+      static_cast<sun::ast::ModuleAST&>(*tree->getBody()[0]);
+  auto& secondModule =
+      static_cast<sun::ast::ModuleAST&>(*tree->getBody()[1]);
+  auto& firstFunction =
+      static_cast<sun::ast::FunctionAST&>(*firstModule.getBody().getBody()[0]);
+  auto& secondFunction =
+      static_cast<sun::ast::FunctionAST&>(*secondModule.getBody().getBody()[0]);
+  auto* firstScope = &first.context().currentScope();
+  auto* secondScope = &second.context().currentScope();
+
+  first.bodies().analyzeFunction(firstFunction);
+  EXPECT_EQ(&first.context().currentScope(), firstScope);
+  EXPECT_EQ(&second.context().currentScope(), secondScope);
+  const auto& firstStatement = *firstFunction.getBody().getBody()[0];
+  const auto& secondStatement = *secondFunction.getBody().getBody()[0];
+  ASSERT_TRUE(first.context().expressionFacts().get(firstStatement));
+  EXPECT_FALSE(second.context().expressionFacts().get(firstStatement));
+
+  second.bodies().analyzeFunction(secondFunction);
+  EXPECT_EQ(&first.context().currentScope(), firstScope);
+  EXPECT_EQ(&second.context().currentScope(), secondScope);
+  ASSERT_TRUE(second.context().expressionFacts().get(secondStatement));
+  EXPECT_FALSE(first.context().expressionFacts().get(secondStatement));
+
+  first.context().expressionFacts().clearTree(firstFunction);
+  EXPECT_FALSE(first.context().expressionFacts().get(firstStatement));
+  EXPECT_TRUE(second.context().expressionFacts().get(secondStatement));
 }
 
 /** Declaration collection rejects body entry before visiting its statements. */

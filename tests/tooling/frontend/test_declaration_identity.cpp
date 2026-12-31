@@ -215,22 +215,23 @@ TEST(Tooling_Frontend_DeclarationIdentity, reopened_modules_share_identity) {
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      resolved_calls_and_parameters_carry_ids) {
-  auto driver = Driver::createForJIT();
-  auto result = driver->analyzeString(R"(
+  auto ast = parse(R"(
     function twice(x: i32) i32 { return x + x; }
     function main() i32 { var value: i32 = 7; return twice(value); }
   )");
-  ASSERT_FALSE(result.error.has_value());
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisState>();
+  SemanticAnalyzer analyzer(state);
+  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
   const auto& function =
-      static_cast<const FunctionAST&>(*sourceStatements(result)[0]);
-  const auto& main = static_cast<const FunctionAST&>(*sourceStatements(result)[1]);
-  const auto variableId = result.state->declarationRegistry.getDeclarationId(
+      static_cast<const FunctionAST&>(*ast->getBody()[0]);
+  const auto& main = static_cast<const FunctionAST&>(*ast->getBody()[1]);
+  const auto variableId = state->declarationRegistry.getDeclarationId(
       *(main.getBody().getBody()[0]));
   size_t checked = 0;
   std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
     if (node.getType() == ASTNodeType::CALL) {
-      EXPECT_EQ(result.state->expressions.target(node),
-                result.state->declarationRegistry.getDeclarationId(function));
+      EXPECT_EQ(analyzer.context().expressionFacts().target(node),
+                state->declarationRegistry.getDeclarationId(function));
       ++checked;
     }
     if (node.getType() == ASTNodeType::VARIABLE_REFERENCE) {
@@ -238,18 +239,19 @@ TEST(Tooling_Frontend_DeclarationIdentity,
           static_cast<const sun::ast::VariableReferenceAST&>(node);
       if (reference.getName() == "x") {
         EXPECT_EQ(
-            result.state->expressions.target(reference),
-            result.state->declarationRegistry.getSourceParameters(function)[0]);
+            analyzer.context().expressionFacts().target(reference),
+            state->declarationRegistry.getSourceParameters(function)[0]);
         ++checked;
       }
       if (reference.getName() == "value") {
-        EXPECT_EQ(result.state->expressions.target(reference), variableId);
+        EXPECT_EQ(analyzer.context().expressionFacts().target(reference),
+                  variableId);
         ++checked;
       }
     }
     forEachChild(node, visit);
   };
-  visit(*result.ast);
+  visit(*ast);
   EXPECT_EQ(checked, 4u);
 }
 
@@ -344,36 +346,31 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 TEST(Tooling_Frontend_DeclarationIdentity,
      inferred_and_explicit_generic_calls_share_a_target) {
-  auto driver = Driver::createForJIT();
-  auto result = driver->analyzeString(R"(
+  auto ast = parse(R"(
     function identity<T>(value: T) T { return value; }
     function main() i32 { return identity(1) + identity<i32>(2); }
   )");
-  ASSERT_FALSE(result.error);
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisState>();
+  SemanticAnalyzer analyzer(state);
+  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
   const auto& generic =
-      static_cast<const FunctionAST&>(*sourceStatements(result)[0]);
-  ASSERT_EQ(result.state->specializer
-                .getFunctionInstances(
-                    result.state->declarationRegistry.getDeclarationId(generic))
-                .size(),
-            1u);
-  const auto target = result.state->declarationRegistry.getDeclarationId(
-      *(result.state->specializer
-            .getFunctionInstances(
-                result.state->declarationRegistry.getDeclarationId(generic))
-            .begin()
-            ->second));
+      static_cast<const FunctionAST&>(*ast->getBody()[0]);
+  const auto& instances = state->specializer.getFunctionInstances(
+      state->declarationRegistry.getDeclarationId(generic));
+  ASSERT_EQ(instances.size(), 1u);
+  const auto target = state->declarationRegistry.getDeclarationId(
+      *instances.begin()->second);
   ASSERT_TRUE(target);
   size_t checked = 0;
   std::function<void(const ExprAST&)> visit = [&](const ExprAST& node) {
     if (node.getType() == ASTNodeType::CALL ||
         node.getType() == ASTNodeType::GENERIC_CALL) {
-      EXPECT_EQ(result.state->expressions.target(node), target);
+      EXPECT_EQ(analyzer.context().expressionFacts().target(node), target);
       ++checked;
     }
     forEachChild(node, visit);
   };
-  visit(*sourceStatements(result)[1]);
+  visit(*ast->getBody()[1]);
   EXPECT_EQ(checked, 2u);
 }
 

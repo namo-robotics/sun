@@ -44,9 +44,9 @@ class ConstantEvaluator {
   /** A program's file-scope variables, in the order startup runs them. */
   using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
   // Finds the node that declares a variable an initializer reads.
-  const AnalysisState& analysis_;
+  AnalysisState& analysis_;
   const DeclarationRegistry& declarations_;
-  ExpressionFacts& expressionFacts_;
+  const ExpressionFacts& expressionFacts_;
   // The first obstacle met while evaluating the current initializer.
   std::optional<StartupReason> blocker_;
   // One frame per function call in progress, innermost last.
@@ -64,16 +64,20 @@ class ConstantEvaluator {
 
  public:
   /**
-   * Decisions are stored in session facts; `analysis` is used to
-   * reach the node of a variable that another initializer reads, and must
-   * outlive the evaluator.
+   * Evaluate constants using the requesting context's checking decisions.
+   * For example, prerequisite body checks populate the same facts read here.
+   * @param analysis Session supplying syntax and cached initialization results;
+   * must outlive this evaluator.
+   * @param expressionFacts Checked expression decisions; must outlive this
+   * evaluator. Prerequisite checking may populate them through prepareBody.
+   * @param prepareBody Optional synchronous prerequisite body checker.
    */
   ConstantEvaluator(
-      AnalysisState& analysis,
+      AnalysisState& analysis, const ExpressionFacts& expressionFacts,
       std::function<void(const sun::ast::FunctionAST&)> prepareBody = {})
       : analysis_(analysis),
         declarations_(analysis.declarationRegistry),
-        expressionFacts_(analysis.expressions),
+        expressionFacts_(expressionFacts),
         prepareBody_(std::move(prepareBody)) {}
 
   /**
@@ -85,7 +89,7 @@ class ConstantEvaluator {
   void evaluateGlobals(const sun::ast::BlockExprAST& block,
                        const GlobalInitializationObserver& observer = {});
   /**
-   * Decides one file-scope variable and stores the decision on its node.
+   * Decides one file-scope variable, reusing a completed session decision.
    * Returns the stored decision.
    */
   const GlobalInitRecord& evaluateGlobalInitializer(

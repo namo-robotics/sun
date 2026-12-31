@@ -193,7 +193,7 @@ void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
 
 void SemanticAnalyzer::evaluateGlobalInitializers(
     sun::ast::BlockExprAST& block) {
-  passes::GlobalInitializerEvaluationPass(ctx_.state())
+  passes::GlobalInitializerEvaluationPass(ctx_)
       .run(block, [this](const ast::VariableCreationAST& variable,
                          const constants::GlobalInitRecord& decision) {
         builder().constructGlobalInitialization(variable, decision);
@@ -248,7 +248,8 @@ SemanticAnalyzer::evaluateDeclarationConstant(
       analyzePrerequisiteBody(function);
     };
   }
-  return constants::ConstantEvaluator(ctx_.state(), std::move(prepareBody))
+  return constants::ConstantEvaluator(ctx_.state(), ctx_.expressionFacts(),
+                                      std::move(prepareBody))
       .evaluateGlobalInitializer(global);
 }
 

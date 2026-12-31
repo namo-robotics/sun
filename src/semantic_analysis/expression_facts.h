@@ -1,10 +1,9 @@
-/** @file Expression facts owned by one frontend analysis session. */
+/** @file Expression facts owned by one frontend analysis context. */
 #pragma once
 
 #include <unordered_map>
 
 #include "ast/expr_ast.h"
-#include "semantic_analysis/constants/global_init.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -26,7 +25,6 @@ class ExpressionFacts {
     sun::types::TypePtr calleeType;
     bool boundMethod = false;
     sun::types::TypePtr returnTarget;
-    std::shared_ptr<const constants::GlobalInitRecord> globalInitializer;
     int64_t variantTag = -1;
     std::vector<int64_t> matchedTags;
   };
@@ -122,19 +120,6 @@ class ExpressionFacts {
   void setReturnTarget(const ast::ExprAST& expression,
                        sun::types::TypePtr type) {
     facts_[expression.syntaxIdentity()].returnTarget = std::move(type);
-  }
-
-  /** Read a global's compile-time or startup initialization decision. */
-  const constants::GlobalInitRecord* globalInitializer(
-      const ast::ExprAST& expression) const {
-    return facts(expression).globalInitializer.get();
-  }
-
-  /** Own a completed global initialization decision for this session. */
-  void setGlobalInitializer(const ast::ExprAST& expression,
-                            constants::GlobalInitRecord record) {
-    facts_[expression.syntaxIdentity()].globalInitializer =
-        std::make_shared<const constants::GlobalInitRecord>(std::move(record));
   }
 
   /** Read the enum tag selected for a match arm, keyed by its body syntax. */

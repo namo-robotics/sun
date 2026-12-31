@@ -363,7 +363,7 @@ size_t TypeResolver::resolveArrayDimension(
         name + "'");
   }
   const auto& constant = *declaration;
-  const auto* decision = ctx_.expressionFacts().globalInitializer(constant);
+  const auto* decision = ctx_.state().getGlobalInitializer(constant);
   if (!decision) {
     decision = &sema_.evaluateDeclarationConstant(constant);
   }

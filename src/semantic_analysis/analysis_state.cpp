@@ -1,12 +1,31 @@
-/** @file Maintains frontend construction progress in its owning context. */
+/** @file Maintains session-owned construction inputs and completed constants. */
 #include "semantic_analysis/analysis_state.h"
 
 #include "ast/function_ast.h"
 #include "ast/lambda_ast.h"
 #include "semantic_analysis/lexical_scope.h"
+#include "support/error.h"
 
-/** Implements frontend class preparation without publishing mutable work. */
+/** Maintains shared preparation state for semantic analysis. */
 namespace sun::semantic_analysis {
+
+const constants::GlobalInitRecord* AnalysisState::getGlobalInitializer(
+    const ast::ExprAST& global) const {
+  const auto found =
+      globalInitializers_.find(declarationRegistry.getDeclarationId(global));
+  return found == globalInitializers_.end() ? nullptr : &found->second;
+}
+
+const constants::GlobalInitRecord& AnalysisState::cacheGlobalInitializer(
+    const ast::ExprAST& global, constants::GlobalInitRecord record) {
+  const auto declaration = declarationRegistry.getDeclarationId(global);
+  if (!declaration) {
+    sun::support::logAndThrowError(
+        "Cannot cache an initializer without a declaration local ID");
+  }
+  return globalInitializers_.try_emplace(declaration, std::move(record))
+      .first->second;
+}
 
 AnalysisState::AnalysisState()
     : rootScope(std::make_unique<GlobalScope>(*this)) {

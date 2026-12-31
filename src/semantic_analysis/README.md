@@ -155,20 +155,24 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 ### AnalysisState
 
 [AnalysisState](analysis_state.h) owns the session's declaration and type
-registries, lexical tree and scope indexes, declaration names, expression facts,
-construction inputs, and specializer. Analyzers share this state; published
-output owns separate records. `finishDeclarationPreparation()` owns the one-time
-boundary between shared preparation and body construction. New scopes and
-declarations remain mutable under their constructing task; the boundary does
-not yet publish contracts or bodies to concurrent readers.
+registries, lexical tree and scope indexes, declaration names, completed global
+initialization decisions, construction inputs, and specializer. Analyzers share
+this state; published output owns separate records.
+`finishDeclarationPreparation()` owns the one-time boundary between shared
+preparation and body construction. New scopes and declarations remain mutable
+under their constructing task; the boundary does not yet publish contracts or
+bodies to concurrent readers.
 
 ### AnalysisContext
 
 [AnalysisContext](analysis_context.h) tracks one analyzer's active scope, class,
-source file, diagnostic stack, and analysis flags. Guards restore that position
-on success or failure. Navigation enters prepared scopes; construction
-explicitly creates scopes in the session-owned tree, where they remain alive
-independently of the creating context.
+source file, diagnostic stack, analysis flags, and private expression facts.
+Guards restore that position on success or failure. Navigation enters prepared
+scopes; construction explicitly creates scopes in the session-owned tree, where
+they remain alive independently of the creating context. Constant evaluation
+reads the requesting context's facts; prerequisite body checking can populate
+them. Completed global initialization decisions are cached in the session for
+reuse by other contexts.
 
 ### LexicalScope
 
@@ -249,7 +253,7 @@ published output.
 | [CallableInputs](lexical_scope.h) | Temporary signature view used for checking calls and overloads. |
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |
 | [DeclarationNames](declaration_names.h) | Session-owned source and generated declaration names, independent of body facts. |
-| [ExpressionFacts](expression_facts.h) | Checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
+| [ExpressionFacts](expression_facts.h) | Context-owned checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |
 
 [RecordState](program/record_state.h) tracks whether a type or operation is
@@ -278,7 +282,9 @@ for ownership and completion details.
 
 [ConstantValue](constants/constant_value.h) represents a typed compile-time value.
 [GlobalInitRecord](constants/global_init.h) records whether a global has a computed
-initial value or requires startup code. Initialization order is retained in the
+initial value or requires startup code. Completed decisions are retained by
+`AnalysisState`, keyed by declaration local ID, independently of expression facts.
+Cache publication remains serial. Initialization order is retained in the
 published unit.
 
 ### SemanticTree

@@ -1,5 +1,5 @@
 /** @file Tracks one analyzer's position within session-owned lexical scopes.
- * Scope, class, source location, and analysis flags belong to this context.
+ * Scope, class, source location, checking facts, and flags belong to this context.
  * Registries, retained scopes, and frontend construction data belong to the
  * session. Contexts are used serially until construction data is isolated.
  */
@@ -19,6 +19,7 @@ struct SourceLocation;
 
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/analysis_state.h"
+#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/type_registry.h"
 
@@ -161,9 +162,11 @@ class AnalysisContext : public AccessContext {
 
   SourceFileId sourceFileId_ = 0;
   size_t collectDeclarationsDepth_ = 0;
-  /** Keep frontend facts and construction data alive for cooperating analyzers.
+  /** Keep registries and construction data alive for cooperating analyzers.
    */
   std::shared_ptr<AnalysisState> state_;
+  /** Checking decisions owned by this context, including prerequisite work. */
+  ExpressionFacts expressionFacts_;
   /** Active position borrowed from the session-owned lexical tree. */
   LexicalScope *currentScope_;
   // Current class being analyzed (for 'this' resolution)
@@ -199,7 +202,7 @@ class AnalysisContext : public AccessContext {
     return state_->types;
   }
 
-  /** Mutable frontend facts and construction data shared by analysis helpers.
+  /** Session registries and construction inputs shared by analysis helpers.
    */
   AnalysisState &state() { return *state_; }
 
@@ -214,11 +217,11 @@ class AnalysisContext : public AccessContext {
     return state_->declarationNames;
   }
 
-  /** Access inferred expression types owned by this analysis session. */
-  ExpressionFacts &expressionFacts() { return state_->expressions; }
+  /** Access checking decisions owned by this analysis context. */
+  ExpressionFacts &expressionFacts() { return expressionFacts_; }
 
   /** Read inferred types without modifying syntax or analysis state. */
-  const ExpressionFacts &expressionFacts() const { return state_->expressions; }
+  const ExpressionFacts &expressionFacts() const { return expressionFacts_; }
 
   /** Access the current lexical environment, including its file-local using
    * bindings.

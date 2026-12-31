@@ -1193,14 +1193,14 @@ void DeclarationAnalyzer::registerImportedVariable(
   // A `const` the library computed at compile time can be computed with here
   // too; the storage is still the library's.
   if (varCreate.isConst() && varCreate.getImportedConstant() &&
-      !ctx_.expressionFacts().globalInitializer(varCreate)) {
+      !ctx_.state().getGlobalInitializer(varCreate)) {
     if (auto value = constants::adoptType(*varCreate.getImportedConstant(),
                                           sun::types::unwrapRef(type))) {
       constants::GlobalInitRecord record;
       record.kind = constants::GlobalInitKind::Image;
       record.isConst = true;
       record.value = std::move(*value);
-      ctx_.expressionFacts().setGlobalInitializer(varCreate, std::move(record));
+      ctx_.state().cacheGlobalInitializer(varCreate, std::move(record));
     }
   }
 

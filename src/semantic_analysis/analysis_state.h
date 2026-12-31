@@ -1,4 +1,4 @@
-/** @file Owns checked frontend facts and instantiated syntax for analysis. */
+/** @file Owns session registries, construction inputs, and instantiated syntax. */
 #pragma once
 
 #include <cstddef>
@@ -13,9 +13,9 @@
 
 #include "ast/ast_fwd.h"
 #include "semantic_analysis/callable_analysis_state.h"
+#include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_registry.h"
 
@@ -68,8 +68,8 @@ struct DeclarationConstructionData {
 
 /** Owns the mutable working data for one semantic analysis session.
  * For example, resolving a variable records its frontend type and constructs
- * its semantic storage through a separate builder. Frontend facts remain
- * available until library export and other session consumers finish.
+ * its semantic storage through a separate builder. Contexts own expression
+ * facts; the session retains declaration inputs for later consumers.
  * Published programs and editor snapshots own their data.
  */
 struct AnalysisState {
@@ -89,8 +89,6 @@ struct AnalysisState {
   DeclarationRegistry declarationRegistry;
   /** Prepared declaration names retained independently of body facts. */
   DeclarationNames declarationNames;
-  /** Inferred expression types keyed by stable syntax identity. */
-  ExpressionFacts expressions;
   /** Unfinished callable inputs, erased when canonical contracts are ready. */
   std::unordered_map<DeclarationId, CallableAnalysisState> pendingCallables;
   // What types exist: declared classes, interfaces and enums, and the
@@ -107,6 +105,10 @@ struct AnalysisState {
   GenericSpecializer specializer{declarationRegistry};
 
  private:
+  /** Completed decisions exposed only through const access; references remain
+   * valid when the cache grows. Publication still requires serial access. */
+  std::unordered_map<DeclarationId, constants::GlobalInitRecord>
+      globalInitializers_;
   /** Borrowed file scopes indexed by source-file local ID; the root owns them.
    */
   std::map<sun::support::SourceFileId, FileScope*> fileScopes_;
@@ -117,6 +119,24 @@ struct AnalysisState {
   std::map<std::string, ModuleScope*> namedModuleFragments_;
 
  public:
+  /** Read a completed initialization decision without requiring body facts.
+   * For example, another module can reuse a constant prepared by this session.
+   * @param global Syntax of the registered global declaration.
+   * @return Session-owned decision, or null before evaluation completes.
+   */
+  const constants::GlobalInitRecord* getGlobalInitializer(
+      const ast::ExprAST& global) const;
+
+  /** Retain a completed decision for reuse by every context in this session.
+   * For example, clearing the producer's expression facts preserves this value.
+   * Requires serial access until registry publication is synchronized.
+   * @param global Syntax of the registered global declaration.
+   * @param record Completed compile-time value or startup decision.
+   * @return Canonical decision; an existing decision is never replaced.
+   */
+  const constants::GlobalInitRecord& cacheGlobalInitializer(
+      const ast::ExprAST& global, constants::GlobalInitRecord record);
+
   /** Finish shared declaration and scope preparation before checking bodies.
    * For example, module names and template parameter bindings become read-only,
    * while a new specialization can still construct its own registration data.
