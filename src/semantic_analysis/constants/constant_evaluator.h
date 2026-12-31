@@ -46,8 +46,6 @@ class ConstantEvaluator {
     Continue,  // start the innermost loop's next turn
     Failed,    // could not be evaluated; the obstacle has been recorded
   };
-  /** A program's file-scope variables, in the order startup runs them. */
-  using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
   // Finds the node that declares a variable an initializer reads.
   const ProgramInterface& analysis_;
   /** Publishes completed decisions through the state's constant cache service.
@@ -82,14 +80,6 @@ class ConstantEvaluator {
       std::function<void(const sun::ast::FunctionAST&)> prepareBody = {});
 
   /**
-   * Decides every file-scope variable in the block, in source order, looking
-   * inside modules and bundle scopes. A variable that already has a decision
-   * is left alone. Then checks the order of the variables left to startup
-   * (see checkStartupOrder), then supplies each decision to observer when set.
-   */
-  void evaluateGlobals(const sun::ast::BlockExprAST& block,
-                       const GlobalInitializationObserver& observer = {});
-  /**
    * Decides one file-scope variable, reusing a completed session decision.
    * Returns the stored decision.
    */
@@ -103,12 +93,6 @@ class ConstantEvaluator {
       const sun::ast::ExprAST& expr);
 
  private:
-  /**
-   * Startup initializers run in the given order, so one that directly reads a
-   * variable initialized later would see it still zeroed. Reports that as an
-   * error. A read hidden inside a called function is not detected.
-   */
-  void checkStartupOrder(const GlobalOrder& order);
   /** Evaluates a number, bool, char or string literal. */
   std::optional<ConstantValue> evaluateLiteral(const sun::ast::ExprAST& expr);
   /**

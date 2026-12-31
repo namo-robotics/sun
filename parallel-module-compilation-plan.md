@@ -61,9 +61,9 @@ definition scopes, callable inputs, class progress, and constant publication.
 Constant evaluation reads the interface and publishes through the state’s
 constant cache operation. The driver retains the interface separately from private state.
 
-The driver now calls `SemanticAnalyzer::prepareProgramInterface()` to construct
-the initial contracts and required constants and receive a
-`shared_ptr<const ProgramInterface>`. It explicitly passes that interface to
+The driver calls `SemanticAnalyzer::prepareProgramInterface()` to construct
+initial contracts and check and evaluate source global initializers. It receives
+a `shared_ptr<const ProgramInterface>` and explicitly passes that interface to
 `analyzeModule(interface, moduleId)` for each logical source module, then calls
 `finishProgram(interface)` to obtain checked results, followed by a separate
 `SemanticUnitBuilder::build` call. Preparation records a
@@ -71,7 +71,8 @@ source-ordered module list with the global module first. The global module uses
 the absent declaration local ID and checks only global declarations. Reopened
 fragments share a task; nested modules have separate tasks. Each task drains its
 owned specialization work. Completion rejects missing source tasks and drains
-late generated work before initialization and publication. Tasks currently run
+late generated work and verifies the prepared initialization plan before returning
+checked results. Tasks currently run
 sequentially with one analyzer, followed by one construction pass. The serial analyzer retains its source,
 artifact identity, checked prerequisite bodies, and queued work between calls;
 the next stage rejects foreign, unprepared, or consumed handoffs. An abandoned
@@ -163,17 +164,22 @@ flowchart LR
 1. Register source and imported declarations, resolve names and types, and merge
    partial declarations. Complete required signatures, layouts, and top-level
    specialization contracts. Ordinary function bodies remain unchecked.
-2. Resolve pending constants and inferred types. Analyze only prerequisite bodies
-   required for those contracts; retain their results for later reuse. Report
-   genuine dependency cycles and preserve constant-evaluation rules and limits.
+2. Resolve pending contracts and inferred types, then attempt constant evaluation
+   of every source global initializer. Check prerequisite bodies as needed and
+   retain their results for later reuse. Publish computed values or runtime
+   initialization results, validate startup order, and retain the ordered plan
+   before module tasks start. Report genuine dependency cycles and preserve
+   constant-evaluation rules and limits.
 3. Finish shared preparation before dispatching ordinary module workers. All
    required initial contracts and lookup scopes must be ready and read-only.
 4. Run module analysis synchronously with a private `AnalysisContext` and builder
    per module task, reading the shared `ProgramInterface`. Ordinary cross-module
    calls read the callee's signature without waiting for its body, so mutually
    calling modules can run concurrently.
-5. Join source and generated work, validate global initialization and semantic
-   coverage, then close module definition sets. Only then start module emission.
+5. Join source and generated work, verify initialization and semantic coverage,
+   then close module definition sets. Completion consumes the prepared plan;
+   it never reevaluates or reorders globals. A global absent from the plan is an
+   error. Only then start module emission.
 
 Upfront collection covers the declarations required by the program, not every
 possible generic instantiation. Workers still construct body-local declarations

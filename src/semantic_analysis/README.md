@@ -77,8 +77,7 @@ flowchart TB
             Constants --> Prepared["Return prepared ProgramInterface"]
             Prepared --> Bodies["analyzeModule(interface, moduleId)"]
             Bodies --> Finish["finishProgram(interface)<br/>Drain remaining generated work"]
-            Finish --> Globals["evaluateGlobalInitializers()"]
-            Globals --> Assertions["checkLibraryAssertions()"]
+            Finish --> Assertions["checkLibraryAssertions()"]
             Assertions --> Publish["Return ProgramAnalysisResult to driver"]
         end
 
@@ -116,7 +115,7 @@ flowchart TB
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
     class Source,Libraries,Declarations,Types,Specializer,Prepared input
-    class Analyze,Prepare,Register,Bind,Merge,Collect,Constants,Bodies,Globals,Assertions,Publish,Builder,SnapshotBuilder operation
+    class Analyze,Prepare,Register,Bind,Merge,Collect,Constants,Bodies,Assertions,Publish,Builder,SnapshotBuilder operation
     class Checked,Partial,Unit,Snapshot output
     class Failure failure
     style Inputs fill:#eff6ff,stroke:#2563eb,color:#172554
@@ -135,14 +134,15 @@ is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisCon
 for its checking facts and lexical position.
 
 The driver first calls `SemanticAnalyzer::prepareProgramInterface()`, which
-enables retention of checked results, resolves contracts and required constants,
-and returns `shared_ptr<const ProgramInterface>` after closing preparation.
+enables retention of checked results, resolves contracts, and prepares the ordered
+global initialization plan. It returns `shared_ptr<const ProgramInterface>` after closing preparation.
 The driver visits `getSourceModuleIds()` and calls
 `analyzeModule(interface, moduleId)` for each logical source module, then calls
 `finishProgram(interface)`, followed by driver-owned construction. Reopened fragments share
 one task; nested modules have separate tasks. The global module uses the absent
 declaration local ID and checks only global declarations. Completion requires all
-source tasks, drains late generated work, and runs initialization and publication.
+source tasks, drains late generated work, verifies initialization coverage, and
+returns checked results for construction.
 The analyzer retains prerequisite checking decisions and queued specializations between
 calls and rejects unprepared, foreign, or consumed interfaces. Each stage can
 preserve partial results on failure; abandoning preparation discards queued work.
@@ -157,17 +157,19 @@ borrow checking before code generation.
 4. `mergePartialClasses()` attaches partial methods to their primary classes.
 5. `collectDeclarations()` resolves available contracts, records dependencies for
    pending declarations, and queues specialization bodies for later checking.
-6. `evaluateConstants()` resolves required constants and pending contracts,
-   analyzing prerequisite bodies as needed. Unresolved declarations are errors.
+6. `evaluateConstants()` resolves pending contracts, checks source global
+   initializers, and attempts their constant evaluation. Prerequisite bodies are
+   checked and retained even when no contract requires the value. The prepared
+   interface stores computed values or runtime initialization requirements.
+   Preparation validates startup order and retains the ordered initialization
+   plan in `ProgramAnalysisResult::globals`. Unresolved declarations are errors.
 7. `AnalysisContext::finishDeclarationPreparation()` closes initial preparation
    before `analyzeModule()` drains owned specializations or checks direct bodies. This boundary
    rejects unfinished prerequisites and freezes prepared scopes, module lookup,
    and declaration registration together. Initial preparation cannot restart;
    repeated boundary calls leave late construction unchanged.
-8. `evaluateGlobalInitializers()` determines computed initial values and startup
-   operations for globals.
-9. `checkLibraryAssertions()` checks top-level assertions in imported libraries.
-10. `SemanticUnitBuilder::finishProgramConstruction()` validates the semantic
+8. `checkLibraryAssertions()` checks top-level assertions in imported libraries.
+9. `SemanticUnitBuilder::finishProgramConstruction()` validates the semantic
     graph and publishes an isolated unit after remaining original persistent IDs
     have been assigned.
 

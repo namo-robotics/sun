@@ -68,7 +68,6 @@ extern const StageDefinition SemanticEvaluateConstants;
 extern const StageDefinition SemanticAnalyzePrerequisiteBodies;
 extern const StageDefinition SemanticAnalyzeBodies;
 extern const StageDefinition SemanticAnalyzeSpecializationBodies;
-extern const StageDefinition SemanticEvaluateGlobalInitializers;
 extern const StageDefinition SemanticCheckLibraryAssertions;
 extern const StageDefinition SemanticFinishAnalysis;
 extern const StageDefinition BorrowCheck;

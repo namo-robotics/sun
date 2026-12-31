@@ -3,6 +3,7 @@
 #include "semantic_analysis/semantic_analyzer.h"
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,7 @@
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/passes/global_initializer_evaluation_pass.h"
+#include "semantic_analysis/passes/global_initialization_planning_pass.h"
 #include "semantic_analysis/passes/global_registration_pass.h"
 #include "semantic_analysis/passes/import_completion_pass.h"
 #include "semantic_analysis/passes/import_dependency_validation_pass.h"
@@ -78,19 +79,13 @@ std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::runPhase(
     case SemanticAnalysisPhase::EvaluateConstants: {
       support::TimingStage timing(
           support::timing_stages::SemanticEvaluateConstants);
-      evaluateConstants();
+      evaluateConstants(block);
       break;
     }
     case SemanticAnalysisPhase::AnalyzeBodies: {
       support::TimingStage timing(
           support::timing_stages::SemanticAnalyzeBodies);
       genericSpecializer_.analyzeQueuedSpecializations(*this);
-      break;
-    }
-    case SemanticAnalysisPhase::EvaluateGlobalInitializers: {
-      support::TimingStage timing(
-          support::timing_stages::SemanticEvaluateGlobalInitializers);
-      evaluateGlobalInitializers(block);
       break;
     }
     case SemanticAnalysisPhase::CheckLibraryAssertions: {
@@ -177,21 +172,25 @@ void SemanticAnalyzer::collectDeclarations(sun::ast::BlockExprAST& block) {
   declarationAnalyzer_.collectDeclarations(block);
 }
 
-void SemanticAnalyzer::evaluateConstants() {
+void SemanticAnalyzer::evaluateConstants(ast::BlockExprAST& block) {
   declarationAnalyzer_.resolvePendingDeclarations();
   if (declarationAnalyzer_.pendingDeclarationCount() != 0) {
     support::logAndThrowError(
         "Constant evaluation left unresolved declarations");
   }
-}
-
-void SemanticAnalyzer::evaluateGlobalInitializers(
-    sun::ast::BlockExprAST& block) {
-  passes::GlobalInitializerEvaluationPass(state_).run(
-      block, [this](const ast::VariableCreationAST& variable,
-                    const constants::GlobalInitRecord& decision) {
-        analysisResult().recordGlobalInitialization(variable, decision);
-      });
+  /** Check and evaluate each initializer in its definition environment. */
+  forEachGlobalDeclaration(block, [&](const ast::VariableCreationAST& global) {
+    if (!global.isPrecompiled()) {
+      const auto id = state_.declarationRegistry().getDeclarationId(global);
+      AnalysisContext::DeclarationScopeGuard definitionScope(state_, id);
+      declarationAnalyzer_.analyzeVariableCreation(
+          const_cast<ast::VariableCreationAST&>(global));
+    }
+    evaluateDeclarationConstant(global);
+  });
+  const passes::GlobalInitializationPlanningPass planning(
+      state_.programInterface(), state_.expressionFacts());
+  analysisResult().globals = planning.run(block);
 }
 
 void SemanticAnalyzer::prepareGenerated(const ExprAST& expression,
@@ -415,13 +414,24 @@ std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
     if (genericSpecializer_.hasQueuedSpecializations()) {
       runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
     }
-    runPhase(SemanticAnalysisPhase::EvaluateGlobalInitializers, block,
-             artifactHash);
     runPhase(SemanticAnalysisPhase::CheckLibraryAssertions, block,
              artifactHash);
     if (genericSpecializer_.hasQueuedSpecializations()) {
       runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
     }
+    std::set<const ast::VariableCreationAST*> plannedGlobals;
+    for (const auto& initialization : analysisResult().globals) {
+      plannedGlobals.insert(initialization.first);
+    }
+    /** Completion verifies coverage without reevaluating or reordering globals. */
+    forEachGlobalDeclaration(block, [&](const ast::VariableCreationAST& global) {
+      if (!plannedGlobals.contains(&global)) {
+        support::logAndThrowError(
+            "Global initializer was not included in preparation: '" +
+                global.getName() + "'",
+            global.getLocation());
+      }
+    });
     return runPhase(SemanticAnalysisPhase::FinishAnalysis, block, artifactHash);
   } catch (...) {
     if (partial) {

@@ -127,7 +127,8 @@ constinit const StageDefinition SemanticEvaluateConstants =
     detail::DefinitionFactory::make("semantic evaluate constants",
                                     Category::Compiler,
                                     "Completes pending declarations and "
-                                    "evaluates their required constants.");
+                                    "evaluates global initializers and validates "
+                                    "their startup order.");
 
 constinit const StageDefinition SemanticAnalyzePrerequisiteBodies =
     detail::DefinitionFactory::make("semantic analyze prerequisite bodies",
@@ -146,11 +147,6 @@ constinit const StageDefinition SemanticAnalyzeSpecializationBodies =
         "semantic analyze specialization bodies", Category::Compiler,
         "Drains prepared specialization bodies, including recursively "
         "discovered requests.");
-
-constinit const StageDefinition SemanticEvaluateGlobalInitializers =
-    detail::DefinitionFactory::make(
-        "semantic evaluate global initializers", Category::Compiler,
-        "Classifies global initialization and constructs startup decisions.");
 
 constinit const StageDefinition SemanticCheckLibraryAssertions =
     detail::DefinitionFactory::make("semantic check library assertions",
@@ -432,7 +428,6 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &SemanticAnalyzePrerequisiteBodies,
       &SemanticAnalyzeBodies,
       &SemanticAnalyzeSpecializationBodies,
-      &SemanticEvaluateGlobalInitializers,
       &SemanticCheckLibraryAssertions,
       &SemanticFinishAnalysis,
       &BorrowCheck,

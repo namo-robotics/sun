@@ -36,6 +36,7 @@
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
+#include "semantic_analysis/passes/global_initialization_planning_pass.h"
 #include "semantic_analysis/passes/global_registration_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
@@ -1361,19 +1362,25 @@ TEST_F(TypeAnalysis_SpecializationBodies, CompletesInferredGlobal) {
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
 }
 
-/** Ordinary runtime initializer calls do not request prerequisite bodies. */
+/** Mutable globals also receive computed initial values during preparation. */
 TEST_F(TypeAnalysis_SpecializationBodies,
-       RuntimeCallDoesNotNeedPrerequisiteBody) {
+       PreparationEvaluatesMutableGlobalInitializer) {
   parse(R"(
-    /** Supplies an ordinary runtime initializer. */
+    /** Supplies a computable initial value. */
     function value() i32 { return 7; }
     var result: i32 = value();
   )");
-  ASSERT_NO_THROW(
-      sun::test::analyzeAndBuild(analyzer, *tree, std::string(64, 'f')));
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
   const auto& function =
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
-  EXPECT_FALSE(analyzer.hasPrerequisiteBody(function));
+  EXPECT_TRUE(analyzer.hasPrerequisiteBody(function));
+  const auto* decision = prepared->getGlobalInitializer(*tree->getBody()[1]);
+  ASSERT_NE(decision, nullptr);
+  ASSERT_EQ(decision->kind, constants::GlobalInitKind::Image);
+  ASSERT_TRUE(decision->value);
+  EXPECT_EQ(decision->value->getInteger().getSExtValue(), 7);
+  EXPECT_FALSE(decision->isConst);
 }
 
 /** Constant evaluation discovers recursive helpers without checking unrelated
@@ -3606,7 +3613,6 @@ TEST_F(TypeAnalysis_SpecializationBodies, MeasuresSemanticSubstages) {
       &stages::SemanticCollectDeclarations,
       &stages::SemanticEvaluateConstants,
       &stages::SemanticAnalyzeBodies,
-      &stages::SemanticEvaluateGlobalInitializers,
       &stages::SemanticCheckLibraryAssertions,
       &stages::SemanticFinishAnalysis};
   const auto records = session.records();
@@ -3712,6 +3718,109 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(&checked->operations.at(function.getBody().getBody().front().get()),
             prerequisite);
   EXPECT_TRUE(output->getCallableBody(id));
+}
+
+/** Preparation computes constants even when no declaration contract needs them. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparationEvaluatesConstantsWithoutContractDependencies) {
+  parse(R"(
+    module Values {
+      const count: i64 = size();
+      /** Called only by an initializer, with a forward dependency. */
+      function size() i64 { return base + 1; }
+      const base: i64 = 3;
+      /** Ordinary module analysis still owns this body. */
+      function unrelated() i64 { return 9; }
+    }
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto& module =
+      static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
+  const auto& declarations = module.getBody().getBody();
+  const auto* decision = prepared->getGlobalInitializer(*declarations[0]);
+  ASSERT_NE(decision, nullptr);
+  ASSERT_EQ(decision->kind, constants::GlobalInitKind::Image);
+  ASSERT_TRUE(decision->value);
+  EXPECT_EQ(decision->value->getInteger().getSExtValue(), 4);
+  const auto& function =
+      static_cast<const sun::ast::FunctionAST&>(*declarations[1]);
+  const auto id = prepared->declarationRegistry.getDeclarationId(function);
+  ASSERT_TRUE(analyzer.analysisResult().hasCheckedBody(id));
+  EXPECT_FALSE(analyzer.analysisResult().hasCheckedBody(
+      prepared->declarationRegistry.getDeclarationId(*declarations[3])));
+}
+
+/** A runtime-dependent constant retains its startup decision through the join. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparationRetainsRuntimeInitialization) {
+  parse(R"(
+    var input: i32 = 7;
+    /** Reading mutable storage cannot produce a compile-time constant. */
+    function readInput() i32 { return input; }
+    const result: i32 = readInput();
+  )");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  const auto& plan = analyzer.analysisResult().globals;
+  ASSERT_EQ(plan.size(), 2u);
+  EXPECT_EQ(plan[0].first, tree->getBody()[0].get());
+  EXPECT_EQ(plan[1].first, tree->getBody()[2].get());
+  EXPECT_EQ(plan[0].second.kind, constants::GlobalInitKind::Image);
+  EXPECT_EQ(plan[1].second.kind, constants::GlobalInitKind::Startup);
+  EXPECT_FALSE(plan[1].second.value);
+  EXPECT_TRUE(plan[1].second.reason);
+  analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId());
+  const auto checked = analyzer.finishProgram(*prepared);
+  ASSERT_EQ(checked->globals.size(), 2u);
+  EXPECT_EQ(checked->globals[0].first, tree->getBody()[0].get());
+  EXPECT_EQ(checked->globals[1].first, tree->getBody()[2].get());
+  const auto output = program::SemanticUnitBuilder::build(*checked);
+  const auto id = prepared->declarationRegistry.getDeclarationId(
+      *tree->getBody()[2]);
+  EXPECT_TRUE(output->getGlobalInitializer(id));
+}
+
+/** Planning requires an evaluated result even for a simple literal. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       InitializationPlanRequiresCompletedResults) {
+  prepare("const value: i32 = 1;");
+  auto& global = *tree->getBody()[0];
+  analyzer.analyzeExpr(global);
+  const passes::GlobalInitializationPlanningPass planning(
+      *results, context.expressionFacts());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(planning.run(*tree),
+                               "Missing completed global initialization result");
+  EXPECT_EQ(results->getGlobalInitializer(global), nullptr);
+}
+
+/** Invalid runtime initialization order fails before module analysis begins. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       PreparationRejectsInvalidStartupOrder) {
+  parse(R"(
+    var input: i32 = 7;
+    var first: i32 = second;
+    var second: i32 = readInput();
+    /** Reading mutable storage requires runtime initialization. */
+    function readInput() i32 { return input; }
+  )");
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f')),
+      "'first' is initialized before 'second'");
+  EXPECT_FALSE(results->isDeclarationPreparationFinished());
+}
+
+/** Completion detects lost initialization work instead of rebuilding the plan. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       CompletionRequiresPreparedInitializationPlan) {
+  parse("const value: i32 = 7;");
+  const auto prepared =
+      analyzer.prepareProgramInterface(*tree, std::string(64, 'f'));
+  analyzer.analyzeModule(*prepared, ProgramInterface::getGlobalModuleId());
+  analyzer.analysisResult().globals.clear();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.finishProgram(*prepared),
+      "Global initializer was not included in preparation");
 }
 
 /** Passing another session's interface does not consume valid prepared work. */

@@ -391,9 +391,8 @@ class ProgramAnalysisResult {
   std::map<const ast::FunctionAST*, bool> functions;
   std::vector<const ast::FunctionAST*> functionOrder;
   std::map<const ast::MemberAssignmentAST*, bool> fieldInitializations;
-  std::vector<
-      std::pair<const ast::VariableCreationAST*, constants::GlobalInitRecord>>
-      globals;
+  /** Initialization plan completed during preparation and consumed by the builder. */
+  constants::GlobalInitializationPlan globals;
   std::set<DeclarationId> selectedDeclarations;
   std::set<DeclarationId> importedRoots;
   /** Analysis-reserved storage for closures and iteration temporaries. */
@@ -486,14 +485,6 @@ class ProgramAnalysisResult {
   void recordLambda(const ast::LambdaAST& lambda, sun::types::TypePtr type) {
     if (recording_) {
       lambdas[&lambda] = std::move(type);
-    }
-  }
-
-  /** Retain the initialization decision independently of variable checking. */
-  void recordGlobalInitialization(const ast::VariableCreationAST& variable,
-                                  const constants::GlobalInitRecord& decision) {
-    if (recording_) {
-      globals.emplace_back(&variable, decision);
     }
   }
 

@@ -41,13 +41,13 @@ flowchart TD
 
 ## High-level operations
 
-The driver uses one `SemanticAnalyzer` for three stages:
+The driver runs preparation, module analysis, completion, and construction:
 
 1. `prepareProgramInterface()` constructs and returns a const program interface.
 2. `analyzeModule(interface, moduleId)` checks each source module. Reopened
    fragments share a task; nested modules have separate tasks.
-3. `finishProgram(interface)` completes generated work, validates initialization,
-   and returns `ProgramAnalysisResult`.
+3. `finishProgram(interface)` completes generated work, verifies initialization
+   coverage, and returns `ProgramAnalysisResult`.
 4. `SemanticUnitBuilder::build(checked)` constructs and publishes the unit. The
    driver extracts library export metadata after construction.
 
@@ -60,8 +60,7 @@ Execution is serial. Internal mutable type views still prevent concurrent analys
 | `BindUsingStatements` | Resolve using statements in their scopes. |
 | `MergePartialClasses` | Merge partial-class methods. |
 | `CollectDeclarations` | Resolve declaration contracts and record pending dependencies. |
-| `EvaluateConstants` | Complete pending contracts, checking prerequisite bodies as needed. |
+| `EvaluateConstants` | Resolve pending contracts, evaluate global initializers, and retain checked prerequisite bodies and the validated initialization plan. |
 | `AnalyzeBodies` | Check remaining bodies and initializers, reusing prerequisite results. |
-| `EvaluateGlobalInitializers` | Determine constant values and startup work. |
 | `CheckLibraryAssertions` | Check Moon library ABI assertions. |
 | `FinishAnalysis` | Finalize identities and return checked results to the driver. |

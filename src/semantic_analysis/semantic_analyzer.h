@@ -304,13 +304,13 @@ class SemanticAnalyzer {
   /** Resolve fields, signatures, and conformance using registered declarations.
    */
   void collectDeclarations(sun::ast::BlockExprAST &block);
-  /** Resolve the pending declaration work list through constant evaluation.
-   * For example, an array contract can request a function body, evaluate its
-   * dimension, and unblock another declaration. Finish only when every pending
-   * declaration is ready; report dependency cycles and evaluation failures.
+  /** Resolve pending contracts and evaluate source global initializers.
+   * For example, a global function call requests its prerequisite body even
+   * when no declaration contract needs the resulting constant. Checked bodies
+   * and completed values remain available to module analysis and construction.
+   * Validate startup order and retain the ordered initialization plan here.
+   * @param block Registered source and imported declarations.
    */
-  void evaluateConstants();
-  /** Determine constant values and startup work after bodies are available. */
-  void evaluateGlobalInitializers(sun::ast::BlockExprAST &block);
+  void evaluateConstants(sun::ast::BlockExprAST &block);
 };
 }  // namespace sun::semantic_analysis

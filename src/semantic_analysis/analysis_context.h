@@ -36,7 +36,6 @@ enum class SemanticAnalysisPhase {
   CollectDeclarations,
   EvaluateConstants,
   AnalyzeBodies,
-  EvaluateGlobalInitializers,
   CheckLibraryAssertions,
   FinishAnalysis
 };

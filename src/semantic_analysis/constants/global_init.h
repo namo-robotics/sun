@@ -2,9 +2,10 @@
 
 #pragma once
 
-#include <functional>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "ast/ast_fwd.h"
 #include "semantic_analysis/constants/constant_value.h"
@@ -45,8 +46,10 @@ struct GlobalInitRecord {
   std::optional<StartupReason> reason;
 };
 
-/** Receives an evaluated global's decision in source initialization order. */
-using GlobalInitializationObserver = std::function<void(
-    const sun::ast::VariableCreationAST&, const GlobalInitRecord&)>;
+/** Completed initialization results in validated startup order.
+ * Syntax is borrowed from the retained source tree; result records are owned.
+ */
+using GlobalInitializationPlan = std::vector<
+    std::pair<const sun::ast::VariableCreationAST*, GlobalInitRecord>>;
 
 }  // namespace sun::semantic_analysis::constants
