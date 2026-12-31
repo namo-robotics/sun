@@ -12,7 +12,7 @@
 
 /** Supplies checked facts and source scopes without invoking analysis. */
 namespace sun::semantic_analysis {
-class AnalysisContext;
+class ProgramAnalysisResult;
 }
 
 #include "semantic_analysis/program/builder/call_inputs.h"
@@ -34,10 +34,9 @@ class SemanticUnitBuilder {
   /** A dependent record: declaration/type discriminator and zero-based index.
    */
   using PersistentIdTarget = std::pair<bool, size_t>;
-  /** Contract preparation does not select declarations for output. */
-  bool contractOnly_ = false;
-  /** Borrow checked facts; the analysis context must outlive this builder. */
-  AnalysisContext *analysisContext_ = nullptr;
+  /** Borrow checked results; their retained source must outlive this builder.
+   */
+  const ProgramAnalysisResult *analysisResult_ = nullptr;
   /** Own traversal mappings and pending construction lifecycles. */
   SourceConstructionState construction_;
   /** Representation facts needed while nominal declarations are incomplete. */
@@ -58,28 +57,28 @@ class SemanticUnitBuilder {
       declarationIdDependents_;
 
  public:
-  /** Populate a module, class, or template record in its frontend scope.
-   * Collection calls this as each contract becomes ready; module records do
-   * not traverse their children. Other declarations use their specific builder
-   * methods.
+  /** Construct a semantic unit from completed, read-only analysis results.
+   * @param checked Complete analysis output whose retained syntax outlives this
+   * call.
+   * @return Independent unit containing operations and prepared record copies.
+   */
+  static std::unique_ptr<const SemanticUnit> build(
+      const ProgramAnalysisResult &checked,
+      std::unique_ptr<const SemanticSnapshot> *partial = nullptr);
+  /** Construct editor output from the decisions completed before an analysis
+   * error. */
+  static std::unique_ptr<const SemanticSnapshot> buildSnapshot(
+      const ProgramAnalysisResult &checked);
+  /** Copy a prepared module, class, or template contract into output.
+   * Module records do not traverse their children. Other declarations use
+   * their specific builder methods.
    * @param expression Syntax whose contract has already been resolved.
-   * @param imported Whether its storage and executable definition are external.
    */
-  void beginDeclarationConstruction(const ExprAST &expression,
-                                    bool imported = false);
-  /** Bind checked source facts without enabling output during import checks.
-   * For example, analysis enables construction after preparing declarations.
-   * @param state Checked facts and scopes that outlive this builder.
+  void beginDeclarationConstruction(const ExprAST &expression);
+  /** Read retained analysis results and allocate private output registries.
+   * @param checked Checked source and contracts retained through construction.
    */
-  explicit SemanticUnitBuilder(AnalysisContext &state);
-  /** Enable or suspend source construction; return the previous setting.
-   * Template checks suspend output while retaining the surrounding program.
-   * @param enabled Whether checked source operations should be constructed.
-   * @return Previous setting, for restoration after nested analysis.
-   */
-  bool setConstructionEnabled(bool enabled);
-  /** Report whether source analysis should emit concrete operations. */
-  bool constructionEnabled() const;
+  explicit SemanticUnitBuilder(const ProgramAnalysisResult &checked);
   /** Retain an imported root for demand-driven contract construction.
    * @param id Already registered library module identity.
    */
@@ -99,17 +98,12 @@ class SemanticUnitBuilder {
    * @param id Class whose frontend conformance and method targets are resolved.
    */
   void completeClassContracts(DeclarationId id);
-  /** Report whether a deferred body belongs to source or a used import. */
-  bool needsSemanticBody(DeclarationId id) const;
-  /** Reserve a concrete signature before its queued body or recursive calls.
-   * Builds the function record privately and copies completed contents into
-   * the session before exposing readiness; parameter preparation remains
-   * serial. Successful concrete signature construction marks the declaration
-   * Declared; beginning its body requires that state instead of establishing
-   * it.
-   * @param declaration Reserved identity with registered signature inputs.
+  /** Select a function contract already published by declaration analysis.
+   * For example, selecting identity retains its parameter storage types.
+   * Missing contracts are errors; this operation never prepares a signature.
+   * @param declaration Prepared function declaration local ID.
    */
-  void beginFunctionDeclarationConstruction(DeclarationId declaration);
+  void selectFunctionDeclaration(DeclarationId declaration);
   /** Resolve lambda construction inputs before its body analyzer runs.
    * @param declaration Reserved lambda identity with prepared construction
    * inputs.
@@ -286,12 +280,9 @@ class SemanticUnitBuilder {
   void constructTypeDeclaration(const ast::DeclareTypeAST &declaration,
                                 sun::types::TypePtr type);
   /** Publish default construction for a class without a user constructor. */
-  void constructClass(
-      const sun::ast::ExprAST &call,
-      const std::vector<std::unique_ptr<sun::ast::ExprAST>> &arguments,
-      sun::types::TypePtr type, DeclarationId constructor = {});
-  /** Return the generated receiver identity for a method being analyzed. */
-  DeclarationId semanticReceiver(const sun::ast::FunctionAST &function) const;
+  void constructClass(const sun::ast::ExprAST &call,
+                      const std::vector<const sun::ast::ExprAST *> &arguments,
+                      sun::types::TypePtr type, DeclarationId constructor = {});
   /** Publish a selected payload variant with explicit argument conversions. */
   void constructEnum(const ast::CallExprAST &call, sun::types::TypePtr type,
                      const sun::types::EnumVariant &variant);
@@ -416,22 +407,11 @@ class SemanticUnitBuilder {
    */
   void constructIndirectCall(const ast::CallExprAST &call,
                              sun::types::TypePtr signature);
-  /** Populate a variable's canonical record without analyzing its initializer.
-   * For example, collection records an explicit global type before body checks.
-   * @param variable Registered source declaration whose type is ready.
-   * @param resolvedType Resolved storage type, independent of initializer
-   * facts.
-   */
-  void beginVariableDeclarationConstruction(
-      const ast::VariableCreationAST &variable,
-      sun::types::TypePtr resolvedType);
   /** Record local storage and its checked initializer.
    * For example, a typed local retains its selected integer conversion.
    * @param variable Checked variable declaration.
-   * @param resolvedType Type selected by declaration analysis.
    */
-  void constructVariable(const ast::VariableCreationAST &variable,
-                         sun::types::TypePtr resolvedType);
+  void constructVariable(const ast::VariableCreationAST &variable);
   /** Publish a local reference binding to already resolved storage.
    * @param reference Source declaration and target expression.
    * @param type Reference type selected by the declaration analyzer.
@@ -1204,27 +1184,42 @@ class SemanticUnitBuilder {
   std::unique_ptr<const SemanticSnapshot> takeSnapshot();
 
  private:
+  /** Traverse checked syntax and materialize its retained decisions. */
+  void constructFromAnalysis(const ProgramAnalysisResult &checked);
+  /** Select already prepared declaration metadata before visiting bodies. */
+  void selectPreparedDeclaration(DeclarationId id);
   /** Copy a completed contract and its binders into this builder's output.
    * For example, finishing a prepared function retains its signature without
    * rewriting the session signature fields.
    * @param id Reserved declaration local ID with a prepared session contract.
+   * @param output Optional detached output description, such as a template with
+   * its export environment. The shared contract is never overwritten.
    */
-  void retainDeclarationContract(DeclarationId id);
+  void retainDeclarationContract(DeclarationId id,
+                                 const DeclarationRecord *output = nullptr);
   /** Select a prepared callable and its canonical parameter/type dependencies.
    */
   void selectCallableForOutput(DeclarationId id);
+  /** Retain the output dependencies of an already interned type description.
+   * @param id Canonical type local ID whose dependencies are selected.
+   */
+  void selectTypeForOutput(TypeId id);
   /** Drop types whose declarations were not selected, preserving local IDs. */
   void selectPublishedTypes();
 
-  /** Mutate a canonical declaration during serial contract construction.
-   * For example, signature preparation adds parameter types to a function.
-   * The caller must not retain this reference after publication.
+  /** Access this builder's private output copy for source mappings and storage.
+   * Named functions use retainDeclarationContract to preserve their prepared
+   * inputs.
    */
   template <typename Record>
   Record &mutableDeclaration(DeclarationId id) {
     auto &entry = registry_->entries_[registry_->getDeclarationPosition(id)];
     if (!entry.declaration) {
       support::logAndThrowError("Declaration source record is not registered");
+    }
+    if (entry.declaration->getKind() == DeclarationKind::Function) {
+      support::logAndThrowError(
+          "Function preparation belongs to declaration analysis");
     }
     auto *record = dynamic_cast<Record *>(entry.declaration.get());
     if (!record) {
@@ -1233,7 +1228,7 @@ class SemanticUnitBuilder {
     return *record;
   }
 
-  /** Select a source declaration and return its canonical construction record.
+  /** Select a source declaration and return its private output record.
    */
   template <typename Record>
   Record &selectDeclaration(std::set<DeclarationId> &selected,
@@ -1242,8 +1237,8 @@ class SemanticUnitBuilder {
     return mutableDeclaration<Record>(id);
   }
 
-  /** Access the worker state supplied for source construction. */
-  AnalysisContext &analysisContext() const;
+  /** Read the analysis results supplied for source construction. */
+  const ProgramAnalysisResult &analysisResults() const;
   /** Associate a completed result with its source expression.
    * For example, a reference-returning call records addressable referent
    * storage.
@@ -1256,17 +1251,6 @@ class SemanticUnitBuilder {
                        program::TypeId resultType);
   /** Determine whether a variable belongs to module or file scope. */
   bool isGlobalVariable(DeclarationId id) const;
-  /** Resolve variable metadata before constructing its initializer operations.
-   * For example, a global receives its linker symbol and an extern its C link
-   * name.
-   * @param variable Source declaration supplying identity and linkage
-   * decisions.
-   * @param resolvedType Type already selected by declaration analysis.
-   * @return Detached declaration metadata with lifetime and import contracts.
-   */
-  VariableDeclarationRecord resolveSemanticVariable(
-      const ast::VariableCreationAST &variable,
-      sun::types::TypePtr resolvedType);
   /** Report whether a declaration belongs to a loaded library. */
   bool isImportedDeclaration(DeclarationId id) const;
   /** Complete an imported declaration and its contract dependencies on first
@@ -1277,7 +1261,7 @@ class SemanticUnitBuilder {
   void ensureImportedDeclaration(DeclarationId id);
   /** Read a callable record, completing an imported signature when necessary.
    */
-  CallableDeclarationRecord &semanticFunction(DeclarationId id);
+  const CallableDeclarationRecord &semanticFunction(DeclarationId id);
   /** Read a selected declaration from already constructed semantic operations.
    * For example, a load of a local keeps the local's declaration identity.
    * @param id Operation selected by an analysis handler.
@@ -1320,25 +1304,13 @@ class SemanticUnitBuilder {
    * @return The supplied declaration ID, now reserved in the semantic builder.
    */
   DeclarationId reserveSemanticDeclaration(DeclarationId id);
-  /** Prepare the lifetime binders already registered on a declaration.
+  /** Retain the prepared lifetime binders and attach output source mappings.
    * For example, a function or class declaring 'a reuses its registered ID.
-   * @param record Declaration whose lifetime relationships are being completed.
+   * @param record Private output copy whose binders are being retained.
    * @param owner Identity of the declaring function, class, or interface.
    */
-  void prepareLifetimeParameters(GenericDeclarationRecord &record,
-                                 DeclarationId owner);
-  /** Resolve a lifetime name in a callable or class declaration scope. */
-  LifetimeUse lifetimeUse(const std::string &name,
-                          DeclarationId declaration) const;
-  /** Preserve lifetime uses independently of representation identity.
-   * For example, ref 'a Holder<'this> retains both the reference and class
-   * arguments.
-   * @param resolved Type selected by the existing resolver.
-   * @param declaration Enclosing callable or class declaration local ID.
-   * @return Owned lifetime contract for this type use.
-   */
-  LifetimeContract lifetimeContract(const sun::types::TypePtr &resolved,
-                                    DeclarationId declaration) const;
+  void retainLifetimeParameters(GenericDeclarationRecord &record,
+                                DeclarationId owner);
   /** Copy an evaluated constant into program-owned types and exact values.
    * For example, a matrix retains one nested value for each row.
    * @param value Result supplied by the existing constant evaluator.

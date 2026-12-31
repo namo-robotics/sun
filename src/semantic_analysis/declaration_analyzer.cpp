@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "ast.h"
+#include "ast.pb.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
@@ -37,24 +39,41 @@
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declaration_rules.h"
+#include "semantic_analysis/declarations/records/alias_declaration_record.h"
+#include "semantic_analysis/declarations/records/binding_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/field_declaration_record.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/interface_declaration_record.h"
+#include "semantic_analysis/declarations/records/lambda_declaration_record.h"
+#include "semantic_analysis/declarations/records/module_declaration_record.h"
+#include "semantic_analysis/declarations/records/parameter_declaration_record.h"
+#include "semantic_analysis/declarations/records/typed_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/import_traversal.h"
-#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
+#include "semantic_analysis/type_analysis/generic_type_arguments.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
+#include "serialization/ast_serializer.h"
 #include "support/config.h"
 #include "support/error.h"
 #include "types/argument_compatibility.h"
 #include "types/array_type.h"
 #include "types/class_type.h"
+#include "types/enum_type.h"
 #include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
 #include "types/pointer_types.h"
 #include "types/reference_type.h"
 #include "types/type.h"
@@ -121,7 +140,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   if (ctx_.programInterface().isTemplate(proto)) {
     sema_.analyzeTemplateBody(func);
   } else {
-    sema_.builder().beginFunctionConstruction(func);
+    sema_.analysisResult().beginFunction(func);
     sema_.bodies().analyzeFunction(func);
   }
 
@@ -129,7 +148,7 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
   ctx_.expressionFacts().setExpressionType(
       func, Types::Function(funcInfo.returnType, funcInfo.paramTypes,
                             funcInfo.canThrow));
-  sema_.builder().finishFunctionConstruction(func);
+  sema_.analysisResult().finishFunction(func);
 }
 
 void DeclarationAnalyzer::analyzeModuleDefinition(sun::ast::ModuleAST& nsDecl) {
@@ -208,7 +227,10 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
   const auto& prepared = ctx_.programInterface().preparedTypeDeclarations;
   if (auto found = prepared.find(id); found != prepared.end()) {
     // Preparation may have run before this builder enabled construction.
-    sema_.builder().constructTypeDeclaration(declaration, found->second);
+    sema_.declarations().prepareBinding(
+        ctx_.declarationRegistry().getDeclarationId(declaration),
+        found->second);
+    sema_.analysisResult().recordTypeDeclaration(declaration, found->second);
     return found->second;
   }
   const auto repeated =
@@ -242,7 +264,9 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
     }
   }
   ctx_.cacheTypeDeclaration(id, resolvedType);
-  sema_.builder().constructTypeDeclaration(declaration, resolvedType);
+  sema_.declarations().prepareBinding(
+      ctx_.declarationRegistry().getDeclarationId(declaration), resolvedType);
+  sema_.analysisResult().recordTypeDeclaration(declaration, resolvedType);
   return resolvedType;
 }
 
@@ -378,7 +402,8 @@ void DeclarationAnalyzer::resolveDeclarationContract(
       auto& definition = static_cast<ast::EnumDefinitionAST&>(declaration);
       sema_.enums().analyzeEnumDefinition(definition);
       if (definition.isGeneric()) {
-        sema_.builder().beginDeclarationConstruction(definition);
+        prepareDeclarationFunctions(definition);
+        sema_.declarations().prepareDeclaration(definition);
       }
       break;
     }
@@ -434,12 +459,14 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
                    dynamic_cast<sun::ast::DeclareTypeAST*>(expression.get())) {
       tryResolveDeclarationContract(*declaration);
     } else if (auto* module = dynamic_cast<ModuleAST*>(expression.get())) {
-      sema_.builder().beginDeclarationConstruction(*module);
+      prepareDeclarationFunctions(*module);
+      sema_.declarations().prepareDeclaration(*module);
       ctx_.enterModuleScope(module->getName());
       collectDeclarationContracts(const_cast<BlockExprAST&>(module->getBody()));
     } else if (auto* moon = dynamic_cast<MoonScopeAST*>(expression.get());
                moon && moon->isOwnBundle()) {
-      sema_.builder().beginDeclarationConstruction(*moon);
+      prepareDeclarationFunctions(*moon);
+      sema_.declarations().prepareDeclaration(*moon);
       ctx_.enterModuleScope(moon->getContentHash());
       collectDeclarationContracts(const_cast<BlockExprAST&>(moon->getBody()));
     }
@@ -454,7 +481,8 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
             dynamic_cast<const ast::InterfaceDefinitionAST*>(
                 expression.get())) {
       if (definition->isGeneric()) {
-        sema_.builder().beginDeclarationConstruction(*definition);
+        prepareDeclarationFunctions(*definition);
+        sema_.declarations().prepareDeclaration(*definition);
       } else {
         sema_.interfaces().ensureInterfaceShape(
             ctx_.declarationRegistry().getDeclarationId(*definition));
@@ -477,7 +505,8 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
       continue;
     }
     if (classDef.isGeneric()) {
-      sema_.builder().beginDeclarationConstruction(classDef);
+      prepareDeclarationFunctions(classDef);
+      sema_.declarations().prepareDeclaration(classDef);
       continue;
     }
     if (ctx_.programInterface().isClassShapePrepared(
@@ -540,7 +569,9 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
 
   // Generic and parameter-pack templates were registered before resolution.
   if (ctx_.programInterface().isTemplate(proto)) {
-    sema_.builder().beginDeclarationConstruction(func);
+    const auto id = ctx_.declarationRegistry().getDeclarationId(func);
+    prepareFunctionDeclaration(id);
+    sema_.analysisResult().selectDeclaration(id);
     return;
   }
 
@@ -563,7 +594,8 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
   ctx_.setCallableParamTypes(declaration, std::move(paramTypes));
   ctx_.setCallableReturnType(declaration, returnType);
-  sema_.builder().beginFunctionDeclarationConstruction(declaration);
+  prepareFunctionDeclaration(declaration);
+  sema_.analysisResult().selectDeclaration(declaration);
   ctx_.currentScope().declareFunction(ctx_, qualifiedName.baseName, declaration,
                                       ctx_.currentLocation());
 }
@@ -1221,7 +1253,8 @@ void DeclarationAnalyzer::registerImportedVariable(
                    .isCExtern = varCreate.isCExtern(),
                    .declarationId = declarationId});
 
-  sema_.builder().constructVariable(varCreate, type);
+  sema_.declarations().prepareVariableDeclaration(varCreate, type);
+  sema_.analysisResult().recordVariable(varCreate, type);
 }
 
 void DeclarationAnalyzer::registerUsing(sun::ast::UsingAST& usingDecl) {
@@ -1793,7 +1826,8 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
         ctx_.declarationRegistry().getDeclarationId(varCreate));
   }
   ctx_.expressionFacts().setExpressionType(varCreate, type);
-  sema_.builder().constructVariable(varCreate, type);
+  sema_.declarations().prepareVariableDeclaration(varCreate, type);
+  sema_.analysisResult().recordVariable(varCreate, type);
 }
 
 void DeclarationAnalyzer::collectSourceVariable(
@@ -1812,7 +1846,7 @@ void DeclarationAnalyzer::collectSourceVariable(
                        localId);
   setModuleVariableMetadata(variable);
   preparedGlobalTypes_.emplace(&variable, type);
-  sema_.builder().beginVariableDeclarationConstruction(variable, type);
+  sema_.declarations().prepareVariableDeclaration(variable, type);
 }
 
 void DeclarationAnalyzer::collectExternVariable(
@@ -1841,7 +1875,8 @@ void DeclarationAnalyzer::collectExternVariable(
   ctx_.declareVariable(varCreate.getName(), type, false, false,
                        ctx_.declarationRegistry().getDeclarationId(varCreate));
   setModuleVariableMetadata(varCreate);
-  sema_.builder().constructVariable(varCreate, type);
+  sema_.declarations().prepareVariableDeclaration(varCreate, type);
+  sema_.analysisResult().recordVariable(varCreate, type);
 }
 
 void DeclarationAnalyzer::analyzeExternVariable(
@@ -1997,7 +2032,920 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
                        ctx_.declarationRegistry().getDeclarationId(refCreate));
   // Set the resolved type
   ctx_.expressionFacts().setExpressionType(refCreate, refType);
-  sema_.builder().constructReference(refCreate, refType);
+  sema_.declarations().prepareBinding(
+      ctx_.declarationRegistry().getDeclarationId(refCreate), refType);
+  sema_.analysisResult().recordReference(refCreate, refType);
+}
+
+void DeclarationAnalyzer::prepareFunctionDeclaration(DeclarationId localId) {
+  const auto& function =
+      *ctx_.programInterface().getDeclarationSyntax<ast::FunctionAST>(localId);
+  const auto owner =
+      ctx_.declarationRegistry().getDeclarationRecord(localId).owner;
+  const bool member =
+      owner && (ctx_.declarationRegistry().getSourceKind(owner) ==
+                    semantic_analysis::DeclarationKind::Class ||
+                ctx_.declarationRegistry().getSourceKind(owner) ==
+                    semantic_analysis::DeclarationKind::Interface);
+  const bool forward = !member && function.isExtern() &&
+                       !function.isCExtern() && !function.isPrecompiled();
+  auto& registry = ctx_.declarationRegistry();
+  const auto& prepared =
+      registry.getDeclarationRecord<FunctionDeclarationRecord>(localId);
+  if (prepared.type || prepared.generic) {
+    if (prepared.externalSymbol.empty() && registry.getPersistentId(localId)) {
+      registry.getMutableDeclarationRecord<FunctionDeclarationRecord>(localId)
+          .externalSymbol = registry.getLinkerSymbol(localId, "function");
+    }
+    return;
+  }
+  using namespace program;
+  /** Validate a registered dependency without selecting semantic output. */
+  const auto retainDeclarationIdentity = [&](DeclarationId id) {
+    registry.getDeclarationRecord(id);
+    return id;
+  };
+  const auto& proto = function.getProto();
+  const auto resolved =
+      ctx_.programInterface().isTemplate(proto)
+          ? CallableInputs{}
+          : ctx_.programInterface().getCallableSignature(localId);
+  const auto id = retainDeclarationIdentity(localId);
+  auto record =
+      registry.getDeclarationRecord<FunctionDeclarationRecord>(localId);
+  record.name = proto.getName();
+  record.qualifiedName = ctx_.programInterface().getDeclarationName(localId);
+  record.visibility = function.getVisibility();
+  record.isForwardDeclaration = forward;
+  record.definition = forward                    ? DefinitionKind::Contract
+                      : function.isCExtern()     ? DefinitionKind::Foreign
+                      : function.isPrecompiled() ? DefinitionKind::Imported
+                                                 : DefinitionKind::Executable;
+  const auto& identity =
+      ctx_.declarationRegistry().getDeclarationRecord(localId);
+  const auto specialization =
+      ctx_.programInterface().specializer.getSpecialization(localId);
+  record.bundleHash = identity.bundleHash;
+  const auto* ownerSyntax =
+      identity.owner
+          ? dynamic_cast<const ast::ClassDefinitionAST*>(
+                ctx_.programInterface().getDeclarationSyntax(identity.owner))
+          : nullptr;
+  if (ownerSyntax && ownerSyntax->isPrecompiled() && !function.isCExtern() &&
+      !specialization &&
+      !ctx_.programInterface().specializer.getSpecialization(identity.owner)) {
+    record.definition = DefinitionKind::Imported;
+  }
+  const auto methodOwner =
+      ownerSyntax && ownerSyntax->isPartial() && ctx_.getCurrentClass()
+          ? ctx_.getCurrentClass()->getDeclarationId()
+          : identity.owner;
+  record.owner =
+      methodOwner ? retainDeclarationIdentity(methodOwner) : DeclarationId{};
+  record.module = identity.module ? retainDeclarationIdentity(identity.module)
+                                  : DeclarationId{};
+  record.externalSymbol =
+      function.isCExtern()                           ? proto.getLinkName()
+      : proto.getName() == "main" && !identity.owner ? "main"
+      : ctx_.declarationRegistry().getPersistentId(id)
+          ? ctx_.declarationRegistry().getLinkerSymbol(id, "function")
+          : std::string{};
+  if (methodOwner && ctx_.declarationRegistry().getSourceKind(methodOwner) ==
+                         semantic_analysis::DeclarationKind::Class) {
+    for (const auto& member :
+         ctx_.types()->getClass(methodOwner)->getMethods()) {
+      if (member.declarationId == localId) {
+        record.isInheritedDefault = bool(member.defaultImplementation);
+        break;
+      }
+    }
+  }
+  if (ctx_.programInterface().isTemplate(proto)) {
+    record.definition = DefinitionKind::Template;
+    record.templateCanThrow = proto.canThrow();
+    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
+                                        .serialize(function)
+                                        .SerializeAsString(),
+                                    {}};
+    publishLifetimeParameters(record, id);
+    registry.defineDeclaration(localId, record,
+                               registry.getDeclarationState(localId));
+    return;
+  }
+  if (!resolved.returnType) {
+    support::logAndThrowError(
+        "Missing resolved function signature for '" + proto.getName() + "'",
+        function.getLocation());
+  }
+  auto ownerClass =
+      identity.owner &&
+              ctx_.declarationRegistry().getSourceKind(identity.owner) ==
+                  semantic_analysis::DeclarationKind::Class
+          ? ctx_.types()->getClass(methodOwner)
+          : nullptr;
+  if (ownerClass) {
+    record.owner = retainDeclarationIdentity(ownerClass->getDeclarationId());
+  }
+  auto ownerInterface =
+      identity.owner &&
+              ctx_.declarationRegistry().getSourceKind(identity.owner) ==
+                  semantic_analysis::DeclarationKind::Interface
+          ? ctx_.types()->getInterface(identity.owner)
+          : nullptr;
+  if (ownerInterface) {
+    record.definition = DefinitionKind::Contract;
+  }
+  record.isConstMethod = proto.isConstMethod();
+  record.isConstructor =
+      identity.owner &&
+      ctx_.declarationRegistry().getSourceKind(identity.owner) ==
+          semantic_analysis::DeclarationKind::Class &&
+      proto.getName() == "init";
+  record.lifetimes.results.push_back(
+      getLifetimeContract(resolved.returnType, id));
+  TypeRecord signature;
+  signature.kind = TypeKind::Function;
+  signature.requiresUnsafe = resolved.isCExtern || proto.isUnsafeMethod();
+  signature.isCVariadic = proto.isCVariadic();
+  signature.canThrow = resolved.canThrow;
+  signature.result = ctx_.types()->internFrontendType(resolved.returnType);
+  std::vector<std::pair<DeclarationId, ParameterDeclarationRecord>> parameters;
+  parameters.reserve(resolved.paramTypes.size() + 1);
+  if (ownerClass || ownerInterface) {
+    const auto receiver = ctx_.declarationRegistry().registerDeclaration(
+        semantic_analysis::DeclarationKind::Parameter, "this", localId,
+        identity.module, {}, {}, "receiver", 0);
+    TypeRecord reference;
+    reference.kind = TypeKind::Reference;
+    reference.element = ctx_.types()->internFrontendType(
+        ownerClass ? sun::types::TypePtr(ownerClass)
+                   : sun::types::TypePtr(ownerInterface));
+    reference.isMutable = !proto.isConstMethod();
+    ParameterDeclarationRecord parameter;
+    parameter.name = "this";
+    parameter.owner = id;
+    parameter.module = record.module;
+    parameter.type = ctx_.types()->internType(reference);
+    parameter.origins = record.origins;
+    const auto published = retainDeclarationIdentity(receiver);
+    parameters.emplace_back(published, parameter);
+    record.receiver = published;
+    signature.receiver = parameter.type;
+  }
+  for (size_t i = 0; i < resolved.paramTypes.size(); ++i) {
+    const bool packed = i >= proto.getArgs().size();
+    const auto packIndex = i - proto.getArgs().size();
+    const auto parameterId =
+        packed ? ctx_.declarationRegistry().getVariadicParameters(proto).at(
+                     packIndex)
+               : ctx_.declarationRegistry().getSourceParameters(proto).at(i);
+    ParameterDeclarationRecord parameter;
+    parameter.name = packed
+                         ? proto.getVariadicParam().getElementLabel(packIndex)
+                         : proto.getArgs()[i].first;
+    parameter.owner = id;
+    parameter.module = record.module;
+    parameter.type =
+        ctx_.types()->internFrontendType(resolved.paramTypes.at(i));
+    parameter.lifetimes = getLifetimeContract(resolved.paramTypes.at(i), id);
+    if (ownerClass && !packed && !proto.getArgs()[i].second.isLambda() &&
+        resolved.paramTypes[i]->isLambda() &&
+        static_cast<const sun::types::LambdaType&>(*resolved.paramTypes[i])
+            .hasRefCaptures()) {
+      parameter.lifetimes.lifetime = {LifetimeKind::Receiver, {}};
+    }
+    record.lifetimes.parameters.push_back(parameter.lifetimes);
+    parameter.origins = record.origins;
+    const auto parameterOutput = retainDeclarationIdentity(parameterId);
+    parameters.emplace_back(parameterOutput, parameter);
+    if (record.parameters.at(i) != parameterOutput) {
+      support::logAndThrowError(
+          "Parameter preparation changed its registered identity");
+    }
+    signature.parameters.push_back(parameter.type);
+  }
+  record.type = ctx_.types()->internType(signature);
+  if (specialization) {
+    const auto& selected = *specialization;
+    Specialization key;
+    key.origin = retainDeclarationIdentity(selected.source);
+    key.enclosing = selected.enclosing
+                        ? retainDeclarationIdentity(selected.enclosing)
+                        : DeclarationId{};
+    for (const auto& argument : selected.arguments) {
+      key.arguments.push_back(ctx_.types()->internFrontendType(argument));
+    }
+    if (selected.variadic) {
+      key.variadic.emplace();
+      for (const auto& argument : *selected.variadic) {
+        key.variadic->push_back(ctx_.types()->internFrontendType(argument));
+      }
+    }
+    record.specialization = key;
+  }
+  // Publish binders only after the entire function contract is constructed.
+  // Failed preparation leaves registered parameter contracts untouched.
+  publishLifetimeParameters(record, id);
+  for (const auto& [parameterId, parameter] : parameters) {
+    registry.defineDeclaration(parameterId, parameter);
+  }
+  registry.defineDeclaration(localId, record, DeclarationState::Declared);
+  ctx_.completeCallablePreparation(localId);
+}
+
+void DeclarationAnalyzer::prepareMethodDeclarations(
+    const sun::types::TypePtr& type) {
+  if (type_analysis::mentionsTypeParameter(type)) {
+    return;
+  }
+  /** Publish each method after its nominal analysis has resolved the inputs. */
+  const auto prepareMethods = [&](const auto& methods) {
+    for (const auto& method : methods) {
+      if (ctx_.programInterface().getDeclarationSyntax<ast::FunctionAST>(
+              method.declarationId)) {
+        prepareFunctionDeclaration(method.declarationId);
+      }
+    }
+  };
+  if (type->isClass()) {
+    prepareMethods(
+        static_cast<const sun::types::ClassType&>(*type).getMethods());
+  } else if (type->isInterface()) {
+    prepareMethods(
+        static_cast<const sun::types::InterfaceType&>(*type).getMethods());
+  }
+}
+
+void DeclarationAnalyzer::prepareDeclarationFunctions(
+    const sun::ast::ExprAST& syntax) {
+  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(&syntax)) {
+    prepareFunctionDeclaration(
+        ctx_.declarationRegistry().getDeclarationId(*function));
+  } else if (const auto* definition =
+                 dynamic_cast<const ast::ClassDefinitionAST*>(&syntax);
+             definition && definition->isGeneric()) {
+    for (const auto& method : definition->getMethods()) {
+      if (ctx_.programInterface().isTemplate(method.function->getProto())) {
+        prepareFunctionDeclaration(
+            ctx_.declarationRegistry().getDeclarationId(*method.function));
+      }
+    }
+  }
+}
+
+void DeclarationAnalyzer::publishLifetimeParameters(
+    GenericDeclarationRecord& record, DeclarationId owner) {
+  auto& registry = ctx_.declarationRegistry();
+  record.lifetimeParameters =
+      registry.getDeclarationRecord(owner).getLifetimeParameters();
+  for (auto parameterId : record.lifetimeParameters) {
+    auto parameter = registry.getDeclarationRecord(parameterId).clone();
+    parameter->origins = record.origins;
+    registry.defineDeclaration(parameterId, *parameter);
+  }
+}
+
+void DeclarationAnalyzer::prepareIntrinsicDeclarations() {
+  using namespace program;
+  auto& registry = ctx_.declarationRegistry();
+  for (const auto& [id, construction] : ctx_.programInterface().declarations) {
+    if (!construction.intrinsicPrototype ||
+        construction.intrinsicPrototype->isGeneric() ||
+        registry.getDeclarationRecord(id).getType()) {
+      continue;
+    }
+    const auto& prototype = *construction.intrinsicPrototype;
+    const auto inputs = ctx_.programInterface().getCallableSignature(id);
+    auto record = registry.getDeclarationRecord<FunctionDeclarationRecord>(id);
+    record.definition = DefinitionKind::Contract;
+    record.qualifiedName = inputs.qualifiedName;
+    TypeRecord signature;
+    signature.kind = TypeKind::Function;
+    signature.result = ctx_.types()->internFrontendType(inputs.returnType);
+    signature.canThrow = inputs.canThrow;
+    signature.isCVariadic = inputs.isCVariadic;
+    for (size_t i = 0; i < inputs.paramTypes.size(); ++i) {
+      const auto parameterId = ctx_.declarationRegistry().registerDeclaration(
+          semantic_analysis::DeclarationKind::Parameter,
+          prototype.getArgs()[i].first, id);
+      ParameterDeclarationRecord parameter;
+      parameter.name = prototype.getArgs()[i].first;
+      parameter.owner = id;
+      parameter.type = ctx_.types()->internFrontendType(inputs.paramTypes[i]);
+      registry.defineDeclaration(parameterId, parameter);
+      record.parameters.push_back(parameterId);
+      record.lifetimes.parameters.push_back({});
+      signature.parameters.push_back(parameter.type);
+    }
+    record.type = ctx_.types()->internType(signature);
+    record.lifetimes.results.push_back({});
+    registry.defineDeclaration(id, record, DeclarationState::Declared);
+    ctx_.completeCallablePreparation(id);
+  }
+}
+
+LifetimeUse DeclarationAnalyzer::getLifetimeUse(
+    const std::string& name, DeclarationId declaration) const {
+  if (name.empty()) {
+    return {};
+  }
+  if (name == "_") {
+    return {LifetimeKind::Anonymous, {}};
+  }
+  if (name == "static") {
+    return {LifetimeKind::Static, {}};
+  }
+  const auto* scope =
+      ctx_.programInterface().getDeclarationParameterScope(declaration);
+  if (const auto binding = scope->findLifetime(name)) {
+    return *binding;
+  }
+  support::logAndThrowError("use of undeclared lifetime '" + name);
+}
+
+LifetimeContract DeclarationAnalyzer::getLifetimeContract(
+    const sun::types::TypePtr& resolved, DeclarationId declaration) const {
+  LifetimeContract contract;
+  if (resolved->isFunction()) {
+    const auto& function =
+        static_cast<const sun::types::FunctionType&>(*resolved);
+    for (const auto& parameter : function.getParamTypes()) {
+      contract.parameters.push_back(
+          getLifetimeContract(parameter, declaration));
+    }
+    contract.results.push_back(
+        getLifetimeContract(function.getReturnType(), declaration));
+  } else if (resolved->isLambda()) {
+    const auto& lambda = static_cast<const sun::types::LambdaType&>(*resolved);
+    contract.lifetime = getLifetimeUse(lambda.getLifetimeName(), declaration);
+    for (const auto& parameter : lambda.getParamTypes()) {
+      contract.parameters.push_back(
+          getLifetimeContract(parameter, declaration));
+    }
+    contract.results.push_back(
+        getLifetimeContract(lambda.getReturnType(), declaration));
+  } else if (resolved->isReference()) {
+    const auto& reference =
+        static_cast<const sun::types::ReferenceType&>(*resolved);
+    contract.lifetime =
+        getLifetimeUse(reference.getLifetimeName(), declaration);
+    for (const auto& name : reference.getClassLifetimeArgs()) {
+      contract.arguments.push_back(getLifetimeUse(name, declaration));
+    }
+  }
+  return contract;
+}
+
+void DeclarationAnalyzer::prepareLambdaDeclaration(DeclarationId id,
+                                                   sun::types::TypePtr type) {
+  using namespace program;
+  const auto& lambda =
+      *ctx_.programInterface().getDeclarationSyntax<ast::LambdaAST>(id);
+  const auto inputs = ctx_.programInterface().getCallableSignature(id);
+  if (type_analysis::mentionsTypeParameter(type)) {
+    return;
+  }
+  for (const auto& capture : inputs.captures) {
+    if (type_analysis::mentionsTypeParameter(capture.type)) {
+      return;
+    }
+  }
+  auto& registry = ctx_.declarationRegistry();
+  auto record = registry.getDeclarationRecord<LambdaDeclarationRecord>(id);
+  record.name = lambda.getProto().getName();
+  record.qualifiedName = inputs.qualifiedName;
+  record.type = ctx_.types()->internFrontendType(type);
+  record.definition = DefinitionKind::Executable;
+  if (registry.getPersistentId(id)) {
+    record.externalSymbol = registry.getLinkerSymbol(id, "lambda");
+  }
+  record.lifetimes.results = {getLifetimeContract(inputs.returnType, id)};
+  record.lifetimes.parameters.clear();
+  record.captures.clear();
+  for (const auto& capture : inputs.captures) {
+    const auto mode = capture.kind == CaptureKind::Owned ? CaptureMode::Move
+                      : capture.kind == CaptureKind::Borrow
+                          ? (capture.isConst ? CaptureMode::Borrow
+                                             : CaptureMode::BorrowMutable)
+                          : CaptureMode::Copy;
+    auto captureType = ctx_.types()->internFrontendType(capture.type);
+    if (capture.kind == CaptureKind::Borrow) {
+      TypeRecord reference;
+      reference.kind = TypeKind::Reference;
+      reference.element = captureType;
+      reference.isMutable = !capture.isConst;
+      captureType = ctx_.types()->internType(reference);
+    }
+    record.captures.push_back(
+        {capture.declarationId, captureType, capture.isConst, mode});
+  }
+  for (size_t index = 0; index < inputs.paramTypes.size(); ++index) {
+    const auto parameterId =
+        registry.getSourceParameters(lambda.getProto()).at(index);
+    auto parameter =
+        registry.getDeclarationRecord<ParameterDeclarationRecord>(parameterId);
+    parameter.name = lambda.getProto().getArgs()[index].first;
+    parameter.type = ctx_.types()->internFrontendType(inputs.paramTypes[index]);
+    parameter.lifetimes = getLifetimeContract(inputs.paramTypes[index], id);
+    record.lifetimes.parameters.push_back(parameter.lifetimes);
+    registry.defineDeclaration(parameterId, parameter);
+  }
+  publishLifetimeParameters(record, id);
+  registry.defineDeclaration(id, record, DeclarationState::Declared);
+  ctx_.completeCallablePreparation(id);
+  if (!record.captures.empty()) {
+    const auto environment = registry.registerDeclaration(
+        DeclarationKind::Variable, "lambda.environment", record.owner,
+        record.module, {}, id, "environment");
+    prepareBinding(environment, sun::types::Types::Bool());
+    sema_.analysisResult().generatedStorage[{id, "environment"}] = environment;
+  }
+}
+
+void DeclarationAnalyzer::prepareBinding(DeclarationId id,
+                                         sun::types::TypePtr type) {
+  if (type_analysis::mentionsTypeParameter(type)) {
+    return;
+  }
+  auto& registry = ctx_.declarationRegistry();
+  auto record = registry.getDeclarationRecord(id).clone();
+  if (auto* typed = dynamic_cast<TypedDeclarationRecord*>(record.get())) {
+    typed->type = ctx_.types()->internFrontendType(type);
+    registry.defineDeclaration(id, *record);
+  }
+}
+
+DeclarationId DeclarationAnalyzer::getReceiver(
+    const ast::FunctionAST& function) const {
+  const auto& record =
+      ctx_.declarationRegistry()
+          .getDeclarationRecord<FunctionDeclarationRecord>(
+              ctx_.declarationRegistry().getDeclarationId(function));
+  return record.receiver;
+}
+
+using namespace program;
+
+void DeclarationAnalyzer::prepareDeclaration(const ExprAST& syntax,
+                                             bool imported) {
+  sema_.analysisResult().selectDeclaration(
+      ctx_.declarationRegistry().getDeclarationId(syntax));
+  using namespace program;
+  const auto* expression = &syntax;
+  if (expression->getType() == ast::ASTNodeType::MOON_SCOPE ||
+      expression->getType() == ast::ASTNodeType::MODULE) {
+    const auto localId = ctx_.declarationRegistry().getDeclarationId(syntax);
+    sema_.analysisResult().selectDeclaration(localId);
+    const auto& identity =
+        ctx_.declarationRegistry().getDeclarationRecord(localId);
+    requireDeclaration(localId);
+    auto& record =
+        ctx_.declarationRegistry()
+            .getMutableDeclarationRecord<ModuleDeclarationRecord>(localId);
+    record.definition =
+        imported ? DefinitionKind::Imported : DefinitionKind::Data;
+    record.name = identity.name;
+    record.owner =
+        identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+    record.module =
+        identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+    record.bundleHash = identity.bundleHash;
+
+    return;
+  }
+  if (const auto* definition =
+          dynamic_cast<const ast::ClassDefinitionAST*>(expression)) {
+    if (definition->isPartial()) {
+      return;
+    }
+    if (definition->isGeneric()) {
+      const auto local =
+          ctx_.declarationRegistry().getDeclarationId(*(definition));
+      const auto& identity =
+          ctx_.declarationRegistry().getDeclarationRecord(local);
+      requireDeclaration(local);
+      auto& record =
+          ctx_.declarationRegistry()
+              .getMutableDeclarationRecord<ClassDeclarationRecord>(local);
+      record.name = definition->getName();
+      record.definition = DefinitionKind::Template;
+      record.owner =
+          identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+      record.module = identity.module ? requireDeclaration(identity.module)
+                                      : DeclarationId{};
+      record.bundleHash = identity.bundleHash;
+
+      publishLifetimeParameters(record, requireDeclaration(local));
+      record.generic = TemplateRecord{sun::serialization::ASTSerializer()
+                                          .serialize(*definition)
+                                          .SerializeAsString(),
+                                      {}};
+      for (const auto& method : definition->getMethods()) {
+        if (ctx_.programInterface().isTemplate(method.function->getProto())) {
+          prepareFunctionDeclaration(
+              ctx_.declarationRegistry().getDeclarationId(*method.function));
+        }
+      }
+      if (!imported) {
+        for (const auto& [instance, syntax] :
+             ctx_.programInterface().specializer.getClassInstances(
+                 ctx_.declarationRegistry().getDeclarationId(*(definition)))) {
+          if (syntax->isPrecompiled()) {
+            prepareClassDeclaration(ctx_.types()->getClass(instance),
+                                    syntax.get());
+          }
+        }
+      }
+      return;
+    }
+    const auto selected = ctx_.lookupClass(definition->getName());
+    prepareClassDeclaration(selected, definition);
+    return;
+  }
+  if (const auto* definition =
+          dynamic_cast<const ast::InterfaceDefinitionAST*>(expression);
+      definition && definition->isGeneric()) {
+    const auto local =
+        ctx_.declarationRegistry().getDeclarationId(*(definition));
+    const auto& identity =
+        ctx_.declarationRegistry().getDeclarationRecord(local);
+    auto& record =
+        ctx_.declarationRegistry()
+            .getMutableDeclarationRecord<InterfaceDeclarationRecord>(local);
+    record.name = definition->getName();
+    record.definition = DefinitionKind::Template;
+    record.owner =
+        identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+    record.module =
+        identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+    record.bundleHash = identity.bundleHash;
+
+    publishLifetimeParameters(record, requireDeclaration(local));
+    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
+                                        .serialize(*definition)
+                                        .SerializeAsString(),
+                                    {}};
+    return;
+  }
+  if (const auto* enumeration =
+          dynamic_cast<const ast::EnumDefinitionAST*>(expression);
+      enumeration && enumeration->isGeneric()) {
+    const auto local =
+        ctx_.declarationRegistry().getDeclarationId(*(enumeration));
+    const auto& identity =
+        ctx_.declarationRegistry().getDeclarationRecord(local);
+    requireDeclaration(local);
+    auto& record =
+        ctx_.declarationRegistry()
+            .getMutableDeclarationRecord<EnumDeclarationRecord>(local);
+    record.name = enumeration->getName();
+    record.definition = DefinitionKind::Template;
+    record.owner =
+        identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+    record.module =
+        identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+    record.bundleHash = identity.bundleHash;
+
+    record.underlyingType = ctx_.types()->internFrontendType(
+        sun::types::Types::fromString(enumeration->getUnderlyingTypeName()));
+    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
+                                        .serialize(*enumeration)
+                                        .SerializeAsString(),
+                                    {}};
+    return;
+  }
+  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(expression);
+      function && ctx_.programInterface().isTemplate(function->getProto())) {
+    if (!function->isExtern() || function->isCExtern()) {
+      prepareFunctionDeclaration(
+          ctx_.declarationRegistry().getDeclarationId(*function));
+    }
+    return;
+  }
+  support::logAndThrowError(
+      "Unexpected declaration preparation request: " + syntax.toString(),
+      syntax.getLocation());
+}
+
+void DeclarationAnalyzer::prepareClassDeclaration(
+    sun::types::TypePtr type, const ast::ClassDefinitionAST* definition) {
+  sema_.analysisResult().selectType(type);
+  if (type_analysis::mentionsTypeParameter(type)) {
+    return;
+  }
+  const auto& selected = static_cast<const sun::types::ClassType&>(*type);
+  const auto& identity = ctx_.declarationRegistry().getDeclarationRecord(
+      selected.getDeclarationId());
+  const auto specialization =
+      ctx_.programInterface().specializer.getSpecialization(
+          selected.getDeclarationId());
+  const auto local = selected.getDeclarationId();
+  /** Retain method signatures, including defaults added after initial
+   * collection.
+   */
+  auto prepareMethodSignatures = [&] {
+    if (!definition) {
+      return;
+    }
+    for (const auto& method : definition->getMethods()) {
+      prepareFunctionDeclaration(
+          ctx_.declarationRegistry().getDeclarationId(*method.function));
+    }
+  };
+  if (auto found =
+          preparation_.classDefinitions.find(selected.getDeclarationId());
+      found != preparation_.classDefinitions.end()) {
+    prepareMethodSignatures();
+    return;
+  }
+  auto& record =
+      ctx_.declarationRegistry()
+          .getMutableDeclarationRecord<ClassDeclarationRecord>(local);
+  record.type = ctx_.types()->internFrontendType(type);
+  record.isException = selected.isException();
+  if (record.isException) {
+    for (const auto& field : selected.getFields()) {
+      record.exceptionFieldSignature +=
+          ":" + field.name + ":" + field.type->toString();
+    }
+  }
+  if (selected.getExceptionParent()) {
+    record.exceptionParent =
+        ctx_.types()->internFrontendType(selected.getExceptionParent());
+  }
+  record.destructor = selected.getDeinitializer()
+                          ? requireDeclaration(selected.getDeinitializer())
+                          : DeclarationId{};
+  record.name = identity.name;
+  record.owner =
+      identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+  record.module =
+      identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+  if (specialization) {
+    const auto& instance = *specialization;
+    Specialization key;
+    key.origin = requireDeclaration(instance.source);
+    key.enclosing = instance.enclosing ? requireDeclaration(instance.enclosing)
+                                       : DeclarationId{};
+    for (const auto& argument : instance.arguments) {
+      key.arguments.push_back(ctx_.types()->internFrontendType(argument));
+    }
+    record.specialization = key;
+  }
+
+  record.bundleHash = identity.bundleHash;
+  const auto owner = requireDeclaration(selected.getDeclarationId());
+
+  publishLifetimeParameters(record, owner);
+  for (const auto& field : selected.getFields()) {
+    record.fields.push_back(requireDeclaration(field.declarationId));
+  }
+  preparation_.classDefinitions.insert(local);
+  for (const auto& field : selected.getFields()) {
+    FieldDeclarationRecord member;
+    member.name = field.name;
+    member.type = ctx_.types()->internFrontendType(field.type);
+    member.owner = owner;
+    member.module = record.module;
+
+    member.lifetimes = getLifetimeContract(field.type, owner);
+    ctx_.declarationRegistry().defineDeclaration(
+        requireDeclaration(field.declarationId), member);
+  }
+  prepareMethodSignatures();
+}
+
+void DeclarationAnalyzer::prepareInterfaceDeclaration(
+    sun::types::TypePtr type, const ast::InterfaceDefinitionAST& definition) {
+  sema_.analysisResult().selectType(type);
+  if (type_analysis::mentionsTypeParameter(type)) {
+    return;
+  }
+  using namespace program;
+  const auto& selected = static_cast<const sun::types::InterfaceType&>(*type);
+  const auto local = selected.getDeclarationId();
+  if (!preparation_.completedInterfaces.insert(local).second) {
+    return;
+  }
+  const auto& identity = ctx_.declarationRegistry().getDeclarationRecord(local);
+  const auto specialization =
+      ctx_.programInterface().specializer.getSpecialization(local);
+  const auto owner = requireDeclaration(local);
+  InterfaceDeclarationRecord record;
+  record.name = definition.getName();
+  record.type = ctx_.types()->internFrontendType(type);
+  record.owner =
+      identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+  record.module =
+      identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+  record.bundleHash = identity.bundleHash;
+
+  if (specialization) {
+    const auto& instance = *specialization;
+    Specialization key;
+    key.origin = requireDeclaration(instance.source);
+    key.enclosing = instance.enclosing ? requireDeclaration(instance.enclosing)
+                                       : DeclarationId{};
+    for (const auto& argument : instance.arguments) {
+      key.arguments.push_back(ctx_.types()->internFrontendType(argument));
+    }
+    record.specialization = key;
+  }
+  publishLifetimeParameters(record, owner);
+  for (const auto& field : selected.getFields()) {
+    record.fields.push_back(requireDeclaration(field.declarationId));
+    if (ctx_.declarationRegistry()
+            .getDeclarationRecord(field.declarationId)
+            .owner != local) {
+      continue;
+    }
+    FieldDeclarationRecord requirement;
+    requirement.name = field.name;
+    requirement.type = ctx_.types()->internFrontendType(field.type);
+    requirement.owner = owner;
+    requirement.module = record.module;
+
+    requirement.lifetimes = getLifetimeContract(field.type, owner);
+    ctx_.declarationRegistry().defineDeclaration(
+        requireDeclaration(field.declarationId), requirement);
+  }
+  ctx_.declarationRegistry().defineDeclaration(owner, record);
+  for (const auto& member : selected.getMethods()) {
+    if (ctx_.declarationRegistry()
+            .getDeclarationRecord(member.declarationId)
+            .owner != local) {
+      continue;
+    }
+    const auto* function = dynamic_cast<const ast::FunctionAST*>(
+        ctx_.programInterface().getDeclarationSyntax(member.declarationId));
+    if (!function) {
+      support::logAndThrowError(
+          "Interface method has no prepared source signature",
+          definition.getLocation());
+    }
+    prepareFunctionDeclaration(
+        ctx_.declarationRegistry().getDeclarationId(*function));
+  }
+}
+
+void DeclarationAnalyzer::prepareClassContracts(DeclarationId id) {
+  if (!preparation_.classDefinitions.contains(id) ||
+      ctx_.programInterface().specializer.isPreparing(id)) {
+    return;
+  }
+  const auto selected = ctx_.types()->getClass(id);
+  auto& record = ctx_.declarationRegistry()
+                     .getMutableDeclarationRecord<ClassDeclarationRecord>(id);
+  record.destructor = selected->getDeinitializer()
+                          ? requireDeclaration(selected->getDeinitializer())
+                          : DeclarationId{};
+
+  record.interfaces.clear();
+  record.interfaceMethods.clear();
+  std::set<DeclarationId> requirements;
+  for (auto interface : selected->getImplementedInterfaces()) {
+    record.interfaces.push_back(ctx_.types()->internFrontendType(
+        ctx_.types()->getInterface(interface)));
+    for (const auto& method :
+         ctx_.types()->getInterface(interface)->getMethods()) {
+      if (!method.isGeneric() &&
+          requirements.insert(method.declarationId).second) {
+        const auto implementation =
+            selected->getInterfaceMethod(method.declarationId);
+
+        record.interfaceMethods.emplace_back(
+            requireDeclaration(method.declarationId),
+            requireDeclaration(implementation));
+      }
+    }
+  }
+}
+
+void DeclarationAnalyzer::prepareEnumDeclaration(
+    const sun::types::TypePtr& resolved) {
+  if (type_analysis::mentionsTypeParameter(resolved)) {
+    return;
+  }
+  sema_.analysisResult().selectType(resolved);
+  const auto& enumeration = static_cast<const sun::types::EnumType&>(*resolved);
+  const auto localId = enumeration.getDeclarationId();
+  if (!preparation_.completedEnums.insert(localId).second) {
+    return;
+  }
+  const auto selected = ctx_.types()->internFrontendType(resolved);
+  const auto id = requireDeclaration(localId);
+  const auto& identity =
+      ctx_.declarationRegistry().getDeclarationRecord(localId);
+  const auto specialization =
+      ctx_.programInterface().specializer.getSpecialization(localId);
+
+  EnumDeclarationRecord definition;
+  definition.name = identity.name;
+  definition.type = selected;
+  definition.underlyingType =
+      ctx_.types()->internFrontendType(enumeration.getUnderlyingType());
+
+  definition.owner =
+      identity.owner ? requireDeclaration(identity.owner) : DeclarationId{};
+  definition.module =
+      identity.module ? requireDeclaration(identity.module) : DeclarationId{};
+  definition.bundleHash = identity.bundleHash;
+  if (specialization) {
+    const auto& instance = *specialization;
+    Specialization key;
+    key.origin = requireDeclaration(instance.source);
+    key.enclosing = instance.enclosing ? requireDeclaration(instance.enclosing)
+                                       : DeclarationId{};
+    for (const auto& argument : instance.arguments) {
+      key.arguments.push_back(ctx_.types()->internFrontendType(argument));
+    }
+    definition.specialization = key;
+  }
+
+  ctx_.declarationRegistry().defineDeclaration(id, definition);
+  for (const auto& variant : enumeration.getVariants()) {
+    VariantDeclarationRecord member;
+    member.name = variant.name;
+    member.type = selected;
+    member.owner = id;
+    member.module = definition.module;
+
+    member.variantTag = variant.value;
+    for (const auto& payload : variant.payloadTypes) {
+      member.payloadTypes.push_back(ctx_.types()->internFrontendType(payload));
+    }
+    ctx_.declarationRegistry().defineDeclaration(
+        requireDeclaration(variant.declarationId), member);
+  }
+}
+
+VariableDeclarationRecord DeclarationAnalyzer::resolveVariableRecord(
+    const ast::VariableCreationAST& variable,
+    sun::types::TypePtr resolvedType) {
+  using namespace program;
+  const auto localId = ctx_.declarationRegistry().getDeclarationId(variable);
+  VariableDeclarationRecord record;
+  record.name = variable.getName();
+  record.isConst = variable.isConst();
+  const auto owner =
+      ctx_.declarationRegistry().getDeclarationRecord(localId).owner;
+  const bool global = isGlobalVariable(localId);
+  if (global && resolvedType->isEnum() &&
+      static_cast<const sun::types::EnumType&>(*resolvedType).hasPayload()) {
+    support::logAndThrowError(
+        "Global variables of payload-carrying enum types are not yet supported",
+        variable.getLocation());
+  }
+  record.owner = owner ? requireDeclaration(owner) : DeclarationId{};
+  const auto module =
+      ctx_.declarationRegistry().getDeclarationRecord(localId).module;
+  record.module = module ? requireDeclaration(module) : DeclarationId{};
+  record.type = ctx_.types()->internFrontendType(resolvedType);
+  if (!global && (!resolvedType->isLambda() || variable.getTypeAnnotation())) {
+    record.lifetimes = getLifetimeContract(resolvedType, owner);
+  }
+
+  const auto id = requireDeclaration(localId);
+  if (global && ctx_.declarationRegistry().getPersistentId(id)) {
+    record.externalSymbol =
+        ctx_.programInterface().declarationRegistry.getLinkerSymbol(id,
+                                                                    "global");
+  }
+  if (variable.isPrecompiled() || variable.isCExtern()) {
+    record.definition = variable.isCExtern() ? DefinitionKind::Foreign
+                                             : DefinitionKind::Imported;
+    if (variable.isCExtern()) {
+      record.externalSymbol = variable.getLinkName();
+    }
+    record.bundleHash =
+        ctx_.declarationRegistry().getDeclarationRecord(localId).bundleHash;
+  }
+  return record;
+}
+
+void DeclarationAnalyzer::prepareVariableDeclaration(
+    const ast::VariableCreationAST& variable,
+    sun::types::TypePtr resolvedType) {
+  if (type_analysis::mentionsTypeParameter(resolvedType)) {
+    return;
+  }
+  const auto localId = ctx_.declarationRegistry().getDeclarationId(variable);
+  if (ctx_.declarationRegistry().getDeclarationRecord(localId).getType()) {
+    return;
+  }
+  auto record = resolveVariableRecord(variable, resolvedType);
+  auto& canonical =
+      ctx_.declarationRegistry()
+          .getMutableDeclarationRecord<VariableDeclarationRecord>(localId);
+  record.persistentId = canonical.persistentId;
+  record.bundleHash = canonical.bundleHash;
+  canonical = std::move(record);
+}
+
+bool DeclarationAnalyzer::isGlobalVariable(DeclarationId id) const {
+  const auto owner = ctx_.declarationRegistry().getDeclarationRecord(id).owner;
+  return !owner || ctx_.declarationRegistry().getSourceKind(owner) ==
+                       DeclarationKind::Module;
 }
 
 }  // namespace sun::semantic_analysis

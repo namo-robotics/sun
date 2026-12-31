@@ -40,7 +40,9 @@ struct VariableInfo;
 
 /** Tracks a declaration from registration through complete semantic definition.
  * For example, a function becomes Declared when its signature is usable and
- * Defining while its body is checked, and Defined when that body is attached.
+ * Defining while its body is checked, and Defined when checking completes.
+ * Semantic units separately retain the constructed body; analysis readiness
+ * never depends on attaching semantic operations.
  * Pending means declaration resolution is queued; Resolving means it is
  * running. These transitions are serial.
  */
@@ -62,6 +64,7 @@ enum class DeclarationState {
 class DeclarationRegistry {
   friend struct ProgramInterface;
   friend class TypeRegistry;
+  friend class DeclarationAnalyzer;
   friend class program::SemanticUnit;
   friend class program::SemanticUnitBuilder;
   friend class program::SemanticSnapshot;
@@ -238,6 +241,11 @@ class DeclarationRegistry {
    */
   DeclarationRegistry& operator=(DeclarationRegistry&&) = default;
 
+  /** Copy records and identity indexes into independent construction storage.
+   * The copy preserves local IDs but owns every mutable declaration record.
+   * @return Registry whose record writes cannot affect the analyzed contracts.
+   */
+  std::unique_ptr<DeclarationRegistry> copyRecords() const;
   /** Identify this session even after a previous table has been destroyed. */
   const std::shared_ptr<const int>& getSessionIdentity() const {
     return session_;

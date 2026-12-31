@@ -70,7 +70,7 @@ extern const StageDefinition SemanticAnalyzeBodies;
 extern const StageDefinition SemanticAnalyzeSpecializationBodies;
 extern const StageDefinition SemanticEvaluateGlobalInitializers;
 extern const StageDefinition SemanticCheckLibraryAssertions;
-extern const StageDefinition SemanticPublishProgram;
+extern const StageDefinition SemanticFinishAnalysis;
 extern const StageDefinition BorrowCheck;
 extern const StageDefinition BorrowCheckSetup;
 extern const StageDefinition IRGeneration;

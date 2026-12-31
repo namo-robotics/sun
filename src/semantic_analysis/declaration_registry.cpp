@@ -418,7 +418,8 @@ void DeclarationRegistry::setDeclarationState(DeclarationId id,
                       (state == DeclarationState::Defining ||
                        state == DeclarationState::Failed)) ||
                      (current == DeclarationState::Defining &&
-                      state == DeclarationState::Failed);
+                      (state == DeclarationState::Defined ||
+                       state == DeclarationState::Failed));
   if (!valid) {
     logAndThrowError("Invalid declaration contract preparation transition");
   }
@@ -1271,6 +1272,31 @@ DeclarationId DeclarationRegistry::initializePersistentId(
     }
   }
   return canonical;
+}
+
+std::unique_ptr<DeclarationRegistry> DeclarationRegistry::copyRecords() const {
+  auto copy = std::make_unique<DeclarationRegistry>();
+  copy->ids_ = ids_;
+  copy->declarationIdToEntryIndex_ = declarationIdToEntryIndex_;
+  copy->syntaxBindings_ = syntaxBindings_;
+  copy->session_ = session_;
+  copy->modules_ = modules_;
+  copy->moduleBindings_ = moduleBindings_;
+  copy->preparedDeclarationCount_ = preparedDeclarationCount_;
+  copy->byPersistentId_ = byPersistentId_;
+  copy->dependents_ = dependents_;
+  copy->globals_ = globals_;
+  copy->globalBaseNames_ = globalBaseNames_;
+  copy->ownedDeclarations_ = ownedDeclarations_;
+  copy->maximumLocalId_ = maximumLocalId_;
+  for (const auto& entry : entries_) {
+    auto cloned = entry;
+    if (entry.declaration) {
+      cloned.declaration = entry.declaration->clone();
+    }
+    copy->entries_.push_back(std::move(cloned));
+  }
+  return copy;
 }
 
 }  // namespace sun::semantic_analysis

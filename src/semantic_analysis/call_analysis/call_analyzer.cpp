@@ -306,24 +306,24 @@ void CallAnalyzer::recordCallResult(CallExprAST& callExpr,
   ctx_.expressionFacts().setExpressionType(callExpr, resultType);
   if (calleeIsIntrinsic && sun::intrinsics::hasSemanticIntrinsic(
                                sun::intrinsics::getIntrinsic(funcName))) {
-    sema_.builder().constructIntrinsic(callExpr, callableType);
+    sema_.analysisResult().recordIntrinsic(callExpr, callableType);
   } else if (callee.classType) {
-    sema_.builder().constructClass(callExpr, callExpr.getArgs(),
-                                   callee.classType, signature.constructor);
+    sema_.analysisResult().recordClass(callExpr, callExpr.getArgs(),
+                                       callee.classType, signature.constructor);
   } else if (callee.function) {
-    sema_.builder().constructValue(callExpr, callee.function->declarationId,
-                                   resultType);
+    sema_.analysisResult().recordValue(callExpr, callee.function->declarationId,
+                                       resultType);
   } else if (callee.methodDeclaration) {
-    sema_.builder().constructValue(callExpr, callee.methodDeclaration,
-                                   resultType);
+    sema_.analysisResult().recordValue(callExpr, callee.methodDeclaration,
+                                       resultType);
   } else if (callee.selectedDeclaration) {
     ctx_.expressionFacts().setTarget(callExpr, callee.selectedDeclaration);
-    sema_.builder().constructValue(callExpr, callee.selectedDeclaration,
-                                   resultType);
+    sema_.analysisResult().recordValue(callExpr, callee.selectedDeclaration,
+                                       resultType);
   } else if (callableType &&
              (sun::types::unwrapRef(callableType)->isFunction() ||
               sun::types::unwrapRef(callableType)->isLambda())) {
-    sema_.builder().constructIndirectCall(callExpr, callableType);
+    sema_.analysisResult().recordIndirectCall(callExpr, callableType);
   }
 }
 
@@ -623,15 +623,15 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMemberCallee(
         *staticPtr, memberAccess.getMemberName(), callExpr.getArgs().size(),
         memberAccess.getLocation());
     ctx_.expressionFacts().setExpressionType(memberAccess, resultType);
-    sema_.builder().constructStaticPointerQuery(callExpr, memberAccess,
-                                                resultType);
+    sema_.analysisResult().recordStaticPointerQuery(callExpr, memberAccess,
+                                                    resultType);
   } else if (objectType && objectType->isArray()) {
     // Array builtin methods: ndims(), dim(i)
     ctx_.expressionFacts().setExpressionType(
         memberAccess, type_analysis::resolveArrayMethodType(
                           memberAccess.getMemberName(), argTypes,
                           memberAccess.getLocation()));
-    sema_.builder().constructArrayQuery(callExpr, memberAccess, objectType);
+    sema_.analysisResult().recordArrayQuery(callExpr, memberAccess, objectType);
   } else {
     // Not a class type (interface, module, ptr-to-class, builtin...).
     // Set the type directly (the object is already analyzed) instead of
@@ -683,8 +683,8 @@ CallAnalyzer::CalleeResolution CallAnalyzer::resolveMethodCallee(
     ctx_.expressionFacts().setTarget(memberAccess,
                                      callableField->declarationId);
     ctx_.expressionFacts().setExpressionType(memberAccess, callableField->type);
-    sema_.builder().constructField(memberAccess, *memberAccess.getObject(),
-                                   *callableField);
+    sema_.analysisResult().recordField(memberAccess, *memberAccess.getObject(),
+                                       *callableField);
     return out;
   }
 
@@ -1037,7 +1037,7 @@ void CallAnalyzer::expandPackArguments(
             ctx_.declarationRegistry().getDeclarationRecord(parameter).name);
         ctx_.expressionFacts().setTarget(*reference, parameter);
         ctx_.expressionFacts().setExpressionType(*reference, types[i]);
-        sema_.builder().constructRead(*reference, parameter);
+        sema_.analysisResult().recordRead(*reference, parameter);
         rebuilt.push_back(std::move(reference));
       }
     } else {
@@ -1125,7 +1125,7 @@ QualifiedName CallAnalyzer::resolveGenericFunctionValue(
   }
   const auto selected = *target.specialized;
   ctx_.expressionFacts().setTarget(reference, selected);
-  sema_.builder().constructRead(reference, selected);
+  sema_.analysisResult().recordRead(reference, selected);
   return ctx_.programInterface().getDeclarationName(*target.specialized);
 }
 
@@ -1419,7 +1419,7 @@ void CallAnalyzer::analyzeGenericFunctionCall(GenericCallAST& genericCall) {
   ctx_.expressionFacts().setExpressionType(
       genericCall, resolveGenericFunctionCallType(genericCall));
   if (selectedFunction) {
-    sema_.builder().constructValue(genericCall, selectedFunction);
+    sema_.analysisResult().recordValue(genericCall, selectedFunction);
   }
 }
 
@@ -1479,8 +1479,8 @@ void CallAnalyzer::analyzeGenericClassConstruction(
   }
 
   ctx_.expressionFacts().setExpressionType(genericCall, specializedClass);
-  sema_.builder().constructClass(genericCall, args, specializedClass,
-                                 constructor);
+  sema_.analysisResult().recordClass(genericCall, args, specializedClass,
+                                     constructor);
 }
 
 using sun::types::EnumType;
@@ -1778,7 +1778,7 @@ bool CallAnalyzer::analyzeSpecialIntrinsicCall(CallExprAST& callExpr) {
           result, std::vector<TypePtr>{*valueType, *valueType}));
   ctx_.expressionFacts().setExpressionType(callExpr, result);
 
-  sema_.builder().constructDivisionOverflow(callExpr, *valueType);
+  sema_.analysisResult().recordDivisionOverflow(callExpr, *valueType);
   return true;
 }
 
@@ -1831,7 +1831,7 @@ void CallAnalyzer::analyzeDeclaredIntrinsicCall(GenericCallAST& call,
   ctx_.expressionFacts().setExpressionType(call, function.getReturnType());
   if (sun::intrinsics::isExceptionIntrinsic(
           sun::intrinsics::getIntrinsic(call.getFunctionName()))) {
-    sema_.builder().constructIntrinsic(call, signature);
+    sema_.analysisResult().recordIntrinsic(call, signature);
   }
 }
 
@@ -1855,7 +1855,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
         ctx_.expressionFacts().typeArguments(genericCall).size() != 1) {
       logAndThrowError("_is<T>(value) requires exactly one argument");
     }
-    sema_.builder().constructTypeTest(
+    sema_.analysisResult().recordTypeTest(
         genericCall,
         type_analysis::satisfies(
             ctx_.expressionFacts().get(*(genericCall.getArgs().front())),
@@ -1879,7 +1879,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
       logAndThrowError("_ptr_as_raw<T>() requires a raw pointer argument",
                        genericCall.getLocation());
     }
-    sema_.builder().constructValue(genericCall, resultType);
+    sema_.analysisResult().recordValue(genericCall, resultType);
   }
   if (genericCall.getFunctionName() == "_address_of" ||
       genericCall.getFunctionName() == "_to_ref") {
@@ -1888,7 +1888,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
       logAndThrowError(genericCall.getFunctionName() +
                        " requires one type and one argument");
     }
-    sema_.builder().constructRawReference(genericCall, resultType);
+    sema_.analysisResult().recordRawReference(genericCall, resultType);
   }
   if (genericCall.getFunctionName() == "_load" ||
       genericCall.getFunctionName() == "_store") {
@@ -1908,18 +1908,18 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
       logAndThrowError(genericCall.getFunctionName() +
                        " requires a raw pointer and an integer index");
     }
-    sema_.builder().constructRawMemory(
+    sema_.analysisResult().recordRawMemory(
         genericCall, resultType,
         ctx_.expressionFacts().typeArguments(genericCall)[0]);
   }
   if (genericCall.getFunctionName() == "_aligned_malloc") {
-    sema_.builder().constructAlignedAllocation(
+    sema_.analysisResult().recordAlignedAllocation(
         genericCall, resultType,
         ctx_.expressionFacts().typeArguments(genericCall).at(0));
   }
   if (genericCall.getFunctionName() == "_sizeof" ||
       genericCall.getFunctionName() == "_alignof") {
-    sema_.builder().constructTypeQuery(
+    sema_.analysisResult().recordTypeQuery(
         genericCall, resultType,
         ctx_.expressionFacts().typeArguments(genericCall).at(0));
   }
@@ -1976,7 +1976,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
   }
   if (genericCall.getFunctionName() == "_convert" ||
       genericCall.getFunctionName() == "_bitcast") {
-    sema_.builder().constructValue(genericCall, resultType);
+    sema_.analysisResult().recordValue(genericCall, resultType);
   }
   // _spawn is the one intrinsic that passes its arguments on to something
   // else — the spawned lambda — so, like any other call, how each argument
@@ -1995,7 +1995,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
       logAndThrowError("Runtime ownership operations require one type argument",
                        genericCall.getLocation());
     }
-    sema_.builder().constructRuntimeOperation(
+    sema_.analysisResult().recordRuntimeOperation(
         genericCall, resultType,
         ctx_.expressionFacts().typeArguments(genericCall).front());
   }
@@ -2025,7 +2025,7 @@ void CallAnalyzer::analyzeIntrinsicCall(GenericCallAST& genericCall) {
   }
   if (genericCall.getFunctionName() == "_init" ||
       genericCall.getFunctionName() == "_deinit") {
-    sema_.builder().constructScalarLifetime(
+    sema_.analysisResult().recordScalarLifetime(
         genericCall, ctx_.expressionFacts().typeArguments(genericCall).at(0),
         constructor);
   }

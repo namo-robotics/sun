@@ -330,7 +330,9 @@ void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
   AnalysisContext::DeclarationScopeGuard scope(ctx_, declaration);
   prepareInterfaceShape(*definition);
   if (!definition->isGeneric()) {
-    sema_.builder().constructInterfaceDefinition(
+    sema_.declarations().prepareMethodDeclarations(
+        ctx_.types()->getInterface(declaration));
+    sema_.declarations().prepareInterfaceDeclaration(
         ctx_.types()->getInterface(declaration), *definition);
   }
   preparedTypes_.insert(declaration);
@@ -923,7 +925,8 @@ void InterfaceAnalyzer::analyzeInterfaceDefinition(
     return;
   }
   auto interfaceType = ctx_.types()->getInterface(id);
-  sema_.builder().constructInterfaceDefinition(interfaceType, interfaceDef);
+  sema_.declarations().prepareMethodDeclarations(interfaceType);
+  sema_.declarations().prepareInterfaceDeclaration(interfaceType, interfaceDef);
   const auto& qualifiedInterface = ctx_.declarationNames().name(interfaceDef);
   auto pseudoClass = createInterfaceReceiver(interfaceDef, interfaceType);
   // Enter Interface scope to contain method scopes

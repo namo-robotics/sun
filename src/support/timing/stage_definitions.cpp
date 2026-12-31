@@ -158,11 +158,11 @@ constinit const StageDefinition SemanticCheckLibraryAssertions =
                                     "Checks Moon library target assertions "
                                     "before publishing semantic output.");
 
-constinit const StageDefinition SemanticPublishProgram =
-    detail::DefinitionFactory::make("semantic publish program",
-                                    Category::Compiler,
-                                    "Finalizes persistent identities and "
-                                    "validates and publishes semantic output.");
+constinit const StageDefinition SemanticFinishAnalysis =
+    detail::DefinitionFactory::make(
+        "semantic finish analysis", Category::Compiler,
+        "Finalizes persistent identities and "
+        "returns checked results for construction.");
 
 constinit const StageDefinition BorrowCheck = detail::DefinitionFactory::make(
     "borrow checking", Category::Compiler,
@@ -434,7 +434,7 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &SemanticAnalyzeSpecializationBodies,
       &SemanticEvaluateGlobalInitializers,
       &SemanticCheckLibraryAssertions,
-      &SemanticPublishProgram,
+      &SemanticFinishAnalysis,
       &BorrowCheck,
       &BorrowCheckSetup,
       &IRGeneration,

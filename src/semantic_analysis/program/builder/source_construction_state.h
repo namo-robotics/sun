@@ -27,8 +27,6 @@ struct SourceConstructionState {
     program::SemanticNodeId indicesStorage;
   };
 
-  /** Whether analysis is currently supplying concrete operations. */
-  bool enabled = false;
   /** Imported module roots whose semantic records are constructed on demand.
    */
   std::set<DeclarationId> importedRoots;

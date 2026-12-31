@@ -19,6 +19,7 @@
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"

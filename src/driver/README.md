@@ -18,7 +18,9 @@ Compiler and editor requests use the same `SemanticAnalyzer` and its normal
 handlers to produce owned semantic records. `runSemanticAnalysis()` first calls
 `prepareProgramInterface()` and receives a shared const interface, then passes
 it to `analyzeModule(interface, moduleId)` for each source module in the prepared
-interface. It then calls `finishProgram(interface)` or `finishLibrary(interface)`.
+interface. It then calls `finishProgram(interface)` to obtain checked results,
+followed by `SemanticUnitBuilder::build` to construct the semantic unit. Library
+export metadata is extracted after construction.
 Module tasks run sequentially and group reopened fragments under one local ID;
 nested modules are separate tasks. Completion checks task coverage and drains
 late generated work before publication. The serial analyzer retains prerequisite

@@ -223,7 +223,8 @@ void ExpressionAnalyzer::analyzeStructLiteral(
   }
 
   ctx_.expressionFacts().setExpressionType(literal, expectedType);
-  sema_.builder().constructStructLiteral(literal, expectedType, selectedFields);
+  sema_.analysisResult().recordStructLiteral(literal, expectedType,
+                                             selectedFields);
 }
 
 void ExpressionAnalyzer::checkExternVariableAccessAllowed(
@@ -344,7 +345,7 @@ void ExpressionAnalyzer::maybeResolveBoundMethodRef(
   // to the frame the receiver lives in - the same escape rules as a lambda
   // with a `[ref ...]` capture list apply to it.
   static_cast<LambdaType*>(boundType.get())->setHasRefCaptures(true);
-  sema_.builder().constructBoundMethod(memberAccess, *chosen, boundType);
+  sema_.analysisResult().recordBoundMethod(memberAccess, *chosen, boundType);
   ctx_.expressionFacts().setExpressionType(memberAccess, std::move(boundType));
   ctx_.expressionFacts().setTarget(memberAccess, chosen->declarationId);
   ctx_.expressionFacts().setBoundMethod(memberAccess, true);
@@ -364,28 +365,28 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
           expr, static_cast<const sun::ast::CharLiteralAST&>(expr).isByte()
                     ? Types::UInt8()
                     : Types::Char());
-      sema_.builder().constructValue(
+      sema_.analysisResult().recordValue(
           static_cast<const sun::ast::CharLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::STRING_LITERAL: {
       ctx_.expressionFacts().setExpressionType(expr, Types::String());
-      sema_.builder().constructValue(
+      sema_.analysisResult().recordValue(
           static_cast<const sun::ast::StringLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::BOOL_LITERAL: {
       ctx_.expressionFacts().setExpressionType(expr, Types::Bool());
-      sema_.builder().constructValue(
+      sema_.analysisResult().recordValue(
           static_cast<const sun::ast::BoolLiteralAST&>(expr));
       break;
     }
 
     case ASTNodeType::NULL_LITERAL: {
       ctx_.expressionFacts().setExpressionType(expr, Types::NullPointer());
-      sema_.builder().constructValue(
+      sema_.analysisResult().recordValue(
           static_cast<const sun::ast::NullLiteralAST&>(expr));
       break;
     }
@@ -442,7 +443,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
                                     match.canThrow, match.isCExtern));
           ctx_.expressionFacts().setName(varRef, match.qualifiedName);
           ctx_.expressionFacts().setTarget(varRef, match.declarationId);
-          sema_.builder().constructRead(varRef, match.declarationId);
+          sema_.analysisResult().recordRead(varRef, match.declarationId);
           break;
         }
         if (matches.empty()) {
@@ -476,7 +477,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         ctx_.expressionFacts().setTarget(varRef, info->declarationId);
         checkExternVariableAccessAllowed(*info, resolved.display(),
                                          varRef.getLocation());
-        sema_.builder().constructRead(varRef, info->declarationId);
+        sema_.analysisResult().recordRead(varRef, info->declarationId);
       }
       break;
     }
@@ -518,7 +519,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
           expr,
           ctx_.getCurrentClass() ? ctx_.getCurrentClass() : Types::Void());
       if (const auto* receiver = ctx_.lookupVariable("this")) {
-        sema_.builder().constructRead(expr, receiver->declarationId);
+        sema_.analysisResult().recordRead(expr, receiver->declarationId);
       }
       break;
     }
@@ -567,7 +568,7 @@ bool ExpressionAnalyzer::coerceIntegerLiteral(ExprAST* expression,
           ctx_.expressionFacts(), expression, targetType, throwOnFail)) {
     return false;
   }
-  sema_.builder().constructLiteral(
+  sema_.analysisResult().recordLiteral(
       static_cast<const sun::ast::NumberExprAST&>(*expression), targetType);
   return true;
 }
@@ -594,7 +595,7 @@ void ExpressionAnalyzer::coerceBinaryLiteralOperands(
       return false;
     }
     ctx_.expressionFacts().setExpressionType(*(expr), target);
-    sema_.builder().constructLiteral(num, target);
+    sema_.analysisResult().recordLiteral(num, target);
     return true;
   };
 
@@ -663,7 +664,7 @@ void ExpressionAnalyzer::analyzeNumberLiteral(ExprAST& expr,
       coerceIntegerLiteral(&expr, suffixType, /*throwOnFail=*/true);
     } else {
       ctx_.expressionFacts().setExpressionType(expr, suffixType);
-      sema_.builder().constructLiteral(num, suffixType);
+      sema_.analysisResult().recordLiteral(num, suffixType);
     }
     return;
   }
@@ -685,7 +686,7 @@ void ExpressionAnalyzer::analyzeNumberLiteral(ExprAST& expr,
     coerceIntegerLiteral(&expr, inferredType,
                          /*throwOnFail=*/true);
   }
-  sema_.builder().constructLiteral(num, inferredType);
+  sema_.analysisResult().recordLiteral(num, inferredType);
 }
 
 void ExpressionAnalyzer::analyzeArrayLiteral(sun::ast::ArrayLiteralAST& arrLit,
@@ -697,7 +698,7 @@ void ExpressionAnalyzer::analyzeArrayLiteral(sun::ast::ArrayLiteralAST& arrLit,
   }
   const auto selected = type_analysis::resolveArrayLiteralType(
       ctx_.expressionFacts(), arrLit, expectedType);
-  sema_.builder().constructValue(arrLit, selected);
+  sema_.analysisResult().recordValue(arrLit, selected);
 }
 
 void ExpressionAnalyzer::analyzeIndexExpr(sun::ast::IndexAST& arrIdx) {
@@ -768,9 +769,10 @@ void ExpressionAnalyzer::analyzeIndexExpr(sun::ast::IndexAST& arrIdx) {
   }
   ctx_.expressionFacts().setExpressionType(arrIdx, resultType);
   if (selectedGetter) {
-    sema_.builder().constructClassIndex(arrIdx, *selectedGetter, resultType);
+    sema_.analysisResult().recordClassIndex(arrIdx, *selectedGetter,
+                                            resultType);
   } else {
-    sema_.builder().constructIndex(arrIdx, resultType);
+    sema_.analysisResult().recordIndex(arrIdx, resultType);
   }
 }
 
@@ -928,7 +930,7 @@ void ExpressionAnalyzer::analyzeBinaryExpr(sun::ast::BinaryExprAST& binExpr,
                                         *binExpr.getRHS())),
                 binExpr.getLocation(), "Cannot determine binary operand types");
   ctx_.expressionFacts().setExpressionType(binExpr, resultType);
-  sema_.builder().constructValue(
+  sema_.analysisResult().recordValue(
       binExpr, resultType,
       requireResolvedType(ctx_.expressionFacts(), *binExpr.getLHS())
           ->isUnsigned());
@@ -981,7 +983,7 @@ void ExpressionAnalyzer::analyzeUnaryExpr(sun::ast::UnaryExprAST& unaryExpr) {
           sun::semantic_analysis::type_analysis::TypeInferer::unary(
               operandType, op == TokenKind::NOT),
           unaryExpr.getLocation(), "Cannot determine unary operand type"));
-  sema_.builder().constructValue(unaryExpr);
+  sema_.analysisResult().recordValue(unaryExpr);
 }
 
 void ExpressionAnalyzer::analyzeMemberAccess(
@@ -1049,8 +1051,8 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                    variableMatch.variableInfo->qualifiedName);
     ctx_.expressionFacts().setTarget(memberAccess,
                                      variableMatch.variableInfo->declarationId);
-    sema_.builder().constructRead(memberAccess,
-                                  variableMatch.variableInfo->declarationId);
+    sema_.analysisResult().recordRead(
+        memberAccess, variableMatch.variableInfo->declarationId);
   }
   if (!expectedType || !expectedType->isFunction()) {
     return false;
@@ -1069,7 +1071,7 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                                               expectedType)) {
       ctx_.expressionFacts().setName(memberAccess, signature.qualifiedName);
       ctx_.expressionFacts().setTarget(memberAccess, match.function);
-      sema_.builder().constructRead(memberAccess, match.function);
+      sema_.analysisResult().recordRead(memberAccess, match.function);
       ctx_.expressionFacts().setExpressionType(memberAccess, candidate);
       return true;
     }
@@ -1172,7 +1174,7 @@ TypePtr ExpressionAnalyzer::resolveVariableReferenceType(
   if (funcs.size() == 1) {
     const auto signature = ctx_.readCallable(funcs[0]);
     ctx_.expressionFacts().setTarget(varRef, funcs[0]);
-    sema_.builder().constructRead(varRef, funcs[0]);
+    sema_.analysisResult().recordRead(varRef, funcs[0]);
     return Types::Function(signature.returnType, signature.paramTypes,
                            signature.canThrow, signature.isCExtern);
   }
@@ -1318,7 +1320,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
         return match.enumType;
       case SymbolKind::Function:
         ctx_.expressionFacts().setTarget(memberAccess, match.function);
-        sema_.builder().constructRead(memberAccess, match.function);
+        sema_.analysisResult().recordRead(memberAccess, match.function);
         return ctx_.programInterface().getCallableType(match.function);
       case SymbolKind::GenericFunction: {
         // m.f<i32>(...): instantiate here, and point the call site at the
@@ -1358,14 +1360,14 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
             memberAccess,
             ctx_.programInterface().getDeclarationName(specialized));
         ctx_.expressionFacts().setTarget(memberAccess, specialized);
-        sema_.builder().constructRead(memberAccess, specialized);
+        sema_.analysisResult().recordRead(memberAccess, specialized);
         return ctx_.programInterface().getCallableType(specialized);
       }
       case SymbolKind::Variable:
         ctx_.expressionFacts().setTarget(memberAccess,
                                          match.variableInfo->declarationId);
-        sema_.builder().constructRead(memberAccess,
-                                      match.variableInfo->declarationId);
+        sema_.analysisResult().recordRead(memberAccess,
+                                          match.variableInfo->declarationId);
         return match.variableInfo->type;
       default:
         break;
@@ -1387,8 +1389,8 @@ TypePtr ExpressionAnalyzer::resolveClassMemberType(
       ctx_.accessibleField(*classType, memberName, memberAccess.getLocation());
   if (field) {
     ctx_.expressionFacts().setTarget(memberAccess, field->declarationId);
-    sema_.builder().constructField(memberAccess, *memberAccess.getObject(),
-                                   *field);
+    sema_.analysisResult().recordField(memberAccess, *memberAccess.getObject(),
+                                       *field);
     return field->type;
   }
 
@@ -1645,8 +1647,8 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
                                "(...)'",
                            memberAccess.getLocation());
         }
-        sema_.builder().constructEnumValue(memberAccess, objectType,
-                                           variant->value);
+        sema_.analysisResult().recordEnumValue(memberAccess, objectType,
+                                               variant->value);
         return objectType;  // Enum variant has the enum type
       }
       logAndThrowError("Unknown variant '" + memberName + "' in enum '" +
@@ -1957,9 +1959,9 @@ void ExpressionAnalyzer::analyzeTernaryExpr(sun::ast::TernaryExprAST& ternary,
   auto resultType =
       unifyTernaryTypes(thenType, elseType, ternary.getLocation());
   ctx_.expressionFacts().setExpressionType(ternary, resultType);
-  sema_.builder().constructBranch(ternary, *ternary.getCond(),
-                                  *ternary.getThen(), ternary.getElse(),
-                                  resultType);
+  sema_.analysisResult().recordBranch(ternary, *ternary.getCond(),
+                                      *ternary.getThen(), ternary.getElse(),
+                                      resultType);
 }
 
 void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
@@ -1989,10 +1991,10 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
       !proto.getOwnedCaptureNames().empty()) {
     static_cast<LambdaType&>(*lambdaType).setHasRefCaptures(true);
   }
-  const auto construction = sema_.builder().beginLambdaConstruction(
+  sema_.declarations().prepareLambdaDeclaration(
       ctx_.declarationRegistry().getDeclarationId(lambda), lambdaType);
+  sema_.analysisResult().recordLambda(lambda, lambdaType);
   sema_.bodies().analyzeLambda(lambda);
-  sema_.builder().finishLambdaConstruction(lambda, construction);
   ctx_.expressionFacts().setExpressionType(lambda, lambdaType);
 }
 

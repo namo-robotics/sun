@@ -13,6 +13,7 @@
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
 class SemanticAnalyzer;
+class VariableDeclarationRecord;
 
 /** Collects declarations before analyzing their definitions and initializers.
  * For example, collection makes a later function's signature available to an
@@ -58,7 +59,59 @@ class DeclarationAnalyzer {
   SemanticAnalyzer &sema_;
   std::vector<const sun::ast::VariableCreationAST *> globalsInProgress_;
 
+  /** Serial preparation progress for nominal declarations and imported
+   * contracts. */
+  struct RecordPreparation {
+    std::set<DeclarationId> classDefinitions;
+    std::set<DeclarationId> completedInterfaces;
+    std::set<DeclarationId> completedEnums;
+  } preparation_;
+
  public:
+  /** Read the prepared receiver local ID while checking a concrete method. */
+  DeclarationId getReceiver(const ast::FunctionAST &function) const;
+  /** Prepare a registered module or template in its definition scope. */
+  void prepareDeclaration(const ast::ExprAST &expression,
+                          bool imported = false);
+  /** Complete checked class storage, field, and method contracts. */
+  void prepareClassDeclaration(
+      sun::types::TypePtr type,
+      const ast::ClassDefinitionAST *definition = nullptr);
+  /** Complete checked interface requirements and method contracts. */
+  void prepareInterfaceDeclaration(
+      sun::types::TypePtr type, const ast::InterfaceDefinitionAST &definition);
+  /** Complete the class's resolved interface implementation table. */
+  void prepareClassContracts(DeclarationId id);
+  /** Complete checked enum payload and tag records. */
+  void prepareEnumDeclaration(const sun::types::TypePtr &resolved);
+  /** Publish a variable's resolved storage contract before its initializer is
+   * lowered. */
+  void prepareVariableDeclaration(const ast::VariableCreationAST &variable,
+                                  sun::types::TypePtr type);
+  /** Prepare a lambda contract and its capture bindings before checking its
+   * body. */
+  void prepareLambdaDeclaration(DeclarationId declaration,
+                                sun::types::TypePtr type);
+  /** Publish a checked binding's storage type without constructing operations.
+   */
+  void prepareBinding(DeclarationId declaration, sun::types::TypePtr type);
+  /** Publish a complete named function contract from resolved analysis inputs.
+   * For example, identity(value: i32) i32 publishes its types and binders
+   * without constructing its body. Failed preparation preserves those records.
+   * @param declaration Registered function declaration local ID.
+   */
+  void prepareFunctionDeclaration(DeclarationId declaration);
+  /** Prepare resolved methods before selecting a nominal type for output.
+   * @param type Checked class or interface whose method inputs are available.
+   */
+  void prepareMethodDeclarations(const sun::types::TypePtr &type);
+  /** Prepare function templates contained in a registered source declaration.
+   * @param syntax Function or nominal template being collected.
+   */
+  void prepareDeclarationFunctions(const sun::ast::ExprAST &syntax);
+  /** Prepare registered non-generic intrinsic signatures before source checks.
+   */
+  void prepareIntrinsicDeclarations();
   /** Check one direct module statement and retain global storage metadata.
    * @param expression Direct member of a source module fragment.
    */
@@ -209,6 +262,35 @@ class DeclarationAnalyzer {
   void tryResolveDeclarationContract(sun::ast::ExprAST &declaration);
 
  private:
+  /** Read a registered dependency without selecting output or allocating an
+   * identity. */
+  DeclarationId requireDeclaration(DeclarationId id) const {
+    ctx_.declarationRegistry().getDeclarationRecord(id);
+    return id;
+  }
+
+  /** Whether a registered variable belongs to the source root or a module. */
+  bool isGlobalVariable(DeclarationId id) const;
+  /** Assemble a checked variable's storage and linkage metadata. */
+  VariableDeclarationRecord resolveVariableRecord(
+      const ast::VariableCreationAST &variable, sun::types::TypePtr type);
+  /** Publish registered lifetime binders after their owner's contract is built.
+   * @param record Completed contract whose origins apply to its binders.
+   * @param owner Registered declaration local ID owning the binders.
+   */
+  void publishLifetimeParameters(GenericDeclarationRecord &record,
+                                 DeclarationId owner);
+  /** Read a resolved lifetime binding from the declaration's parameter scope.
+   */
+  LifetimeUse getLifetimeUse(const std::string &name,
+                             DeclarationId declaration) const;
+  /** Retain resolved lifetime uses separately from structural type identity.
+   * @param resolved Checked frontend type, including its lifetime names.
+   * @param declaration Enclosing callable declaration local ID.
+   * @return Owned lifetime contract for this type use.
+   */
+  LifetimeContract getLifetimeContract(const sun::types::TypePtr &resolved,
+                                       DeclarationId declaration) const;
   /** Rethrow a declaration's original resolution failure, if one was recorded.
    * @param declaration Registered identity whose prior failure is checked.
    */

@@ -1,3 +1,4 @@
+#include "../../support/analysis_construction.h"
 /** Verifies that LLVM lowering owns layouts independently of semantic types. */
 #include <gtest/gtest.h>
 
@@ -35,7 +36,7 @@ std::unique_ptr<const SemanticUnit> analyzeTypes(const std::string& source) {
   sun::parsing::LoweringPass().run(*syntax);
   sun::semantic_analysis::SemanticAnalyzer analyzer(
       std::make_shared<sun::semantic_analysis::ProgramInterface>());
-  return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
+  return sun::test::analyzeAndBuild(analyzer, *syntax, std::string(64, 'a'));
 }
 
 /** Find a fixture declaration by its unique name, reporting missing fixtures.

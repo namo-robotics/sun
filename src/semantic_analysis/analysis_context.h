@@ -38,7 +38,7 @@ enum class SemanticAnalysisPhase {
   AnalyzeBodies,
   EvaluateGlobalInitializers,
   CheckLibraryAssertions,
-  PublishProgram
+  FinishAnalysis
 };
 
 /**

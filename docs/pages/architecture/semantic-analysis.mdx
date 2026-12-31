@@ -1,8 +1,8 @@
 # Semantic Analysis
 
 Semantic analysis resolves declarations and types, evaluates constants, and checks
-bodies. It produces an immutable `SemanticUnit` for borrow checking, code
-generation, and editor queries.
+bodies. It returns checked results; a separate construction pass produces an
+immutable `SemanticUnit` for borrow checking, code generation, and editor queries.
 
 ## Architecture
 
@@ -14,11 +14,10 @@ flowchart TD
         State["AnalysisContext<br/>private facts and lexical position"]
         Interface["ProgramInterface<br/>shared declarations, types, constants, and scopes"]
         State --> Interface
-        Builder["SemanticUnitBuilder<br/>populates records and constructs operations"]
         Analyzer <--> State
-        Analyzer --> Builder
-        Builder <--> State
     end
+    Analyzer --> Checked["ProgramAnalysisResult"]
+    Checked -->|Driver starts construction| Builder["SemanticUnitBuilder<br/>copies prepared records and constructs operations"]
     Builder -->|validate and publish| Unit["Immutable SemanticUnit"]
     Unit --> Borrow["Borrow checking"]
     Unit --> Codegen["Code generation"]
@@ -36,6 +35,7 @@ flowchart TD
 | `DeclarationRegistry` | Declaration contracts, readiness, local IDs, and persistent IDs. |
 | `TypeRegistry` | Frontend types and generic specializations. |
 | `ExpressionFacts` | Checked types, selected declarations, and expression decisions. |
+| `ProgramAnalysisResult` | Typed checking decisions and retained inputs consumed by the separate builder pass. |
 | `SemanticUnit` | Published declarations, operations, and initialization order, independent of frontend state. |
 | `SemanticSnapshot` | Partial semantic output for editor queries after a diagnostic. |
 
@@ -47,7 +47,9 @@ The driver uses one `SemanticAnalyzer` for three stages:
 2. `analyzeModule(interface, moduleId)` checks each source module. Reopened
    fragments share a task; nested modules have separate tasks.
 3. `finishProgram(interface)` completes generated work, validates initialization,
-   and publishes the result. `finishLibrary(interface)` also produces export metadata.
+   and returns `ProgramAnalysisResult`.
+4. `SemanticUnitBuilder::build(checked)` constructs and publishes the unit. The
+   driver extracts library export metadata after construction.
 
 Execution is serial. Internal mutable type views still prevent concurrent analysis.
 
@@ -62,4 +64,4 @@ Execution is serial. Internal mutable type views still prevent concurrent analys
 | `AnalyzeBodies` | Check remaining bodies and initializers, reusing prerequisite results. |
 | `EvaluateGlobalInitializers` | Determine constant values and startup work. |
 | `CheckLibraryAssertions` | Check Moon library ABI assertions. |
-| `PublishProgram` | Validate and publish the completed `SemanticUnit`. |
+| `FinishAnalysis` | Finalize identities and return checked results to the driver. |

@@ -89,8 +89,8 @@ void BodyAnalyzer::analyzeIfExpr(sun::ast::IfExprAST& ifExpr) {
   }
 
   ctx_.expressionFacts().setExpressionType(ifExpr, Types::Void());
-  sema_.builder().constructBranch(ifExpr, *ifExpr.getCond(), *ifExpr.getThen(),
-                                  ifExpr.getElse());
+  sema_.analysisResult().recordBranch(ifExpr, *ifExpr.getCond(),
+                                      *ifExpr.getThen(), ifExpr.getElse());
 }
 
 void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
@@ -109,7 +109,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
     const auto resultType =
         preparedMatchType(ctx_.expressionFacts(), matchExpr);
     ctx_.expressionFacts().setExpressionType(matchExpr, resultType);
-    sema_.builder().constructMatch(matchExpr, resultType);
+    sema_.analysisResult().recordMatch(matchExpr, resultType);
     checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
     return;
   }
@@ -154,7 +154,14 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
       ctx_.expressionFacts().setExpressionType(*(arm.pattern), discType);
       auto& binding = arm.bindings.front();
 
-      sema_.builder().constructTypedPattern(arm, discType, bindingType);
+      for (const auto& binding : arm.bindings) {
+        if (!binding.isWildcard) {
+          sema_.declarations().prepareBinding(
+              ctx_.declarationRegistry().getDeclarationId(binding.declaration),
+              bindingType);
+        }
+      }
+      sema_.analysisResult().recordTypedPattern(arm, discType, bindingType);
       ctx_.createAndEnterScope();
       if (!binding.isWildcard) {
         ctx_.declareVariable(
@@ -189,7 +196,7 @@ void BodyAnalyzer::analyzeMatchExpr(sun::ast::MatchExprAST& matchExpr,
       allArmsMatch ? expectedType
                    : preparedMatchType(ctx_.expressionFacts(), matchExpr);
   ctx_.expressionFacts().setExpressionType(matchExpr, resultType);
-  sema_.builder().constructMatch(matchExpr, resultType);
+  sema_.analysisResult().recordMatch(matchExpr, resultType);
   checkOwnedMatchCoverage(ctx_.expressionFacts(), matchExpr, discType);
   checkOwnedMatchArmTypes(ctx_.expressionFacts(), matchExpr);
 }
@@ -207,13 +214,13 @@ void BodyAnalyzer::analyzeForLoop(sun::ast::ForExprAST& forExpr) {
   if (forExpr.getIncrement()) {
     sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getIncrement()));
   }
-  sema_.builder().beginLoopConstruction();
+
   sema_.analyzeExpr(const_cast<ExprAST&>(*forExpr.getBody()));
   ctx_.exitScope();
   ctx_.expressionFacts().setExpressionType(
       forExpr,
       Types::Float64());  // for loops return 0.0
-  sema_.builder().finishLoopConstruction(
+  sema_.analysisResult().recordLoopConstruction(
       forExpr, forExpr.getCondition(), *forExpr.getBody(),
       forExpr.getIncrement(), forExpr.getInit());
 }
@@ -342,7 +349,25 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   }
 
   // Create scope for loop body with loop variable
-  sema_.builder().beginIterationConstruction(forInExpr, loopVarType);
+  sema_.declarations().prepareBinding(
+      ctx_.declarationRegistry().getDeclarationId(forInExpr), loopVarType);
+  sema_.analysisResult().recordIterationBinding(forInExpr, loopVarType);
+  if (sema_.analysisResult().isRecordingEnabled()) {
+    const auto origin = ctx_.declarationRegistry().getDeclarationId(forInExpr);
+    const auto owner =
+        ctx_.declarationRegistry().getDeclarationRecord(origin).owner;
+    const auto module =
+        ctx_.declarationRegistry().getDeclarationRecord(origin).module;
+    for (const auto& [role, type] :
+         std::vector<std::pair<std::string, TypePtr>>{
+             {"iteration.container", iterableType},
+             {"iteration.iterator", iteratorType}}) {
+      const auto storage = ctx_.declarationRegistry().registerDeclaration(
+          DeclarationKind::Variable, role, owner, module, {}, origin, role);
+      sema_.declarations().prepareBinding(storage, type);
+      sema_.analysisResult().generatedStorage[{origin, role}] = storage;
+    }
+  }
   ctx_.createAndEnterScope();
   ctx_.declareVariable(forInExpr.getLoopVar(), loopVarType,
                        /*isParam=*/false, forInExpr.isConst(),
@@ -353,8 +378,8 @@ void BodyAnalyzer::analyzeForInLoop(sun::ast::ForInExprAST& forInExpr) {
   ctx_.expressionFacts().setExpressionType(
       forInExpr,
       Types::Float64());  // for-in loops return 0.0
-  sema_.builder().finishIterationConstruction(forInExpr, selectedFactory,
-                                              *nextMethod);
+  sema_.analysisResult().recordIterationConstruction(forInExpr, selectedFactory,
+                                                     *nextMethod);
 }
 
 void BodyAnalyzer::analyzeUnsafeBlock(sun::ast::UnsafeBlockAST& unsafeBlock) {
@@ -369,7 +394,7 @@ void BodyAnalyzer::analyzeUnsafeBlock(sun::ast::UnsafeBlockAST& unsafeBlock) {
   // Exit unsafe block tracking
   ctx_.exitUnsafeBlock();
 
-  sema_.builder().constructUnsafe(unsafeBlock);
+  sema_.analysisResult().recordUnsafe(unsafeBlock);
   const auto& body = unsafeBlock.getBody();
   ctx_.expressionFacts().setExpressionType(
       unsafeBlock, body.isEmpty()
@@ -436,7 +461,7 @@ void BodyAnalyzer::analyzeReturnExpr(sun::ast::ReturnExprAST& returnExpr) {
     }
     ctx_.expressionFacts().setExpressionType(returnExpr, Types::Void());
   }
-  sema_.builder().constructReturn(returnExpr, declaredReturn);
+  sema_.analysisResult().recordReturn(returnExpr, declaredReturn);
 }
 
 void BodyAnalyzer::analyzeVariableAssignment(
@@ -468,7 +493,7 @@ void BodyAnalyzer::analyzeVariableAssignment(
         varAssign,
         requireResolvedType(ctx_.expressionFacts(), *varAssign.getValue()));
   }
-  sema_.builder().constructAssignment(
+  sema_.analysisResult().recordAssignment(
       varAssign, varInfo ? varInfo->declarationId : DeclarationId{});
 }
 
@@ -581,7 +606,7 @@ void BodyAnalyzer::analyzeCompoundAssignment(
 
   // Compound assignment is a statement; codegen returns the stored value
   ctx_.expressionFacts().setExpressionType(compound, Types::Void());
-  sema_.builder().constructAssignment(
+  sema_.analysisResult().recordAssignment(
       compound, ctx_.expressionFacts().target(*(compound.getTarget())),
       indexedSetter);
 }
@@ -658,7 +683,7 @@ void BodyAnalyzer::analyzeMemberAssignment(
     const auto* field = static_cast<const ClassType&>(*objectType)
                             .getField(memberAssign.getMemberName());
     if (field) {
-      sema_.builder().constructFieldStore(memberAssign, *field);
+      sema_.analysisResult().recordFieldStore(memberAssign, *field);
     }
   }
 }
@@ -705,14 +730,14 @@ void BodyAnalyzer::analyzeIndexedAssignment(
   ctx_.expressionFacts().setExpressionType(
       assignment,
       requireResolvedType(ctx_.expressionFacts(), *assignment.getValue()));
-  sema_.builder().constructIndexedAssignment(assignment, indexedSetter);
+  sema_.analysisResult().recordIndexedAssignment(assignment, indexedSetter);
 }
 
 /** Keeps callable definition-state tracking local to body analysis. */
 namespace {
 /** Tracks a callable definition while its body is checked.
  * For example, an unknown name in a function body leaves its declaration
- * Failed. Successful checking leaves completion to the semantic record builder.
+ * Failed. Successful checking marks the analyzed definition ready.
  * Template validation leaves declaration state unchanged.
  */
 class DefinitionGuard {
@@ -722,11 +747,11 @@ class DefinitionGuard {
   int exceptionCount_;
 
  public:
-  /** Begin definition tracking when semantic construction is enabled.
+  /** Track a concrete body when analysis retains its checked decisions.
    * For example, a prepared method transitions from Declared to Defining.
    * @param registry Registry that outlives this guard.
    * @param declarationId Callable whose signature has been resolved.
-   * @param constructsDefinition Whether checking constructs a semantic
+   * @param constructsDefinition Whether checking completes a concrete
    * definition.
    */
   DefinitionGuard(DeclarationRegistry& registry, DeclarationId declarationId,
@@ -741,12 +766,16 @@ class DefinitionGuard {
     registry_.setDeclarationState(declarationId_, DeclarationState::Defining);
   }
 
-  /** Record failure during unwinding without replacing the original error. */
+  /** Publish successful checking or record failure without replacing its
+   * diagnostic. */
   ~DefinitionGuard() {
-    if (constructsDefinition_ && std::uncaught_exceptions() > exceptionCount_ &&
+    if (constructsDefinition_ &&
         registry_.getDeclarationState(declarationId_) ==
             DeclarationState::Defining) {
-      registry_.setDeclarationState(declarationId_, DeclarationState::Failed);
+      registry_.setDeclarationState(declarationId_,
+                                    std::uncaught_exceptions() > exceptionCount_
+                                        ? DeclarationState::Failed
+                                        : DeclarationState::Defined);
     }
   }
 
@@ -761,7 +790,7 @@ void BodyAnalyzer::analyzeBlock(BlockExprAST& block) {
   for (const auto& expression : block.getBody()) {
     sema_.analyzeExpr(*expression);
   }
-  sema_.builder().constructBlock(block);
+  sema_.analysisResult().recordBlock(block);
 }
 
 /**
@@ -801,7 +830,7 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.programInterface().getDeclarationParameterScope(declaration));
   DefinitionGuard definition(ctx_.declarationRegistry(), declaration,
-                             sema_.builder().constructionEnabled());
+                             sema_.analysisResult().isRecordingEnabled());
 
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
@@ -918,7 +947,7 @@ void BodyAnalyzer::declareReceiver(const sun::ast::FunctionAST& func) {
     ctx_.declareVariable("this", ctx_.getCurrentClass(),
                          /*isParam=*/true,
                          /*isConst=*/proto.isConstMethod(),
-                         sema_.builder().semanticReceiver(func));
+                         sema_.declarations().getReceiver(func));
   }
 }
 
@@ -1056,13 +1085,13 @@ void BodyAnalyzer::analyzeMethodBody(
     methodReturnType =
         sema_.typeResolver().typeAnnotationToType(*proto.getReturnType());
   }
-  sema_.builder().beginFunctionDeclarationConstruction(
+  sema_.declarations().prepareFunctionDeclaration(
       ctx_.declarationRegistry().getDeclarationId(methodFunc));
-  sema_.builder().beginFunctionConstruction(methodFunc);
+  sema_.analysisResult().beginFunction(methodFunc);
   DefinitionGuard definition(
       ctx_.declarationRegistry(),
       ctx_.declarationRegistry().getDeclarationId(methodFunc),
-      sema_.builder().constructionEnabled());
+      sema_.analysisResult().isRecordingEnabled());
 
   // A const method body sees the const view of its return type
   if (proto.isConstMethod()) {
@@ -1074,7 +1103,7 @@ void BodyAnalyzer::analyzeMethodBody(
   if (classType) {
     ctx_.declareVariable("this", classType, /*isParam=*/true,
                          /*isConst=*/proto.isConstMethod(),
-                         sema_.builder().semanticReceiver(methodFunc));
+                         sema_.declarations().getReceiver(methodFunc));
   }
 
   ctx_.expressionFacts().clearTree(methodFunc.getBody());
@@ -1091,8 +1120,8 @@ void BodyAnalyzer::analyzeMethodBody(
 
   analyzeFunctionStatements(methodFunc);
 
-  sema_.builder().constructBlock(methodFunc.getBody());
-  sema_.builder().finishFunctionConstruction(methodFunc);
+  sema_.analysisResult().recordBlock(methodFunc.getBody());
+  sema_.analysisResult().finishFunction(methodFunc);
 
   ctx_.exitScope();
   ctx_.setCurrentClass(savedClass);
@@ -1120,7 +1149,7 @@ void BodyAnalyzer::analyzeThrow(sun::ast::ThrowAST& statement) {
     logAndThrowError("A bare throw requires an active catch handler",
                      statement.getLocation());
   }
-  sema_.builder().constructThrow(statement);
+  sema_.analysisResult().recordThrow(statement);
   ctx_.expressionFacts().setExpressionType(statement, Types::Void());
 }
 
@@ -1162,7 +1191,9 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
       }
       preceding.push_back(type);
       ctx_.expressionFacts().setExpressionType(binding, type);
-      sema_.builder().beginCatchConstruction(binding, type);
+      sema_.declarations().prepareBinding(
+          ctx_.declarationRegistry().getDeclarationId(binding), type);
+      sema_.analysisResult().recordCatchConstruction(binding, type);
       ctx_.declareVariable(
           binding.getName(), type, false, false,
           ctx_.declarationRegistry().getDeclarationId(binding), std::nullopt,
@@ -1173,7 +1204,7 @@ void BodyAnalyzer::analyzeTryCatch(sun::ast::TryCatchAST& statement) {
     sema_.analyzeExpr(*handler.body);
     ctx_.exitScope();
   }
-  sema_.builder().constructTry(statement);
+  sema_.analysisResult().recordTry(statement);
   ctx_.expressionFacts().setExpressionType(statement, Types::Void());
 }
 
@@ -1223,8 +1254,8 @@ void BodyAnalyzer::analyzeModuleGlobalAssignment(
                          "' of type '" + expectedType->toDisplayString() + "'",
                      assign.getLocation());
   }
-  sema_.builder().constructStore(assign, *assign.getValue(),
-                                 target.declarationId);
+  sema_.analysisResult().recordStore(assign, *assign.getValue(),
+                                     target.declarationId);
 }
 
 bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
@@ -1276,9 +1307,9 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
       auto& whileExpr = static_cast<sun::ast::WhileExprAST&>(expr);
       sema_.analyzeExpr(const_cast<ExprAST&>(*whileExpr.getCondition()));
       checkConditionType(ctx_.expressionFacts(), *whileExpr.getCondition());
-      sema_.builder().beginLoopConstruction();
+
       sema_.analyzeExpr(const_cast<ExprAST&>(*whileExpr.getBody()));
-      sema_.builder().finishLoopConstruction(
+      sema_.analysisResult().recordLoopConstruction(
           whileExpr, whileExpr.getCondition(), *whileExpr.getBody());
       ctx_.expressionFacts().setExpressionType(
           expr,
@@ -1308,7 +1339,7 @@ bool BodyAnalyzer::tryAnalyzeStatement(ExprAST& expr, TypePtr expectedType) {
       // Neither yields a value, but a block that ends in one still needs a
       // prepared type when it sits in a match arm or another value position
       ctx_.expressionFacts().setExpressionType(expr, Types::Void());
-      sema_.builder().constructLoopExit(
+      sema_.analysisResult().recordLoopExit(
           expr, expr.getType() == ASTNodeType::CONTINUE_STMT);
       break;
 

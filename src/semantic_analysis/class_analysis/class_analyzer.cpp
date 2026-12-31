@@ -149,8 +149,9 @@ void ClassAnalyzer::analyzeClassDefinition(
   // Set resolved type to the class type so codegen can get the qualified
   // name
   ctx_.expressionFacts().setExpressionType(classDef, classType);
-  sema_.builder().constructClassDefinition(classType);
-  sema_.builder().completeClassContracts(classType->getDeclarationId());
+  sema_.declarations().prepareMethodDeclarations(classType);
+  sema_.declarations().prepareClassDeclaration(classType);
+  sema_.declarations().prepareClassContracts(classType->getDeclarationId());
 }
 
 std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(
@@ -275,7 +276,7 @@ void ClassAnalyzer::analyzeClassMethods(
       if (proto.isGeneric()) {
         auto info =
             sema_.declarations().resolveCallableInputs(*methodDecl.function);
-        sema_.builder().beginFunctionDeclarationConstruction(
+        sema_.declarations().prepareFunctionDeclaration(
             ctx_.declarationRegistry().getDeclarationId(*methodDecl.function));
         sema_.analyzeTemplateBody(*methodDecl.function);
       } else {
@@ -284,9 +285,9 @@ void ClassAnalyzer::analyzeClassMethods(
     } else if (prototypes.isTemplate(proto)) {
       sema_.analyzeTemplateBody(*methodDecl.function);
     } else {
-      sema_.builder().beginFunctionConstruction(*methodDecl.function);
+      sema_.analysisResult().beginFunction(*methodDecl.function);
       sema_.bodies().analyzeFunction(*methodDecl.function);
-      sema_.builder().finishFunctionConstruction(*methodDecl.function);
+      sema_.analysisResult().finishFunction(*methodDecl.function);
     }
   }
 }
@@ -309,8 +310,8 @@ void ClassAnalyzer::checkClassConstructors(
           *classType, classDef.getMethods(),
           [&](const sun::ast::MemberAssignmentAST& assignment,
               bool startsLife) {
-            sema_.builder().constructFieldInitialization(assignment,
-                                                         startsLife);
+            sema_.analysisResult().recordFieldInitialization(assignment,
+                                                             startsLife);
           });
     }
   }
@@ -373,7 +374,7 @@ void ClassAnalyzer::analyzePartialClass(
       method.visibility = methodVisibility(*methodDecl.function);
       method.isConst = methodDecl.isConst;
       method.isUnsafe = methodDecl.function->getProto().isUnsafeMethod();
-      sema_.builder().beginFunctionDeclarationConstruction(
+      sema_.declarations().prepareFunctionDeclaration(
           ctx_.declarationRegistry().getDeclarationId(*methodDecl.function));
       std::string methodNameForScope = proto.getName();
       std::vector<TypePtr> methodParamTypes;
@@ -393,8 +394,10 @@ void ClassAnalyzer::analyzePartialClass(
 
     appendExtensionMethods(primaryClass, classDef);
 
-    sema_.builder().constructClassDefinition(existingClass);
-    sema_.builder().completeClassContracts(existingClass->getDeclarationId());
+    sema_.declarations().prepareMethodDeclarations(existingClass);
+    sema_.declarations().prepareClassDeclaration(existingClass);
+    sema_.declarations().prepareClassContracts(
+        existingClass->getDeclarationId());
     ctx_.setCurrentClass(savedClass);
   } else {
     // Generic definitions receive their methods before specialization.
@@ -619,8 +622,9 @@ void ClassAnalyzer::completeClassContract(
   // Inherited defaults can add generic methods while completing the contract.
   ctx_.declarationRegistry().setClassHasGenericMethods(
       id, classDef.hasGenericMethods());
-  sema_.builder().constructClassDefinition(classType, &classDef);
-  sema_.builder().completeClassContracts(id);
+  sema_.declarations().prepareMethodDeclarations(classType);
+  sema_.declarations().prepareClassDeclaration(classType, &classDef);
+  sema_.declarations().prepareClassContracts(id);
   preparedClassContracts_.insert(id);
 }
 

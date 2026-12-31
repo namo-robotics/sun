@@ -156,7 +156,7 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   resolveEnumPayloads(enumDef, enumType);
 
   ctx_.expressionFacts().setExpressionType(enumDef, Types::Void());
-  sema_.builder().constructEnumDefinition(enumType);
+  sema_.declarations().prepareEnumDeclaration(enumType);
 }
 
 void EnumAnalyzer::validateEnumDeclaration(
@@ -329,7 +329,7 @@ void EnumAnalyzer::analyzeEnumVariantConstruction(
 
   ctx_.expressionFacts().setExpressionType(memberAccess, enumType);
   ctx_.expressionFacts().setExpressionType(callExpr, enumType);
-  sema_.builder().constructEnum(callExpr, enumType, *variant);
+  sema_.analysisResult().recordEnum(callExpr, enumType, *variant);
 }
 
 void EnumAnalyzer::analyzeGenericEnumConstruction(
@@ -468,7 +468,8 @@ bool EnumAnalyzer::tryAnalyzeGenericEnumUnitVariant(
   }
   ctx_.expressionFacts().setExpressionType(*memberAccess.getObject(), expected);
   ctx_.expressionFacts().setExpressionType(memberAccess, expected);
-  sema_.builder().constructEnumValue(memberAccess, expected, variant->value);
+  sema_.analysisResult().recordEnumValue(memberAccess, expected,
+                                         variant->value);
   return true;
 }
 
@@ -573,7 +574,14 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       ctx_.expressionFacts().setExpressionType(*(arm.pattern), enumType);
       auto& binding = arm.bindings.front();
 
-      sema_.builder().constructTypedPattern(arm, enumType, bindingType);
+      for (const auto& binding : arm.bindings) {
+        if (!binding.isWildcard) {
+          sema_.declarations().prepareBinding(
+              ctx_.declarationRegistry().getDeclarationId(binding.declaration),
+              bindingType);
+        }
+      }
+      sema_.analysisResult().recordTypedPattern(arm, enumType, bindingType);
       ctx_.createAndEnterScope();
       if (!binding.isWildcard) {
         ctx_.declareVariable(
@@ -670,8 +678,8 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
     // consistent tree (they are not analyzed via analyzeExpr).
     ctx_.expressionFacts().setExpressionType(patternAccess, enumType);
     if (!enumType->hasPayload()) {
-      sema_.builder().constructEnumValue(patternAccess, enumType,
-                                         variant->value);
+      sema_.analysisResult().recordEnumValue(patternAccess, enumType,
+                                             variant->value);
     }
     ctx_.expressionFacts().setExpressionType(*patternAccess.getObject(),
                                              enumType);
@@ -688,7 +696,15 @@ void EnumAnalyzer::analyzeEnumMatch(sun::ast::MatchExprAST& matchExpr,
       }
     }
     if (enumType->hasPayload()) {
-      sema_.builder().constructEnumPattern(arm, enumType, *variant);
+      for (size_t index = 0; index < arm.bindings.size(); ++index) {
+        const auto& binding = arm.bindings[index];
+        if (!binding.isWildcard) {
+          sema_.declarations().prepareBinding(
+              ctx_.declarationRegistry().getDeclarationId(binding.declaration),
+              variant->payloadTypes[index]);
+        }
+      }
+      sema_.analysisResult().recordEnumPattern(arm, enumType, *variant);
     }
     sema_.analyzeExpr(const_cast<ExprAST&>(*arm.body), expectedType);
     ctx_.exitScope();

@@ -1,3 +1,4 @@
+#include "../support/analysis_construction.h"
 /** Exercises semantic preparation around the pure inference boundary. */
 #include <gtest/gtest.h>
 
@@ -16,6 +17,7 @@
 #include "semantic_analysis/program/nodes/convert_node.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
+#include "semantic_analysis/program_analysis_result.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
@@ -110,7 +112,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   sun::parsing::LoweringPass().run(*original);
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
   const auto beforeProgram =
-      analyzer.analyzeProgram(*original, std::string(64, 'a'));
+      sun::test::analyzeAndBuild(analyzer, *original, std::string(64, 'a'));
   const auto before = collectCalls(*beforeProgram);
   ASSERT_EQ(before.size(), 2u);
   ASSERT_EQ(before[0]->arguments.size(), 1u);
@@ -138,7 +140,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
       deserializer.deserializeProgram(serializer.serializeProgram(*original));
   SemanticAnalyzer other(std::make_shared<ProgramInterface>());
   const auto afterProgram =
-      other.analyzeProgram(*restored, std::string(64, 'a'));
+      sun::test::analyzeAndBuild(other, *restored, std::string(64, 'a'));
   const auto after = collectCalls(*afterProgram);
   ASSERT_EQ(after.size(), before.size());
   for (size_t i = 0; i < after.size(); ++i) {
@@ -183,13 +185,14 @@ TEST(TypeAnalysis_Integration, ReplacementBuilderPreservesTypeFailure) {
   using namespace sun::semantic_analysis::program;
   auto state = std::make_shared<ProgramInterface>();
   AnalysisContext context(state);
-  TypeId failed;
+  sun::semantic_analysis::ProgramAnalysisResult checked(state);
+  const auto failed = state->types->reserveType();
+  state->types->failType(failed);
   {
-    SemanticUnitBuilder builder(context);
-    failed = builder.reserveType();
-    builder.fail(failed);
+    SemanticUnitBuilder builder(checked);
+    EXPECT_EQ(builder.state(failed), RecordState::Failed);
   }
-  SemanticUnitBuilder replacement(context);
+  SemanticUnitBuilder replacement(checked);
   EXPECT_EQ(replacement.state(failed), RecordState::Failed);
   EXPECT_THROW(replacement.type(failed), sun::support::SunError);
   const auto snapshot = replacement.takeSnapshot();

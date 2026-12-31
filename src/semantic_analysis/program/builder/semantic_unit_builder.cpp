@@ -5,16 +5,20 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "ast.h"
 #include "ast.pb.h"
 #include "ast/array_literal_ast.h"
+#include "ast/ast_children.h"
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
 #include "ast/block_expr_ast.h"
@@ -54,7 +58,6 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "ownership_effects.h"
 #include "parsing/lexer.h"
-#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/capture.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/global_init.h"
@@ -137,10 +140,11 @@
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
+#include "semantic_analysis/program_analysis_result.h"
 #include "semantic_analysis/specialization/specialization.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
+#include "semantic_analysis/type_registry.h"
 #include "serialization/ast_deserializer.h"
-#include "serialization/ast_serializer.h"
 #include "support/error.h"
 #include "support/source_location.h"
 #include "types/argument_compatibility.h"
@@ -275,10 +279,9 @@ SemanticNodeId SemanticUnitBuilder::finishLambdaConstruction(
 void SemanticUnitBuilder::finishFunctionConstruction(
     DeclarationId id, const CallableDeclarationRecord& record,
     SemanticNodeId body) {
-  builder_detail::require(
-      !contractOnly_, "Cannot construct a body during contract preparation");
-  // Source body checking supplies the prepared session record. Direct builder
-  // callers can instead supply a new contract that still needs registration.
+  // Source construction supplies a private copy of the prepared record. Direct
+  // builder callers can instead supply a new contract that still needs
+  // registration.
   const auto index = registry_->getDeclarationPosition(id);
   const bool prepared = &record == registry_->entries_[index].declaration.get();
   if (prepared) {
@@ -556,9 +559,6 @@ SemanticUnitBuilder::getDeclarationSpecialization(DeclarationId id) const {
 
 std::unique_ptr<DeclarationRecord> SemanticUnitBuilder::getDeclaration(
     DeclarationId id) const {
-  if (contractOnly_) {
-    return registry_->getDeclarationRecord(id).clone();
-  }
   require(state(id) == RecordState::Complete,
           "Semantic declaration is incomplete");
   return active().declarations().getDefinedRecord(id).clone();
@@ -659,8 +659,34 @@ SemanticNodeId SemanticUnitBuilder::getGlobalInitializer(
 
 void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
                                             const DeclarationRecord& record) {
-  if (contractOnly_) {
-    registry_->defineDeclaration(id, record);
+  if (analysisResult_ && record.getType()) {
+    selectTypeForOutput(record.getType());
+  }
+  if (analysisResult_) {
+    if (const auto* variant =
+            dynamic_cast<const VariantDeclarationRecord*>(&record)) {
+      for (auto payload : variant->payloadTypes) {
+        selectTypeForOutput(payload);
+      }
+    }
+    if (const auto* classRecord =
+            dynamic_cast<const ClassDeclarationRecord*>(&record)) {
+      if (classRecord->exceptionParent) {
+        selectTypeForOutput(classRecord->exceptionParent);
+      }
+      for (auto interface : classRecord->interfaces) {
+        selectTypeForOutput(interface);
+      }
+    }
+    if (const auto* lambda =
+            dynamic_cast<const LambdaDeclarationRecord*>(&record)) {
+      for (const auto& capture : lambda->captures) {
+        selectTypeForOutput(capture.type);
+      }
+    }
+  }
+  if (analysisResult_ && record.getKind() == DeclarationKind::Function) {
+    retainDeclarationContract(id, &record);
     return;
   }
   const auto& declarations = active().declarations_;
@@ -682,7 +708,8 @@ void SemanticUnitBuilder::defineDeclaration(DeclarationId id,
   retainDeclarationContract(id);
 }
 
-void SemanticUnitBuilder::retainDeclarationContract(DeclarationId id) {
+void SemanticUnitBuilder::retainDeclarationContract(
+    DeclarationId id, const DeclarationRecord* output) {
   auto& unit = active();
   const auto index = unit.declarations_.getDeclarationPosition(id);
   const auto& canonical = registry_->getDeclarationRecord(id);
@@ -713,7 +740,25 @@ void SemanticUnitBuilder::retainDeclarationContract(DeclarationId id) {
     }
     retainDeclarationContract(binder);
   }
-  auto description = canonical.clone();
+  auto description = output ? output->clone() : canonical.clone();
+  if (analysisResult_ && description->origins.empty()) {
+    auto sourceId = id;
+    if (canonical.getKind() == DeclarationKind::Parameter ||
+        canonical.getKind() == DeclarationKind::LifetimeParameter ||
+        canonical.getKind() == DeclarationKind::TypeParameter) {
+      sourceId = canonical.owner;
+    }
+    if (const auto* syntax = analysisResults().getDeclarationSyntax(sourceId)) {
+      const bool specialized = bool(
+          analysisResults().programInterface().specializer.getSpecialization(
+              sourceId));
+      auto source = origin(syntax->getLocation(), specialized);
+      if (specialized) {
+        source.instance = sourceId;
+      }
+      description->origins = {source};
+    }
+  }
   if (description->origins.empty() && description->owner &&
       (description->getKind() == DeclarationKind::Parameter ||
        description->getKind() == DeclarationKind::TypeParameter ||
@@ -1170,6 +1215,7 @@ void SemanticUnitBuilder::selectPublishedTypes() {
 }
 
 std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::publish() {
+  typeIdDependents_.resize(active().types().size());
   for (size_t i = 0; i < active().types().size(); ++i) {
     const TypeId id(active().programId_, i + 1);
     if (active().types().getTypeRecord(id, RecordState::Reserved).kind ==
@@ -1209,9 +1255,6 @@ void SemanticUnitBuilder::constructResult(const ExprAST& expression,
 void SemanticUnitBuilder::constructStaticPointerQuery(
     const ast::CallExprAST& call, const ast::MemberAccessAST& member,
     sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   construction_.nodes.insert_or_assign(
       &call,
       this->buildStaticPointerQuery(this->type(resultType), this->origin(call),
@@ -1221,9 +1264,6 @@ void SemanticUnitBuilder::constructStaticPointerQuery(
 
 void SemanticUnitBuilder::constructRawReference(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(call);
   const auto type = this->type(resultType);
@@ -1261,9 +1301,6 @@ void SemanticUnitBuilder::constructRawReference(
 void SemanticUnitBuilder::constructRawMemory(const ast::GenericCallAST& call,
                                              sun::types::TypePtr resultType,
                                              sun::types::TypePtr elementType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto source = this->origin(call);
   const auto element = this->type(elementType);
   const auto pointer = this->node(*call.getArgs().at(0));
@@ -1283,9 +1320,6 @@ void SemanticUnitBuilder::constructRawMemory(const ast::GenericCallAST& call,
 void SemanticUnitBuilder::constructScalarLifetime(
     const ast::GenericCallAST& call, sun::types::TypePtr storageType,
     DeclarationId constructor) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(call);
   const auto unit = this->type(sun::types::Types::Void());
@@ -1344,9 +1378,6 @@ void SemanticUnitBuilder::constructScalarLifetime(
 void SemanticUnitBuilder::constructAlignedAllocation(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType,
     sun::types::TypePtr storageType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(call);
   const auto integer = this->type(sun::types::Types::Int64());
@@ -1363,9 +1394,6 @@ void SemanticUnitBuilder::constructAlignedAllocation(
 void SemanticUnitBuilder::constructRuntimeOperation(
     const ast::GenericCallAST& call, sun::types::TypePtr resultType,
     sun::types::TypePtr selectedType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto operation = sun::intrinsics::getIntrinsic(call.getFunctionName());
   const auto selected = this->type(selectedType);
   std::vector<program::SemanticNodeId> operands;
@@ -1387,7 +1415,7 @@ void SemanticUnitBuilder::constructRuntimeOperation(
     operands.push_back(
         this->argument(argument,
                        this->type(sun::types::unwrapRef(
-                           analysisContext().expressionFacts().get(argument))),
+                           analysisResults().expressionFacts().get(argument))),
                        source));
   } else {
     if (call.getArgs().size() != 1) {
@@ -1418,9 +1446,6 @@ void SemanticUnitBuilder::constructRuntimeOperation(
 
 void SemanticUnitBuilder::constructIntrinsic(const ast::ExprAST& call,
                                              sun::types::TypePtr signature) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto& function =
       static_cast<const sun::types::FunctionType&>(*signature);
   const auto* ordinary = dynamic_cast<const ast::CallExprAST*>(&call);
@@ -1454,7 +1479,7 @@ void SemanticUnitBuilder::constructIntrinsic(const ast::ExprAST& call,
           call.getLocation());
     }
     node.exceptionBinding = this->reserveSemanticDeclaration(
-        analysisContext().expressionFacts().target(*(operand)));
+        analysisResults().expressionFacts().target(*(operand)));
   }
   const auto result = this->buildIntrinsic(node);
   if (node.operation == sun::intrinsics::Intrinsic::AssertCTarget) {
@@ -1465,9 +1490,6 @@ void SemanticUnitBuilder::constructIntrinsic(const ast::ExprAST& call,
 
 void SemanticUnitBuilder::constructDivisionOverflow(
     const ast::CallExprAST& call, sun::types::TypePtr operandType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(call);
   const auto integer = this->type(operandType);
@@ -1498,9 +1520,6 @@ void SemanticUnitBuilder::constructDivisionOverflow(
 
 void SemanticUnitBuilder::constructTypeTest(const ast::GenericCallAST& call,
                                             bool matches) {
-  if (!constructionEnabled()) {
-    return;
-  }
   construction_.nodes.insert_or_assign(
       &call, this->buildTypeTest(this->type(sun::types::Types::Bool()),
                                  this->origin(call),
@@ -1510,9 +1529,6 @@ void SemanticUnitBuilder::constructTypeTest(const ast::GenericCallAST& call,
 void SemanticUnitBuilder::constructTypeQuery(const ast::GenericCallAST& call,
                                              sun::types::TypePtr resultType,
                                              sun::types::TypePtr queriedType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   construction_.nodes.insert_or_assign(
       &call, this->buildTypeQuery(this->type(resultType), this->origin(call),
                                   this->type(queriedType),
@@ -1521,9 +1537,6 @@ void SemanticUnitBuilder::constructTypeQuery(const ast::GenericCallAST& call,
 
 void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
                                          sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = call;
   if (construction_.nodes.contains(&call) ||
       construction_.places.contains(&call)) {
@@ -1546,9 +1559,6 @@ void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
 void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
                                          DeclarationId target,
                                          sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = call;
   if (construction_.nodes.contains(&call) ||
       construction_.places.contains(&call)) {
@@ -1632,9 +1642,6 @@ void SemanticUnitBuilder::constructValue(const ast::CallExprAST& call,
 
 void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
                                          DeclarationId target) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&call) ||
       construction_.places.contains(&call)) {
     return;
@@ -1655,9 +1662,6 @@ void SemanticUnitBuilder::constructValue(const ast::GenericCallAST& call,
 
 void SemanticUnitBuilder::constructIndirectCall(const ast::CallExprAST& call,
                                                 sun::types::TypePtr resolved) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&call) ||
       construction_.places.contains(&call)) {
     return;
@@ -1679,9 +1683,7 @@ void SemanticUnitBuilder::constructIndirectCall(const ast::CallExprAST& call,
 }
 
 void SemanticUnitBuilder::beginLoopConstruction() {
-  if (constructionEnabled()) {
-    construction_.loops.push_back(this->reserveNode());
-  }
+  construction_.loops.push_back(this->reserveNode());
 }
 
 void SemanticUnitBuilder::finishLoopConstruction(const ExprAST& expression,
@@ -1689,9 +1691,6 @@ void SemanticUnitBuilder::finishLoopConstruction(const ExprAST& expression,
                                                  const ExprAST& body,
                                                  const ExprAST* step,
                                                  const ExprAST* initializer) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto id = construction_.loops.back();
   construction_.loops.pop_back();
@@ -1724,26 +1723,20 @@ void SemanticUnitBuilder::finishLoopConstruction(const ExprAST& expression,
 
 void SemanticUnitBuilder::beginIterationConstruction(
     const ast::ForInExprAST& loop, sun::types::TypePtr bindingType) {
-  if (!constructionEnabled()) {
-    return;
-  }
-  BindingDeclarationRecord binding;
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(
-          analysisContext().declarationRegistry().getDeclarationId(loop));
-  binding.name = loop.getLoopVar();
-  binding.type = this->type(bindingType);
-  binding.owner = this->reserveSemanticDeclaration(identity.owner);
-  binding.module = identity.module
-                       ? this->reserveSemanticDeclaration(identity.module)
-                       : DeclarationId{};
+  const auto local =
+      analysisResults().declarationRegistry().getDeclarationId(loop);
+  auto binding = analysisResults()
+                     .declarationRegistry()
+                     .getDeclarationRecord<BindingDeclarationRecord>(local);
+  require(bool(binding.type),
+          "Iteration output requires a checked binding type");
   binding.origins = {this->origin(loop)};
   construction_.declarationTypes.emplace(
-      analysisContext().declarationRegistry().getDeclarationId(loop),
+      analysisResults().declarationRegistry().getDeclarationId(loop),
       binding.type);
   this->defineDeclaration(
       this->reserveSemanticDeclaration(
-          analysisContext().declarationRegistry().getDeclarationId(loop)),
+          analysisResults().declarationRegistry().getDeclarationId(loop)),
       binding);
   beginLoopConstruction();
 }
@@ -1751,25 +1744,19 @@ void SemanticUnitBuilder::beginIterationConstruction(
 void SemanticUnitBuilder::finishIterationConstruction(
     const ast::ForInExprAST& loop, const sun::types::ClassMethod* factory,
     const sun::types::ClassMethod& next) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(loop);
   const auto unit = this->type(sun::types::Types::Void());
   const auto id = construction_.loops.back();
   construction_.loops.pop_back();
   const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(
-          analysisContext().declarationRegistry().getDeclarationId(loop));
+      analysisResults().declarationRegistry().getDeclarationRecord(
+          analysisResults().declarationRegistry().getDeclarationId(loop));
   std::vector<SemanticNodeId> operations;
   /** Retain one computed owner until the enclosing iteration scope exits. */
   auto retain = [&](SemanticNodeId value, const std::string& name) {
-    const auto local =
-        analysisContext().declarationRegistry().registerDeclaration(
-            semantic_analysis::DeclarationKind::Variable, name, identity.owner,
-            identity.module, {},
-            analysisContext().declarationRegistry().getDeclarationId(loop), name);
+    const auto local = analysisResults().generatedStorage.at(
+        {analysisResults().declarationRegistry().getDeclarationId(loop), name});
     VariableDeclarationRecord record;
     record.name = name;
     record.type = this->getNode(value)->type;
@@ -1834,10 +1821,10 @@ void SemanticUnitBuilder::finishIterationConstruction(
       option.getVariant("Some")->declarationId)};
   some.bindings = {
       {this->reserveSemanticDeclaration(
-           analysisContext().declarationRegistry().getDeclarationId(loop)),
+           analysisResults().declarationRegistry().getDeclarationId(loop)),
        0,
        construction_.declarationTypes.at(
-           analysisContext().declarationRegistry().getDeclarationId(loop)),
+           analysisResults().declarationRegistry().getDeclarationId(loop)),
        source}};
   some.body = this->node(*loop.getBody());
   if (this->getNode(some.body)->kind() != SemanticNodeKind::Block) {
@@ -1865,9 +1852,6 @@ void SemanticUnitBuilder::finishIterationConstruction(
 
 void SemanticUnitBuilder::constructLoopExit(const ExprAST& expression,
                                             bool isContinue) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.loops.empty()) {
     support::logAndThrowError(isContinue
                                   ? "'continue' statement not within a loop"
@@ -1881,14 +1865,6 @@ void SemanticUnitBuilder::constructLoopExit(const ExprAST& expression,
 }
 
 void SemanticUnitBuilder::constructBlock(const ast::BlockExprAST& block) {
-  if (!constructionEnabled()) {
-    return;
-  }
-  if (construction_.activeFunctions.empty() &&
-      analysisContext().currentFunctionScope() &&
-      analysisContext().isInMoonScope()) {
-    return;
-  }
   if (block.producesValue() && !block.getBody().empty()) {
     const auto place = construction_.places.find(block.getBody().back().get());
     if (place != construction_.places.end()) {
@@ -1940,9 +1916,6 @@ void SemanticUnitBuilder::constructBlock(const ast::BlockExprAST& block) {
 
 void SemanticUnitBuilder::constructMatch(const ast::MatchExprAST& match,
                                          sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   if (match.getArms().empty()) {
     support::logAndThrowError("Match expression must have at least one arm",
@@ -2097,9 +2070,6 @@ void SemanticUnitBuilder::constructMatch(const ast::MatchExprAST& match,
 }
 
 void SemanticUnitBuilder::constructUnsafe(const ast::UnsafeBlockAST& block) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (auto place = construction_.places.find(&block.getBody());
       place != construction_.places.end()) {
     construction_.places.insert_or_assign(
@@ -2120,9 +2090,6 @@ void SemanticUnitBuilder::constructBranch(const ExprAST& expression,
                                           const ExprAST& thenArm,
                                           const ExprAST* elseArm,
                                           sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(expression);
   auto result = this->type(resultType ? resultType : sun::types::Types::Void());
@@ -2187,9 +2154,6 @@ void SemanticUnitBuilder::constructBranch(const ExprAST& expression,
 void SemanticUnitBuilder::constructEnumPattern(
     const ast::MatchArm& arm, sun::types::TypePtr type,
     const sun::types::EnumVariant& variant) {
-  if (!constructionEnabled()) {
-    return;
-  }
   this->type(type);
   program::MatchArm selected;
   selected.kind = program::PatternKind::Variant;
@@ -2202,18 +2166,15 @@ void SemanticUnitBuilder::constructEnumPattern(
     payload.type = this->type(variant.payloadTypes[index]);
     payload.origin = this->origin(binding.location);
     if (!binding.isWildcard) {
-      const auto local = analysisContext().declarationRegistry().getDeclarationId(
-          binding.declaration);
-      const auto& identity =
-          analysisContext().declarationRegistry().getDeclarationRecord(local);
-      BindingDeclarationRecord record;
-      record.name = binding.name;
-      record.owner = this->reserveSemanticDeclaration(identity.owner);
-      record.module = identity.module
-                          ? this->reserveSemanticDeclaration(identity.module)
-                          : DeclarationId{};
+      const auto local =
+          analysisResults().declarationRegistry().getDeclarationId(
+              binding.declaration);
+      auto record = analysisResults()
+                        .declarationRegistry()
+                        .getDeclarationRecord<BindingDeclarationRecord>(local);
+      require(record.type == payload.type,
+              "Pattern output requires its checked binding type");
       record.origins = {payload.origin};
-      record.type = payload.type;
       payload.declaration = this->reserveSemanticDeclaration(local);
       construction_.declarationTypes.emplace(local, payload.type);
       this->defineDeclaration(payload.declaration, record);
@@ -2226,9 +2187,6 @@ void SemanticUnitBuilder::constructEnumPattern(
 void SemanticUnitBuilder::constructTypedPattern(
     const ast::MatchArm& arm, sun::types::TypePtr discriminant,
     sun::types::TypePtr bindingType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   program::MatchArm selected;
   selected.kind = program::PatternKind::Type;
   selected.origin = this->origin(*arm.pattern);
@@ -2239,10 +2197,13 @@ void SemanticUnitBuilder::constructTypedPattern(
          static_cast<const sun::types::EnumType&>(*discriminant)
              .getVariants()) {
       if (std::find(
-              analysisContext().expressionFacts().matchedTags(*arm.body).begin(),
-              analysisContext().expressionFacts().matchedTags(*arm.body).end(),
+              analysisResults()
+                  .expressionFacts()
+                  .matchedTags(*arm.body)
+                  .begin(),
+              analysisResults().expressionFacts().matchedTags(*arm.body).end(),
               variant.value) !=
-          analysisContext().expressionFacts().matchedTags(*arm.body).end()) {
+          analysisResults().expressionFacts().matchedTags(*arm.body).end()) {
         selected.variants.push_back(
             this->reserveSemanticDeclaration(variant.declarationId));
       }
@@ -2253,18 +2214,14 @@ void SemanticUnitBuilder::constructTypedPattern(
   payload.type = selected.bindingType;
   payload.origin = this->origin(binding.location);
   if (!binding.isWildcard) {
-    const auto local = analysisContext().declarationRegistry().getDeclarationId(
+    const auto local = analysisResults().declarationRegistry().getDeclarationId(
         binding.declaration);
-    const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(local);
-    BindingDeclarationRecord record;
-    record.name = binding.name;
-    record.owner = this->reserveSemanticDeclaration(identity.owner);
-    record.module = identity.module
-                        ? this->reserveSemanticDeclaration(identity.module)
-                        : DeclarationId{};
+    auto record = analysisResults()
+                      .declarationRegistry()
+                      .getDeclarationRecord<BindingDeclarationRecord>(local);
+    require(record.type == payload.type,
+            "Pattern output requires its checked binding type");
     record.origins = {payload.origin};
-    record.type = payload.type;
     payload.declaration = this->reserveSemanticDeclaration(local);
     construction_.declarationTypes.emplace(local, payload.type);
     this->defineDeclaration(payload.declaration, record);
@@ -2275,29 +2232,18 @@ void SemanticUnitBuilder::constructTypedPattern(
 
 void SemanticUnitBuilder::beginCatchConstruction(
     const ast::VariableCreationAST& binding, sun::types::TypePtr type) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto local =
-      analysisContext().declarationRegistry().getDeclarationId(binding);
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(local);
-  BindingDeclarationRecord record;
-  record.name = binding.getName();
-  record.type = this->type(type);
-  record.owner = this->reserveSemanticDeclaration(identity.owner);
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
+      analysisResults().declarationRegistry().getDeclarationId(binding);
+  auto record = analysisResults()
+                    .declarationRegistry()
+                    .getDeclarationRecord<BindingDeclarationRecord>(local);
+  require(bool(record.type), "Catch output requires a checked binding type");
   record.origins = {this->origin(binding)};
   construction_.declarationTypes.emplace(local, record.type);
   this->defineDeclaration(this->reserveSemanticDeclaration(local), record);
 }
 
 void SemanticUnitBuilder::constructThrow(const ast::ThrowAST& statement) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto unit = this->type(sun::types::Types::Void());
   const auto source = this->origin(statement);
   const auto value = statement.value ? this->node(*statement.value)
@@ -2309,7 +2255,7 @@ void SemanticUnitBuilder::constructThrow(const ast::ThrowAST& statement) {
   }
   if (operand && operand->getType() == ast::ASTNodeType::VARIABLE_REFERENCE) {
     rethrowBinding = this->reserveSemanticDeclaration(
-        analysisContext().expressionFacts().target(*(operand)));
+        analysisResults().expressionFacts().target(*(operand)));
   }
   construction_.nodes.insert_or_assign(
       &statement, this->buildThrow(unit, program::ValueCategory::Statement,
@@ -2317,15 +2263,12 @@ void SemanticUnitBuilder::constructThrow(const ast::ThrowAST& statement) {
 }
 
 void SemanticUnitBuilder::constructTry(const ast::TryCatchAST& statement) {
-  if (!constructionEnabled()) {
-    return;
-  }
   std::vector<program::Handler> handlers;
   for (const auto& handler : statement.handlers) {
     handlers.push_back(
         {handler.binding
              ? this->reserveSemanticDeclaration(
-                   analysisContext().declarationRegistry().getDeclarationId(
+                   analysisResults().declarationRegistry().getDeclarationId(
                        *(handler.binding)))
              : DeclarationId{},
          this->node(*handler.body)});
@@ -2339,9 +2282,6 @@ void SemanticUnitBuilder::constructTry(const ast::TryCatchAST& statement) {
 
 void SemanticUnitBuilder::constructReturn(const ast::ReturnExprAST& returned,
                                           sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = returned;
   using namespace program;
   const auto source = this->origin(expression);
@@ -2398,19 +2338,21 @@ void SemanticUnitBuilder::constructReturn(const ast::ReturnExprAST& returned,
 
 DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     DeclarationId id) {
-  if (contractOnly_) {
-    analysisContext().declarationRegistry().getDeclarationRecord(id);
-    return id;
-  }
   const bool inserted = construction_.declarations.insert(id).second;
   if (inserted) {
     const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(id);
+        analysisResults().declarationRegistry().getDeclarationRecord(id);
     const auto specialization =
-        analysisContext().programInterface().specializer.getSpecialization(id);
+        analysisResults().programInterface().specializer.getSpecialization(id);
     // Recursive type arguments may refer to this declaration while its
     // specialization metadata is still being constructed.
     this->reserveDeclaration(id);
+    if (identity.owner) {
+      reserveSemanticDeclaration(identity.owner);
+    }
+    if (identity.module) {
+      reserveSemanticDeclaration(identity.module);
+    }
     if (specialization) {
       const auto& selected = *specialization;
       Specialization key;
@@ -2432,7 +2374,7 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     } else {
       this->reserveDeclaration(id);
     }
-    if (analysisContext().declarationRegistry().getSourceKind(id) ==
+    if (analysisResults().declarationRegistry().getSourceKind(id) ==
         semantic_analysis::DeclarationKind::Module) {
       // An imported nested module can retain a canonical parent that is not
       // present in the syntax exposed under the caller's import alias.
@@ -2445,7 +2387,7 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
       record.module = identity.module
                           ? reserveSemanticDeclaration(identity.module)
                           : DeclarationId{};
-      if (const auto* syntax = analysisContext().getDeclarationSyntax(id)) {
+      if (const auto* syntax = analysisResults().getDeclarationSyntax(id)) {
         record.origins = {origin(syntax->getLocation())};
       } else {
         record.definition = DefinitionKind::Imported;
@@ -2456,6 +2398,7 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
 }
 
 void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
+  typeIdDependents_.resize(active().types().size());
   reserveSemanticDeclaration(id);
   const auto& record =
       registry_->getDeclarationRecord<CallableDeclarationRecord>(id);
@@ -2481,6 +2424,21 @@ void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
       retainDeclarationContract(dependency);
     }
   }
+  selectTypeForOutput(record.type);
+  if (record.specialization) {
+    for (auto argument : record.specialization->arguments) {
+      selectTypeForOutput(argument);
+    }
+    if (record.specialization->variadic) {
+      for (auto argument : *record.specialization->variadic) {
+        selectTypeForOutput(argument);
+      }
+    }
+  }
+}
+
+void SemanticUnitBuilder::selectTypeForOutput(TypeId id) {
+  typeIdDependents_.resize(active().types().size());
   std::set<size_t> visited;
   /** Select nominal dependencies only when their callable is needed for output.
    */
@@ -2490,6 +2448,26 @@ void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
     }
     const auto description = type(id);
     if (description.declaration) {
+      switch (registry_->getSourceKind(description.declaration)) {
+        case DeclarationKind::Class:
+          construction_.classes.emplace(description.declaration, id);
+          break;
+        case DeclarationKind::Interface:
+          construction_.interfaces.emplace(description.declaration, id);
+          construction_.interfaceTypes.insert(id.index());
+          break;
+        case DeclarationKind::Enum: {
+          construction_.enums.emplace(description.declaration, id);
+          const auto enumeration = analysisResults().types().findEnum(
+              description.declaration, DeclarationState::Registered);
+          if (!enumeration->hasPayload()) {
+            setEnumRepresentation(id, type(enumeration->getUnderlyingType()));
+          }
+          break;
+        }
+        default:
+          break;
+      }
       reserveSemanticDeclaration(description.declaration);
       ensureImportedDeclaration(description.declaration);
     }
@@ -2509,26 +2487,16 @@ void SemanticUnitBuilder::selectCallableForOutput(DeclarationId id) {
     trackPersistentIdDependencies(id);
     resolvePersistentIds({false, id.index() - 1});
   };
-  selectType(selectType, record.type);
-  if (record.specialization) {
-    for (auto argument : record.specialization->arguments) {
-      selectType(selectType, argument);
-    }
-    if (record.specialization->variadic) {
-      for (auto argument : *record.specialization->variadic) {
-        selectType(selectType, argument);
-      }
-    }
-  }
+  selectType(selectType, id);
 }
 
-void SemanticUnitBuilder::prepareLifetimeParameters(
+void SemanticUnitBuilder::retainLifetimeParameters(
     GenericDeclarationRecord& record, DeclarationId owner) {
   record.lifetimeParameters =
       registry_->getDeclarationRecord(owner).getLifetimeParameters();
   for (auto parameterId : record.getLifetimeParameters()) {
     reserveSemanticDeclaration(parameterId);
-    if (!contractOnly_ && state(parameterId) == RecordState::Complete) {
+    if (state(parameterId) == RecordState::Complete) {
       continue;
     }
     auto& parameter = registry_->getMutableDeclarationRecord(parameterId);
@@ -2537,507 +2505,107 @@ void SemanticUnitBuilder::prepareLifetimeParameters(
   }
 }
 
-void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax,
-                                                       bool imported) {
-  if (!constructionEnabled()) {
-    return;
-  }
-  using namespace program;
-  const auto* expression = &syntax;
-  if (expression->getType() == ast::ASTNodeType::MOON_SCOPE ||
-      expression->getType() == ast::ASTNodeType::MODULE) {
-    const auto localId =
-        analysisContext().declarationRegistry().getDeclarationId(syntax);
-    const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(localId);
-    this->reserveSemanticDeclaration(localId);
-    auto& record = selectDeclaration<ModuleDeclarationRecord>(
-        construction_.modules, localId);
-    record.definition =
-        imported ? DefinitionKind::Imported : DefinitionKind::Data;
-    record.name = identity.name;
-    record.owner = identity.owner
-                       ? this->reserveSemanticDeclaration(identity.owner)
-                       : DeclarationId{};
-    record.module = identity.module
-                        ? this->reserveSemanticDeclaration(identity.module)
-                        : DeclarationId{};
-    record.bundleHash = identity.bundleHash;
-    record.origins.push_back(this->origin(syntax));
-    return;
-  }
-  if (const auto* definition =
-          dynamic_cast<const ast::ClassDefinitionAST*>(expression)) {
-    if (definition->isPartial()) {
-      return;
+void SemanticUnitBuilder::beginDeclarationConstruction(const ExprAST& syntax) {
+  const auto id =
+      analysisResults().declarationRegistry().getDeclarationId(syntax);
+  const auto& prepared =
+      analysisResults().declarationRegistry().getDeclarationRecord(id);
+  reserveSemanticDeclaration(id);
+  if (prepared.getKind() == DeclarationKind::Module) {
+    auto& record =
+        selectDeclaration<ModuleDeclarationRecord>(construction_.modules, id);
+    record.origins.push_back(origin(syntax));
+  } else if (prepared.getTemplate()) {
+    GenericDeclarationRecord* record = nullptr;
+    switch (prepared.getKind()) {
+      case DeclarationKind::Class:
+        record = &selectDeclaration<ClassDeclarationRecord>(
+            construction_.classTemplates, id);
+        break;
+      case DeclarationKind::Interface:
+        record = &selectDeclaration<InterfaceDeclarationRecord>(
+            construction_.interfaceTemplates, id);
+        break;
+      case DeclarationKind::Enum:
+        record = &selectDeclaration<EnumDeclarationRecord>(
+            construction_.enumTemplates, id);
+        break;
+      case DeclarationKind::Function:
+        selectFunctionDeclaration(id);
+        return;
+      default:
+        support::logAndThrowError("Unexpected checked template declaration");
     }
-    if (definition->isGeneric()) {
-      const auto local =
-          analysisContext().declarationRegistry().getDeclarationId(*(definition));
-      const auto& identity =
-          analysisContext().declarationRegistry().getDeclarationRecord(local);
-      this->reserveSemanticDeclaration(local);
-      auto& record = selectDeclaration<ClassDeclarationRecord>(
-          construction_.classTemplates, local);
-      record.name = definition->getName();
-      record.definition = DefinitionKind::Template;
-      record.owner = identity.owner
-                         ? this->reserveSemanticDeclaration(identity.owner)
-                         : DeclarationId{};
-      record.module = identity.module
-                          ? this->reserveSemanticDeclaration(identity.module)
-                          : DeclarationId{};
-      record.bundleHash = identity.bundleHash;
-      record.origins = {this->origin(*definition)};
-      this->prepareLifetimeParameters(record,
-                                      this->reserveSemanticDeclaration(local));
-      record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                          .serialize(*definition)
-                                          .SerializeAsString(),
-                                      {}};
-      for (const auto& method : definition->getMethods()) {
-        if (analysisContext().programInterface().isTemplate(
-                method.function->getProto())) {
-          beginFunctionDeclarationConstruction(
-              analysisContext().declarationRegistry().getDeclarationId(
-                  *method.function));
-        }
-      }
-      if (!imported) {
-        for (const auto& [instance, syntax] :
-             analysisContext().programInterface().specializer.getClassInstances(
-                 analysisContext().declarationRegistry().getDeclarationId(
-                     *(definition)))) {
-          if (syntax->isPrecompiled()) {
-            constructClassDefinition(
-                analysisContext().types()->getClass(instance), syntax.get());
-          }
-        }
-      }
-      return;
+    record->origins = {origin(syntax)};
+    retainLifetimeParameters(*record, id);
+  } else if (const auto* definition =
+                 dynamic_cast<const ast::ClassDefinitionAST*>(&syntax)) {
+    if (!definition->isPartial()) {
+      constructClassDefinition(
+          analysisResults().types().findClass(id, DeclarationState::Registered),
+          definition);
     }
-    const auto selected = analysisContext().lookupClass(definition->getName());
-    constructClassDefinition(selected, definition);
-    return;
+  } else {
+    support::logAndThrowError("Declaration output requires a prepared contract",
+                              syntax.getLocation());
   }
-  if (const auto* definition =
-          dynamic_cast<const ast::InterfaceDefinitionAST*>(expression);
-      definition && definition->isGeneric()) {
-    const auto local =
-        analysisContext().declarationRegistry().getDeclarationId(*(definition));
-    const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(local);
-    auto& record = selectDeclaration<InterfaceDeclarationRecord>(
-        construction_.interfaceTemplates, local);
-    record.name = definition->getName();
-    record.definition = DefinitionKind::Template;
-    record.owner = identity.owner
-                       ? this->reserveSemanticDeclaration(identity.owner)
-                       : DeclarationId{};
-    record.module = identity.module
-                        ? this->reserveSemanticDeclaration(identity.module)
-                        : DeclarationId{};
-    record.bundleHash = identity.bundleHash;
-    record.origins = {this->origin(*definition)};
-    this->prepareLifetimeParameters(record,
-                                    this->reserveSemanticDeclaration(local));
-    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                        .serialize(*definition)
-                                        .SerializeAsString(),
-                                    {}};
-    return;
-  }
-  if (const auto* enumeration =
-          dynamic_cast<const ast::EnumDefinitionAST*>(expression);
-      enumeration && enumeration->isGeneric()) {
-    const auto local =
-        analysisContext().declarationRegistry().getDeclarationId(*(enumeration));
-    const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(local);
-    this->reserveSemanticDeclaration(local);
-    auto& record = selectDeclaration<EnumDeclarationRecord>(
-        construction_.enumTemplates, local);
-    record.name = enumeration->getName();
-    record.definition = DefinitionKind::Template;
-    record.owner = identity.owner
-                       ? this->reserveSemanticDeclaration(identity.owner)
-                       : DeclarationId{};
-    record.module = identity.module
-                        ? this->reserveSemanticDeclaration(identity.module)
-                        : DeclarationId{};
-    record.bundleHash = identity.bundleHash;
-    record.origins = {this->origin(*enumeration)};
-    record.underlyingType = this->type(
-        sun::types::Types::fromString(enumeration->getUnderlyingTypeName()));
-    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                        .serialize(*enumeration)
-                                        .SerializeAsString(),
-                                    {}};
-    return;
-  }
-  if (const auto* function = dynamic_cast<const ast::FunctionAST*>(expression);
-      function &&
-      analysisContext().programInterface().isTemplate(function->getProto())) {
-    if (!function->isExtern() || function->isCExtern()) {
-      beginFunctionDeclarationConstruction(
-          analysisContext().declarationRegistry().getDeclarationId(*function));
-    }
-    return;
-  }
-  support::logAndThrowError(
-      "Unexpected declaration construction request: " + syntax.toString(),
-      syntax.getLocation());
 }
 
-void SemanticUnitBuilder::beginFunctionDeclarationConstruction(
-    DeclarationId localId) {
-  const auto& function = *analysisContext()
-                              .programInterface()
-                              .getDeclarationSyntax<ast::FunctionAST>(localId);
-  const auto owner = registry_->getDeclarationRecord(localId).owner;
-  const bool member =
-      owner && (registry_->getSourceKind(owner) ==
-                    semantic_analysis::DeclarationKind::Class ||
-                registry_->getSourceKind(owner) ==
-                    semantic_analysis::DeclarationKind::Interface);
-  const bool forward = !member && function.isExtern() &&
-                       !function.isCExtern() && !function.isPrecompiled();
-  const auto previousContractOnly = contractOnly_;
-  contractOnly_ = contractOnly_ || !constructionEnabled() || forward;
-  auto restoreContractMode =
-      llvm::make_scope_exit([&] { contractOnly_ = previousContractOnly; });
-  if (construction_.functions.contains(localId)) {
-    if (!contractOnly_) {
-      selectCallableForOutput(localId);
-    }
-    auto& record = mutableDeclaration<FunctionDeclarationRecord>(localId);
-    if (record.externalSymbol.empty() &&
-        analysisContext().declarationRegistry().getPersistentId(localId)) {
-      record.externalSymbol =
-          analysisContext().declarationRegistry().getLinkerSymbol(localId,
-                                                                "function");
-    }
-    return;
+void SemanticUnitBuilder::selectFunctionDeclaration(DeclarationId id) {
+  const auto& record =
+      registry_->getDeclarationRecord<FunctionDeclarationRecord>(id);
+  require(record.type || record.generic,
+          "Function output requires a prepared declaration contract");
+  construction_.functions.insert(id);
+  if (!record.isForwardDeclaration) {
+    selectCallableForOutput(id);
   }
-  using namespace program;
-  const auto& proto = function.getProto();
-  const auto resolved =
-      analysisContext().programInterface().isTemplate(proto)
-          ? CallableInputs{}
-          : analysisContext().programInterface().getCallableSignature(localId);
-  const auto id = this->reserveSemanticDeclaration(localId);
-  auto record =
-      registry_->getDeclarationRecord<FunctionDeclarationRecord>(localId);
-  record.name = proto.getName();
-  record.qualifiedName =
-      analysisContext().programInterface().getDeclarationName(localId);
-  record.visibility = function.getVisibility();
-  record.isForwardDeclaration = forward;
-  record.definition = forward                    ? DefinitionKind::Contract
-                      : function.isCExtern()     ? DefinitionKind::Foreign
-                      : function.isPrecompiled() ? DefinitionKind::Imported
-                                                 : DefinitionKind::Executable;
-  record.origins = {this->origin(function)};
-  if (analysisContext().programInterface().specializer.getSpecialization(
-          localId)) {
-    record.origins.front() = this->origin(function.getLocation(), true);
-    record.origins.front().instance = id;
-  }
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(localId);
-  const auto specialization =
-      analysisContext().programInterface().specializer.getSpecialization(localId);
-  record.bundleHash = identity.bundleHash;
-  const auto* ownerSyntax =
-      identity.owner
-          ? dynamic_cast<const ast::ClassDefinitionAST*>(
-                analysisContext().programInterface().getDeclarationSyntax(
-                    identity.owner))
-          : nullptr;
-  if (ownerSyntax && ownerSyntax->isPrecompiled() && !function.isCExtern() &&
-      !specialization &&
-      !analysisContext().programInterface().specializer.getSpecialization(
-          identity.owner)) {
-    record.definition = DefinitionKind::Imported;
-  }
-  const auto methodOwner =
-      ownerSyntax && ownerSyntax->isPartial() &&
-              analysisContext().getCurrentClass()
-          ? analysisContext().getCurrentClass()->getDeclarationId()
-          : identity.owner;
-  record.owner = methodOwner ? this->reserveSemanticDeclaration(methodOwner)
-                             : DeclarationId{};
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
-  record.externalSymbol =
-      function.isCExtern()                           ? proto.getLinkName()
-      : proto.getName() == "main" && !identity.owner ? "main"
-      : analysisContext().declarationRegistry().getPersistentId(id)
-          ? analysisContext().declarationRegistry().getLinkerSymbol(id,
-                                                                  "function")
-          : std::string{};
-  if (methodOwner &&
-      analysisContext().declarationRegistry().getSourceKind(methodOwner) ==
-          semantic_analysis::DeclarationKind::Class) {
-    for (const auto& member :
-         analysisContext().types()->getClass(methodOwner)->getMethods()) {
-      if (member.declarationId == localId) {
-        record.isInheritedDefault = bool(member.defaultImplementation);
-        break;
-      }
-    }
-  }
-  if (analysisContext().programInterface().isTemplate(proto)) {
-    record.definition = DefinitionKind::Template;
-    record.templateCanThrow = proto.canThrow();
-    record.generic = TemplateRecord{sun::serialization::ASTSerializer()
-                                        .serialize(function)
-                                        .SerializeAsString(),
-                                    {}};
-    this->prepareLifetimeParameters(record, id);
-    registry_->defineDeclaration(localId, record,
-                                 registry_->getDeclarationState(localId));
-    construction_.functions.insert(localId);
-    return;
-  }
-  if (!resolved.returnType) {
-    support::logAndThrowError(
-        "Missing resolved function signature for '" + proto.getName() + "'",
-        function.getLocation());
-  }
-  auto ownerClass =
-      identity.owner &&
-              analysisContext().declarationRegistry().getSourceKind(
-                  identity.owner) == semantic_analysis::DeclarationKind::Class
-          ? analysisContext().types()->getClass(methodOwner)
-          : nullptr;
-  if (ownerClass) {
-    record.owner =
-        this->reserveSemanticDeclaration(ownerClass->getDeclarationId());
-  }
-  auto ownerInterface =
-      identity.owner && analysisContext().declarationRegistry().getSourceKind(
-                            identity.owner) ==
-                            semantic_analysis::DeclarationKind::Interface
-          ? analysisContext().types()->getInterface(identity.owner)
-          : nullptr;
-  if (ownerInterface) {
-    record.definition = DefinitionKind::Contract;
-  }
-  record.isConstMethod = proto.isConstMethod();
-  record.isConstructor =
-      identity.owner &&
-      analysisContext().declarationRegistry().getSourceKind(identity.owner) ==
-          semantic_analysis::DeclarationKind::Class &&
-      proto.getName() == "init";
-  this->prepareLifetimeParameters(record, id);
-  record.lifetimes.results.push_back(
-      this->lifetimeContract(resolved.returnType, id));
-  TypeRecord signature;
-  signature.kind = TypeKind::Function;
-  signature.requiresUnsafe = resolved.isCExtern || proto.isUnsafeMethod();
-  signature.isCVariadic = proto.isCVariadic();
-  signature.canThrow = resolved.canThrow;
-  signature.result = this->type(resolved.returnType);
-  if (ownerClass || ownerInterface) {
-    const auto receiver =
-        analysisContext().declarationRegistry().registerDeclaration(
-            semantic_analysis::DeclarationKind::Parameter, "this", localId,
-            identity.module, {}, {}, "receiver", 0);
-    TypeRecord reference;
-    reference.kind = TypeKind::Reference;
-    reference.element =
-        this->type(ownerClass ? sun::types::TypePtr(ownerClass)
-                              : sun::types::TypePtr(ownerInterface));
-    reference.isMutable = !proto.isConstMethod();
-    ParameterDeclarationRecord parameter;
-    parameter.name = "this";
-    parameter.owner = id;
-    parameter.module = record.module;
-    parameter.type = this->internType(reference);
-    parameter.origins = record.origins;
-    const auto published = this->reserveSemanticDeclaration(receiver);
-    this->defineDeclaration(published, parameter);
-    construction_.declarationTypes.emplace(receiver, parameter.type);
-    record.receiver = published;
-    signature.receiver = parameter.type;
-  }
-  for (size_t i = 0; i < resolved.paramTypes.size(); ++i) {
-    const bool packed = i >= proto.getArgs().size();
-    const auto packIndex = i - proto.getArgs().size();
-    const auto parameterId = packed ? analysisContext()
-                                          .declarationRegistry()
-                                          .getVariadicParameters(proto)
-                                          .at(packIndex)
-                                    : analysisContext()
-                                          .declarationRegistry()
-                                          .getSourceParameters(proto)
-                                          .at(i);
-    ParameterDeclarationRecord parameter;
-    parameter.name = packed ? proto.getVariadicParam().getElementLabel(packIndex)
-                            : proto.getArgs()[i].first;
-    parameter.owner = id;
-    parameter.module = record.module;
-    parameter.type = this->type(resolved.paramTypes.at(i));
-    parameter.lifetimes = this->lifetimeContract(resolved.paramTypes.at(i), id);
-    if (ownerClass && !packed && !proto.getArgs()[i].second.isLambda() &&
-        resolved.paramTypes[i]->isLambda() &&
-        static_cast<const sun::types::LambdaType&>(*resolved.paramTypes[i])
-            .hasRefCaptures()) {
-      parameter.lifetimes.lifetime = {LifetimeKind::Receiver, {}};
-    }
-    record.lifetimes.parameters.push_back(parameter.lifetimes);
-    parameter.origins = record.origins;
-    const auto parameterOutput = this->reserveSemanticDeclaration(parameterId);
-    this->defineDeclaration(parameterOutput, parameter);
-    construction_.declarationTypes.emplace(parameterId, parameter.type);
-    require(record.parameters.at(i) == parameterOutput,
-            "Parameter construction changed its registered identity");
-    signature.parameters.push_back(parameter.type);
-  }
-  record.type = this->internType(signature);
-  if (specialization) {
-    const auto& selected = *specialization;
-    Specialization key;
-    key.origin = this->reserveSemanticDeclaration(selected.source);
-    key.enclosing = selected.enclosing
-                        ? this->reserveSemanticDeclaration(selected.enclosing)
-                        : DeclarationId{};
-    for (const auto& argument : selected.arguments) {
-      key.arguments.push_back(this->type(argument));
-    }
-    if (selected.variadic) {
-      key.variadic.emplace();
-      for (const auto& argument : *selected.variadic) {
-        key.variadic->push_back(this->type(argument));
-      }
-    }
-    record.specialization = key;
-  }
-  registry_->defineDeclaration(localId, record, DeclarationState::Declared);
-  construction_.functions.insert(localId);
-  analysisContext().completeCallablePreparation(localId);
 }
 
 program::LambdaConstruction SemanticUnitBuilder::beginLambdaConstruction(
     DeclarationId local, sun::types::TypePtr type) {
-  const auto& lambda =
-      *analysisContext().programInterface().getDeclarationSyntax<ast::LambdaAST>(
-          local);
-  const auto signature =
-      analysisContext().programInterface().getCallableSignature(local);
-  if (!constructionEnabled()) {
-    bool dependent = type_analysis::mentionsTypeParameter(type);
-    for (const auto& capture : signature.captures) {
-      dependent =
-          dependent || type_analysis::mentionsTypeParameter(capture.type);
-    }
-    if (dependent) {
-      return {};
-    }
-  }
-  const auto previousContractOnly = contractOnly_;
-  contractOnly_ = contractOnly_ || !constructionEnabled();
-  auto restoreContractMode =
-      llvm::make_scope_exit([&] { contractOnly_ = previousContractOnly; });
-  const auto id = this->reserveSemanticDeclaration(local);
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(local);
+  const auto& lambda = *analysisResults().getDeclarationSyntax(local);
+  reserveSemanticDeclaration(local);
   auto& record = selectDeclaration<LambdaDeclarationRecord>(
       construction_.functions, local);
-  record.name = lambda.getProto().getName();
-  record.qualifiedName = signature.qualifiedName;
-  record.type = this->type(type);
-  record.definition = DefinitionKind::Executable;
-  record.owner = identity.owner
-                     ? this->reserveSemanticDeclaration(identity.owner)
-                     : DeclarationId{};
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
-  record.origins = {this->origin(lambda)};
-  record.externalSymbol =
-      analysisContext().programInterface().declarationRegistry.getLinkerSymbol(
-          id, "lambda");
-  this->prepareLifetimeParameters(record, id);
-  record.lifetimes.results.push_back(
-      this->lifetimeContract(signature.returnType, id));
-  std::vector<program::ResolvedCapture> captures;
-  for (const auto& capture : signature.captures) {
-    const auto mode =
-        capture.kind == CaptureKind::Owned ? program::CaptureMode::Move
-        : capture.kind == CaptureKind::Borrow
-            ? (capture.isConst ? program::CaptureMode::Borrow
-                               : program::CaptureMode::BorrowMutable)
-            : program::CaptureMode::Copy;
-    const auto source =
-        contractOnly_ ? SemanticNodeId{}
-        : capture.kind == CaptureKind::Borrow
-            ? this->place(capture.declarationId, this->origin(lambda))
-            : this->storage(capture.declarationId, this->origin(lambda));
-    captures.push_back({this->reserveSemanticDeclaration(capture.declarationId),
-                        this->type(capture.type), source, mode,
-                        capture.isConst});
+  require(bool(record.type),
+          "Lambda output requires a prepared declaration type");
+  record.origins = {origin(lambda)};
+  selectTypeForOutput(record.type);
+  retainLifetimeParameters(record, local);
+  std::vector<ResolvedCapture> captures;
+  for (const auto& capture : record.captures) {
+    const bool borrow = capture.mode == CaptureMode::Borrow ||
+                        capture.mode == CaptureMode::BorrowMutable;
+    captures.push_back(
+        {reserveSemanticDeclaration(capture.declaration),
+         borrow ? this->type(capture.type).element : capture.type,
+         borrow ? place(capture.declaration, record.origins.front())
+                : storage(capture.declaration, record.origins.front()),
+         capture.mode, capture.isConst});
   }
-  DeclarationId environment;
-  if (!contractOnly_ && !captures.empty()) {
-    environment = this->reserveSemanticDeclaration(
-        analysisContext().declarationRegistry().registerDeclaration(
-            DeclarationKind::Variable, "lambda.environment", identity.owner,
-            identity.module, {}, local, "environment"));
-  }
-  LambdaConstruction pending;
-  if (contractOnly_) {
-    for (const auto& capture : captures) {
-      auto captureType = capture.type;
-      if (capture.mode == CaptureMode::Borrow ||
-          capture.mode == CaptureMode::BorrowMutable) {
-        TypeRecord reference;
-        reference.kind = TypeKind::Reference;
-        reference.element = capture.type;
-        reference.isMutable = capture.mode == CaptureMode::BorrowMutable;
-        captureType = internType(reference);
-      }
-      record.captures.push_back(
-          {capture.declaration, captureType, capture.isConst, capture.mode});
-    }
-  } else {
-    pending = this->beginLambdaConstruction(id, record, captures, environment);
-  }
-  for (size_t i = 0; i < signature.paramTypes.size(); ++i) {
-    const auto parameterId = analysisContext()
-                                 .declarationRegistry()
-                                 .getSourceParameters(lambda.getProto())
-                                 .at(i);
-    ParameterDeclarationRecord parameter;
-    parameter.name = lambda.getProto().getArgs()[i].first;
-    parameter.owner = id;
-    parameter.module = record.module;
-    parameter.type = this->type(signature.paramTypes[i]);
+  const auto environment =
+      captures.empty()
+          ? DeclarationId{}
+          : analysisResults().generatedStorage.at({local, "environment"});
+  record.captures.clear();
+  const auto pending =
+      beginLambdaConstruction(local, record, captures, environment);
+  for (auto parameterId : record.parameters) {
+    auto parameter =
+        analysisResults()
+            .declarationRegistry()
+            .getDeclarationRecord<ParameterDeclarationRecord>(parameterId);
     parameter.origins = record.origins;
-    parameter.lifetimes = this->lifetimeContract(signature.paramTypes[i], id);
-    record.lifetimes.parameters.push_back(parameter.lifetimes);
-    const auto published = this->reserveSemanticDeclaration(parameterId);
-    this->defineDeclaration(published, parameter);
+    defineDeclaration(reserveSemanticDeclaration(parameterId), parameter);
     construction_.declarationTypes.emplace(parameterId, parameter.type);
-    require(record.parameters.at(i) == published,
-            "Lambda parameter construction changed its registered identity");
   }
-  analysisContext().completeCallablePreparation(local);
-  analysisContext().declarationRegistry().setDeclarationState(
-      local, semantic_analysis::DeclarationState::Declared);
-  if (!contractOnly_) {
-    construction_.activeFunctions.push_back(local);
-  }
+  construction_.activeFunctions.push_back(local);
   return pending;
 }
 
 void SemanticUnitBuilder::finishLambdaConstruction(
     const ast::LambdaAST& lambda, const program::LambdaConstruction& pending) {
-  if (!constructionEnabled()) {
-    return;
-  }
   auto& record =
       mutableDeclaration<LambdaDeclarationRecord>(pending.declaration);
   const auto value = this->finishLambdaConstruction(
@@ -3049,9 +2617,6 @@ void SemanticUnitBuilder::finishLambdaConstruction(
 void SemanticUnitBuilder::constructBoundMethod(
     const ast::MemberAccessAST& member, const sun::types::ClassMethod& method,
     sun::types::TypePtr type) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto& function = semanticFunction(method.declarationId);
   const auto signature = this->type(function.type);
@@ -3070,269 +2635,127 @@ void SemanticUnitBuilder::constructBoundMethod(
   construction_.nodes.insert_or_assign(&member, closure);
 }
 
-DeclarationId SemanticUnitBuilder::semanticReceiver(
-    const ast::FunctionAST& function) const {
-  if (!constructionEnabled()) {
-    return {};
-  }
-  return static_cast<const FunctionDeclarationRecord&>(
-             registry_->getSourceDeclaration(function))
-      .receiver;
-}
-
 void SemanticUnitBuilder::beginFunctionConstruction(
     const ast::FunctionAST& function) {
-  if (!constructionEnabled() || function.isPrecompiled() ||
-      function.isExtern()) {
+  if (function.isPrecompiled() || function.isExtern()) {
     return;
   }
   const auto id =
-      analysisContext().declarationRegistry().getDeclarationId(function);
-  if (construction_.functions.contains(id) &&
-      registry_->getDeclarationRecord<FunctionDeclarationRecord>(id)
-              .definition == DefinitionKind::Imported) {
+      analysisResults().declarationRegistry().getDeclarationId(function);
+  if (registry_->getDeclarationRecord<FunctionDeclarationRecord>(id)
+          .definition == DefinitionKind::Imported) {
     return;
   }
   selectCallableForOutput(id);
   construction_.activeFunctions.push_back(id);
   construction_.currentInstance =
-      analysisContext().programInterface().specializer.getSpecialization(id)
+      analysisResults().programInterface().specializer.getSpecialization(id)
           ? id
           : DeclarationId{};
 }
 
 void SemanticUnitBuilder::constructInterfaceDefinition(
     sun::types::TypePtr type, const ast::InterfaceDefinitionAST& definition) {
-  if (!constructionEnabled() || type_analysis::mentionsTypeParameter(type)) {
+  if (type_analysis::mentionsTypeParameter(type)) {
     return;
   }
-  using namespace program;
   const auto& selected = static_cast<const sun::types::InterfaceType&>(*type);
-  const auto local = selected.getDeclarationId();
-  if (!construction_.completedInterfaces.insert(local).second) {
+  const auto id = selected.getDeclarationId();
+  if (!construction_.completedInterfaces.insert(id).second) {
     return;
   }
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(local);
-  const auto specialization =
-      analysisContext().programInterface().specializer.getSpecialization(local);
-  const auto owner = this->reserveSemanticDeclaration(local);
-  InterfaceDeclarationRecord record;
-  record.name = definition.getName();
-  record.type = this->type(type);
-  record.owner = identity.owner
-                     ? this->reserveSemanticDeclaration(identity.owner)
-                     : DeclarationId{};
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
-  record.bundleHash = identity.bundleHash;
-  record.origins = {this->origin(definition)};
-  if (specialization) {
-    const auto& instance = *specialization;
-    Specialization key;
-    key.origin = this->reserveSemanticDeclaration(instance.source);
-    key.enclosing = instance.enclosing
-                        ? this->reserveSemanticDeclaration(instance.enclosing)
-                        : DeclarationId{};
-    for (const auto& argument : instance.arguments) {
-      key.arguments.push_back(this->type(argument));
-    }
-    record.specialization = key;
-    record.origins.front().instance = owner;
+  auto record = analysisResults()
+                    .declarationRegistry()
+                    .getDeclarationRecord<InterfaceDeclarationRecord>(id);
+  record.origins = {origin(definition)};
+  if (record.specialization) {
+    record.origins.front().instance = id;
   }
-  this->prepareLifetimeParameters(record, owner);
-  for (const auto& field : selected.getFields()) {
-    record.fields.push_back(
-        this->reserveSemanticDeclaration(field.declarationId));
-    if (analysisContext()
-            .declarationRegistry()
-            .getDeclarationRecord(field.declarationId)
-            .owner != local) {
+  this->type(type);
+  retainLifetimeParameters(record, id);
+  for (auto field : record.fields) {
+    auto member = analysisResults()
+                      .declarationRegistry()
+                      .getDeclarationRecord<FieldDeclarationRecord>(field);
+    reserveSemanticDeclaration(field);
+    if (member.owner != id || state(field) == RecordState::Complete) {
       continue;
     }
-    FieldDeclarationRecord requirement;
-    requirement.name = field.name;
-    requirement.type = this->type(field.type);
-    requirement.owner = owner;
-    requirement.module = record.module;
-    requirement.origins = record.origins;
-    requirement.lifetimes = this->lifetimeContract(field.type, owner);
-    this->defineDeclaration(
-        this->reserveSemanticDeclaration(field.declarationId), requirement);
+    member.origins = record.origins;
+    defineDeclaration(field, member);
   }
-  this->defineDeclaration(owner, record);
+  defineDeclaration(reserveSemanticDeclaration(id), record);
   for (const auto& member : selected.getMethods()) {
-    if (analysisContext()
-            .declarationRegistry()
-            .getDeclarationRecord(member.declarationId)
-            .owner != local) {
-      continue;
-    }
-    const auto* function = dynamic_cast<const ast::FunctionAST*>(
-        analysisContext().programInterface().getDeclarationSyntax(
-            member.declarationId));
-    if (!function) {
-      support::logAndThrowError(
-          "Interface method has no prepared source signature",
-          definition.getLocation());
-    }
-    beginFunctionDeclarationConstruction(
-        analysisContext().declarationRegistry().getDeclarationId(*function));
+    selectFunctionDeclaration(member.declarationId);
   }
 }
 
 void SemanticUnitBuilder::constructClassDefinition(
     sun::types::TypePtr type, const ast::ClassDefinitionAST* definition) {
-  if (!constructionEnabled() || type_analysis::mentionsTypeParameter(type)) {
+  if (type_analysis::mentionsTypeParameter(type)) {
     return;
   }
   const auto& selected = static_cast<const sun::types::ClassType&>(*type);
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(
-          selected.getDeclarationId());
-  const auto specialization =
-      analysisContext().programInterface().specializer.getSpecialization(
-          selected.getDeclarationId());
-  const auto local = selected.getDeclarationId();
-  const bool entered = construction_.completingImports.insert(local).second;
-  auto restoreCompletion = llvm::make_scope_exit([&] {
-    if (entered) {
-      construction_.completingImports.erase(local);
-    }
-  });
-  /** Retain method signatures, including defaults added after initial
-   * collection.
-   */
-  auto constructMethodSignatures = [&] {
-    if (!definition) {
-      return;
-    }
-    for (const auto& method : definition->getMethods()) {
-      const auto& proto = method.function->getProto();
-      beginFunctionDeclarationConstruction(
-          analysisContext().declarationRegistry().getDeclarationId(
-              *method.function));
-      if (definition->isPrecompiled() &&
-          !analysisContext().programInterface().isTemplate(proto)) {
-        semanticFunction(analysisContext().declarationRegistry().getDeclarationId(
-                             *(method.function)))
-            .definition = DefinitionKind::Imported;
-      }
-    }
-  };
-  if (auto found =
-          construction_.classDefinitions.find(selected.getDeclarationId());
-      found != construction_.classDefinitions.end()) {
-    constructMethodSignatures();
+  const auto id = selected.getDeclarationId();
+  if (!construction_.classDefinitions.insert(id).second) {
     return;
   }
-  auto& record = mutableDeclaration<ClassDeclarationRecord>(local);
-  record.type = this->type(type);
-  record.isException = selected.isException();
-  if (record.isException) {
-    for (const auto& field : selected.getFields()) {
-      record.exceptionFieldSignature +=
-          ":" + field.name + ":" + field.type->toString();
-    }
+  auto& record = mutableDeclaration<ClassDeclarationRecord>(id);
+  const auto* syntax = analysisResults().getDeclarationSyntax(
+      record.specialization ? record.specialization->origin : id);
+  if (syntax) {
+    record.origins = {origin(*syntax)};
   }
-  if (selected.getExceptionParent()) {
-    record.exceptionParent = this->type(selected.getExceptionParent());
+  if (record.specialization && !record.origins.empty()) {
+    record.origins.front().instance = id;
   }
-  record.destructor =
-      selected.getDeinitializer()
-          ? this->reserveSemanticDeclaration(selected.getDeinitializer())
-          : DeclarationId{};
-  record.name = identity.name;
-  record.owner = identity.owner
-                     ? this->reserveSemanticDeclaration(identity.owner)
-                     : DeclarationId{};
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
-  const auto* syntax =
-      analysisContext().programInterface().getDeclarationSyntax(local);
-  if (specialization) {
-    const auto& instance = *specialization;
-    syntax = analysisContext().programInterface().getDeclarationSyntax(
-        instance.source);
-    Specialization key;
-    key.origin = this->reserveSemanticDeclaration(instance.source);
-    key.enclosing = instance.enclosing
-                        ? this->reserveSemanticDeclaration(instance.enclosing)
-                        : DeclarationId{};
-    for (const auto& argument : instance.arguments) {
-      key.arguments.push_back(this->type(argument));
-    }
-    record.specialization = key;
-  }
-  record.origins = {this->origin(*syntax)};
-  record.bundleHash = identity.bundleHash;
-  const auto owner =
-      this->reserveSemanticDeclaration(selected.getDeclarationId());
-  if (specialization) {
-    record.origins.front().instance = owner;
-  }
-  this->prepareLifetimeParameters(record, owner);
-  for (const auto& field : selected.getFields()) {
-    record.fields.push_back(
-        this->reserveSemanticDeclaration(field.declarationId));
-  }
-  construction_.classDefinitions.insert(local);
-  for (const auto& field : selected.getFields()) {
-    FieldDeclarationRecord member;
-    member.name = field.name;
-    member.type = this->type(field.type);
-    member.owner = owner;
-    member.module = record.module;
+  this->type(type);
+  reserveSemanticDeclaration(id);
+  retainLifetimeParameters(record, id);
+  for (auto field : record.fields) {
+    auto member = analysisResults()
+                      .declarationRegistry()
+                      .getDeclarationRecord<FieldDeclarationRecord>(field);
     member.origins = record.origins;
-    member.lifetimes = this->lifetimeContract(field.type, owner);
-    this->defineDeclaration(
-        this->reserveSemanticDeclaration(field.declarationId), member);
+    defineDeclaration(reserveSemanticDeclaration(field), member);
   }
-  constructMethodSignatures();
+  if (definition) {
+    for (const auto& method : definition->getMethods()) {
+      selectFunctionDeclaration(
+          analysisResults().declarationRegistry().getDeclarationId(
+              *method.function));
+    }
+  }
 }
 
 void SemanticUnitBuilder::constructTypeDeclaration(
     const ast::DeclareTypeAST& declaration, sun::types::TypePtr type) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto selected = this->type(type);
   if (!declaration.hasAlias()) {
     return;
   }
   const auto local =
-      analysisContext().declarationRegistry().getDeclarationId(declaration);
+      analysisResults().declarationRegistry().getDeclarationId(declaration);
   const auto id = this->reserveSemanticDeclaration(local);
   if (this->state(id) == program::RecordState::Complete) {
     return;
   }
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(local);
-  AliasDeclarationRecord record;
-  record.name = declaration.getAliasName();
-  record.type = selected;
-  record.owner = identity.owner
-                     ? this->reserveSemanticDeclaration(identity.owner)
-                     : DeclarationId{};
-  record.module = identity.module
-                      ? this->reserveSemanticDeclaration(identity.module)
-                      : DeclarationId{};
-  record.bundleHash = identity.bundleHash;
+  auto record = analysisResults()
+                    .declarationRegistry()
+                    .getDeclarationRecord<AliasDeclarationRecord>(local);
+  require(record.type == selected,
+          "Alias output requires its checked target type");
   record.origins = {this->origin(declaration)};
   this->defineDeclaration(id, record);
 }
 
 void SemanticUnitBuilder::constructEnumDefinition(sun::types::TypePtr type) {
-  if (constructionEnabled()) {
-    completeEnum(type);
-  }
+  completeEnum(type);
 }
 
 void SemanticUnitBuilder::finishFunctionConstruction(
     const ast::FunctionAST& function) {
-  if (!constructionEnabled() || function.isPrecompiled() ||
+  if (function.isPrecompiled() ||
       (function.isExtern() && !function.isCExtern())) {
     return;
   }
@@ -3341,11 +2764,11 @@ void SemanticUnitBuilder::finishFunctionConstruction(
 
   if (!construction_.activeFunctions.empty() &&
       construction_.activeFunctions.back() ==
-          analysisContext().declarationRegistry().getDeclarationId(function)) {
+          analysisResults().declarationRegistry().getDeclarationId(function)) {
     construction_.activeFunctions.pop_back();
   }
   auto& record = semanticFunction(
-      analysisContext().declarationRegistry().getDeclarationId(function));
+      analysisResults().declarationRegistry().getDeclarationId(function));
   if (record.definition == DefinitionKind::Template ||
       record.definition == DefinitionKind::Imported) {
     return;
@@ -3354,7 +2777,7 @@ void SemanticUnitBuilder::finishFunctionConstruction(
   if (record.definition == DefinitionKind::Foreign) {
     this->defineDeclaration(
         this->reserveSemanticDeclaration(
-            analysisContext().declarationRegistry().getDeclarationId(function)),
+            analysisResults().declarationRegistry().getDeclarationId(function)),
         record);
     return;
   }
@@ -3372,7 +2795,7 @@ void SemanticUnitBuilder::finishFunctionConstruction(
   }
   this->finishFunctionConstruction(
       this->reserveSemanticDeclaration(
-          analysisContext().declarationRegistry().getDeclarationId(function)),
+          analysisResults().declarationRegistry().getDeclarationId(function)),
       record, body);
 }
 
@@ -3586,26 +3009,8 @@ program::SemanticNodeId SemanticUnitBuilder::argument(
   if ((conversion == program::ConversionKind::Borrow ||
        conversion == program::ConversionKind::BorrowMutable) &&
       sourceType != type.element) {
-    sun::types::TypePtr from, to;
-    for (const auto& [id, published] : construction_.classes) {
-      if (published == sourceType) {
-        from = (*analysisContext().types()).getClass(id);
-      }
-      if (published == type.element) {
-        to = (*analysisContext().types()).getClass(id);
-      }
-    }
-    for (const auto& [id, published] : construction_.enums) {
-      if (published == sourceType) {
-        from = (*analysisContext().types()).getEnum(id);
-      }
-      if (published == type.element) {
-        to = (*analysisContext().types()).getEnum(id);
-      }
-    }
-    if (!from || !to ||
-        !sun::types::referenceParameterAccepts(
-            sun::types::ReferenceType(to, type.isMutable), from)) {
+    if (!analysisResults().nominalBorrows.contains(
+            {sourceType.index(), type.element.index()})) {
       support::logAndThrowError(
           "Nominal borrow lacks compatible library metadata: " +
               this->type(sourceType).name + " -> " +
@@ -3684,6 +3089,12 @@ program::SemanticNodeId SemanticUnitBuilder::arithmetic(
 program::SemanticNodeId SemanticUnitBuilder::storage(
     DeclarationId target, program::SourceOrigin source) {
   ensureImportedDeclaration(target);
+  if (!construction_.declarationTypes.contains(target)) {
+    const auto type = registry_->getDeclarationRecord(target).getType();
+    require(bool(type),
+            "Storage construction requires a prepared declaration type");
+    construction_.declarationTypes.emplace(target, type);
+  }
   return this->storage(reserveSemanticDeclaration(target),
                        construction_.declarationTypes.at(target), source);
 }
@@ -3701,9 +3112,6 @@ program::SemanticNodeId SemanticUnitBuilder::place(
 
 void SemanticUnitBuilder::constructValue(const ast::ArrayLiteralAST& array,
                                          sun::types::TypePtr resolved) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto type = this->type(resolved);
   const auto element = this->arraySlot(type);
@@ -3720,9 +3128,6 @@ void SemanticUnitBuilder::constructValue(const ast::ArrayLiteralAST& array,
 void SemanticUnitBuilder::constructClassIndex(
     const ast::IndexAST& index, const sun::types::ClassMethod& getter,
     sun::types::TypePtr resultType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(index);
   SemanticNodeId receiver;
@@ -3822,9 +3227,6 @@ void SemanticUnitBuilder::constructClassIndex(
 
 void SemanticUnitBuilder::constructIndex(const ast::IndexAST& index,
                                          sun::types::TypePtr resolved) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (index.hasSlices()) {
     support::logAndThrowError(
         "Array slicing (a:b) not yet implemented - use single indices",
@@ -3872,9 +3274,6 @@ void SemanticUnitBuilder::constructIndex(const ast::IndexAST& index,
 
 void SemanticUnitBuilder::constructIndexedAssignment(
     const ast::IndexedAssignmentAST& assignment, DeclarationId setter) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   if (setter) {
     if (static_cast<const ast::IndexAST&>(*assignment.getTarget())
@@ -3914,9 +3313,6 @@ void SemanticUnitBuilder::constructIndexedAssignment(
 void SemanticUnitBuilder::constructArrayQuery(
     const ast::CallExprAST& call, const ast::MemberAccessAST& member,
     sun::types::TypePtr arrayType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto source = this->origin(call);
   const auto integer = this->type(sun::types::Types::Int64());
   const auto array = this->node(*member.getObject());
@@ -3934,9 +3330,6 @@ void SemanticUnitBuilder::constructArrayQuery(
 }
 
 void SemanticUnitBuilder::constructValue(const ast::BoolLiteralAST& literal) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&literal)) {
     return;
   }
@@ -3946,9 +3339,6 @@ void SemanticUnitBuilder::constructValue(const ast::BoolLiteralAST& literal) {
 }
 
 void SemanticUnitBuilder::constructValue(const ast::NullLiteralAST& literal) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&literal)) {
     return;
   }
@@ -3962,9 +3352,6 @@ void SemanticUnitBuilder::constructValue(const ast::NullLiteralAST& literal) {
 }
 
 void SemanticUnitBuilder::constructValue(const ast::StringLiteralAST& literal) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&literal)) {
     return;
   }
@@ -3981,9 +3368,6 @@ void SemanticUnitBuilder::constructValue(const ast::StringLiteralAST& literal) {
 }
 
 void SemanticUnitBuilder::constructValue(const ast::CharLiteralAST& literal) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&literal)) {
     return;
   }
@@ -3996,9 +3380,6 @@ void SemanticUnitBuilder::constructValue(const ast::CharLiteralAST& literal) {
 
 void SemanticUnitBuilder::constructLiteral(const ast::NumberExprAST& literal,
                                            sun::types::TypePtr resolvedType) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto selectedType = this->type(resolvedType);
   this->origin(literal);
   if (auto found = construction_.nodes.find(&literal);
@@ -4036,9 +3417,6 @@ void SemanticUnitBuilder::constructLiteral(const ast::NumberExprAST& literal,
 void SemanticUnitBuilder::constructEnumValue(const ast::ExprAST& expression,
                                              sun::types::TypePtr type,
                                              uint64_t bits) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (!construction_.nodes.contains(&expression)) {
     const auto selected = this->type(type);
     if (static_cast<const sun::types::EnumType&>(*type).hasPayload()) {
@@ -4063,9 +3441,6 @@ void SemanticUnitBuilder::constructEnumValue(const ast::ExprAST& expression,
 void SemanticUnitBuilder::constructField(const ast::ExprAST& expression,
                                          const ast::ExprAST& object,
                                          const sun::types::ClassField& field) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const auto source = this->origin(expression);
   program::SemanticNodeId base;
   this->completeClassIndex(object);
@@ -4110,9 +3485,6 @@ void SemanticUnitBuilder::constructField(const ast::ExprAST& expression,
 
 void SemanticUnitBuilder::constructFieldInitialization(
     const ast::MemberAssignmentAST& assignment, bool startsLife) {
-  if (!constructionEnabled()) {
-    return;
-  }
   this->resolveFieldInitialization(construction_.nodes.at(&assignment),
                                    startsLife);
 }
@@ -4120,9 +3492,6 @@ void SemanticUnitBuilder::constructFieldInitialization(
 void SemanticUnitBuilder::constructFieldStore(
     const ast::MemberAssignmentAST& assignment,
     const sun::types::ClassField& field) {
-  if (!constructionEnabled()) {
-    return;
-  }
   constructField(assignment, *assignment.getObject(), field);
   const auto source = this->origin(assignment);
   const auto value =
@@ -4138,9 +3507,6 @@ void SemanticUnitBuilder::constructFieldStore(
 void SemanticUnitBuilder::constructStructLiteral(
     const ast::StructLiteralAST& literal, sun::types::TypePtr type,
     const std::vector<const sun::types::ClassField*>& fields) {
-  if (!constructionEnabled()) {
-    return;
-  }
   program::ResolvedConstruction value{this->type(type), this->origin(literal)};
   for (size_t index = 0; index < fields.size(); ++index) {
     value.fields.push_back(
@@ -4153,12 +3519,8 @@ void SemanticUnitBuilder::constructStructLiteral(
 }
 
 void SemanticUnitBuilder::constructClass(
-    const ast::ExprAST& call,
-    const std::vector<std::unique_ptr<ast::ExprAST>>& arguments,
+    const ast::ExprAST& call, const std::vector<const ast::ExprAST*>& arguments,
     sun::types::TypePtr type, DeclarationId constructor) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&call)) {
     return;
   }
@@ -4198,9 +3560,6 @@ void SemanticUnitBuilder::constructClass(
 void SemanticUnitBuilder::constructEnum(
     const ast::CallExprAST& call, sun::types::TypePtr type,
     const sun::types::EnumVariant& variant) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (construction_.nodes.contains(&call) ||
       construction_.places.contains(&call)) {
     return;
@@ -4217,14 +3576,13 @@ void SemanticUnitBuilder::constructEnum(
 
 void SemanticUnitBuilder::constructRead(const ExprAST& expression,
                                         DeclarationId target) {
-  if (!constructionEnabled()) {
-    return;
-  }
 
   using namespace program;
   const auto source = this->origin(expression);
   ensureImportedDeclaration(target);
-  if (construction_.functions.contains(target)) {
+  if (dynamic_cast<const CallableDeclarationRecord*>(
+          &registry_->getDeclarationRecord(target))) {
+    semanticFunction(target);
     construction_.functionValues.insert_or_assign(&expression, target);
     return;
   }
@@ -4236,9 +3594,6 @@ void SemanticUnitBuilder::constructRead(const ExprAST& expression,
 void SemanticUnitBuilder::constructValue(const ast::BinaryExprAST& binary,
                                          sun::types::TypePtr resultType,
                                          bool unsignedOperation) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = binary;
   using namespace program;
   const auto source = this->origin(expression);
@@ -4351,9 +3706,6 @@ void SemanticUnitBuilder::constructValue(const ast::BinaryExprAST& binary,
 }
 
 void SemanticUnitBuilder::constructValue(const ast::UnaryExprAST& unary) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = unary;
   using namespace program;
   const auto source = this->origin(expression);
@@ -4385,41 +3737,24 @@ void SemanticUnitBuilder::constructValue(const ast::UnaryExprAST& unary) {
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
-void SemanticUnitBuilder::beginVariableDeclarationConstruction(
-    const ast::VariableCreationAST& variable,
-    sun::types::TypePtr resolvedType) {
-  if (!constructionEnabled()) {
-    return;
-  }
-  const auto localId =
-      analysisContext().declarationRegistry().getDeclarationId(variable);
-  if (construction_.declarationTypes.contains(localId)) {
-    return;
-  }
-  auto record = resolveSemanticVariable(variable, resolvedType);
-  auto& canonical = mutableDeclaration<VariableDeclarationRecord>(localId);
-  record.persistentId = canonical.persistentId;
-  record.bundleHash = canonical.bundleHash;
-  canonical = std::move(record);
-  construction_.declarationTypes.emplace(localId, canonical.type);
-}
-
 void SemanticUnitBuilder::constructVariable(
-    const ast::VariableCreationAST& variable,
-    sun::types::TypePtr resolvedType) {
-  if (!constructionEnabled()) {
-    return;
-  }
+    const ast::VariableCreationAST& variable) {
   const auto source = origin(variable);
   const auto localId =
-      analysisContext().declarationRegistry().getDeclarationId(variable);
+      analysisResults().declarationRegistry().getDeclarationId(variable);
   if ((variable.isPrecompiled() || variable.isCExtern()) &&
       this->state(reserveSemanticDeclaration(localId)) ==
           program::RecordState::Complete) {
     return;
   }
-  beginVariableDeclarationConstruction(variable, resolvedType);
-  auto record = mutableDeclaration<VariableDeclarationRecord>(localId);
+  auto record = analysisResults()
+                    .declarationRegistry()
+                    .getDeclarationRecord<VariableDeclarationRecord>(localId);
+  require(bool(record.type),
+          "Variable output requires a prepared declaration type");
+  record.origins = {source};
+  selectTypeForOutput(record.type);
+  construction_.declarationTypes.emplace(localId, record.type);
   const auto id = reserveSemanticDeclaration(localId);
   if (variable.isPrecompiled() || variable.isCExtern()) {
     this->defineDeclaration(id, record);
@@ -4438,74 +3773,19 @@ void SemanticUnitBuilder::constructVariable(
 
 bool SemanticUnitBuilder::isGlobalVariable(DeclarationId id) const {
   const auto owner =
-      analysisContext().declarationRegistry().getDeclarationRecord(id).owner;
-  return !owner || analysisContext().declarationRegistry().getSourceKind(owner) ==
-                       DeclarationKind::Module;
-}
-
-VariableDeclarationRecord SemanticUnitBuilder::resolveSemanticVariable(
-    const ast::VariableCreationAST& variable,
-    sun::types::TypePtr resolvedType) {
-  using namespace program;
-  const auto localId =
-      analysisContext().declarationRegistry().getDeclarationId(variable);
-  const auto source = origin(variable);
-  VariableDeclarationRecord record;
-  record.name = variable.getName();
-  record.isConst = variable.isConst();
-  const auto owner =
-      analysisContext().declarationRegistry().getDeclarationRecord(localId).owner;
-  const bool global = isGlobalVariable(localId);
-  if (global && resolvedType->isEnum() &&
-      static_cast<const sun::types::EnumType&>(*resolvedType).hasPayload()) {
-    support::logAndThrowError(
-        "Global variables of payload-carrying enum types are not yet supported",
-        variable.getLocation());
-  }
-  record.owner =
-      owner ? this->reserveSemanticDeclaration(owner) : DeclarationId{};
-  const auto module = analysisContext()
-                          .declarationRegistry()
-                          .getDeclarationRecord(localId)
-                          .module;
-  record.module =
-      module ? this->reserveSemanticDeclaration(module) : DeclarationId{};
-  record.type = this->type(resolvedType);
-  if (!global && (!resolvedType->isLambda() || variable.getTypeAnnotation())) {
-    record.lifetimes = this->lifetimeContract(resolvedType, owner);
-  }
-  record.origins = {source};
-  const auto id = this->reserveSemanticDeclaration(localId);
-  if (global) {
-    record.externalSymbol =
-        analysisContext().programInterface().declarationRegistry.getLinkerSymbol(
-            id, "global");
-  }
-  if (variable.isPrecompiled() || variable.isCExtern()) {
-    record.definition = variable.isCExtern() ? DefinitionKind::Foreign
-                                             : DefinitionKind::Imported;
-    if (variable.isCExtern()) {
-      record.externalSymbol = variable.getLinkName();
-    }
-    record.bundleHash = analysisContext()
-                            .declarationRegistry()
-                            .getDeclarationRecord(localId)
-                            .bundleHash;
-  }
-  return record;
+      analysisResults().declarationRegistry().getDeclarationRecord(id).owner;
+  return !owner || analysisResults().declarationRegistry().getSourceKind(
+                       owner) == DeclarationKind::Module;
 }
 
 void SemanticUnitBuilder::constructReference(
     const ast::ReferenceCreationAST& reference, sun::types::TypePtr type) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(reference);
   const auto localId =
-      analysisContext().declarationRegistry().getDeclarationId(reference);
+      analysisResults().declarationRegistry().getDeclarationId(reference);
   const auto& selected =
-      analysisContext().declarationRegistry().getDeclarationRecord(localId);
+      analysisResults().declarationRegistry().getDeclarationRecord(localId);
   VariableDeclarationRecord record;
   record.name = reference.getName();
   record.owner = this->reserveSemanticDeclaration(selected.owner);
@@ -4528,13 +3808,12 @@ void SemanticUnitBuilder::constructReference(
 void SemanticUnitBuilder::constructGlobalInitialization(
     const ast::VariableCreationAST& variable,
     const constants::GlobalInitRecord& decision) {
-  if (!constructionEnabled() || variable.isPrecompiled() ||
-      variable.isCExtern()) {
+  if (variable.isPrecompiled() || variable.isCExtern()) {
     return;
   }
   program::Initialization initialization;
   initialization.declaration = this->reserveSemanticDeclaration(
-      analysisContext().declarationRegistry().getDeclarationId(variable));
+      analysisResults().declarationRegistry().getDeclarationId(variable));
   initialization.isConst = decision.isConst;
   if (decision.value) {
     initialization.constantEvalResult = this->constantResult(*decision.value);
@@ -4550,9 +3829,6 @@ void SemanticUnitBuilder::constructGlobalInitialization(
 
 void SemanticUnitBuilder::constructAssignment(
     const ast::VariableAssignmentAST& assignment, DeclarationId target) {
-  if (!constructionEnabled()) {
-    return;
-  }
   if (!target) {
     support::logAndThrowError("Unknown variable name in assignment: " +
                               assignment.getName());
@@ -4563,9 +3839,6 @@ void SemanticUnitBuilder::constructAssignment(
 void SemanticUnitBuilder::constructStore(const ExprAST& assignment,
                                          const ExprAST& value,
                                          DeclarationId target) {
-  if (!constructionEnabled()) {
-    return;
-  }
   using namespace program;
   const auto source = this->origin(assignment);
   auto result = this->buildAssign(
@@ -4580,9 +3853,6 @@ void SemanticUnitBuilder::constructStore(const ExprAST& assignment,
 void SemanticUnitBuilder::constructAssignment(
     const ast::CompoundAssignmentAST& compound, DeclarationId target,
     DeclarationId setter) {
-  if (!constructionEnabled()) {
-    return;
-  }
   const ExprAST& expression = compound;
   using namespace program;
   const auto source = this->origin(expression);
@@ -4653,39 +3923,39 @@ void SemanticUnitBuilder::constructAssignment(
   construction_.nodes.insert_or_assign(&expression, result);
 }
 
-bool SemanticUnitBuilder::needsSemanticBody(DeclarationId id) const {
-  return !constructionEnabled() || !isImportedDeclaration(id) ||
-         construction_.declarations.contains(id);
-}
-
 bool SemanticUnitBuilder::isImportedDeclaration(DeclarationId id) const {
   while (id) {
     if (construction_.importedRoots.contains(id)) {
       return true;
     }
     const auto& record =
-        analysisContext().declarationRegistry().getDeclarationRecord(id);
+        analysisResults().declarationRegistry().getDeclarationRecord(id);
     id = record.owner ? record.owner : record.module;
   }
   return false;
 }
 
-CallableDeclarationRecord& SemanticUnitBuilder::semanticFunction(
+const CallableDeclarationRecord& SemanticUnitBuilder::semanticFunction(
     DeclarationId id) {
-  if (!construction_.functions.contains(id)) {
-    ensureImportedDeclaration(id);
-    if (!construction_.functions.contains(id)) {
-      support::logAndThrowError(
-          "Missing collected callable declaration record");
+  const auto& record =
+      registry_->getDeclarationRecord<CallableDeclarationRecord>(id);
+  if (!construction_.functions.contains(id) ||
+      !construction_.declarations.contains(id)) {
+    if (record.getKind() == DeclarationKind::Function &&
+        (record.type || record.generic)) {
+      selectFunctionDeclaration(id);
+    } else {
+      ensureImportedDeclaration(id);
     }
+    require(construction_.functions.contains(id),
+            "Missing prepared callable declaration record");
   }
-  return mutableDeclaration<CallableDeclarationRecord>(id);
+  return record;
 }
 
 void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
-  if (contractOnly_ || !constructionEnabled() || !id ||
-      !isImportedDeclaration(id) ||
-      analysisContext().programInterface().specializer.isPreparing(id) ||
+  if (!id || !isImportedDeclaration(id) ||
+      analysisResults().programInterface().specializer.isPreparing(id) ||
       construction_.completedImports.contains(id) ||
       !construction_.completingImports.insert(id).second) {
     return;
@@ -4693,40 +3963,39 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   auto finish =
       llvm::make_scope_exit([&] { construction_.completingImports.erase(id); });
   const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(id);
+      analysisResults().declarationRegistry().getDeclarationRecord(id);
   const auto specialization =
-      analysisContext().programInterface().specializer.getSpecialization(id);
+      analysisResults().programInterface().specializer.getSpecialization(id);
   const auto* syntax =
-      analysisContext().programInterface().getDeclarationSyntax(id);
+      analysisResults().programInterface().getDeclarationSyntax(id);
   if (!syntax && specialization) {
-    syntax = analysisContext().programInterface().getDeclarationSyntax(
+    syntax = analysisResults().programInterface().getDeclarationSyntax(
         specialization->source);
   }
-  if (specialization && analysisContext().declarationRegistry().getSourceKind(
+  if (specialization && analysisResults().declarationRegistry().getSourceKind(
                             id) == DeclarationKind::Class) {
     if (auto instance =
-            analysisContext().programInterface().specializer.getClassSyntax(id)) {
+            analysisResults().programInterface().specializer.getClassSyntax(
+                id)) {
       syntax = instance.get();
     }
   }
-  if (analysisContext().declarationRegistry().getSourceKind(id) ==
+  if (analysisResults().declarationRegistry().getSourceKind(id) ==
       DeclarationKind::Module) {
     reserveSemanticDeclaration(id);
     if (this->state(id) != program::RecordState::Complete) {
       this->defineDeclaration(id,
                               mutableDeclaration<ModuleDeclarationRecord>(id));
     }
-  } else if (analysisContext().declarationRegistry().getSourceKind(id) ==
+  } else if (analysisResults().declarationRegistry().getSourceKind(id) ==
              DeclarationKind::Class) {
     const auto* definition =
         dynamic_cast<const ast::ClassDefinitionAST*>(syntax);
     if (definition && definition->isGeneric() && !specialization) {
-      auto* scope = analysisContext().lookupModuleScope(identity.module);
-      AnalysisContext::ScopeSwitchGuard restore(
-          analysisContext(), scope ? scope : &analysisContext().currentScope());
-      beginDeclarationConstruction(*definition, true);
+      beginDeclarationConstruction(*definition);
     } else {
-      const auto selected = analysisContext().types()->getClass(id);
+      const auto selected =
+          analysisResults().types().findClass(id, DeclarationState::Registered);
       constructClassDefinition(selected, definition);
       for (const auto& member : selected->getMethods()) {
         ensureImportedDeclaration(member.declarationId);
@@ -4737,7 +4006,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
                                 mutableDeclaration<ClassDeclarationRecord>(id));
       }
     }
-  } else if (analysisContext().declarationRegistry().getSourceKind(id) ==
+  } else if (analysisResults().declarationRegistry().getSourceKind(id) ==
              DeclarationKind::Interface) {
     const auto* definition =
         dynamic_cast<const ast::InterfaceDefinitionAST*>(syntax);
@@ -4745,32 +4014,35 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
       support::logAndThrowError("Imported interface has no source contract");
     }
     if (definition->isGeneric() && !specialization) {
-      beginDeclarationConstruction(*definition, true);
+      beginDeclarationConstruction(*definition);
     } else {
-      const auto selected = analysisContext().types()->getInterface(id);
+      const auto selected = analysisResults().types().findInterface(
+          id, DeclarationState::Registered);
       constructInterfaceDefinition(selected, *definition);
       for (const auto& member : selected->getMethods()) {
         ensureImportedDeclaration(member.declarationId);
       }
     }
-  } else if (analysisContext().declarationRegistry().getSourceKind(id) ==
+  } else if (analysisResults().declarationRegistry().getSourceKind(id) ==
              DeclarationKind::Enum) {
     const auto* definition =
         dynamic_cast<const ast::EnumDefinitionAST*>(syntax);
     if (definition && definition->isGeneric() && !specialization) {
-      beginDeclarationConstruction(*definition, true);
+      beginDeclarationConstruction(*definition);
     } else {
-      completeEnum(analysisContext().types()->getEnum(id));
+      completeEnum(
+          analysisResults().types().findEnum(id, DeclarationState::Registered));
     }
-  } else if (analysisContext().declarationRegistry().getSourceKind(id) ==
+  } else if (analysisResults().declarationRegistry().getSourceKind(id) ==
              DeclarationKind::Function) {
     const auto* function = dynamic_cast<const ast::FunctionAST*>(syntax);
     if (!function) {
       support::logAndThrowError("Imported function has no source signature");
     }
-    beginFunctionDeclarationConstruction(
-        analysisContext().declarationRegistry().getDeclarationId(*function));
-    auto& record = mutableDeclaration<FunctionDeclarationRecord>(id);
+    selectFunctionDeclaration(
+        analysisResults().declarationRegistry().getDeclarationId(*function));
+    const auto& record =
+        registry_->getDeclarationRecord<FunctionDeclarationRecord>(id);
     if (!record.type && record.definition != DefinitionKind::Template) {
       return;
     }
@@ -4782,8 +4054,7 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   } else if (const auto* variable =
                  dynamic_cast<const ast::VariableCreationAST*>(syntax);
              variable && (variable->isPrecompiled() || variable->isCExtern())) {
-    constructVariable(*variable,
-                      analysisContext().expressionFacts().get(*variable));
+    constructVariable(*variable);
   } else if (identity.owner) {
     ensureImportedDeclaration(identity.owner);
   }
@@ -4796,45 +4067,30 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
     this->defineDeclaration(id, mutableDeclaration<EnumDeclarationRecord>(id));
   } else if (auto function = construction_.functions.find(id);
              function != construction_.functions.end() &&
-             mutableDeclaration<CallableDeclarationRecord>(*function)
+             registry_
+                     ->getDeclarationRecord<CallableDeclarationRecord>(
+                         *function)
                      .definition == DefinitionKind::Template) {
     this->defineDeclaration(
-        id, mutableDeclaration<CallableDeclarationRecord>(*function));
+        id,
+        registry_->getDeclarationRecord<CallableDeclarationRecord>(*function));
   }
   construction_.completedImports.insert(id);
 }
 
 void SemanticUnitBuilder::completeClassContracts(DeclarationId id) {
-  if (!constructionEnabled() || !construction_.classDefinitions.contains(id) ||
-      analysisContext().programInterface().specializer.isPreparing(id)) {
+  if (!construction_.classDefinitions.contains(id)) {
     return;
   }
-  const auto selected = analysisContext().types()->getClass(id);
-  auto& record = mutableDeclaration<ClassDeclarationRecord>(id);
-  record.destructor =
-      selected->getDeinitializer()
-          ? reserveSemanticDeclaration(selected->getDeinitializer())
-          : DeclarationId{};
+  const auto& record =
+      registry_->getDeclarationRecord<ClassDeclarationRecord>(id);
   ensureImportedDeclaration(record.destructor);
-  record.interfaces.clear();
-  record.interfaceMethods.clear();
-  std::set<DeclarationId> requirements;
-  for (auto interface : selected->getImplementedInterfaces()) {
-    record.interfaces.push_back(
-        type(analysisContext().types()->getInterface(interface)));
-    for (const auto& method :
-         analysisContext().types()->getInterface(interface)->getMethods()) {
-      if (!method.isGeneric() &&
-          requirements.insert(method.declarationId).second) {
-        ensureImportedDeclaration(method.declarationId);
-        const auto implementation =
-            selected->getInterfaceMethod(method.declarationId);
-        ensureImportedDeclaration(implementation);
-        record.interfaceMethods.emplace_back(
-            reserveSemanticDeclaration(method.declarationId),
-            reserveSemanticDeclaration(implementation));
-      }
-    }
+  for (auto interface : record.interfaces) {
+    selectTypeForOutput(interface);
+  }
+  for (const auto& [requirement, implementation] : record.interfaceMethods) {
+    ensureImportedDeclaration(requirement);
+    ensureImportedDeclaration(implementation);
   }
 }
 
@@ -4895,7 +4151,9 @@ void SemanticUnitBuilder::retainSourceValues() {
       const auto function = construction_.functions.find(found->second);
       if (function != construction_.functions.end()) {
         value.type =
-            mutableDeclaration<CallableDeclarationRecord>(*function).type;
+            registry_
+                ->getDeclarationRecord<CallableDeclarationRecord>(*function)
+                .type;
         value.target = reserveSemanticDeclaration(found->second);
       }
     }
@@ -4909,10 +4167,16 @@ std::unique_ptr<const program::SemanticUnit>
 SemanticUnitBuilder::finishProgramConstruction() {
   // Contracts prepared without bodies may reference imported nominal types.
   // Complete their definitions once Moon-library importing has resolved all shapes.
-  const std::vector<DeclarationId> selectedDeclarations(
-      construction_.declarations.begin(), construction_.declarations.end());
-  for (const auto id : selectedDeclarations) {
-    ensureImportedDeclaration(id);
+  std::set<DeclarationId> retained;
+  while (retained.size() != construction_.declarations.size()) {
+    const std::vector<DeclarationId> dependencies(
+        construction_.declarations.begin(), construction_.declarations.end());
+    for (auto id : dependencies) {
+      if (retained.insert(id).second) {
+        selectPreparedDeclaration(id);
+        ensureImportedDeclaration(id);
+      }
+    }
   }
   for (auto id : construction_.modules) {
     auto& record = mutableDeclaration<ModuleDeclarationRecord>(id);
@@ -4929,7 +4193,7 @@ SemanticUnitBuilder::finishProgramConstruction() {
   const auto completeTemplate = [&](DeclarationId id, auto& record) {
     if (!templateEnvironment) {
       templateEnvironment.emplace();
-      const auto& registry = analysisContext().declarationRegistry();
+      const auto& registry = analysisResults().declarationRegistry();
       for (auto source : construction_.declarations) {
         const auto& identity = registry.getDeclarationRecord(source);
         if (!identity.owner || registry.getSourceKind(identity.owner) ==
@@ -4947,7 +4211,8 @@ SemanticUnitBuilder::finishProgramConstruction() {
     if (!construction_.declarations.contains(id)) {
       continue;
     }
-    auto& record = mutableDeclaration<CallableDeclarationRecord>(id);
+    auto description = registry_->getDeclarationRecord(id).clone();
+    auto& record = static_cast<CallableDeclarationRecord&>(*description);
     if (this->state(id) == program::RecordState::Complete) {
       continue;
     }
@@ -4994,7 +4259,7 @@ SemanticUnitBuilder::finishProgramConstruction() {
   }
   for (auto source : construction_.declarations) {
     const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(source);
+        analysisResults().declarationRegistry().getDeclarationRecord(source);
     if (this->state(source) != program::RecordState::Complete) {
       support::logAndThrowError("Incomplete semantic declaration: " +
                                 identity.name);
@@ -5010,11 +4275,304 @@ SemanticUnitBuilder::takeConstructionSnapshot() {
   return this->takeSnapshot();
 }
 
-SemanticUnitBuilder::SemanticUnitBuilder(AnalysisContext& state)
-    : analysisContext_(&state),
-      registry_(&state.declarationRegistry()),
-      program_(new SemanticUnit(state.types())) {
-  if (state.types()->size() != 0) {
+std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::build(
+    const ProgramAnalysisResult& checked,
+    std::unique_ptr<const SemanticSnapshot>* partial) {
+  if (!checked.complete) {
+    support::logAndThrowError(
+        "Semantic construction requires completed analysis");
+  }
+  SemanticUnitBuilder builder(checked);
+  try {
+    builder.constructFromAnalysis(checked);
+    return builder.finishProgramConstruction();
+  } catch (...) {
+    if (partial) {
+      *partial = builder.takeConstructionSnapshot();
+    }
+    throw;
+  }
+}
+
+std::unique_ptr<const SemanticSnapshot> SemanticUnitBuilder::buildSnapshot(
+    const ProgramAnalysisResult& checked) {
+  SemanticUnitBuilder builder(checked);
+  try {
+    builder.constructFromAnalysis(checked);
+  } catch (const sun::support::SunError&) {
+    // Incomplete checked operands can stop construction, but completed mappings
+    // remain useful to editor queries. The analysis diagnostic remains primary.
+  }
+  return builder.takeConstructionSnapshot();
+}
+
+void SemanticUnitBuilder::selectPreparedDeclaration(DeclarationId id) {
+  const auto& record = registry_->getDeclarationRecord(id);
+  const auto* syntax = analysisResults().getDeclarationSyntax(id);
+  if (!syntax && record.getSpecialization()) {
+    syntax = analysisResults().getDeclarationSyntax(
+        record.getSpecialization()->origin);
+  }
+  if (record.getKind() == DeclarationKind::Function) {
+    if (record.getType() || record.getTemplate()) {
+      selectFunctionDeclaration(id);
+    }
+  } else if (record.getKind() == DeclarationKind::Class) {
+    const auto* definition =
+        dynamic_cast<const ast::ClassDefinitionAST*>(syntax);
+    if (definition && definition->isGeneric() && !record.getSpecialization()) {
+      beginDeclarationConstruction(*definition);
+    } else if (const auto type = analysisResults().types().findClass(
+                   id, DeclarationState::Registered)) {
+      constructClassDefinition(type, definition);
+      completeClassContracts(id);
+    }
+  } else if (record.getKind() == DeclarationKind::Interface) {
+    const auto* definition =
+        dynamic_cast<const ast::InterfaceDefinitionAST*>(syntax);
+    if (definition && definition->isGeneric() && !record.getSpecialization()) {
+      beginDeclarationConstruction(*definition);
+    } else if (definition) {
+      constructInterfaceDefinition(analysisResults().types().findInterface(
+                                       id, DeclarationState::Registered),
+                                   *definition);
+    }
+  } else if (record.getKind() == DeclarationKind::Enum) {
+    const auto* definition =
+        dynamic_cast<const ast::EnumDefinitionAST*>(syntax);
+    if (definition && definition->isGeneric() && !record.getSpecialization()) {
+      beginDeclarationConstruction(*definition);
+    } else if (const auto type = analysisResults().types().findEnum(
+                   id, DeclarationState::Registered)) {
+      constructEnumDefinition(type);
+    }
+  } else if (record.getKind() == DeclarationKind::Module && syntax) {
+    beginDeclarationConstruction(*syntax);
+  } else {
+    reserveSemanticDeclaration(id);
+  }
+}
+
+void SemanticUnitBuilder::constructFromAnalysis(
+    const ProgramAnalysisResult& checked) {
+  for (auto id : checked.importedRoots) {
+    addImportedRoot(id);
+  }
+  for (auto id : checked.selectedDeclarations) {
+    selectPreparedDeclaration(id);
+  }
+  std::set<const ast::ExprAST*> visited;
+  /** Translate one typed analysis decision into its semantic operation. */
+  const auto construct = [&](const auto& input) {
+    using Input = std::decay_t<decltype(input)>;
+    if constexpr (std::is_same_v<Input, CheckedBoundMethod>) {
+      this->constructBoundMethod(*input.member, input.method, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedGenericCall>) {
+      this->constructValue(*input.call, input.target);
+    } else if constexpr (std::is_same_v<Input, CheckedLoop>) {
+      this->finishLoopConstruction(*input.expression, input.condition,
+                                   *input.body, input.step, input.initializer);
+    } else if constexpr (std::is_same_v<Input, CheckedLoopExit>) {
+      this->constructLoopExit(*input.expression, input.isContinue);
+    } else if constexpr (std::is_same_v<Input, CheckedBlock>) {
+      this->constructBlock(*input.block);
+    } else if constexpr (std::is_same_v<Input, CheckedArrayLiteral>) {
+      this->constructValue(*input.array, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedIndex>) {
+      this->constructIndex(*input.index, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedClassIndex>) {
+      this->constructClassIndex(*input.index, input.getter, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedIndexedAssignment>) {
+      this->constructIndexedAssignment(*input.assignment, input.setter);
+    } else if constexpr (std::is_same_v<Input, CheckedArrayQuery>) {
+      this->constructArrayQuery(*input.call, *input.member, input.arrayType);
+    } else if constexpr (std::is_same_v<Input, CheckedMatch>) {
+      this->constructMatch(*input.match, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedUnsafeBlock>) {
+      this->constructUnsafe(*input.block);
+    } else if constexpr (std::is_same_v<Input, CheckedBranch>) {
+      this->constructBranch(*input.expression, *input.condition, *input.thenArm,
+                            input.elseArm, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedBoolLiteral>) {
+      this->constructValue(*input.literal);
+    } else if constexpr (std::is_same_v<Input, CheckedStringLiteral>) {
+      this->constructValue(*input.literal);
+    } else if constexpr (std::is_same_v<Input, CheckedNullLiteral>) {
+      this->constructValue(*input.literal);
+    } else if constexpr (std::is_same_v<Input, CheckedCharLiteral>) {
+      this->constructValue(*input.literal);
+    } else if constexpr (std::is_same_v<Input, CheckedNumberLiteral>) {
+      this->constructLiteral(*input.literal, input.resolvedType);
+    } else if constexpr (std::is_same_v<Input, CheckedEnumValue>) {
+      this->constructEnumValue(*input.expression, input.type, input.bits);
+    } else if constexpr (std::is_same_v<Input, CheckedIteration>) {
+      this->finishIterationConstruction(
+          *input.loop, input.factory ? &*input.factory : nullptr, input.next);
+    } else if constexpr (std::is_same_v<Input, CheckedFieldAccess>) {
+      this->constructField(*input.expression, *input.object, input.field);
+    } else if constexpr (std::is_same_v<Input, CheckedFieldStore>) {
+      this->constructFieldStore(*input.assignment, input.field);
+    } else if constexpr (std::is_same_v<Input, CheckedStructLiteral>) {
+      std::vector<const sun::types::ClassField*> selectedFields;
+      for (const auto& field : input.fields) {
+        selectedFields.push_back(&field);
+      }
+      this->constructStructLiteral(*input.literal, input.type, selectedFields);
+    } else if constexpr (std::is_same_v<Input, CheckedTypeDeclaration>) {
+      this->constructTypeDeclaration(*input.declaration, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedClassConstruction>) {
+      this->constructClass(*input.call, input.arguments, input.type,
+                           input.constructor);
+    } else if constexpr (std::is_same_v<Input, CheckedEnumConstruction>) {
+      this->constructEnum(*input.call, input.type, input.variant);
+    } else if constexpr (std::is_same_v<Input, CheckedEnumPattern>) {
+      this->constructEnumPattern(*input.arm, input.type, input.variant);
+    } else if constexpr (std::is_same_v<Input, CheckedTypedPattern>) {
+      this->constructTypedPattern(*input.arm, input.discriminant,
+                                  input.bindingType);
+    } else if constexpr (std::is_same_v<Input, CheckedRead>) {
+      this->constructRead(*input.expression, input.target);
+    } else if constexpr (std::is_same_v<Input, CheckedBinaryOperation>) {
+      this->constructValue(*input.binary, input.resultType,
+                           input.unsignedOperation);
+    } else if constexpr (std::is_same_v<Input, CheckedUnaryOperation>) {
+      this->constructValue(*input.unary);
+    } else if constexpr (std::is_same_v<Input, CheckedBuiltinValue>) {
+      this->constructValue(*input.call, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedStaticPointerQuery>) {
+      this->constructStaticPointerQuery(*input.call, *input.member,
+                                        input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedRawReference>) {
+      this->constructRawReference(*input.call, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedRawMemory>) {
+      this->constructRawMemory(*input.call, input.resultType,
+                               input.elementType);
+    } else if constexpr (std::is_same_v<Input, CheckedTypeQuery>) {
+      this->constructTypeQuery(*input.call, input.resultType,
+                               input.queriedType);
+    } else if constexpr (std::is_same_v<Input, CheckedTypeTest>) {
+      this->constructTypeTest(*input.call, input.matches);
+    } else if constexpr (std::is_same_v<Input, CheckedScalarLifetime>) {
+      this->constructScalarLifetime(*input.call, input.storageType,
+                                    input.constructor);
+    } else if constexpr (std::is_same_v<Input, CheckedAlignedAllocation>) {
+      this->constructAlignedAllocation(*input.call, input.resultType,
+                                       input.storageType);
+    } else if constexpr (std::is_same_v<Input, CheckedRuntimeOperation>) {
+      this->constructRuntimeOperation(*input.call, input.resultType,
+                                      input.selectedType);
+    } else if constexpr (std::is_same_v<Input, CheckedIntrinsic>) {
+      this->constructIntrinsic(*input.call, input.signature);
+    } else if constexpr (std::is_same_v<Input, CheckedDivisionOverflow>) {
+      this->constructDivisionOverflow(*input.call, input.operandType);
+    } else if constexpr (std::is_same_v<Input, CheckedCall>) {
+      this->constructValue(*input.call, input.target, input.resultType);
+    } else if constexpr (std::is_same_v<Input, CheckedIndirectCall>) {
+      this->constructIndirectCall(*input.call, input.signature);
+    } else if constexpr (std::is_same_v<Input, CheckedVariable>) {
+      this->constructVariable(*input.variable);
+    } else if constexpr (std::is_same_v<Input, CheckedReference>) {
+      this->constructReference(*input.reference, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedVariableAssignment>) {
+      this->constructAssignment(*input.assignment, input.target);
+    } else if constexpr (std::is_same_v<Input, CheckedStore>) {
+      this->constructStore(*input.assignment, *input.value, input.target);
+    } else if constexpr (std::is_same_v<Input, CheckedCompoundAssignment>) {
+      this->constructAssignment(*input.compound, input.target, input.setter);
+    } else if constexpr (std::is_same_v<Input, CheckedCatchBinding>) {
+      this->beginCatchConstruction(*input.binding, input.type);
+    } else if constexpr (std::is_same_v<Input, CheckedThrow>) {
+      this->constructThrow(*input.statement);
+    } else if constexpr (std::is_same_v<Input, CheckedTryCatch>) {
+      this->constructTry(*input.statement);
+    } else if constexpr (std::is_same_v<Input, CheckedReturn>) {
+      this->constructReturn(*input.returned, input.resultType);
+    } else {
+      static_assert(std::is_same_v<Input, void>, "Unhandled analysis result");
+    }
+  };
+  /** Visit children in source evaluation order, with structured binding scopes.
+   */
+  std::function<void(const ast::ExprAST&)> visit =
+      [&](const ast::ExprAST& syntax) {
+        if (!visited.insert(&syntax).second) {
+          return;
+        }
+        if (const auto* function =
+                dynamic_cast<const ast::FunctionAST*>(&syntax)) {
+          const auto found = checked.functions.find(function);
+          if (found == checked.functions.end()) {
+            return;
+          }
+          beginFunctionConstruction(*function);
+          if (function->hasBody()) {
+            visit(function->getBody());
+          }
+          if (found->second) {
+            finishFunctionConstruction(*function);
+          }
+          return;
+        }
+        if (const auto* lambda = dynamic_cast<const ast::LambdaAST*>(&syntax)) {
+          const auto found = checked.lambdas.find(lambda);
+          if (found == checked.lambdas.end()) {
+            return;
+          }
+          const auto pending = beginLambdaConstruction(
+              checked.declarationRegistry().getDeclarationId(*lambda),
+              found->second);
+          if (lambda->hasBody()) {
+            visit(lambda->getBody());
+          }
+          finishLambdaConstruction(*lambda, pending);
+          return;
+        }
+        if (const auto pattern = checked.patterns.find(&syntax);
+            pattern != checked.patterns.end()) {
+          std::visit(construct, pattern->second);
+        }
+        const auto operation = checked.operations.find(&syntax);
+        if (operation != checked.operations.end() &&
+            std::holds_alternative<CheckedLoop>(operation->second)) {
+          beginLoopConstruction();
+        }
+        if (const auto* loop =
+                dynamic_cast<const ast::ForInExprAST*>(&syntax)) {
+          if (const auto found = checked.iterationBindings.find(loop);
+              found != checked.iterationBindings.end()) {
+            visit(*loop->getIterable());
+            beginIterationConstruction(*loop, found->second);
+          }
+        }
+        ast::forEachChild(syntax, visit);
+        if (operation != checked.operations.end()) {
+          std::visit(construct, operation->second);
+        }
+        if (const auto* assignment =
+                dynamic_cast<const ast::MemberAssignmentAST*>(&syntax)) {
+          if (const auto found = checked.fieldInitializations.find(assignment);
+              found != checked.fieldInitializations.end()) {
+            constructFieldInitialization(*assignment, found->second);
+          }
+        }
+      };
+  if (checked.source) {
+    visit(*checked.source);
+  }
+  for (const auto* function : checked.functionOrder) {
+    visit(*function);
+  }
+  for (const auto& [variable, decision] : checked.globals) {
+    constructGlobalInitialization(*variable, decision);
+  }
+}
+
+SemanticUnitBuilder::SemanticUnitBuilder(const ProgramAnalysisResult& checked)
+    : analysisResult_(&checked),
+      ownedRegistry_(checked.declarationRegistry().copyRecords()),
+      registry_(ownedRegistry_.get()),
+      program_(new SemanticUnit(checked.types().copyRecords(*registry_))) {
+  if (checked.types().size() != 0) {
     typeIdDependents_.resize(active().types().size());
     for (size_t i = 0; i < active().types().size(); ++i) {
       const TypeId id(active().programId_, i + 1);
@@ -5046,61 +4604,14 @@ SemanticUnitBuilder::SemanticUnitBuilder(AnalysisContext& state)
       }
     }
   }
-  contractOnly_ = true;
-  for (const auto& [id, construction] : state.programInterface().declarations) {
-    if (!construction.intrinsicPrototype ||
-        construction.intrinsicPrototype->isGeneric() ||
-        registry_->getDeclarationRecord(id).getType()) {
-      continue;
-    }
-    const auto& prototype = *construction.intrinsicPrototype;
-    const auto inputs = state.programInterface().getCallableSignature(id);
-    auto record =
-        registry_->getDeclarationRecord<FunctionDeclarationRecord>(id);
-    record.definition = DefinitionKind::Contract;
-    record.qualifiedName = inputs.qualifiedName;
-    TypeRecord signature;
-    signature.kind = TypeKind::Function;
-    signature.result = type(inputs.returnType);
-    signature.canThrow = inputs.canThrow;
-    signature.isCVariadic = inputs.isCVariadic;
-    for (size_t i = 0; i < inputs.paramTypes.size(); ++i) {
-      const auto parameterId = state.declarationRegistry().registerDeclaration(
-          semantic_analysis::DeclarationKind::Parameter,
-          prototype.getArgs()[i].first, id);
-      ParameterDeclarationRecord parameter;
-      parameter.name = prototype.getArgs()[i].first;
-      parameter.owner = id;
-      parameter.type = type(inputs.paramTypes[i]);
-      defineDeclaration(parameterId, parameter);
-      record.parameters.push_back(parameterId);
-      record.lifetimes.parameters.push_back({});
-      signature.parameters.push_back(parameter.type);
-    }
-    record.type = internType(signature);
-    record.lifetimes.results.push_back({});
-    registry_->defineDeclaration(id, record, DeclarationState::Declared);
-    state.completeCallablePreparation(id);
-  }
-  contractOnly_ = false;
 }
 
-AnalysisContext& SemanticUnitBuilder::analysisContext() const {
-  if (!analysisContext_) {
+const ProgramAnalysisResult& SemanticUnitBuilder::analysisResults() const {
+  if (!analysisResult_) {
     support::logAndThrowError(
         "Source construction requires checked analysis facts");
   }
-  return *analysisContext_;
-}
-
-bool SemanticUnitBuilder::setConstructionEnabled(bool enabled) {
-  const auto previous = construction_.enabled;
-  construction_.enabled = enabled;
-  return previous;
-}
-
-bool SemanticUnitBuilder::constructionEnabled() const {
-  return construction_.enabled;
+  return *analysisResult_;
 }
 
 void SemanticUnitBuilder::addImportedRoot(DeclarationId id) {
@@ -5108,273 +4619,41 @@ void SemanticUnitBuilder::addImportedRoot(DeclarationId id) {
 }
 
 program::TypeId SemanticUnitBuilder::type(const sun::types::TypePtr& resolved) {
-  program::TypeRecord record;
-  if (!resolved) {
-    support::logAndThrowError("Missing resolved type in semantic output");
-  }
-  if (resolved->isInterface()) {
-    const auto& selected =
-        static_cast<const sun::types::InterfaceType&>(*resolved);
-    const auto local = selected.getDeclarationId();
-    if (auto found = construction_.interfaces.find(local);
-        found != construction_.interfaces.end()) {
-      reserveSemanticDeclaration(local);
-      ensureImportedDeclaration(local);
-      return found->second;
-    }
-    const auto id = this->reserveType();
-    construction_.interfaces.emplace(local, id);
-    construction_.interfaceTypes.insert(id.index());
-    record.kind = program::TypeKind::Nominal;
-    record.name = selected.toDisplayString();
-    if (selected.getParent()) {
-      record.interfaces.push_back(type(selected.getParent()));
-    }
-    record.declaration =
-        reserveSemanticDeclaration(selected.getDeclarationId());
-    for (const auto& method : selected.getMethods()) {
-      if (!method.isGeneric()) {
-        record.members.push_back(
-            reserveSemanticDeclaration(method.declarationId));
-      }
-    }
-    this->complete(id, record);
-    ensureImportedDeclaration(local);
-    return id;
-  }
-  if (resolved->isClass()) {
-    const auto& selected = static_cast<const sun::types::ClassType&>(*resolved);
-    const auto local = selected.getDeclarationId();
-    if (auto found = construction_.classes.find(local);
-        found != construction_.classes.end()) {
-      reserveSemanticDeclaration(local);
-      ensureImportedDeclaration(local);
-      return found->second;
-    }
-    const auto id = this->reserveType();
-    construction_.classes.emplace(local, id);
-    record.kind = program::TypeKind::Nominal;
-    record.name = selected.getDisplayName();
-    record.declaration = reserveSemanticDeclaration(local);
-    record.packed = selected.isPacked();
-    if (selected.getAlignment()) {
-      record.alignment = selected.getAlignment();
-    }
-    this->complete(id, record);
-    ensureImportedDeclaration(local);
-    return id;
-  }
-  if (resolved->isEnum()) {
-    const auto& enumeration =
-        static_cast<const sun::types::EnumType&>(*resolved);
-    const auto localId = enumeration.getDeclarationId();
-    if (auto found = construction_.enums.find(localId);
-        found != construction_.enums.end()) {
-      reserveSemanticDeclaration(localId);
-      ensureImportedDeclaration(localId);
-      return found->second;
-    }
-    const auto id = reserveSemanticDeclaration(localId);
-    const auto& identity =
-        analysisContext().declarationRegistry().getDeclarationRecord(localId);
-    record.kind = program::TypeKind::Nominal;
-    record.name = enumeration.getDisplayName();
-    record.declaration = id;
-    for (const auto& variant : enumeration.getVariants()) {
-      record.members.push_back(
-          reserveSemanticDeclaration(variant.declarationId));
-    }
-    const auto selected = this->internType(record);
-    construction_.enums.emplace(localId, selected);
-    if (!enumeration.hasPayload()) {
-      this->setEnumRepresentation(selected,
-                                  type(enumeration.getUnderlyingType()));
-    }
-    ensureImportedDeclaration(localId);
-    return selected;
-  }
-  if (resolved->isNullPointer()) {
-    record.kind = program::TypeKind::NullPointer;
-    return this->internType(record);
-  }
-  if (resolved->isStaticPointer()) {
-    record.kind = program::TypeKind::StaticPointer;
-    record.element =
-        type(static_cast<const sun::types::StaticPointerType&>(*resolved)
-                 .getPointeeType());
-    return this->internType(record);
-  }
-  if (resolved->isRawPointer()) {
-    record.kind = program::TypeKind::Pointer;
-    record.element =
-        type(static_cast<const sun::types::RawPointerType&>(*resolved)
-                 .getPointeeType());
-    return this->internType(record);
-  }
-  if (resolved->isReference()) {
-    const auto& reference =
-        static_cast<const sun::types::ReferenceType&>(*resolved);
-    record.kind = program::TypeKind::Reference;
-    record.element = type(reference.getReferencedType());
-    record.isMutable = reference.isMutable();
-  } else if (resolved->isArray()) {
-    const auto& array = static_cast<const sun::types::ArrayType&>(*resolved);
-    record.kind = program::TypeKind::Array;
-    record.element = type(array.getElementType());
-    record.dimensions.assign(array.getDimensions().begin(),
-                             array.getDimensions().end());
-  } else if (resolved->isLambda()) {
-    const auto& lambda = static_cast<const sun::types::LambdaType&>(*resolved);
-    record.kind = program::TypeKind::Lambda;
-    record.result = type(lambda.getReturnType());
-    for (const auto& parameter : lambda.getParamTypes()) {
-      record.parameters.push_back(type(parameter));
-    }
-    record.canThrow = lambda.canThrow();
-    record.requiresUnsafe = lambda.requiresUnsafe();
-    record.hasRefEnvironment = lambda.hasRefCaptures();
-  } else if (resolved->isFunction()) {
-    const auto& function =
-        static_cast<const sun::types::FunctionType&>(*resolved);
-    record.kind = program::TypeKind::Function;
-    record.result = type(function.getReturnType());
-    for (const auto& parameter : function.getParamTypes()) {
-      record.parameters.push_back(type(parameter));
-    }
-    record.canThrow = function.canThrow();
-    record.requiresUnsafe = function.requiresUnsafe();
-  } else if (resolved->isIntegral()) {
-    record.kind = program::TypeKind::Integer;
-    record.name = resolved->toString();
-    record.bitWidth = resolved->numericBitWidth();
-    record.isSigned = !resolved->isUnsigned();
-  } else if (resolved->isFloatingPoint()) {
-    record.kind = program::TypeKind::Float;
-    record.name = resolved->toString();
-    record.bitWidth = resolved->numericBitWidth();
-  } else if (resolved->isChar()) {
-    record.kind = program::TypeKind::Char;
-    record.name = "char";
-  } else if (resolved->isBool()) {
-    record.kind = program::TypeKind::Bool;
-    record.name = "bool";
-  } else if (!resolved->isVoid()) {
-    support::logAndThrowError("Unsupported resolved semantic output type");
-  }
-  return this->internType(record);
+  const auto id = active().types_->internFrontendType(resolved);
+  selectTypeForOutput(id);
+  return id;
 }
 
 void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
   const auto& enumeration = static_cast<const sun::types::EnumType&>(*resolved);
-  const auto localId = enumeration.getDeclarationId();
-  if (!construction_.completedEnums.insert(localId).second) {
+  const auto id = enumeration.getDeclarationId();
+  if (!construction_.completedEnums.insert(id).second) {
     return;
   }
+  auto record = analysisResults()
+                    .declarationRegistry()
+                    .getDeclarationRecord<EnumDeclarationRecord>(id);
+  const auto* syntax = analysisResults().getDeclarationSyntax(
+      record.specialization ? record.specialization->origin : id);
+  if (syntax) {
+    record.origins = {origin(*syntax)};
+  }
+  if (record.specialization && !record.origins.empty()) {
+    record.origins.front().instance = id;
+  }
   const auto selected = type(resolved);
-  const auto id = reserveSemanticDeclaration(localId);
-  const auto& identity =
-      analysisContext().declarationRegistry().getDeclarationRecord(localId);
-  const auto specialization =
-      analysisContext().programInterface().specializer.getSpecialization(localId);
-  this->setEnumRepresentation(selected, {});
-  EnumDeclarationRecord definition;
-  definition.name = identity.name;
-  definition.type = selected;
-  definition.underlyingType = type(enumeration.getUnderlyingType());
-  if (!enumeration.hasPayload()) {
-    this->setEnumRepresentation(selected, definition.underlyingType);
-  }
-  definition.owner = identity.owner ? reserveSemanticDeclaration(identity.owner)
-                                    : DeclarationId{};
-  definition.module = identity.module
-                          ? reserveSemanticDeclaration(identity.module)
-                          : DeclarationId{};
-  definition.bundleHash = identity.bundleHash;
-  const auto* syntax =
-      analysisContext().programInterface().getDeclarationSyntax(localId);
-  if (specialization) {
-    const auto& instance = *specialization;
-    syntax = analysisContext().programInterface().getDeclarationSyntax(
-        instance.source);
-    Specialization key;
-    key.origin = reserveSemanticDeclaration(instance.source);
-    key.enclosing = instance.enclosing
-                        ? reserveSemanticDeclaration(instance.enclosing)
-                        : DeclarationId{};
-    for (const auto& argument : instance.arguments) {
-      key.arguments.push_back(type(argument));
-    }
-    definition.specialization = key;
-  }
-  definition.origins = {origin(*syntax)};
-  if (specialization) {
-    definition.origins.front().instance = id;
-  }
-  this->defineDeclaration(id, definition);
+  setEnumRepresentation(
+      selected, enumeration.hasPayload() ? TypeId{} : record.underlyingType);
+  defineDeclaration(reserveSemanticDeclaration(id), record);
   for (const auto& variant : enumeration.getVariants()) {
-    VariantDeclarationRecord member;
-    member.name = variant.name;
-    member.type = selected;
-    member.owner = id;
-    member.module = definition.module;
-    member.origins = definition.origins;
-    member.variantTag = variant.value;
-    for (const auto& payload : variant.payloadTypes) {
-      member.payloadTypes.push_back(type(payload));
-    }
-    this->defineDeclaration(reserveSemanticDeclaration(variant.declarationId),
-                            member);
+    auto member = analysisResults()
+                      .declarationRegistry()
+                      .getDeclarationRecord<VariantDeclarationRecord>(
+                          variant.declarationId);
+    member.origins = record.origins;
+    defineDeclaration(reserveSemanticDeclaration(variant.declarationId),
+                      member);
   }
-}
-
-LifetimeUse SemanticUnitBuilder::lifetimeUse(const std::string& name,
-                                             DeclarationId declaration) const {
-  if (name.empty()) {
-    return {};
-  }
-  if (name == "_") {
-    return {LifetimeKind::Anonymous, {}};
-  }
-  if (name == "static") {
-    return {LifetimeKind::Static, {}};
-  }
-  const auto* scope =
-      analysisContext().programInterface().getDeclarationParameterScope(
-          declaration);
-  if (const auto binding = scope->findLifetime(name)) {
-    return *binding;
-  }
-  support::logAndThrowError("use of undeclared lifetime '" + name);
-}
-
-LifetimeContract SemanticUnitBuilder::lifetimeContract(
-    const sun::types::TypePtr& resolved, DeclarationId declaration) const {
-  LifetimeContract contract;
-  if (resolved->isFunction()) {
-    const auto& function =
-        static_cast<const sun::types::FunctionType&>(*resolved);
-    for (const auto& parameter : function.getParamTypes()) {
-      contract.parameters.push_back(lifetimeContract(parameter, declaration));
-    }
-    contract.results.push_back(
-        lifetimeContract(function.getReturnType(), declaration));
-  } else if (resolved->isLambda()) {
-    const auto& lambda = static_cast<const sun::types::LambdaType&>(*resolved);
-    contract.lifetime = lifetimeUse(lambda.getLifetimeName(), declaration);
-    for (const auto& parameter : lambda.getParamTypes()) {
-      contract.parameters.push_back(lifetimeContract(parameter, declaration));
-    }
-    contract.results.push_back(
-        lifetimeContract(lambda.getReturnType(), declaration));
-  } else if (resolved->isReference()) {
-    const auto& reference =
-        static_cast<const sun::types::ReferenceType&>(*resolved);
-    contract.lifetime = lifetimeUse(reference.getLifetimeName(), declaration);
-    for (const auto& name : reference.getClassLifetimeArgs()) {
-      contract.arguments.push_back(lifetimeUse(name, declaration));
-    }
-  }
-  return contract;
 }
 
 program::ConstantEvalResult SemanticUnitBuilder::constantResult(
@@ -5477,7 +4756,7 @@ TypeId SemanticUnitBuilder::reserveType() {
 }
 
 TypeId SemanticUnitBuilder::internType(const TypeRecord& record) {
-  const auto previousSize = active().types().size();
+  const auto previousSize = typeIdDependents_.size();
   auto id = active().types_->internType(record);
   if (active().types().size() != previousSize) {
     typeIdDependents_.resize(active().types().size());

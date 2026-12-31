@@ -4,6 +4,15 @@
 #include <llvm/ADT/Hashing.h>
 
 #include "semantic_analysis/declarations/lifetime_kind.h"
+#include "support/error.h"
+#include "types/array_type.h"
+#include "types/class_type.h"
+#include "types/enum_type.h"
+#include "types/function_type.h"
+#include "types/interface_type.h"
+#include "types/lambda_type.h"
+#include "types/pointer_types.h"
+#include "types/reference_type.h"
 #include "types/type_factory.h"
 
 /** Resolves declaration identities and structural language types. */
@@ -39,6 +48,123 @@ bool isLocalType(TypeId id, ProgramId program, size_t size) {
   return id && id.index() <= size && id == TypeId(program, id.index());
 }
 }  // namespace
+
+program::TypeId TypeRegistry::internFrontendType(
+    const sun::types::TypePtr& resolved) {
+  program::TypeRecord record;
+  if (!resolved) {
+    support::logAndThrowError(
+        "Missing resolved type during declaration preparation");
+  }
+  if (resolved->isClass() || resolved->isInterface() || resolved->isEnum()) {
+    const auto& nominal =
+        static_cast<const sun::types::NominalType&>(*resolved);
+    record.kind = program::TypeKind::Nominal;
+    record.declaration = nominal.getDeclarationId();
+    if (const auto existing = findType(record)) {
+      return existing;
+    }
+    if (resolved->isClass()) {
+      const auto& selected =
+          static_cast<const sun::types::ClassType&>(*resolved);
+      record.name = selected.getDisplayName();
+      record.packed = selected.isPacked();
+      if (selected.getAlignment()) {
+        record.alignment = selected.getAlignment();
+      }
+    } else if (resolved->isInterface()) {
+      const auto& selected =
+          static_cast<const sun::types::InterfaceType&>(*resolved);
+      record.name = selected.toDisplayString();
+      if (selected.getParent()) {
+        record.interfaces.push_back(internFrontendType(selected.getParent()));
+      }
+      for (const auto& method : selected.getMethods()) {
+        if (!method.isGeneric()) {
+          record.members.push_back(method.declarationId);
+        }
+      }
+    } else {
+      const auto& selected =
+          static_cast<const sun::types::EnumType&>(*resolved);
+      record.name = selected.getDisplayName();
+      for (const auto& variant : selected.getVariants()) {
+        record.members.push_back(variant.declarationId);
+      }
+    }
+    return internType(record);
+  }
+  if (resolved->isNullPointer()) {
+    record.kind = program::TypeKind::NullPointer;
+    return internType(record);
+  }
+  if (resolved->isStaticPointer()) {
+    record.kind = program::TypeKind::StaticPointer;
+    record.element = internFrontendType(
+        static_cast<const sun::types::StaticPointerType&>(*resolved)
+            .getPointeeType());
+    return internType(record);
+  }
+  if (resolved->isRawPointer()) {
+    record.kind = program::TypeKind::Pointer;
+    record.element = internFrontendType(
+        static_cast<const sun::types::RawPointerType&>(*resolved)
+            .getPointeeType());
+    return internType(record);
+  }
+  if (resolved->isReference()) {
+    const auto& reference =
+        static_cast<const sun::types::ReferenceType&>(*resolved);
+    record.kind = program::TypeKind::Reference;
+    record.element = internFrontendType(reference.getReferencedType());
+    record.isMutable = reference.isMutable();
+  } else if (resolved->isArray()) {
+    const auto& array = static_cast<const sun::types::ArrayType&>(*resolved);
+    record.kind = program::TypeKind::Array;
+    record.element = internFrontendType(array.getElementType());
+    record.dimensions.assign(array.getDimensions().begin(),
+                             array.getDimensions().end());
+  } else if (resolved->isLambda()) {
+    const auto& lambda = static_cast<const sun::types::LambdaType&>(*resolved);
+    record.kind = program::TypeKind::Lambda;
+    record.result = internFrontendType(lambda.getReturnType());
+    for (const auto& parameter : lambda.getParamTypes()) {
+      record.parameters.push_back(internFrontendType(parameter));
+    }
+    record.canThrow = lambda.canThrow();
+    record.requiresUnsafe = lambda.requiresUnsafe();
+    record.hasRefEnvironment = lambda.hasRefCaptures();
+  } else if (resolved->isFunction()) {
+    const auto& function =
+        static_cast<const sun::types::FunctionType&>(*resolved);
+    record.kind = program::TypeKind::Function;
+    record.result = internFrontendType(function.getReturnType());
+    for (const auto& parameter : function.getParamTypes()) {
+      record.parameters.push_back(internFrontendType(parameter));
+    }
+    record.canThrow = function.canThrow();
+    record.requiresUnsafe = function.requiresUnsafe();
+  } else if (resolved->isIntegral()) {
+    record.kind = program::TypeKind::Integer;
+    record.name = resolved->toString();
+    record.bitWidth = resolved->numericBitWidth();
+    record.isSigned = !resolved->isUnsigned();
+  } else if (resolved->isFloatingPoint()) {
+    record.kind = program::TypeKind::Float;
+    record.name = resolved->toString();
+    record.bitWidth = resolved->numericBitWidth();
+  } else if (resolved->isChar()) {
+    record.kind = program::TypeKind::Char;
+    record.name = "char";
+  } else if (resolved->isBool()) {
+    record.kind = program::TypeKind::Bool;
+    record.name = "bool";
+  } else if (!resolved->isVoid()) {
+    support::logAndThrowError("Unsupported resolved type: " +
+                              resolved->toString());
+  }
+  return internType(record);
+}
 
 bool TypeRegistry::contains(TypeId id) const {
   const auto index = id.checkedIndex(programId_, records_.size());

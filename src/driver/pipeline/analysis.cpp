@@ -22,9 +22,11 @@
 #include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "moon_bundling/library_cache.h"
+#include "moon_bundling/metadata_extractor.h"
 #include "moon_bundling/moon_import.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
@@ -411,17 +413,32 @@ Driver::CompilationOutput Driver::runSemanticAnalysis(
     const auto artifactHash = ownBundleHash_.empty()
                                   ? computeOwnSourceHash(blockAst)
                                   : ownBundleHash_;
-    const auto preparedInterface = analyzer.prepareProgramInterface(
-        blockAst, artifactHash, partial, groupModuleInitializers_);
-    for (const auto module : preparedInterface->getSourceModuleIds()) {
-      analyzer.analyzeModule(*preparedInterface, module, partial);
-    }
-    if (ownBundleHash_.empty()) {
-      result.semanticUnit = analyzer.finishProgram(*preparedInterface, partial);
-    } else {
-      auto output = analyzer.finishLibrary(*preparedInterface, partial);
-      result.libraryMetadata = std::move(output.syntaxMetadata);
-      result.semanticUnit = std::move(output.program);
+    std::unique_ptr<const semantic_analysis::ProgramAnalysisResult>
+        partialAnalysis;
+    try {
+      const auto preparedInterface = analyzer.prepareProgramInterface(
+          blockAst, artifactHash, partial ? &partialAnalysis : nullptr,
+          groupModuleInitializers_);
+      for (const auto module : preparedInterface->getSourceModuleIds()) {
+        analyzer.analyzeModule(*preparedInterface, module,
+                               partial ? &partialAnalysis : nullptr);
+      }
+      const auto analysis = analyzer.finishProgram(
+          *preparedInterface, partial ? &partialAnalysis : nullptr);
+      result.semanticUnit =
+          semantic_analysis::program::SemanticUnitBuilder::build(*analysis,
+                                                                 partial);
+      if (!ownBundleHash_.empty()) {
+        result.libraryMetadata = moon_bundling::prepareLibraryMetadata(
+            blockAst, analyzer.state(), *result.semanticUnit, artifactHash);
+      }
+    } catch (...) {
+      if (partial && partialAnalysis) {
+        *partial =
+            semantic_analysis::program::SemanticUnitBuilder::buildSnapshot(
+                *partialAnalysis);
+      }
+      throw;
     }
   }
   writeDebugScopes(analyzer);

@@ -264,8 +264,9 @@ void GenericSpecializer::queueSpecialization(
     pendingSpecializations_[module].push_back(declaration);
     entry.bodyAnalysisScheduled = true;
   }
-  claimSpecializationBody(getContext(analyzer), declaration,
-                          analyzer.builder().needsSemanticBody(declaration));
+  claimSpecializationBody(
+      getContext(analyzer), declaration,
+      analyzer.analysisResult().needsSemanticBody(declaration));
 }
 
 void GenericSpecializer::claimSpecializationBody(const AnalysisContext& context,
@@ -443,11 +444,13 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
       auto existing = context.types()->getClass(instanceId);
       if (auto syntax = getClassSyntax(instanceId); syntax && !abstractShape) {
-        analyzer.builder().constructClassDefinition(existing, syntax.get());
-        analyzer.builder().completeClassContracts(existing->getDeclarationId());
+        analyzer.declarations().prepareMethodDeclarations(existing);
+        analyzer.declarations().prepareClassDeclaration(existing, syntax.get());
+        analyzer.declarations().prepareClassContracts(
+            existing->getDeclarationId());
         claimSpecializationBody(
             context, instanceId,
-            analyzer.builder().needsSemanticBody(instanceId));
+            analyzer.analysisResult().needsSemanticBody(instanceId));
       }
       return existing;
     }
@@ -679,9 +682,10 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       analyzer.interfaces().validateInterfaceImplementation(*specializedAST,
                                                             specializedClass);
       preparation.finish();
-      analyzer.builder().constructClassDefinition(specializedClass,
-                                                  specializedAST.get());
-      analyzer.builder().completeClassContracts(
+      analyzer.declarations().prepareMethodDeclarations(specializedClass);
+      analyzer.declarations().prepareClassDeclaration(specializedClass,
+                                                      specializedAST.get());
+      analyzer.declarations().prepareClassContracts(
           specializedClass->getDeclarationId());
 
       // Restore old class context
@@ -734,12 +738,13 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       return specializedClass;
     }
 
-    analyzer.builder().constructClassDefinition(specializedClass,
-                                                specializedAST.get());
-    analyzer.builder().completeClassContracts(
+    analyzer.declarations().prepareMethodDeclarations(specializedClass);
+    analyzer.declarations().prepareClassDeclaration(specializedClass,
+                                                    specializedAST.get());
+    analyzer.declarations().prepareClassContracts(
         specializedClass->getDeclarationId());
     for (const auto& method : specializedAST->getMethods()) {
-      analyzer.builder().beginFunctionDeclarationConstruction(
+      analyzer.declarations().prepareFunctionDeclaration(
           context.declarationRegistry().getDeclarationId(*method.function));
     }
     queueSpecialization(
@@ -771,7 +776,7 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
         [&](DeclarationId declaration) {
           const auto* requester = entries_.at(declaration).bodyAnalysisContext;
           return (!requester || requester == &analyzer.state()) &&
-                 analyzer.builder().needsSemanticBody(declaration);
+                 analyzer.analysisResult().needsSemanticBody(declaration);
         });
     if (candidate == specializations.end()) {
       continue;
@@ -897,12 +902,13 @@ void GenericSpecializer::analyzeClassBody(
         context.expressionFacts(), context.programInterface(), *method.function,
         *classType, ast.getMethods(),
         [&](const sun::ast::MemberAssignmentAST& assignment, bool startsLife) {
-          analyzer.builder().constructFieldInitialization(assignment,
-                                                          startsLife);
+          analyzer.analysisResult().recordFieldInitialization(assignment,
+                                                              startsLife);
         });
   }
-  analyzer.builder().constructClassDefinition(classType, &ast);
-  analyzer.builder().completeClassContracts(classType->getDeclarationId());
+  analyzer.declarations().prepareMethodDeclarations(classType);
+  analyzer.declarations().prepareClassDeclaration(classType, &ast);
+  analyzer.declarations().prepareClassContracts(classType->getDeclarationId());
 }
 
 void GenericSpecializer::analyzeCallableBody(
@@ -920,7 +926,7 @@ void GenericSpecializer::analyzeCallableBody(
       context.programInterface().getCallableParamTypes(declaration);
   auto returnType =
       context.programInterface().getCallableReturnType(declaration);
-  analyzer.builder().beginFunctionDeclarationConstruction(declaration);
+  analyzer.declarations().prepareFunctionDeclaration(declaration);
   if (proto.isConstMethod()) {
     returnType = analyzer.typeResolver().createConstView(returnType);
   }
@@ -932,7 +938,7 @@ void GenericSpecializer::analyzeCallableBody(
   prepareVariadicPack(analyzer, proto);
   if (isMethod) {
     context.declareVariable("this", classType, true, proto.isConstMethod(),
-                            analyzer.builder().semanticReceiver(ast));
+                            analyzer.declarations().getReceiver(ast));
   }
   for (size_t i = 0; i < proto.getArgs().size(); ++i) {
     context.declareVariable(
@@ -944,10 +950,10 @@ void GenericSpecializer::analyzeCallableBody(
     context.declareVariable(capture.name, capture.type, false, capture.isConst,
                             capture.declarationId);
   }
-  analyzer.builder().beginFunctionConstruction(ast);
+  analyzer.analysisResult().beginFunction(ast);
   analyzer.bodies().analyzeBlock(
       const_cast<sun::ast::BlockExprAST&>(ast.getBody()));
-  analyzer.builder().finishFunctionConstruction(ast);
+  analyzer.analysisResult().finishFunction(ast);
   context.exitScope();
 }
 
@@ -1140,10 +1146,11 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     instanceId = reserveSpecialization(key);
     SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (auto existing = getFunctionSyntax(instanceId)) {
-      analyzer.builder().beginFunctionDeclarationConstruction(
+      analyzer.declarations().prepareFunctionDeclaration(
           context.declarationRegistry().getDeclarationId(*existing));
-      claimSpecializationBody(context, instanceId,
-                              analyzer.builder().needsSemanticBody(instanceId));
+      claimSpecializationBody(
+          context, instanceId,
+          analyzer.analysisResult().needsSemanticBody(instanceId));
       return instanceId;
     }
 
@@ -1249,7 +1256,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     clonedFunc->setPrecompiled(false);
     retainSyntax(context.declarationRegistry().getDeclarationId(*(genericFunc)),
                  instanceId, clonedFunc);
-    analyzer.builder().beginFunctionDeclarationConstruction(
+    analyzer.declarations().prepareFunctionDeclaration(
         context.declarationRegistry().getDeclarationId(*clonedFunc));
 
     // A nested function may borrow its definition's receiver, but a free
@@ -1369,8 +1376,9 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
     instanceId = reserveSpecialization(key);
     SignaturePreparationGuard preparation(entries_.at(instanceId));
     if (getFunctionSyntax(instanceId)) {
-      claimSpecializationBody(context, instanceId,
-                              analyzer.builder().needsSemanticBody(instanceId));
+      claimSpecializationBody(
+          context, instanceId,
+          analyzer.analysisResult().needsSemanticBody(instanceId));
       return instanceId;
     }
     if (methodTypeArgs.size() != methodTypeParams.size()) {
@@ -1440,7 +1448,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
     retainSyntax(
         context.declarationRegistry().getDeclarationId(*(genericMethodAST)),
         instanceId, clonedFunc);
-    analyzer.builder().beginFunctionDeclarationConstruction(
+    analyzer.declarations().prepareFunctionDeclaration(
         context.declarationRegistry().getDeclarationId(*clonedFunc));
 
     if (clonedFunc->hasBody()) {
@@ -1506,12 +1514,13 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
     if (entries_.at(instanceId).preparation != PreparationState::Reserved) {
       auto existing = context.types()->getInterface(instanceId);
 
-      analyzer.builder().constructInterfaceDefinition(existing,
-                                                      *templateSyntax);
+      analyzer.declarations().prepareMethodDeclarations(existing);
+      analyzer.declarations().prepareInterfaceDeclaration(existing,
+                                                          *templateSyntax);
       for (const auto& method : existing->getMethods()) {
         claimSpecializationBody(
             context, method.declarationId,
-            analyzer.builder().needsSemanticBody(method.declarationId));
+            analyzer.analysisResult().needsSemanticBody(method.declarationId));
       }
       return existing;
     }
@@ -1716,8 +1725,9 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       context.exitScope();
     }
 
-    analyzer.builder().constructInterfaceDefinition(specializedInterface,
-                                                    *templateSyntax);
+    analyzer.declarations().prepareMethodDeclarations(specializedInterface);
+    analyzer.declarations().prepareInterfaceDeclaration(specializedInterface,
+                                                        *templateSyntax);
     return specializedInterface;
   } catch (...) {
     if (instanceId) {
@@ -1855,7 +1865,7 @@ GenericSpecializer::instantiateGenericEnum(
     // Publish completed enum metadata; the type registry already owns the
     // instance.
     if (!abstractShape) {
-      analyzer.builder().constructEnumDefinition(specialized);
+      analyzer.declarations().prepareEnumDeclaration(specialized);
     }
     return specialized;
   } catch (...) {

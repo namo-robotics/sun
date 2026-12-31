@@ -1,3 +1,4 @@
+#include "../../support/analysis_construction.h"
 /** Checks diagnostic provenance in source and serialized interface claims. */
 #include <gtest/gtest.h>
 
@@ -35,7 +36,7 @@ std::optional<sun::support::SunError> failureFor(sun::ast::BlockExprAST& tree) {
   auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   try {
-    analyzer.analyzeProgram(tree, std::string(64, 'f'));
+    sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f'));
   } catch (const sun::support::SunError& error) {
     return error;
   }

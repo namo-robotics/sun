@@ -160,7 +160,7 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
         "semantic collect declarations", "semantic evaluate constants",
         "semantic check library assertions", "semantic analyze bodies",
         "semantic analyze specialization bodies",
-        "semantic evaluate global initializers", "semantic publish program"}) {
+        "semantic evaluate global initializers", "semantic finish analysis"}) {
     EXPECT_TRUE(names.contains(name)) << name;
   }
 }

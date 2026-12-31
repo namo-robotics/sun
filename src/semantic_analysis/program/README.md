@@ -16,11 +16,10 @@ flowchart TD
 
     subgraph Analysis["Semantic analysis"]
         Analyze["Resolve declarations and types"]
-        Builder["SemanticUnitBuilder"]
-        Publish["Validate and publish"]
-        Analyze -->|Build records| Builder
-        Builder --> Publish
     end
+    Analyze --> Checked["ProgramAnalysisResult"]
+    Checked -->|Driver starts construction| Builder["SemanticUnitBuilder"]
+    Builder --> Publish["Validate and publish"]
 
     Publish --> Program
     subgraph Program["SemanticUnit"]
@@ -46,35 +45,31 @@ flowchart TD
     style Program fill:#eff6ff,stroke:#2563eb,color:#172554;
 ```
 
-`SemanticAnalyzer` creates and owns the [builder](builder/semantic_unit_builder.h)
-when analysis starts. Handlers resolve names, types, lifetime contracts and
-operands during traversal, then call its `construct...()` or paired
-`begin...Construction()` / `finish...Construction()` operations. Source-facing
-operations read checked facts from an explicitly supplied `AnalysisContext` and
-retain source mappings inside the builder. They never invoke the analyzer,
-resolve written type annotations, or select overloads. Lower-level `build*`
-operations assemble nodes, conversions, storage and closures from resolved inputs.
-Temporary expression mappings, pending declarations and traversal state belong
-to the builder's `SourceConstructionState`; checking facts and traversal position
-belong to its worker's private `AnalysisContext`. Both use the shared
-`ProgramInterface` for prepared declarations, types, and completed constants.
+The driver runs `SemanticAnalyzer` first and receives a read-only
+[`ProgramAnalysisResult`](../program_analysis_result.h). It then invokes
+[`SemanticUnitBuilder::build`](builder/semantic_unit_builder.cpp) in a
+separate pass. The analyzer has no builder. Checked results retain typed source
+decisions, declaration dependencies, completed prerequisite bodies, and generated
+syntax through the program interface. The driver retains the original source tree
+until construction completes.
 
-Declaration collection calls the builder as each contract becomes ready, so the
-canonical declaration record receives its signature, fields, or storage type in
-that phase. Constant evaluation fills the same records for pending declarations.
-There is no later traversal that transfers all signatures from scope tables.
-Body analysis stores callable roots separately from declaration records and
-completes global initializers. Finishing a prepared callable copies its contract
-and binders into the builder's output without redefining the session signature;
-only its completion state advances. Selecting a prepared callable also fills
-the builder's private parameter and receiver storage types. Separate builders can
-publish ordinary module bodies serially on one session, while contract
-construction and registry updates still require serial access. Template records
-retain their syntax during collection and their environment at publication.
+Analysis prepares declaration contracts and resolves names, types, lifetime
+requirements, captures, overloads, and compatibility decisions. Construction reads
+those results and owns private declaration and type copies. It adds semantic
+operations, source mappings, and template export environments without modifying
+analysis records or calling analysis services. Interrupted checked results can be
+constructed into an editor snapshot with `buildSnapshot`.
+
+Temporary expression mappings and construction traversal state belong to
+`SourceConstructionState`; checking facts and lexical position belong to
+`AnalysisContext`. Lower-level `build*` operations assemble nodes, conversions,
+storage, and closures from resolved inputs. Module scheduling remains serial;
+module-local result publication is tracked in the
+[parallel compilation plan](../../../parallel-module-compilation-plan.md).
 
 Lambda construction has an explicit lifecycle. `beginLambdaConstruction` receives resolved
 captures and returns a `LambdaConstruction` containing their operations and the
-environment initialization. After body analysis, `finishLambdaConstruction` consumes those
+environment initialization. After body construction, `finishLambdaConstruction` consumes those
 inputs to complete the declaration and build the closure expression. Each lambda
 has its own construction value, so nested lambdas do not share capture maps.
 The builder preserves declaration IDs assigned by the frontend and allocates
@@ -83,7 +78,7 @@ filling its record allows recursive declarations to refer to each other. Publica
 checks that construction is complete, consumes the builder and exposes a
 read-only [program](semantic_unit.h). It does not perform borrow checking.
 
-All `SemanticUnitBuilder` methods live in
+`SemanticUnitBuilder` methods live in
 [`builder/semantic_unit_builder.cpp`](builder/semantic_unit_builder.cpp), including
 source construction, operations, identity derivation, validation, and publication.
 The `builder` folder also contains its supporting types:
@@ -556,18 +551,16 @@ interface borrows preserve their existing view representation. Index getter call
 record their indexing protocol so returned borrows follow the receiver rather
 than the temporary buffer of index values.
 
-Library compilation returns a `LibraryAnalysisOutput` with separate ownership of
-the semantic unit and prepared syntax metadata. Definition-scope binding finishes
-inside analysis. The library writer receives neither the analyzer nor an annotated
-AST. Concrete signatures and constants are serialized from semantic records; retained
-templates use the existing Moon syntax format. Throwing template declarations record
-their exception effect even before any concrete function signature exists.
+The driver retains the constructed semantic unit and prepared library syntax
+metadata separately. Definition-scope binding finishes during analysis; metadata
+extraction follows construction. The library writer receives neither the analyzer
+nor an annotated AST. Concrete signatures and constants are serialized from
+semantic records; retained templates use the existing Moon syntax format.
 
-Prerequisite body analysis can construct a ready callable before whole-program
-declaration construction. The builder reads its collected signature in its
-definition scope and reuses the same record during the later traversal. This
-also applies to source callees reached while constructing prerequisite operations;
-the builder does not analyze their bodies or resolve pending contracts.
+Constant evaluation can request prerequisite body analysis before all declarations
+are ready. Those checked decisions remain in `ProgramAnalysisResult` and are reused by
+the separate construction traversal. Neither prerequisite checking nor constant
+evaluation requires constructing a semantic tree.
 
 Ownership transfers and explicit destructor cleanup are completed by
 `SemanticUnitBuilder` before publication. These effects describe execution,

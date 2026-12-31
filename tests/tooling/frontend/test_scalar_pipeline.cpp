@@ -1,3 +1,4 @@
+#include "../../support/analysis_construction.h"
 /** @file Checks the first production path from syntax through checked LLVM. */
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-port.h>
@@ -73,7 +74,7 @@ std::unique_ptr<const SemanticUnit> analyzeWithSemanticOutput(
     sun::ast::BlockExprAST& syntax, const std::string& hash) {
   auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
-  return analyzer.analyzeProgram(syntax, hash);
+  return sun::test::analyzeAndBuild(analyzer, syntax, hash);
 }
 
 using sun::support::SunError;

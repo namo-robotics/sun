@@ -91,6 +91,14 @@ class TypeRegistry {
    * @return Canonical type local ID.
    */
   program::TypeId internType(const program::TypeRecord& record);
+  /** Intern the structural description of a type already resolved by analysis.
+   * For example, a checked array<i32, 4> receives its canonical type local ID.
+   * This operation neither constructs output nor resolves source annotations.
+   * @param resolved Checked frontend type whose nominal identities are
+   * registered.
+   * @return Canonical type local ID in this analysis session.
+   */
+  program::TypeId internFrontendType(const sun::types::TypePtr& resolved);
   /** Complete one reservation and resolve newly available structural IDs.
    * Each nominal declaration or structural description can have only one
    * completed type local ID. Duplicate completion leaves the reservation intact;

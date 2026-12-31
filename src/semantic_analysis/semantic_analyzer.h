@@ -34,9 +34,7 @@ struct SourceLocation;
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/library_analysis_output.h"
-#include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/semantic_snapshot.h"
+#include "semantic_analysis/program_analysis_result.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
@@ -58,9 +56,9 @@ using QualifiedName = sun::semantic_analysis::QualifiedName;
 /** Coordinate whole-program analysis and on-demand semantic checks. */
 class SemanticAnalyzer {
   AnalysisContext state_;
-  /** Own construction independently of the checking helpers. */
-  std::unique_ptr<program::SemanticUnitBuilder> builder_ =
-      std::make_unique<program::SemanticUnitBuilder>(state_);
+  /** Retain checked decisions independently of semantic output construction. */
+  std::unique_ptr<ProgramAnalysisResult> analysisResult_ =
+      std::make_unique<ProgramAnalysisResult>(state_.programInterface_);
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodyAnalyzer_{state_, *this};
   // Builds and caches every specialization the program asks for.
@@ -82,7 +80,7 @@ class SemanticAnalyzer {
   ast::BlockExprAST *preparedProgram_ = nullptr;
   /** Artifact identity retained with the prepared source, never recomputed. */
   std::string preparedArtifactHash_;
-  /** Source tasks completed by this serial analyzer's shared builder. */
+  /** Source module tasks completed by this serial analyzer. */
   std::set<DeclarationId> analyzedSourceModules_;
 
  public:
@@ -94,7 +92,9 @@ class SemanticAnalyzer {
       std::shared_ptr<sun::semantic_analysis::ProgramInterface>
           programInterface = nullptr)
       : state_(programInterface ? std::move(programInterface)
-                                : std::make_shared<ProgramInterface>()) {}
+                                : std::make_shared<ProgramInterface>()) {
+    declarationAnalyzer_.prepareIntrinsicDeclarations();
+  }
 
   /** Discard queued work if a prepared program is abandoned before checking. */
   ~SemanticAnalyzer();
@@ -154,7 +154,7 @@ class SemanticAnalyzer {
    */
   std::shared_ptr<const ProgramInterface> prepareProgramInterface(
       ast::BlockExprAST &block, const std::string &artifactHash,
-      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr,
+      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr,
       bool groupModuleInitializers = false);
 
   /** Check exactly one logical module, including its reopened source fragments.
@@ -166,50 +166,41 @@ class SemanticAnalyzer {
    */
   void analyzeModule(
       const ProgramInterface &programInterface, DeclarationId module,
-      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
 
   /** Complete generated work and publish after all source modules are checked.
    * For example, a later caller can request a specialization owned by an
    * already checked module. Finalization drains it before validating global
-   * initialization and the completed semantic graph.
+   * initialization and returning checked results.
    * @param programInterface Prepared interface returned by this analyzer.
    * @param partial Optional destination for completed records after an error.
-   * @return Validated whole-program output owned independently of this
-   * analyzer.
+   * @return Read-only checked results retaining their prepared interface. The
+   * caller retains source syntax through the later construction pass.
    */
-  std::unique_ptr<const program::SemanticUnit> finishProgram(
+  std::unique_ptr<const ProgramAnalysisResult> finishProgram(
       const ProgramInterface &programInterface,
-      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
 
-  /** Prepare, check every source module, and publish in one call.
-   * For example, a scalar function produces owned declarations and operations.
-   * Uses the same preparation, module analysis, and completion entry points.
+  /** Prepare and check every source module, returning retained decisions.
+   * For example, a scalar function retains its checked return type and
+   * operands. Uses the same preparation, module analysis, and completion entry
+   * points.
    * @param block Prepared syntax analyzed by the existing handlers.
    * @param artifactHash Identity assigned to this compilation's declarations.
    * @param partial Optional destination for completed records after an error.
-   * @return Validated semantic output with no references to syntax or analysis.
+   * @return Read-only checked results for a separate construction pass.
    */
-  std::unique_ptr<const program::SemanticUnit> analyzeProgram(
+  std::unique_ptr<const ProgramAnalysisResult> analyzeProgram(
       sun::ast::BlockExprAST &block, const std::string &artifactHash,
-      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
-  /** Finish an analyzed library and retain syntax bindings in its definition
-   * scopes. For example, an exported template keeps exact imported module
-   * identities.
-   * @param programInterface Prepared interface returned by this analyzer.
-   * @param partial Optional destination for completed records after an error.
-   * @return Independent semantic records and owned export metadata.
-   */
-  LibraryAnalysisOutput finishLibrary(
-      const ProgramInterface &programInterface,
-      std::unique_ptr<const program::SemanticSnapshot> *partial = nullptr);
+      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
   /** Check a source template without publishing abstract operations.
    * Imported templates are not rechecked during Moon-library importing;
    * concrete specializations still undergo body analysis when requested.
    */
   void analyzeTemplateBody(ast::FunctionAST &function);
 
-  /** Construct owned semantic output from facts selected by analysis. */
-  program::SemanticUnitBuilder &builder() { return *builder_; }
+  /** Retain decisions selected by the checking helpers. */
+  ProgramAnalysisResult &analysisResult() { return *analysisResult_; }
 
   /** Assign identities to generated syntax before resolving it.
    * A generated function also records the current lexical scope as its
@@ -265,8 +256,9 @@ class SemanticAnalyzer {
  private:
   /** Require a live preparation owned by this analyzer before consuming it. */
   void requirePreparedProgram(const ProgramInterface &programInterface) const;
-  /** Release queued work and construction storage after success or failure. */
-  void resetProgramConstruction();
+  /** Release queued work and retained checking decisions after success or
+   * failure. */
+  void resetAnalysisResult();
   /** Check one evaluator-requested source body in its definition scope.
    * @param function Non-generic source callable selected by constant
    * evaluation.
@@ -279,10 +271,10 @@ class SemanticAnalyzer {
    * executable.
    * @param block Prepared source and imported declaration syntax.
    * @param artifactHash Identity assigned to this compilation's declarations.
-   * @return Published semantic output for PublishProgram; null for other
+   * @return Checked results for FinishAnalysis; null for other
    * phases.
    */
-  std::unique_ptr<const program::SemanticUnit> runPhase(
+  std::unique_ptr<const ProgramAnalysisResult> runPhase(
       SemanticAnalysisPhase phase, sun::ast::BlockExprAST &block,
       const std::string &artifactHash);
   /** Check Moon library ABI assertions after bodies and global initialization.

@@ -1,3 +1,4 @@
+#include "../support/analysis_construction.h"
 /** @file Checks Moon metadata serialization independently of syntax
  * annotations. */
 #include <gtest/gtest.h>
@@ -28,7 +29,7 @@ std::unique_ptr<const SemanticUnit> analyzeMetadata(const std::string& source) {
   sun::parsing::LoweringPass().run(*syntax);
   auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
-  return analyzer.analyzeProgram(*syntax, std::string(64, 'a'));
+  return sun::test::analyzeAndBuild(analyzer, *syntax, std::string(64, 'a'));
 }
 
 /** Specialized nominal exports retain their template's exact persistent

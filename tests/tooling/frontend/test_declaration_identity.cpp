@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "../../support/analysis_construction.h"
 #include "ast/ast_children.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
@@ -221,7 +222,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   SemanticAnalyzer analyzer(state);
-  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *ast, std::string(64, 'f'));
   const auto& function =
       static_cast<const FunctionAST&>(*ast->getBody()[0]);
   const auto& main = static_cast<const FunctionAST&>(*ast->getBody()[1]);
@@ -355,7 +356,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   )");
   auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   SemanticAnalyzer analyzer(state);
-  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *ast, std::string(64, 'f'));
   const auto& generic =
       static_cast<const FunctionAST&>(*ast->getBody()[0]);
   const auto& instances = state->specializer.getFunctionInstances(
@@ -669,7 +670,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<ProgramInterface>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *ast, std::string(64, 'f'));
   const auto& first = static_cast<const ModuleAST&>(*ast->getBody()[0]);
   const auto& generic =
       static_cast<const ClassDefinitionAST&>(*first.getBody().getBody()[0]);
@@ -721,7 +722,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<ProgramInterface>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *ast, std::string(64, 'f'));
   for (const auto& declaration : ast->getBody()) {
     const auto& function = static_cast<const FunctionAST&>(*declaration);
     const auto& local = static_cast<const ClassDefinitionAST&>(
@@ -994,7 +995,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
   auto results = std::make_shared<ProgramInterface>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  analyzer.analyzeProgram(*ast, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *ast, std::string(64, 'f'));
   const auto& function = static_cast<const FunctionAST&>(*ast->getBody()[0]);
   const auto& enumeration = *function.getBody().getBody()[0];
   const auto& interface = *function.getBody().getBody()[1];
@@ -1860,7 +1861,8 @@ TEST(Tooling_Frontend_DeclarationIdentity,
       DeclarationKind::Class, "Member", omittedModule, omittedModule);
   registry.registerModuleBinding(omittedModule, "Member", omittedMember);
   SemanticAnalyzer analyzer(state);
-  const auto program = analyzer.analyzeProgram(*syntax, std::string(64, 'b'));
+  const auto program =
+      sun::test::analyzeAndBuild(analyzer, *syntax, std::string(64, 'b'));
   const auto module = static_cast<sun::semantic_analysis::ModuleScope*>(
                           analyzer.state().lookupModuleScope("app"))
                           ->declarationId;

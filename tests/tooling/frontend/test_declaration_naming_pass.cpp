@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "../../support/analysis_construction.h"
 #include "ast/ast_children.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
@@ -241,7 +242,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     function identity<T>(value: T) T { return value; }
   )");
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
-  analyzer.analyzeProgram(*program, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
 
   const auto& counter =
       static_cast<ClassDefinitionAST&>(*program->getBody()[1]);
@@ -348,7 +349,8 @@ TEST(Tooling_Frontend_DeclarationNames,
     }
   )");
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
-  EXPECT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
+  EXPECT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -359,7 +361,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   )");
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Item'");
 }
 
@@ -399,7 +401,8 @@ TEST(Tooling_Frontend_DeclarationNames,
   auto results = std::make_shared<ProgramInterface>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  ASSERT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')));
   const auto& first = static_cast<const FunctionAST&>(*program->getBody()[0]);
   const auto& second = static_cast<const FunctionAST&>(*program->getBody()[1]);
   EXPECT_EQ(analyzer.state().declarationNames().name(first.getProto()),
@@ -491,7 +494,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   )");
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Local'");
 }
 
@@ -516,7 +519,7 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
     }
   )");
   SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
-  analyzer.analyzeProgram(*program, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
   const auto& source = static_cast<const FunctionAST&>(*program->getBody()[0]);
   ASSERT_EQ(
       analyzer.state()
@@ -551,8 +554,9 @@ TEST(Tooling_Frontend_DeclarationNames,
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
     SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
-    EXPECT_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')),
-                 sun::support::SunError);
+    EXPECT_THROW(
+        sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
+        sun::support::SunError);
   }
 }
 
@@ -569,7 +573,7 @@ TEST(Tooling_Frontend_DeclarationNames,
   )");
   auto state = std::make_shared<ProgramInterface>();
   SemanticAnalyzer analyzer(state);
-  analyzer.analyzeProgram(*program, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
   const auto& function =
       static_cast<const FunctionAST&>(*program->getBody()[0]);
   const auto& choice =

@@ -14,10 +14,12 @@ Update existing descriptions; link elsewhere for implementation details and hist
 ## Overview
 
 `SemanticAnalyzer` resolves names and types, prepares declaration contracts,
-checks bodies, and evaluates constants. It turns source and imported syntax into
-an immutable [`SemanticUnit`](program/README.md) for borrow checking, code
-generation, serialization, and tooling. Interrupted analysis can instead produce
-a snapshot of completed records for editor queries.
+checks bodies, and evaluates constants. It returns read-only `ProgramAnalysisResult`
+results. The driver then runs `SemanticUnitBuilder::build` as a separate pass to
+construct an immutable [`SemanticUnit`](program/README.md). Interrupted checked
+results can produce a partial snapshot for editor queries. Analysis owns all
+declaration preparation; construction copies prepared records and adds output
+operations and source mappings. The analyzer neither owns nor calls a builder.
 
 ## Architecture at a glance
 
@@ -27,7 +29,9 @@ flowchart LR
     Prepare --> Interface["shared_ptr&lt;const ProgramInterface&gt;"]
     Interface --> Analyze["SemanticAnalyzer<br/>analyzeModule(interface, moduleId)"]
     Analyze --> Finish["finishProgram(interface)"]
-    Finish --> Program["SemanticUnit"]
+    Finish --> Checked["ProgramAnalysisResult"]
+    Checked --> Build["Driver invokes SemanticUnitBuilder::build"]
+    Build --> Program["SemanticUnit"]
     Prepare -.-> Error["SunError"]
     Analyze -.-> Error["SunError"]
     Finish -.-> Error
@@ -75,7 +79,7 @@ flowchart TB
             Bodies --> Finish["finishProgram(interface)<br/>Drain remaining generated work"]
             Finish --> Globals["evaluateGlobalInitializers()"]
             Globals --> Assertions["checkLibraryAssertions()"]
-            Assertions --> Publish["SemanticUnitBuilder::<br/>finishProgramConstruction()"]
+            Assertions --> Publish["Return ProgramAnalysisResult to driver"]
         end
 
         subgraph Session["Shared ProgramInterface via AnalysisContext"]
@@ -90,18 +94,21 @@ flowchart TB
 
     subgraph Outputs["Outputs"]
         direction LR
-        subgraph Published["Successful analysis"]
-            Unit["SemanticUnit"]
+        subgraph Published["Separate construction pass"]
+            Checked["ProgramAnalysisResult"] --> Builder["SemanticUnitBuilder::build"]
+            Builder --> Unit["SemanticUnit"]
         end
         subgraph Interrupted["Interrupted analysis"]
             direction TB
             Failure["Diagnostic"]
-            Failure -.->|partial output requested| Snapshot["SemanticSnapshot"]
+            Failure -.->|retain checked decisions| Partial["Incomplete ProgramAnalysisResult"]
+            Partial --> SnapshotBuilder["SemanticUnitBuilder::buildSnapshot"]
+            SnapshotBuilder --> Snapshot["SemanticSnapshot"]
         end
     end
 
     Inputs --> Analysis
-    Analysis --> Published
+    Analysis --> Checked
     Analysis -.-> Interrupted
 
     classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
@@ -109,8 +116,8 @@ flowchart TB
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef failure fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
     class Source,Libraries,Declarations,Types,Specializer,Prepared input
-    class Analyze,Prepare,Register,Bind,Merge,Collect,Constants,Bodies,Globals,Assertions,Publish operation
-    class Unit,Snapshot output
+    class Analyze,Prepare,Register,Bind,Merge,Collect,Constants,Bodies,Globals,Assertions,Publish,Builder,SnapshotBuilder operation
+    class Checked,Partial,Unit,Snapshot output
     class Failure failure
     style Inputs fill:#eff6ff,stroke:#2563eb,color:#172554
     style Analysis fill:#fff7ed,stroke:#ea580c,color:#431407
@@ -128,15 +135,15 @@ is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisCon
 for its checking facts and lexical position.
 
 The driver first calls `SemanticAnalyzer::prepareProgramInterface()`, which
-enables construction, resolves the initial contracts and required constants,
+enables retention of checked results, resolves contracts and required constants,
 and returns `shared_ptr<const ProgramInterface>` after closing preparation.
 The driver visits `getSourceModuleIds()` and calls
 `analyzeModule(interface, moduleId)` for each logical source module, then calls
-`finishProgram(interface)` or `finishLibrary(interface)`. Reopened fragments share
+`finishProgram(interface)`, followed by driver-owned construction. Reopened fragments share
 one task; nested modules have separate tasks. The global module uses the absent
 declaration local ID and checks only global declarations. Completion requires all
 source tasks, drains late generated work, and runs initialization and publication.
-The analyzer retains prerequisite operations and queued specializations between
+The analyzer retains prerequisite checking decisions and queued specializations between
 calls and rejects unprepared, foreign, or consumed interfaces. Each stage can
 preserve partial results on failure; abandoning preparation discards queued work.
 The whole-program convenience method delegates to these entry points. After publication, the driver runs
@@ -164,8 +171,7 @@ borrow checking before code generation.
     graph and publishes an isolated unit after remaining original persistent IDs
     have been assigned.
 
-`prepareGenerated()` registers generated declarations on demand. The builder
-constructs records throughout analysis; deferred work uses its retained definition
+`prepareGenerated()` registers generated declarations on demand. Analysis prepares their contracts; deferred work uses its retained definition
 scope and source file to preserve visibility, shadowing, and file-local imports.
 
 ## Core Data Structures
@@ -279,6 +285,7 @@ published output.
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |
 | [DeclarationNames](declaration_names.h) | Session-owned source and generated declaration names, independent of body facts. |
 | [ExpressionFacts](expression_facts.h) | Context-owned checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
+| [ProgramAnalysisResult](program_analysis_result.h) | Read-only handoff retaining typed decisions, checked prerequisite bodies, and the prepared interface for separate construction. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |
 
 [RecordState](program/record_state.h) tracks whether a type or operation is
