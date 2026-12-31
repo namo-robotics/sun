@@ -1,3 +1,4 @@
+#include "../../support/analysis_construction.h"
 /** @file Checks the first production path from syntax through checked LLVM. */
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-port.h>
@@ -26,11 +27,11 @@
 #include "llvm/Support/raw_ostream.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/function_declaration_record.h"
+#include "semantic_analysis/declarations/records/variable_declaration_record.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/function_declaration_record.h"
-#include "semantic_analysis/program/declarations/variable_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/conversion_kind.h"
 #include "semantic_analysis/program/nodes/convert_node.h"
@@ -39,7 +40,7 @@
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/content_hash.h"
 #include "support/error.h"
@@ -55,6 +56,9 @@ sun::support::SourceLocation sourceRange(const std::string& file, int begin,
 }
 
 using namespace sun::semantic_analysis::program;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::FunctionDeclarationRecord;
+using sun::semantic_analysis::VariableDeclarationRecord;
 
 /** Validate a fixture while leaving ownership with its test caller. */
 std::unique_ptr<const SemanticUnit> checkProgram(
@@ -68,10 +72,9 @@ using sun::driver::Driver;
 /** Exercise the existing analyzer with semantic output enabled. */
 std::unique_ptr<const SemanticUnit> analyzeWithSemanticOutput(
     sun::ast::BlockExprAST& syntax, const std::string& hash) {
-  auto results =
-      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
-  return analyzer.analyzeProgram(syntax, hash);
+  return sun::test::analyzeAndBuild(analyzer, syntax, hash);
 }
 
 using sun::support::SunError;
@@ -140,7 +143,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RecordsOverloadLiteralCoercion) {
           static_cast<const ConstantNode&>(node).constantEvalResult;
       if (value && value->bits == 127) {
         ++literals;
-        EXPECT_EQ(checked->types().get(node.type).bitWidth, 8u);
+        EXPECT_EQ(checked->types().getTypeRecord(node.type).bitWidth, 8u);
       }
     } else if (node.kind() == SemanticNodeKind::Call) {
       callees.push_back(static_cast<const CallNode&>(node).callee);
@@ -619,9 +622,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignLoopTarget) {
   function.name = "main";
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -681,9 +684,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsLoopValueBeforeCodegen) {
   function.name = "main";
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -764,7 +767,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesSymbolsAndScalarABI) {
   ASSERT_NE(analysis.semanticUnit, nullptr);
   const auto& program = *analysis.semanticUnit;
   for (auto id : program.declarations().ids()) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.name == "first") {
       artifactHash = declaration.bundleHash;
     }
@@ -889,10 +892,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUninitializedRead) {
   FunctionDeclarationRecord record;
   record.name = "main";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   auto program = builder.publish();
   EXPECT_THROW(checkProgram(std::move(program)), SunError);
 }
@@ -946,11 +948,10 @@ std::unique_ptr<const SemanticUnit> conversionFixture(
   FunctionDeclarationRecord record;
   record.name = "main";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
   auto function = builder.reserveDeclaration();
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   return builder.publish();
 }
 
@@ -993,7 +994,7 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsForeignIds) {
   llvm::LLVMContext context;
   sun::codegen::LLVMTypeResolver resolver(context);
   auto foreignType = second->declarations()
-                         .get(second->declarations().ids().front())
+                         .getDefinedRecord(second->declarations().ids().front())
                          .getType();
   EXPECT_THROW(resolver.resolveDirectFunctionSignature(*first, foreignType),
                SunError);
@@ -1238,7 +1239,7 @@ TEST(Tooling_Frontend_ScalarPipeline, PreservesShiftLiteralInference) {
         static_cast<const ConstantNode&>(node).constantEvalResult &&
         static_cast<const ConstantNode&>(node).constantEvalResult->bits == 1) {
       foundLiteral = true;
-      EXPECT_EQ(checked->types().get(node.type).bitWidth, 32u);
+      EXPECT_EQ(checked->types().getTypeRecord(node.type).bitWidth, 32u);
     }
   }
   EXPECT_TRUE(foundLiteral);
@@ -1312,10 +1313,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsPublishedConstantReplacement) {
   FunctionDeclarationRecord record;
   record.name = "f";
   record.type = builder.internType(signature);
-  record.body = block;
   record.definition = DefinitionKind::Executable;
   record.origins = {origin};
-  builder.defineDeclaration(function, record);
+  builder.finishFunctionConstruction(function, record, block);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -1746,11 +1746,12 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsUnsafeBoundaries) {
     boundaries += checked->tree().node(id).kind() == SemanticNodeKind::Unsafe;
   }
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     if (declaration.definition == DefinitionKind::Foreign) {
       ++foreign;
-      EXPECT_EQ(declaration.externalSymbol, "abs");
-      EXPECT_TRUE(checked->types().get(declaration.getType()).requiresUnsafe);
+      EXPECT_EQ(declaration.getExternalSymbol(), "abs");
+      EXPECT_TRUE(
+          checked->types().getTypeRecord(declaration.getType()).requiresUnsafe);
     }
   }
   EXPECT_EQ(boundaries, 1u);
@@ -1813,9 +1814,9 @@ TEST(Tooling_Frontend_ScalarPipeline, RejectsUncheckedUnsafeCall) {
   FunctionDeclarationRecord function;
   function.type = builder.internType(signature);
   function.definition = DefinitionKind::Executable;
-  function.body = body;
   function.origins = {origin};
-  builder.defineDeclaration(builder.reserveDeclaration(), function);
+  builder.finishFunctionConstruction(builder.reserveDeclaration(), function,
+                                     body);
   EXPECT_THROW(checkProgram(builder.publish()), SunError);
 }
 
@@ -1900,22 +1901,22 @@ TEST(Tooling_Frontend_ScalarPipeline, PublishesSpecializationsOnce) {
   size_t templates = 0, instances = 0;
   DeclarationId instance;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
     templates += declaration.definition == DefinitionKind::Template;
-    if (declaration.specialization) {
+    if (declaration.getSpecialization()) {
       ++instances;
       instance = id;
       EXPECT_EQ(declaration.origins.front().instance, id);
-      EXPECT_EQ(declaration.specialization->arguments.size(), 1u);
+      EXPECT_EQ(declaration.getSpecialization()->arguments.size(), 1u);
       EXPECT_FALSE(checked->persistentId(id).empty());
     }
   }
   EXPECT_EQ(templates, 1u);
   EXPECT_EQ(instances, 1u);
   ASSERT_TRUE(instance);
-  const auto& function =
-      checked->declarations().get<FunctionDeclarationRecord>(instance);
-  EXPECT_EQ(checked->tree().node(function.body).origin.instance, instance);
+  EXPECT_EQ(
+      checked->tree().node(checked->getCallableBody(instance)).origin.instance,
+      instance);
 }
 
 /** Module lookup keeps explicit and inferred generic bindings distinct. */
@@ -1940,11 +1941,10 @@ TEST(Tooling_Frontend_ScalarPipeline, SharesSpecializationSourceIdentity) {
       *syntax, sun::support::blake3Hex("generic-origins")));
   std::vector<SourceOrigin> origins;
   for (auto id : checked->declarations().ids()) {
-    const auto& declaration = checked->declarations().get(id);
-    if (declaration.specialization) {
-      const auto& function =
-          checked->declarations().get<FunctionDeclarationRecord>(id);
-      origins.push_back(checked->tree().node(function.body).origin);
+    const auto& declaration = checked->declarations().getDefinedRecord(id);
+    if (declaration.getSpecialization()) {
+      origins.push_back(
+          checked->tree().node(checked->getCallableBody(id)).origin);
     }
   }
   ASSERT_EQ(origins.size(), 2u);
@@ -3003,14 +3003,14 @@ TEST(Tooling_Frontend_ScalarPipeline, RetainsNamedReferenceLifetimes) {
       *syntax, sun::support::blake3Hex("named-reference-contract"));
   bool found = false;
   for (auto id : program->declarations().ids()) {
-    const auto& declaration = program->declarations().get(id);
+    const auto& declaration = program->declarations().getDefinedRecord(id);
     if (declaration.name != "pick") {
       continue;
     }
     const auto& function =
-        program->declarations().get<FunctionDeclarationRecord>(id);
+        program->declarations().getDefinedRecord<FunctionDeclarationRecord>(id);
     ASSERT_EQ(function.lifetimeParameters.size(), 2u);
-    const auto& signature = program->types().get(function.type);
+    const auto& signature = program->types().getTypeRecord(function.type);
     EXPECT_EQ(signature.parameters[0], signature.parameters[1]);
     EXPECT_EQ(function.lifetimes.parameters[0].lifetime.parameter,
               function.lifetimeParameters[0]);

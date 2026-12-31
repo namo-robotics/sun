@@ -105,7 +105,7 @@ llvm::Value* CodegenVisitor::codegen(
     scopes.trackSemanticAllocation(ownedResult, "branch.result", branch.type);
     return ownedResult;
   }
-  const auto& selectedType = program.types().get(branch.type);
+  const auto& selectedType = program.types().getTypeRecord(branch.type);
   const bool array =
       selectedType.kind == semantic_analysis::program::TypeKind::Array;
   const bool view = array && selectedType.dimensions.empty();

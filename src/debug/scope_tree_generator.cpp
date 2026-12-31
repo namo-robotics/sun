@@ -10,8 +10,9 @@
 #include <sstream>
 #include <string>
 
+#include "semantic_analysis/lexical_scope.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/sun_path.h"
 
 using sun::semantic_analysis::ScopeType;
@@ -20,8 +21,19 @@ using sun::semantic_analysis::ScopeType;
 namespace sun::debug {
 
 std::string ScopeTreeGenerator::generateHtml(
-    const sun::semantic_analysis::SemanticScope& root) {
-  std::string json = generateJson(root);
+    const sun::semantic_analysis::LexicalScope& root,
+    const sun::semantic_analysis::ProgramInterface& analysis) {
+  AliasViews aliases;
+  for (const auto& [declaration, type] : analysis.preparedTypeDeclarations) {
+    const auto& record =
+        analysis.declarationRegistry.getDeclarationRecord(declaration);
+    const auto* scope =
+        analysis.getDeclarationConstruction(declaration).definitionScope;
+    if (scope && !record.name.empty()) {
+      aliases[scope].emplace(record.name, type);
+    }
+  }
+  std::string json = generateJson(root, aliases);
   std::string html = getHtmlTemplate();
 
   // Replace placeholder with actual JSON data
@@ -36,12 +48,12 @@ std::string ScopeTreeGenerator::generateHtml(
 
 std::string ScopeTreeGenerator::scopeTypeToString(ScopeType type) {
   switch (type) {
+    case ScopeType::File:
+      return "File";
     case ScopeType::Global:
       return "Global";
     case ScopeType::Module:
       return "Module";
-    case ScopeType::Import:
-      return "Import";
     case ScopeType::Class:
       return "Class";
     case ScopeType::Interface:
@@ -50,8 +62,8 @@ std::string ScopeTreeGenerator::scopeTypeToString(ScopeType type) {
       return "Function";
     case ScopeType::Block:
       return "Block";
-    case ScopeType::TypeParams:
-      return "TypeParams";
+    case ScopeType::Parameters:
+      return "Parameters";
     default:
       return "Unknown";
   }
@@ -92,7 +104,8 @@ std::string ScopeTreeGenerator::escapeJson(const std::string& s) {
 }
 
 std::string ScopeTreeGenerator::generateJson(
-    const sun::semantic_analysis::SemanticScope& scope, int indent) {
+    const sun::semantic_analysis::LexicalScope& scope,
+    const AliasViews& aliases, int indent) {
   std::ostringstream out;
   std::string pad(indent, ' ');
   std::string pad2(indent + 2, ' ');
@@ -166,10 +179,11 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Variables
-  if (!scope.variables.empty()) {
+  const auto variables = scope.getVariables();
+  if (!variables.empty()) {
     out << ",\n" << pad2 << "\"variables\": {";
     bool first = true;
-    for (const auto& [name, info] : scope.variables) {
+    for (const auto& [name, info] : variables) {
       if (!first) {
         out << ",";
       }
@@ -185,33 +199,16 @@ std::string ScopeTreeGenerator::generateJson(
     out << "\n" << pad2 << "}";
   }
 
-  // Namespaced variables
-  if (!scope.namespacedVariables.empty()) {
-    out << ",\n" << pad2 << "\"namespacedVariables\": {";
-    bool first = true;
-    for (const auto& [name, info] : scope.namespacedVariables) {
-      if (!first) {
-        out << ",";
-      }
-      out << "\n"
-          << pad4 << "\"" << escapeJson(name) << "\": {"
-          << "\"type\": \""
-          << (info.type ? escapeJson(info.type->toString()) : "unknown") << "\""
-          << "}";
-      first = false;
-    }
-    out << "\n" << pad2 << "}";
-  }
-
   // Note: Functions, classes, interfaces, enums are not listed here
   // as they appear as child scope nodes in the tree. The info is shown
   // on the scope node header itself.
 
   // Type parameters
-  if (!scope.typeParameters.empty()) {
+  if (const auto* parameters = scope.asParameters();
+      parameters && !parameters->getTypeParameters().empty()) {
     out << ",\n" << pad2 << "\"typeParameters\": {";
     bool first = true;
-    for (const auto& [name, type] : scope.typeParameters) {
+    for (const auto& [name, type] : parameters->getTypeParameters()) {
       if (!first) {
         out << ",";
       }
@@ -224,10 +221,10 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Type aliases
-  if (!scope.typeAliases.empty()) {
+  if (const auto found = aliases.find(&scope); found != aliases.end()) {
     out << ",\n" << pad2 << "\"typeAliases\": {";
     bool first = true;
-    for (const auto& [name, type] : scope.typeAliases) {
+    for (const auto& [name, type] : found->second) {
       if (!first) {
         out << ",";
       }
@@ -240,35 +237,32 @@ std::string ScopeTreeGenerator::generateJson(
   }
 
   // Child module scopes
-  if (!scope.childModules.empty()) {
+  const auto& modules = scope.getDeclaredModuleChildren();
+  if (!modules.empty()) {
     out << ",\n" << pad2 << "\"childModules\": {";
     bool first = true;
-    for (const auto& [name, child] : scope.childModules) {
-      if (!child) {
-        continue;
-      }
+    for (const auto& [name, child] : modules) {
       if (!first) {
         out << ",";
       }
       out << "\n" << pad4 << "\"" << escapeJson(name) << "\": ";
-      /** Generate JSON representation of a scope (recursive) */
-      out << generateJson(*child, indent + 4);
+      out << generateJson(*child, aliases, indent + 4);
       first = false;
     }
     out << "\n" << pad2 << "}";
   }
 
   // Non-module children (block/function scopes)
-  if (!scope.children.empty()) {
+  const auto children = scope.getChildrenSnapshot();
+  if (!children.empty()) {
     out << ",\n" << pad2 << "\"children\": [";
     bool first = true;
-    for (const auto& child : scope.children) {
+    for (const auto& child : children) {
       if (!first) {
         out << ",";
       }
       out << "\n" << pad4;
-      /** Generate JSON representation of a scope (recursive) */
-      out << generateJson(*child, indent + 4);
+      out << generateJson(*child, aliases, indent + 4);
       first = false;
     }
     out << "\n" << pad2 << "]";

@@ -619,23 +619,23 @@ TEST(Tooling_Fmt, NestedModulesStayNested) {
             "}\n");
 }
 
-/** Separates imports from documented declarations while keeping imports
+/** Separates using statements from documented declarations while keeping them
  * together. */
 TEST(Tooling_Fmt, UsingBeforeDeclaration) {
   for (const std::string declaration :
        {"function draw() void {}", "class Drawing {}", "interface Shape {}",
         "enum Color { Red }", "module drawing {}"}) {
-    const std::string imports = "using std;\nusing std.Vec;\n";
+    const std::string usingStatements = "using std;\nusing std.Vec;\n";
     const std::string comment = "/** Draws a shape. */\n";
-    const std::string input = imports + comment + declaration;
-    const std::string expected = imports + "\n" + comment + fmt(declaration);
+    const std::string input = usingStatements + comment + declaration;
+    const std::string expected = usingStatements + "\n" + comment + fmt(declaration);
     EXPECT_EQ(fmt(input), expected);
     EXPECT_EQ(fmt(expected), expected);
     const std::string nested = fmt("module example {\n" + input + "\n}");
     EXPECT_NE(nested.find("  using std.Vec;\n\n  /** Draws a shape. */"),
               std::string::npos);
     EXPECT_EQ(fmt(nested), nested);
-    EXPECT_EQ(fmt(imports + declaration), imports + "\n" + fmt(declaration));
+    EXPECT_EQ(fmt(usingStatements + declaration), usingStatements + "\n" + fmt(declaration));
   }
 }
 
@@ -885,7 +885,8 @@ std::string readFile(const std::filesystem::path& p) {
 std::string loweredFingerprint(BlockExprAST& ast) {
   // Normalize only the global ordering that formatting deliberately changes.
   auto& body = ast.mutableBody();
-  /** Places imports first and manifests last without changing other nodes. */
+  /** Places using statements first and manifests last without changing other
+   * nodes. */
   const auto rank = [](const auto& node) {
     if (node->getType() == sun::ast::ASTNodeType::USING) {
       return 0;
@@ -1478,7 +1479,8 @@ TEST(Tooling_Fmt, ExpandsInlineManifestBraces) {
   EXPECT_EQ(fmt(nested), nested);
 }
 
-/** Global imports move with documentation; nested imports retain their order.
+/** Global using statements move with documentation; nested ones retain their
+ * order.
  */
 TEST(Tooling_Fmt, OrdersGlobalDeclarations) {
   const std::string source = R"(// File header.
@@ -1486,11 +1488,11 @@ TEST(Tooling_Fmt, OrdersGlobalDeclarations) {
 manifest { libraries: ["std.moon"] }
 /** Runs the program. */
 function main() void {}
-/** Imports z. */
-using z; // z import
+/** Exposes names from z. */
+using z; // z using statement
 using a;
 using a;
-/** Contains local imports. */
+/** Contains local using statements. */
 module local {
   using z;
   using a;
@@ -1499,7 +1501,7 @@ module local {
 )";
   const auto result = fmt(source);
   EXPECT_EQ(result.find("// File header.\n\nusing a;\nusing a;\n"), 0u);
-  EXPECT_NE(result.find("/** Imports z. */\nusing z;  // z import\n\n/** Runs"),
+  EXPECT_NE(result.find("/** Exposes names from z. */\nusing z;  // z using statement\n\n/** Runs"),
             std::string::npos);
   EXPECT_NE(result.find("  using z;\n  using a;"), std::string::npos);
   EXPECT_NE(result.find("}\n\nmanifest {"), std::string::npos);

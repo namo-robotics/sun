@@ -8,9 +8,9 @@
 #include "ast.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
 #include "types.pb.h"
@@ -73,7 +73,7 @@ void parameters(const google::protobuf::Message& message,
 /** Binds serialized type references to declarations in the current analysis
  * context. */
 void bindDeclarationTypes(google::protobuf::Message& message,
-                          sun::semantic_analysis::SemanticContext& ctx,
+                          sun::semantic_analysis::AnalysisContext& ctx,
                           std::set<std::string> names, bool inBody = false) {
   parameters(message, names);
   if (message.GetDescriptor() == pbc::TypeAnnotation::descriptor()) {
@@ -87,14 +87,15 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         name != "static_ptr" && name != "array" && name != "fn" &&
         name != "lambda") {
       sun::semantic_analysis::DeclarationId ref;
-      if (auto* generic = ctx.lookupGenericClass(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
-      } else if (auto* generic = ctx.lookupGenericInterface(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
-      } else if (auto* generic = ctx.lookupGenericEnum(name)) {
-        ref = ctx.declarationRegistry().getDeclarationId(*generic->AST);
+      if (const auto generic = ctx.lookupGenericClass(name)) {
+        ref = generic;
+      } else if (const auto generic = ctx.lookupGenericInterface(name)) {
+        ref = generic;
+      } else if (const auto generic = ctx.lookupGenericEnum(name)) {
+        ref = generic;
       } else if (auto type = ctx.findTypeAlias(name)) {
-        auto expanded = exportType(type, ctx.state().declarationRegistry);
+        auto expanded =
+            exportType(type, ctx.programInterface().declarationRegistry);
         expanded.set_can_error(annotation.can_error() || expanded.can_error());
         if (!annotation.lifetime_arguments().empty()) {
           *expanded.mutable_lifetime_arguments() =
@@ -102,11 +103,14 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         }
         annotation = std::move(expanded);
       } else if (auto type = ctx.lookupClass(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
+        ref =
+            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
       } else if (auto type = ctx.lookupInterface(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
+        ref =
+            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
       } else if (auto type = ctx.lookupEnum(name)) {
-        ref = type->sourceDeclaration(ctx.state().declarationRegistry);
+        ref =
+            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
       } else if (!inBody) {
         sun::support::logAndThrowError(
             "Cannot bind exported type '" + name + "'", ctx.currentLocation());
@@ -114,7 +118,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
       if (ref) {
         annotation.set_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-                ref, ctx.state().declarationRegistry)
+                ref, ctx.programInterface().declarationRegistry)
                 .encoding());
       }
     }
@@ -241,7 +245,7 @@ pbc::TypeAnnotation exportType(
 
 /** Resolves serialized type references in the active semantic context. */
 void bindMetadataTypes(google::protobuf::Message& message,
-                       sun::semantic_analysis::SemanticContext& context) {
+                       sun::semantic_analysis::AnalysisContext& context) {
   bindDeclarationTypes(message, context, {});
 }
 }  // namespace sun::moon_bundling

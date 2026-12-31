@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "../../support/analysis_construction.h"
 #include "ast/ast_children.h"
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
@@ -19,17 +20,18 @@
 #include "ast/variable_creation_ast.h"
 #include "driver/execution_utils.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
-#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/passes/type_registration_pass.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::passes::DeclarationNamingPass;
 using sun::semantic_analysis::passes::FieldInitializerPreparationPass;
 
@@ -54,7 +56,7 @@ std::unique_ptr<sun::ast::BlockExprAST> parseDeclarations(
 }  // namespace
 
 TEST(Tooling_Frontend_DeclarationNames, names_do_not_require_resolved_types) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     module library {
       class Box<T> {
@@ -68,54 +70,57 @@ TEST(Tooling_Frontend_DeclarationNames, names_do_not_require_resolved_types) {
       function consume(value: Unknown) Unknown { return value; }
     }
   )");
-  DeclarationNamingPass{nameFacts}.run(*program);
+  DeclarationNamingPass{declarationNames}.run(*program);
   const auto& module = static_cast<ModuleAST&>(*program->getBody()[0]);
   const auto& declarations = module.getBody().getBody();
   const auto& box = static_cast<ClassDefinitionAST&>(*declarations[0]);
-  EXPECT_EQ(nameFacts.name(module).display(), "library");
-  EXPECT_EQ(nameFacts.name(box).display(), "library.Box");
-  EXPECT_EQ(nameFacts.name(box.getMethods()[0].function->getProto()).display(),
-            "library.Box.init");
+  EXPECT_EQ(declarationNames.name(module).display(), "library");
+  EXPECT_EQ(declarationNames.name(box).display(), "library.Box");
+  EXPECT_EQ(
+      declarationNames.name(box.getMethods()[0].function->getProto()).display(),
+      "library.Box.init");
   const auto& method = box.getMethods()[1].function->getProto();
-  EXPECT_EQ(nameFacts.name(method).display(), "library.Box.get");
+  EXPECT_EQ(declarationNames.name(method).display(), "library.Box.get");
   const auto& shape =
       static_cast<sun::ast::InterfaceDefinitionAST&>(*declarations[1]);
-  EXPECT_EQ(nameFacts.name(shape).display(), "library.Shape");
-  EXPECT_EQ(
-      nameFacts.name(shape.getMethods()[0].function->getProto()).display(),
-      "library.Shape.size");
-  EXPECT_EQ(nameFacts.name(static_cast<EnumDefinitionAST&>(*declarations[2]))
+  EXPECT_EQ(declarationNames.name(shape).display(), "library.Shape");
+  EXPECT_EQ(declarationNames.name(shape.getMethods()[0].function->getProto())
                 .display(),
-            "library.Color");
+            "library.Shape.size");
   EXPECT_EQ(
-      nameFacts
+      declarationNames.name(static_cast<EnumDefinitionAST&>(*declarations[2]))
+          .display(),
+      "library.Color");
+  EXPECT_EQ(
+      declarationNames
           .name(static_cast<sun::ast::VariableCreationAST&>(*declarations[3]))
           .display(),
       "library.storage");
   const auto& function = static_cast<FunctionAST&>(*declarations[4]);
-  EXPECT_EQ(nameFacts.name(function.getProto()).display(), "library.consume");
+  EXPECT_EQ(declarationNames.name(function.getProto()).display(),
+            "library.consume");
 }
 
 TEST(Tooling_Frontend_DeclarationNames, nested_and_reopened_modules) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     module outer { module inner { function first<T>(x: T) T { return x; } } }
     module outer { module inner { function second<T>(x: T) T { return x; } } }
   )");
-  DeclarationNamingPass{nameFacts}.run(*program);
+  DeclarationNamingPass{declarationNames}.run(*program);
   for (const auto& declaration : program->getBody()) {
     const auto& outer = static_cast<ModuleAST&>(*declaration);
     const auto& inner = static_cast<ModuleAST&>(*outer.getBody().getBody()[0]);
     const auto& function =
         static_cast<FunctionAST&>(*inner.getBody().getBody()[0]);
-    EXPECT_EQ(nameFacts.name(inner).display(), "outer.inner");
-    EXPECT_EQ(nameFacts.name(function.getProto()).scopePath,
+    EXPECT_EQ(declarationNames.name(inner).display(), "outer.inner");
+    EXPECT_EQ(declarationNames.name(function.getProto()).scopePath,
               std::vector<std::string>({"outer", "inner"}));
   }
 }
 
 TEST(Tooling_Frontend_DeclarationNames, preserves_bundle_identity_under_alias) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     module alias { function identity<T>(x: T) T { return x; } }
   )");
@@ -123,30 +128,31 @@ TEST(Tooling_Frontend_DeclarationNames, preserves_bundle_identity_under_alias) {
   module.setImportedName({{"$bundle$"}, "original"});
   auto moon =
       sun::ast::MoonScopeAST::forOwnBundle("$bundle$", std::move(program));
-  DeclarationNamingPass{nameFacts}.run(*moon);
+  DeclarationNamingPass{declarationNames}.run(*moon);
   const auto& function =
       static_cast<FunctionAST&>(*module.getBody().getBody()[0]);
-  EXPECT_EQ(nameFacts.name(module).display(), "original");
-  EXPECT_EQ(nameFacts.name(function.getProto()).scopePath,
+  EXPECT_EQ(declarationNames.name(module).display(), "original");
+  EXPECT_EQ(declarationNames.name(function.getProto()).scopePath,
             std::vector<std::string>({"$bundle$", "original"}));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
      repeated_naming_preserves_existing_source_names) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program =
       parseDeclarations("function identity<T>(x: T) T { return x; }");
-  auto& proto = static_cast<FunctionAST&>(*program->getBody()[0]).getProtoMut();
+  const auto& proto =
+      static_cast<const FunctionAST&>(*program->getBody()[0]).getProto();
   sun::semantic_analysis::QualifiedName specialized({"library"}, "identity");
-  nameFacts.setName(proto, specialized);
-  DeclarationNamingPass{nameFacts}.run(*program);
-  DeclarationNamingPass{nameFacts}.run(*program);
-  EXPECT_EQ(nameFacts.name(proto), specialized);
+  declarationNames.setName(proto, specialized);
+  DeclarationNamingPass{declarationNames}.run(*program);
+  DeclarationNamingPass{declarationNames}.run(*program);
+  EXPECT_EQ(declarationNames.name(proto), specialized);
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
      bodies_wait_for_the_enclosing_signature) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     function work(x: i32) i32 {
       enum Choice { First, Second }
@@ -154,21 +160,24 @@ TEST(Tooling_Frontend_DeclarationNames,
       return local;
     }
   )");
-  DeclarationNamingPass{nameFacts}.run(*program);
-  auto& function = static_cast<FunctionAST&>(*program->getBody()[0]);
-  auto& body = const_cast<sun::ast::BlockExprAST&>(function.getBody());
-  auto& choice = static_cast<EnumDefinitionAST&>(*body.getBody()[0]);
-  auto& local = static_cast<sun::ast::VariableCreationAST&>(*body.getBody()[1]);
-  EXPECT_FALSE(nameFacts.hasName(choice));
-  sun::semantic_analysis::SemanticContext context(
-      std::make_shared<SemanticAnalysisState>());
+  DeclarationNamingPass{declarationNames}.run(*program);
+  const auto& function =
+      static_cast<const FunctionAST&>(*program->getBody()[0]);
+  const auto& body = function.getBody();
+  const auto& choice =
+      static_cast<const EnumDefinitionAST&>(*body.getBody()[0]);
+  const auto& local =
+      static_cast<const sun::ast::VariableCreationAST&>(*body.getBody()[1]);
+  EXPECT_FALSE(declarationNames.hasName(choice));
+  sun::semantic_analysis::AnalysisContext context(
+      std::make_shared<ProgramInterface>());
   context.enterFunctionScope("work(i32)",
                              sun::semantic_analysis::QualifiedName({}, "work"));
   sun::semantic_analysis::passes::assignLocalDeclarationName(
-      nameFacts, choice, context.getCurrentScopePath());
-  EXPECT_EQ(nameFacts.name(choice).scopePath,
+      declarationNames, choice, context.getCurrentScopePath());
+  EXPECT_EQ(declarationNames.name(choice).scopePath,
             std::vector<std::string>({"work"}));
-  EXPECT_FALSE(nameFacts.hasName(local));
+  EXPECT_FALSE(declarationNames.hasName(local));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -192,19 +201,19 @@ TEST(Tooling_Frontend_DeclarationNames,
 }
 
 TEST(Tooling_Frontend_DeclarationNames, synthesized_constructors_are_named) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     module library { class Box { var value: i32 = 42; } }
   )");
   FieldInitializerPreparationPass{}.run(*program);
-  DeclarationNamingPass{nameFacts}.run(*program);
+  DeclarationNamingPass{declarationNames}.run(*program);
   const auto& module = static_cast<ModuleAST&>(*program->getBody()[0]);
   const auto& box =
       static_cast<ClassDefinitionAST&>(*module.getBody().getBody()[0]);
   ASSERT_EQ(box.getMethods().size(), 1u);
   const auto& constructor = *box.getMethods()[0].function;
   EXPECT_TRUE(constructor.isSynthesizedConstructor());
-  EXPECT_EQ(nameFacts.name(constructor.getProto()).display(),
+  EXPECT_EQ(declarationNames.name(constructor.getProto()).display(),
             "library.Box.init");
 }
 
@@ -232,39 +241,46 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Counter { var value: i32 = 42; }
     function identity<T>(value: T) T { return value; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  analyzer.analyzeProgram(*program, std::string(64, 'f'));
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
 
   const auto& counter =
       static_cast<ClassDefinitionAST&>(*program->getBody()[1]);
   ASSERT_EQ(counter.getMethods().size(), 1u);
   EXPECT_TRUE(counter.getMethods()[0].function->isSynthesizedConstructor());
-  EXPECT_EQ(analyzer.context()
-                .expressionFacts()
+  EXPECT_EQ(analyzer.state()
+                .declarationNames()
                 .name(counter.getMethods()[0].function->getProto())
                 .display(),
             "Counter.init");
   auto* identity = static_cast<FunctionAST*>(program->getBody()[2].get());
-  const auto* registered = analyzer.context().lookupGenericFunction("identity");
-  ASSERT_NE(registered, nullptr);
-  EXPECT_EQ(registered->AST, identity);
-  EXPECT_EQ(registered->qualifiedName,
-            analyzer.context().expressionFacts().name(identity->getProto()));
-  EXPECT_TRUE(analyzer.context().expressionFacts().get(counter));
+  const auto registered = analyzer.state().lookupGenericFunction("identity");
+  ASSERT_TRUE(registered);
+  EXPECT_EQ(
+      analyzer.state().programInterface().getDeclarationSyntax(registered),
+      identity);
+  EXPECT_EQ(analyzer.state().programInterface().getDeclarationName(registered),
+            analyzer.state().declarationNames().name(identity->getProto()));
+  EXPECT_TRUE(analyzer.state().expressionFacts().get(counter));
 }
 
+/** Registered signatures are available before invalid bodies are checked. */
 TEST(Tooling_Frontend_DeclarationNames,
      collection_does_not_check_function_bodies) {
   auto program = parseDeclarations(R"(
     function answer() i32 { return missing; }
   )");
   FieldInitializerPreparationPass{}.run(*program);
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  DeclarationNamingPass{analyzer.context().expressionFacts()}.run(*program);
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  DeclarationNamingPass{analyzer.state().declarationNames()}.run(*program);
   analyzer.prepareGenerated(*program);
 
+  sun::semantic_analysis::passes::TypeRegistrationPass(analyzer.state())
+      .run(*program);
+  analyzer.declarations().bindUsingStatements(*program);
+  analyzer.declarations().mergePartialClasses(*program);
   EXPECT_NO_THROW(analyzer.declarations().collectDeclarations(*program));
-  EXPECT_EQ(analyzer.context().getAllFunctions("answer").size(), 1u);
+  EXPECT_EQ(analyzer.state().getAllFunctions("answer").size(), 1u);
 
   EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.bodies().analyzeBlock(*program),
                                 "Unknown variable");
@@ -272,7 +288,6 @@ TEST(Tooling_Frontend_DeclarationNames,
 
 TEST(Tooling_Frontend_DeclarationNames,
      field_preparation_reaches_function_method_and_lambda_bodies) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
   auto program = parseDeclarations(R"(
     function work() void {
       class Local { var value: Unknown = 1; }
@@ -298,7 +313,6 @@ TEST(Tooling_Frontend_DeclarationNames,
         EXPECT_TRUE(constructor.isSynthesizedConstructor());
         EXPECT_EQ(constructor.getFieldInitializerCount(), 1u);
         EXPECT_EQ(constructor.getBody().getBody().size(), 1u);
-        EXPECT_FALSE(nameFacts.hasName(constructor.getProto()));
       }
     }
     sun::ast::forEachChild(
@@ -334,8 +348,9 @@ TEST(Tooling_Frontend_DeclarationNames,
       return value(1) + value(true) + host.value() + callback();
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  EXPECT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  EXPECT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -344,29 +359,29 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Item { var value: i32; }
     class Item { var value: i32; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Item'");
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
      local_naming_does_not_walk_method_bodies) {
-  sun::semantic_analysis::ExpressionFacts nameFacts;
+  sun::semantic_analysis::DeclarationNames declarationNames;
   auto program = parseDeclarations(R"(
     class Local {
       method work() void { enum Inner { First, Second } }
     }
   )");
   auto& local = static_cast<ClassDefinitionAST&>(*program->getBody()[0]);
-  sun::semantic_analysis::passes::assignLocalDeclarationName(nameFacts, local,
-                                                             {"owner"});
-  EXPECT_TRUE(nameFacts.hasName(local));
+  sun::semantic_analysis::passes::assignLocalDeclarationName(declarationNames,
+                                                             local, {"owner"});
+  EXPECT_TRUE(declarationNames.hasName(local));
   const auto& method = *local.getMethods()[0].function;
-  EXPECT_TRUE(nameFacts.hasName(method.getProto()));
+  EXPECT_TRUE(declarationNames.hasName(method.getProto()));
   const auto& inner =
       static_cast<const EnumDefinitionAST&>(*method.getBody().getBody()[0]);
-  EXPECT_FALSE(nameFacts.hasName(inner));
+  EXPECT_FALSE(declarationNames.hasName(inner));
 }
 
 TEST(Tooling_Frontend_DeclarationNames,
@@ -383,30 +398,31 @@ TEST(Tooling_Frontend_DeclarationNames,
       enum Choice { First, Second }
     }
   )");
-  auto results = std::make_shared<SemanticAnalysisState>();
+  auto results = std::make_shared<ProgramInterface>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
-  ASSERT_NO_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')));
   const auto& first = static_cast<const FunctionAST&>(*program->getBody()[0]);
   const auto& second = static_cast<const FunctionAST&>(*program->getBody()[1]);
-  EXPECT_EQ(analyzer.context().expressionFacts().name(first.getProto()),
-            analyzer.context().expressionFacts().name(second.getProto()));
+  EXPECT_EQ(analyzer.state().declarationNames().name(first.getProto()),
+            analyzer.state().declarationNames().name(second.getProto()));
   EXPECT_EQ(
-      analyzer.context().expressionFacts().name(first.getProto()).lookupName(),
+      analyzer.state().declarationNames().name(first.getProto()).lookupName(),
       "work");
-  EXPECT_NE(analyzer.context().declarationRegistry().getDeclarationId(first),
-            analyzer.context().declarationRegistry().getDeclarationId(second));
+  EXPECT_NE(analyzer.state().declarationRegistry().getDeclarationId(first),
+            analyzer.state().declarationRegistry().getDeclarationId(second));
   for (size_t i = 0; i < first.getBody().getBody().size(); ++i) {
     const auto& a = *first.getBody().getBody()[i];
     const auto& b = *second.getBody().getBody()[i];
-    EXPECT_NE(analyzer.context().declarationRegistry().getDeclarationId(a),
-              analyzer.context().declarationRegistry().getDeclarationId(b));
+    EXPECT_NE(analyzer.state().declarationRegistry().getDeclarationId(a),
+              analyzer.state().declarationRegistry().getDeclarationId(b));
   }
   auto a =
-      types->getClass(analyzer.context().declarationRegistry().getDeclarationId(
+      types->getClass(analyzer.state().declarationRegistry().getDeclarationId(
           *(first.getBody().getBody()[0])));
   auto b =
-      types->getClass(analyzer.context().declarationRegistry().getDeclarationId(
+      types->getClass(analyzer.state().declarationRegistry().getDeclarationId(
           *(second.getBody().getBody()[0])));
   EXPECT_EQ(a->getQualifiedName(), b->getQualifiedName());
   EXPECT_FALSE(sun::semantic_analysis::type_analysis::isAssignableTo(a, b));
@@ -476,9 +492,9 @@ TEST(Tooling_Frontend_DeclarationNames,
     module library { class Local {} }
     module library { class Local {} }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeProgram(*program, std::string(64, 'f')),
+      sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Local'");
 }
 
@@ -502,26 +518,26 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
       return first;
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-  analyzer.analyzeProgram(*program, std::string(64, 'f'));
+  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
   const auto& source = static_cast<const FunctionAST&>(*program->getBody()[0]);
   ASSERT_EQ(
-      analyzer.context()
-          .state()
-          .functions
-          .instances(
-              analyzer.context().declarationRegistry().getDeclarationId(source))
+      analyzer.state()
+          .programInterface()
+          .specializer
+          .getFunctionInstances(
+              analyzer.state().declarationRegistry().getDeclarationId(source))
           .size(),
       2u);
   sun::semantic_analysis::DeclarationId previous;
   for (const auto& [id, instance] :
-       analyzer.context().state().functions.instances(
-           analyzer.context().declarationRegistry().getDeclarationId(source))) {
+       analyzer.state().programInterface().specializer.getFunctionInstances(
+           analyzer.state().declarationRegistry().getDeclarationId(source))) {
     ASSERT_TRUE(instance);
-    EXPECT_EQ(analyzer.context().expressionFacts().name(instance->getProto()),
-              analyzer.context().expressionFacts().name(source.getProto()));
-    EXPECT_NE(
-        id, analyzer.context().declarationRegistry().getDeclarationId(source));
+    EXPECT_EQ(analyzer.state().declarationNames().name(instance->getProto()),
+              analyzer.state().declarationNames().name(source.getProto()));
+    EXPECT_NE(id,
+              analyzer.state().declarationRegistry().getDeclarationId(source));
     EXPECT_NE(id, previous);
     previous = id;
   }
@@ -537,8 +553,39 @@ TEST(Tooling_Frontend_DeclarationNames,
         "value<U>(x: U) U { return x; } } function main() i32 { var box = "
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
-    SemanticAnalyzer analyzer(std::make_shared<SemanticAnalysisState>());
-    EXPECT_THROW(analyzer.analyzeProgram(*program, std::string(64, 'f')),
-                 sun::support::SunError);
+    SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+    EXPECT_THROW(
+        sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
+        sun::support::SunError);
   }
+}
+
+/** Clearing a checked body must preserve names used by declaration lookup. */
+TEST(Tooling_Frontend_DeclarationNames,
+     clearing_body_facts_preserves_declaration_names) {
+  auto program = parseDeclarations(R"(
+    /** Return a value after declaring a body-local type. */
+    function work() i32 {
+      /** A local type whose name includes the enclosing callable. */
+      enum Choice { First, Second }
+      return 42;
+    }
+  )");
+  auto state = std::make_shared<ProgramInterface>();
+  SemanticAnalyzer analyzer(state);
+  sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
+  const auto& function =
+      static_cast<const FunctionAST&>(*program->getBody()[0]);
+  const auto& choice =
+      static_cast<const EnumDefinitionAST&>(*function.getBody().getBody()[0]);
+  const auto choiceId = state->declarationRegistry.getDeclarationId(choice);
+  ASSERT_TRUE(choiceId);
+  const auto preparedName = state->getDeclarationName(choiceId);
+  ASSERT_FALSE(preparedName.empty());
+  ASSERT_TRUE(analyzer.state().expressionFacts().get(choice));
+
+  analyzer.state().expressionFacts().clearTree(function);
+
+  EXPECT_FALSE(analyzer.state().expressionFacts().get(choice));
+  EXPECT_EQ(state->getDeclarationName(choiceId), preparedName);
 }

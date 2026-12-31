@@ -70,18 +70,6 @@ struct LibraryDeclarationRecord {
   std::string bundleHash;
 };
 
-/** Declaration and binder identities owned by one frontend declaration table.
- */
-struct DeclarationIdentity {
-  std::optional<LibraryDeclarationIdentity> imported;
-  DeclarationId id;
-  std::weak_ptr<const int> session;
-  std::vector<DeclarationId> parameters;
-  std::vector<DeclarationId> variadicParameters;
-  std::vector<DeclarationId> typeParameters;
-  std::vector<DeclarationId> lifetimeParameters;
-};
-
 }  // namespace sun::semantic_analysis
 
 /** Hashes local declaration IDs for use as keys in unordered containers. */

@@ -1,10 +1,9 @@
-/** @file Expression facts owned by one frontend analysis session. */
+/** @file Expression facts owned by one frontend analysis context. */
 #pragma once
 
 #include <unordered_map>
 
 #include "ast/expr_ast.h"
-#include "semantic_analysis/constants/global_init.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
@@ -12,8 +11,9 @@ namespace sun::semantic_analysis {
 
 /** Stores inferred types and checking decisions outside source syntax.
  * For example, a contextual integer literal can acquire an i16 type while its
- * parsed spelling stays unchanged. Syntax identities prevent address reuse
- * from exposing an earlier object's analysis result.
+ * parsed spelling stays unchanged. Names here describe references and calls;
+ * DeclarationNames stores declaration names. Syntax identities prevent address
+ * reuse from exposing an earlier object's analysis result.
  */
 class ExpressionFacts {
   /** Call and access decisions retained while analyzing an expression. */
@@ -25,24 +25,15 @@ class ExpressionFacts {
     sun::types::TypePtr calleeType;
     bool boundMethod = false;
     sun::types::TypePtr returnTarget;
-    std::shared_ptr<const constants::GlobalInitRecord> globalInitializer;
     int64_t variantTag = -1;
     std::vector<int64_t> matchedTags;
   };
 
   std::unordered_map<ast::SyntaxIdentity, Facts> facts_;
 
-  /** Read recorded facts without allocating for an unanalyzed expression. */
-  const Facts& facts(const ast::ExprAST& expression) const {
-    static const Facts empty;
-    const auto found = facts_.find(expression.syntaxIdentity());
-    return found == facts_.end() ? empty : found->second;
-  }
-
  public:
-  /** Read a computed name or the original name retained by an imported stub. */
-  template <typename Syntax>
-  const QualifiedName& name(const Syntax& syntax) const {
+  /** Read a resolved reference name or its original imported name. */
+  const QualifiedName& name(const ast::ExprAST& syntax) const {
     const auto found = facts_.find(syntax.syntaxIdentity());
     if (found != facts_.end() && !found->second.name.empty()) {
       return found->second.name;
@@ -52,14 +43,12 @@ class ExpressionFacts {
 
   /** Record a resolved name without changing source spelling or import
    * metadata. */
-  template <typename Syntax>
-  void setName(const Syntax& syntax, QualifiedName name) {
+  void setName(const ast::ExprAST& syntax, QualifiedName name) {
     facts_[syntax.syntaxIdentity()].name = std::move(name);
   }
 
-  /** Report whether analysis or import metadata supplies a declaration name. */
-  template <typename Syntax>
-  bool hasName(const Syntax& syntax) const {
+  /** Report whether analysis or import metadata supplies a reference name. */
+  bool hasName(const ast::ExprAST& syntax) const {
     return !name(syntax).empty();
   }
 
@@ -79,7 +68,8 @@ class ExpressionFacts {
   }
 
   /** Record the type selected by analysis or contextual literal inference. */
-  void set(const ast::ExprAST& expression, sun::types::TypePtr type) {
+  void setExpressionType(const ast::ExprAST& expression,
+                         sun::types::TypePtr type) {
     facts_[expression.syntaxIdentity()].type = std::move(type);
   }
 
@@ -132,19 +122,6 @@ class ExpressionFacts {
     facts_[expression.syntaxIdentity()].returnTarget = std::move(type);
   }
 
-  /** Read a global's compile-time or startup initialization decision. */
-  const constants::GlobalInitRecord* globalInitializer(
-      const ast::ExprAST& expression) const {
-    return facts(expression).globalInitializer.get();
-  }
-
-  /** Own a completed global initialization decision for this session. */
-  void setGlobalInitializer(const ast::ExprAST& expression,
-                            constants::GlobalInitRecord record) {
-    facts_[expression.syntaxIdentity()].globalInitializer =
-        std::make_shared<const constants::GlobalInitRecord>(std::move(record));
-  }
-
   /** Read the enum tag selected for a match arm, keyed by its body syntax. */
   int64_t variantTag(const ast::ExprAST& body) const {
     return facts(body).variantTag;
@@ -182,6 +159,14 @@ class ExpressionFacts {
       result.push_back(get(*argument));
     }
     return result;
+  }
+
+ private:
+  /** Read recorded facts without allocating for an unanalyzed expression. */
+  const Facts& facts(const ast::ExprAST& expression) const {
+    static const Facts empty;
+    const auto found = facts_.find(expression.syntaxIdentity());
+    return found == facts_.end() ? empty : found->second;
   }
 };
 

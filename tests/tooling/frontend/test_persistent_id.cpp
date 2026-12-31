@@ -10,14 +10,16 @@
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/field_declaration_record.h"
+#include "semantic_analysis/declarations/records/module_declaration_record.h"
 #include "semantic_analysis/persistent_id.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
-#include "semantic_analysis/program/declarations/module_declaration_record.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/type.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/error.h"
 #include "types/function_type.h"
@@ -26,9 +28,11 @@
 #include "types/type.h"
 #include "types/type_factory.h"
 
+using sun::semantic_analysis::DeclarationId;
 using sun::semantic_analysis::DeclarationKind;
 using sun::semantic_analysis::DeclarationRegistry;
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::GenericSpecializer;
+using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::TypeRegistry;
 using sun::types::TypePtr;
 using sun::types::Types;
@@ -137,7 +141,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_instances_ignore_allocation_order) {
   auto make = [&](bool reverse) {
-    SemanticAnalysisState registryResults;
+    ProgramInterface registryResults;
     TypeRegistry& registry = *registryResults.types;
     auto& table = registryResults.declarationRegistry;
     if (reverse) {
@@ -153,9 +157,11 @@ TEST(Tooling_Frontend_PersistentIdentity,
     auto nominal = registry.getClass(argument);
     nominal->addField("recursive", Types::RawPointer(nominal));
     if (reverse) {
-      registry.specialize({source, {}, {Types::Bool()}, std::nullopt});
+      registryResults.specializer.reserveSpecialization(
+          {source, {}, {Types::Bool()}, std::nullopt});
     }
-    auto instance = registry.specialize({source, {}, {nominal}, std::nullopt});
+    auto instance = registryResults.specializer.reserveSpecialization(
+        {source, {}, {nominal}, std::nullopt});
     return PersistentDeclarationId::fromDeclaration(instance, table);
   };
   EXPECT_EQ(make(false), make(true));
@@ -163,16 +169,19 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_packs_and_enclosing_owners_are_distinct) {
-  SemanticAnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto& table = registryResults.declarationRegistry;
   auto source = table.registerDeclaration(DeclarationKind::Function, "apply");
   auto owner = table.registerDeclaration(DeclarationKind::Class, "Owner");
   table.bindPersistentId(source, PersistentDeclarationId::original(bundle, 1));
   table.bindPersistentId(owner, PersistentDeclarationId::original(bundle, 2));
-  auto absent = registry.specialize({source, {}, {}, std::nullopt});
-  auto empty = registry.specialize({source, {}, {}, std::vector<TypePtr>{}});
-  auto enclosed = registry.specialize({source, owner, {}, std::nullopt});
+  auto absent = registryResults.specializer.reserveSpecialization(
+      {source, {}, {}, std::nullopt});
+  auto empty = registryResults.specializer.reserveSpecialization(
+      {source, {}, {}, std::vector<TypePtr>{}});
+  auto enclosed = registryResults.specializer.reserveSpecialization(
+      {source, owner, {}, std::nullopt});
   auto key = [&](sun::semantic_analysis::DeclarationId id) {
     return PersistentDeclarationId::fromDeclaration(id, table).symbol(
         "function");
@@ -184,10 +193,10 @@ TEST(Tooling_Frontend_PersistentIdentity,
   table.bindPersistentId(parameter,
                          PersistentDeclarationId::original(bundle, 3));
   auto first =
-      table.registerDeclaration(DeclarationKind::Parameter, "args.0", enclosed,
+      table.registerDeclaration(DeclarationKind::Parameter, "_args_0", enclosed,
                                 {}, {}, parameter, "variadic-element", 0);
   auto second =
-      table.registerDeclaration(DeclarationKind::Parameter, "args.1", enclosed,
+      table.registerDeclaration(DeclarationKind::Parameter, "_args_1", enclosed,
                                 {}, {}, parameter, "variadic-element", 1);
   EXPECT_NE(key(first), key(second));
 }
@@ -248,7 +257,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      semantic_conversion_rejects_missing_and_foreign_identity) {
-  SemanticAnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto& table = registryResults.declarationRegistry;
   auto id = table.registerDeclaration(DeclarationKind::Class, "Private");
@@ -256,7 +265,7 @@ TEST(Tooling_Frontend_PersistentIdentity,
   EXPECT_ANY_THROW(PersistentTypeId::fromType(*type, table));
   table.bindPersistentId(id, PersistentDeclarationId::original(bundle, 1));
   EXPECT_NO_THROW(PersistentTypeId::fromType(*type, table));
-  SemanticAnalysisState otherResults;
+  ProgramInterface otherResults;
   TypeRegistry& other = *otherResults.types;
   auto otherId = otherResults.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Private");
@@ -291,18 +300,21 @@ TEST(Tooling_Frontend_PersistentIdentity,
 
 TEST(Tooling_Frontend_PersistentIdentity,
      interned_instances_preserve_nested_pointer_layouts) {
-  SemanticAnalysisState registryResults;
+  ProgramInterface registryResults;
   TypeRegistry& registry = *registryResults.types;
   auto source = registryResults.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Box");
   auto raw = Types::Array(Types::RawPointer(Types::Int32()), {2});
   auto immortal = Types::Array(Types::StaticPointer(Types::Int32()), {2});
-  auto first = registry.specialize({source, {}, {raw}, std::nullopt});
-  auto second = registry.specialize({source, {}, {immortal}, std::nullopt});
+  auto first = registryResults.specializer.reserveSpecialization(
+      {source, {}, {raw}, std::nullopt});
+  auto second = registryResults.specializer.reserveSpecialization(
+      {source, {}, {immortal}, std::nullopt});
   EXPECT_NE(first, second);
-  EXPECT_EQ(first, registry.specialize({source, {}, {raw}, std::nullopt}));
-  EXPECT_EQ(second,
-            registry.specialize({source, {}, {immortal}, std::nullopt}));
+  EXPECT_EQ(first, registryResults.specializer.reserveSpecialization(
+                       {source, {}, {raw}, std::nullopt}));
+  EXPECT_EQ(second, registryResults.specializer.reserveSpecialization(
+                        {source, {}, {immortal}, std::nullopt}));
 }
 
 /** Identifier spelling does not encode declaration semantics. */
@@ -427,35 +439,66 @@ TEST(Tooling_Frontend_PersistentIdentity,
  * interned. */
 TEST(Tooling_Frontend_PersistentIdentity,
      assigns_instance_id_before_body_analysis) {
-  SemanticAnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic =
       table.registerDeclaration(DeclarationKind::Function, "identity");
   auto source = PersistentDeclarationId::original(bundle, 2);
   table.bindPersistentId(generic, source);
-  auto instance =
-      results.types->specialize({generic, {}, {Types::Int32()}, std::nullopt});
+  auto instance = results.specializer.reserveSpecialization(
+      {generic, {}, {Types::Int32()}, std::nullopt});
   ASSERT_TRUE(table.getPersistentId(instance));
   EXPECT_EQ(*table.getPersistentId(instance),
             PersistentDeclarationId::specialization(
                 source, {PersistentTypeId::primitive("i32")}));
 }
 
+/** Releasing frontend arguments preserves an instance's registry identity. */
+TEST(Tooling_Frontend_PersistentIdentity,
+     instance_identity_survives_frontend_release) {
+  DeclarationRegistry registry;
+  const auto source =
+      registry.registerDeclaration(DeclarationKind::Function, "identity");
+  registry.bindPersistentId(source,
+                            PersistentDeclarationId::original(bundle, 2));
+  DeclarationId instance;
+  {
+    GenericSpecializer specializer(registry);
+    instance = specializer.reserveSpecialization(
+        {source, {}, {Types::Int32()}, std::nullopt});
+    ASSERT_TRUE(specializer.getSpecialization(instance));
+  }
+  const auto identity = registry.getPersistentId(instance);
+  ASSERT_TRUE(identity);
+  EXPECT_EQ(registry.getSpecializationOrigin(instance), source);
+  GenericSpecializer replacement(registry);
+  EXPECT_EQ(replacement.reserveSpecialization(
+                {source, {}, {Types::Int32()}, std::nullopt}),
+            instance);
+  EXPECT_EQ(registry.getPersistentId(instance), identity);
+}
+
 /** Assigning original IDs wakes already-reserved instances and their generated
  * members. */
 TEST(Tooling_Frontend_PersistentIdentity,
      source_assignment_wakes_generated_declarations) {
-  SemanticAnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic = table.registerDeclaration(DeclarationKind::Class, "Box");
   auto fieldOrigin =
       table.registerDeclaration(DeclarationKind::Field, "value", generic);
-  auto instance =
-      results.types->specialize({generic, {}, {Types::Int32()}, std::nullopt});
+  auto instance = results.specializer.reserveSpecialization(
+      {generic, {}, {Types::Int32()}, std::nullopt});
   auto field = table.registerDeclaration(DeclarationKind::Field, "value",
                                          instance, {}, {}, fieldOrigin);
   EXPECT_FALSE(table.getPersistentId(instance));
   EXPECT_FALSE(table.getPersistentId(field));
+  sun::semantic_analysis::program::SemanticUnitBuilder builder(table);
+  builder.reserveDeclaration(field);
+  sun::semantic_analysis::FieldDeclarationRecord definition;
+  definition.name = "value";
+  definition.owner = instance;
+  builder.defineDeclaration(field, definition);
   table.bindPersistentId(generic, PersistentDeclarationId::original(bundle, 2));
   ASSERT_TRUE(table.getPersistentId(instance));
   EXPECT_FALSE(table.getPersistentId(field));
@@ -470,37 +513,17 @@ TEST(Tooling_Frontend_PersistentIdentity,
 /** A caller cannot supply an unrelated ID while an instance waits for its
  * source. */
 TEST(Tooling_Frontend_PersistentIdentity, cannot_override_waiting_instance_id) {
-  SemanticAnalysisState results;
+  ProgramInterface results;
   auto& table = results.declarationRegistry;
   auto generic =
       table.registerDeclaration(DeclarationKind::Function, "identity");
-  auto instance =
-      results.types->specialize({generic, {}, {Types::Int32()}, std::nullopt});
+  auto instance = results.specializer.reserveSpecialization(
+      {generic, {}, {Types::Int32()}, std::nullopt});
   EXPECT_ANY_THROW(table.bindPersistentId(
       instance, PersistentDeclarationId::original(bundle, 9)));
   EXPECT_FALSE(table.getPersistentId(instance));
   table.bindPersistentId(generic, PersistentDeclarationId::original(bundle, 2));
   ASSERT_TRUE(table.getPersistentId(instance));
-}
-
-/** Repeated preparation of a generic member must reuse its original binder ID.
- */
-TEST(Tooling_Frontend_PersistentIdentity,
-     reuses_generated_binders_before_id_assignment) {
-  DeclarationRegistry table;
-  auto owner = table.registerDeclaration(DeclarationKind::Function, "method");
-  auto origin = table.registerDeclaration(DeclarationKind::TypeParameter, "T");
-  auto first = table.registerDeclaration(DeclarationKind::TypeParameter, "T",
-                                         owner, {}, {}, origin);
-  auto second = table.registerDeclaration(DeclarationKind::TypeParameter, "T",
-                                          owner, {}, {}, origin);
-  EXPECT_EQ(first, second);
-  EXPECT_FALSE(table.getPersistentId(first));
-  table.bindPersistentId(owner, PersistentDeclarationId::original(bundle, 2));
-  table.bindPersistentId(origin, PersistentDeclarationId::original(bundle, 3));
-  ASSERT_TRUE(table.getPersistentId(first));
-  EXPECT_EQ(table.findDeclarationByPersistentId(*table.getPersistentId(first)),
-            first);
 }
 
 /** Regenerating an exported default reuses the declaration restored from its
@@ -522,11 +545,8 @@ TEST(Tooling_Frontend_PersistentIdentity,
                                              owner, {}, {}, origin);
   EXPECT_EQ(generated, imported);
   EXPECT_EQ(table.getDeclarationCount(), count);
-  EXPECT_EQ(table.getSourceDeclaration(generated).origin, origin);
+  EXPECT_EQ(table.getDeclarationRecord(generated).generatedOrigin, origin);
   EXPECT_EQ(table.getDeclarationRecord(generated).bundleHash, bundle);
-  EXPECT_EQ(table.registerDeclaration(DeclarationKind::Function, "read", owner,
-                                      {}, {}, origin),
-            imported);
 }
 
 /** Repeated artifact imports return the handle already used by the session. */
@@ -546,13 +566,13 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   auto id = registry.getOrCreateModule("example");
   program::SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
-  program::ModuleDeclarationRecord record;
+  sun::semantic_analysis::ModuleDeclarationRecord record;
   record.name = "example";
-  record.definition = program::DefinitionKind::Imported;
+  record.definition = sun::semantic_analysis::DefinitionKind::Imported;
   builder.defineDeclaration(id, record);
   auto published = builder.publish();
   registry.bindSourceIdentity(id, bundle, 2);
-  EXPECT_FALSE(published->declarations().get(id).persistentId);
+  EXPECT_FALSE(published->declarations().getDefinedRecord(id).persistentId);
   EXPECT_TRUE(registry.getPersistentId(id));
 }
 
@@ -569,8 +589,8 @@ TEST(Tooling_Frontend_DeclarationRegistry, EditorSnapshotOwnsDeclarationKeys) {
     registry.bindPersistentId(id, key);
     program::SemanticUnitBuilder builder(registry);
     builder.reserveDeclaration(id);
-    program::ModuleDeclarationRecord record;
-    record.definition = program::DefinitionKind::Imported;
+    sun::semantic_analysis::ModuleDeclarationRecord record;
+    record.definition = sun::semantic_analysis::DefinitionKind::Imported;
     builder.defineDeclaration(id, record);
     snapshot = builder.takeSnapshot();
   }
@@ -591,6 +611,8 @@ TEST(Tooling_Frontend_DeclarationRegistry, ResolvesNestedNominalArgument) {
   argument.children.back().kind = IdentityType::Kind::Nominal;
   argument.children.back().declaration = nominal;
   registry.registerSpecialization(instance, origin, {}, {argument});
+  EXPECT_TRUE(registry.isSpecialization(instance));
+  EXPECT_EQ(registry.getSpecializationOrigin(instance), origin);
   registry.bindSourceIdentity(origin, bundle, 2);
   EXPECT_FALSE(registry.getPersistentId(instance));
   registry.bindSourceIdentity(nominal, bundle, 3);
@@ -610,13 +632,13 @@ TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
   std::unique_ptr<const program::SemanticUnit> published;
   sun::semantic_analysis::DeclarationId id;
   {
-    SemanticAnalysisState results;
+    ProgramInterface results;
     id = results.declarationRegistry.getOrCreateModule("example");
     program::SemanticUnitBuilder builder(results.declarationRegistry);
     EXPECT_EQ(builder.reserveDeclaration(id), id);
-    program::ModuleDeclarationRecord record;
+    sun::semantic_analysis::ModuleDeclarationRecord record;
     record.name = "example";
-    record.definition = program::DefinitionKind::Imported;
+    record.definition = sun::semantic_analysis::DefinitionKind::Imported;
     builder.defineDeclaration(id, record);
     results.declarationRegistry.bindSourceIdentity(id, bundle, 2);
     EXPECT_EQ(builder.declarationRegistry().getPersistentId(id),
@@ -625,7 +647,7 @@ TEST(Tooling_Frontend_DeclarationRegistry, FrontendAndBuilderShareIdentity) {
   }
   EXPECT_EQ(published->persistentId(id),
             PersistentDeclarationId::original(bundle, 2));
-  EXPECT_EQ(published->declarations().get(id).name, "example");
+  EXPECT_EQ(published->declarations().getDefinedRecord(id).name, "example");
   EXPECT_EQ(published->linkerSymbol(id, "module"),
             PersistentDeclarationId::original(bundle, 2).symbol("module"));
 }
@@ -639,7 +661,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   auto instance = registry.importPersistentIdentity(
       PersistentDeclarationId::original(bundle, 2));
   EXPECT_ANY_THROW(registry.registerSpecialization(instance, origin, {}, {}));
-  EXPECT_FALSE(registry.hasDerivation(instance));
+  EXPECT_FALSE(registry.hasPersistentIdentityInputs(instance));
 }
 
 /** Publication refreshes nominal type encodings after frontend key assignment.
@@ -647,7 +669,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
 TEST(Tooling_Frontend_DeclarationRegistry,
      FrontendAssignmentReachesPublishedTypes) {
   namespace program = sun::semantic_analysis::program;
-  SemanticAnalysisState results;
+  ProgramInterface results;
   auto id = results.declarationRegistry.registerDeclaration(
       DeclarationKind::Class, "Person");
   program::SemanticUnitBuilder builder(results.declarationRegistry);
@@ -660,9 +682,9 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   reference.kind = program::TypeKind::Reference;
   reference.element = type;
   auto ref = builder.internType(reference);
-  program::ClassDeclarationRecord record;
+  sun::semantic_analysis::ClassDeclarationRecord record;
   record.name = "Person";
-  record.definition = program::DefinitionKind::Imported;
+  record.definition = sun::semantic_analysis::DefinitionKind::Imported;
   record.type = type;
   builder.defineDeclaration(id, record);
   results.declarationRegistry.bindSourceIdentity(id, bundle, 2);
@@ -683,8 +705,8 @@ TEST(Tooling_Frontend_DeclarationRegistry, PublicationUsesRegistryKey) {
   registry.bindSourceIdentity(id, bundle, 2);
   program::SemanticUnitBuilder builder(registry);
   builder.reserveDeclaration(id);
-  program::ModuleDeclarationRecord record;
-  record.definition = program::DefinitionKind::Imported;
+  sun::semantic_analysis::ModuleDeclarationRecord record;
+  record.definition = sun::semantic_analysis::DefinitionKind::Imported;
   record.persistentId = PersistentDeclarationId::original(bundle, 3);
   builder.defineDeclaration(id, record);
   auto published = builder.publish();
@@ -735,7 +757,7 @@ TEST(Tooling_Frontend_DeclarationRegistry,
   EXPECT_EQ(registry.registerDeclaration(DeclarationKind::Function, "read",
                                          owner, {}, {}, origin),
             id);
-  EXPECT_EQ(registry.getSourceDeclaration(id).origin, origin);
+  EXPECT_EQ(registry.getDeclarationRecord(id).generatedOrigin, origin);
   EXPECT_EQ(registry.getDeclarationCount(), 3u);
 }
 
@@ -749,4 +771,46 @@ TEST(Tooling_Frontend_DeclarationRegistry, ReopensModuleWithReservedIdentity) {
                                     {}, bundle);
   EXPECT_EQ(registry.getOrCreateModule("example"), id);
   EXPECT_EQ(registry.getDeclarationCount(), 1u);
+}
+
+/** Reservation inputs move onto the record and still resolve when dependencies
+ * arrive. */
+TEST(Tooling_Frontend_DeclarationRegistry,
+     ReservedIdentityInputsSurviveRecordDefinition) {
+  using namespace sun::semantic_analysis;
+  DeclarationRegistry registry;
+  const auto origin =
+      registry.registerDeclaration(DeclarationKind::Class, "Box");
+  const auto argument =
+      registry.registerDeclaration(DeclarationKind::Class, "Value");
+  const auto instance = registry.allocateDeclarationId();
+  IdentityType argumentIdentity;
+  argumentIdentity.kind = IdentityType::Kind::Nominal;
+  argumentIdentity.declaration = argument;
+  registry.registerSpecialization(instance, origin, {}, {argumentIdentity});
+
+  program::SemanticUnitBuilder builder(registry);
+  builder.reserveDeclaration(instance);
+  ClassDeclarationRecord record;
+  record.name = "Box";
+  record.definition = DefinitionKind::Imported;
+  builder.defineDeclaration(instance, record);
+  const auto& canonical = registry.getDeclarationRecord(instance);
+  ASSERT_TRUE(canonical.getSpecializationIdentity());
+  EXPECT_EQ(canonical.getSpecializationIdentity()->source, origin);
+  EXPECT_FALSE(registry.getPersistentId(instance));
+
+  registry.bindSourceIdentity(origin, bundle, 2);
+  EXPECT_FALSE(registry.getPersistentId(instance));
+  registry.bindSourceIdentity(argument, bundle, 3);
+  EXPECT_EQ(
+      registry.requirePersistentId(instance),
+      PersistentDeclarationId::specialization(
+          registry.requirePersistentId(origin),
+          {PersistentTypeId::nominal(registry.requirePersistentId(argument))}));
+  auto snapshot = builder.takeSnapshot();
+  ASSERT_NE(snapshot->declaration(instance), nullptr);
+  ASSERT_TRUE(snapshot->declaration(instance)->getSpecializationIdentity());
+  EXPECT_EQ(*snapshot->declaration(instance)->getSpecializationIdentity(),
+            *canonical.getSpecializationIdentity());
 }

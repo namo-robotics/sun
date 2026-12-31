@@ -8,7 +8,7 @@
 
 #include "ast.h"
 #include "semantic_analysis/access_checker.h"
-#include "semantic_analysis/semantic_scope.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "types/types.h"
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */

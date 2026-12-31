@@ -10,8 +10,8 @@
 #include "abi/lowering_descriptors.h"
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
@@ -32,7 +32,7 @@ llvm::Type* LLVMTypeResolver::resolveStorage(
 llvm::Type* LLVMTypeResolver::resolve(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   if (auto found = programTypeCache.find(id); found != programTypeCache.end()) {
     return found->second;
   }
@@ -44,9 +44,8 @@ llvm::Type* LLVMTypeResolver::resolve(
     if (semantic_analysis::program::isClassValue(program, id)) {
       std::vector<llvm::Type*> fields;
       for (auto member : nominalMembers(program, type)) {
-        const auto& field = program.declarations().get(member);
-        if (field.getKind() ==
-            semantic_analysis::program::DeclarationKind::Field) {
+        const auto& field = program.declarations().getDefinedRecord(member);
+        if (field.getKind() == sun::semantic_analysis::DeclarationKind::Field) {
           fields.push_back(resolveStorage(program, field.getType()));
         }
       }
@@ -62,7 +61,7 @@ llvm::Type* LLVMTypeResolver::resolve(
     }
     const auto& enumeration =
         program.declarations()
-            .get<semantic_analysis::program::EnumDeclarationRecord>(
+            .getDefinedRecord<sun::semantic_analysis::EnumDeclarationRecord>(
                 type.declaration);
     if (semantic_analysis::program::hasEnumPayload(program, id)) {
       if (!dataLayout) {
@@ -74,8 +73,8 @@ llvm::Type* LLVMTypeResolver::resolve(
         std::vector<llvm::Type*> fields;
         for (auto payload :
              program.declarations()
-                 .get<semantic_analysis::program::VariantDeclarationRecord>(
-                     member)
+                 .getDefinedRecord<
+                     sun::semantic_analysis::VariantDeclarationRecord>(member)
                  .payloadTypes) {
           fields.push_back(resolveStorage(program, payload));
         }
@@ -97,7 +96,7 @@ llvm::Type* LLVMTypeResolver::resolve(
              type.kind == TypeKind::Function) {
     result = llvm::PointerType::getUnqual(ctx);
   } else if (type.kind == TypeKind::Reference) {
-    const auto& referent = program.types().get(type.element);
+    const auto& referent = program.types().getTypeRecord(type.element);
     result =
         referent.kind == TypeKind::Array && referent.dimensions.empty()
             ? static_cast<llvm::Type*>(LLVMValueLayouts::getArrayViewType(ctx))
@@ -132,10 +131,11 @@ llvm::Type* LLVMTypeResolver::resolve(
 unsigned LLVMTypeResolver::semanticFieldIndex(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::DeclarationId field) {
-  const auto& declaration = program.declarations().get(field);
-  const auto& owner = program.declarations().get(declaration.owner);
+  const auto& declaration = program.declarations().getDefinedRecord(field);
+  const auto& owner =
+      program.declarations().getDefinedRecord(declaration.owner);
   const auto& members =
-      nominalMembers(program, program.types().get(owner.getType()));
+      nominalMembers(program, program.types().getTypeRecord(owner.getType()));
   const auto found = std::find(members.begin(), members.end(), field);
   if (found == members.end()) {
     sun::support::logAndThrowError(
@@ -149,9 +149,10 @@ llvm::StructType* LLVMTypeResolver::getEnumVariantStruct(
     semantic_analysis::program::DeclarationId variant) {
   const auto& declaration =
       program.declarations()
-          .get<semantic_analysis::program::VariantDeclarationRecord>(variant);
+          .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
+              variant);
   resolve(program, declaration.type);
-  const auto& members = program.types().get(declaration.type).members;
+  const auto& members = program.types().getTypeRecord(declaration.type).members;
   const auto position = std::find(members.begin(), members.end(), variant);
   if (position == members.end()) {
     sun::support::logAndThrowError("Enum variant is absent from its owner");
@@ -165,7 +166,8 @@ unsigned LLVMTypeResolver::enumPayloadFieldIndex(
     semantic_analysis::program::DeclarationId variant, size_t index) {
   const auto& declaration =
       program.declarations()
-          .get<semantic_analysis::program::VariantDeclarationRecord>(variant);
+          .getDefinedRecord<sun::semantic_analysis::VariantDeclarationRecord>(
+              variant);
   return getEnumVariantStruct(program, variant)->getNumElements() -
          declaration.payloadTypes.size() + index;
 }
@@ -173,20 +175,21 @@ unsigned LLVMTypeResolver::enumPayloadFieldIndex(
 llvm::FunctionType* LLVMTypeResolver::resolveDirectFunctionSignature(
     const semantic_analysis::program::SemanticUnit& program,
     semantic_analysis::program::TypeId id) {
-  const auto& signature = program.types().get(id);
+  const auto& signature = program.types().getTypeRecord(id);
   if (signature.kind != semantic_analysis::program::TypeKind::Function &&
       signature.kind != semantic_analysis::program::TypeKind::Lambda) {
     sun::support::logAndThrowError(
         "Unsupported published scalar function signature");
   }
   std::vector<llvm::Type*> parameters;
-  if (signature.kind == semantic_analysis::program::TypeKind::Lambda) {
+  if (signature.receiver ||
+      signature.kind == semantic_analysis::program::TypeKind::Lambda) {
     parameters.push_back(llvm::PointerType::getUnqual(ctx));
   }
   for (auto parameter : signature.parameters) {
     parameters.push_back(resolve(program, parameter));
   }
-  const auto& result = program.types().get(signature.result);
+  const auto& result = program.types().getTypeRecord(signature.result);
   auto* returnType =
       result.kind == semantic_analysis::program::TypeKind::Reference &&
               semantic_analysis::program::isInterfaceValue(program,

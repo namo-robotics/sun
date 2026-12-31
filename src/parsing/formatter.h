@@ -13,7 +13,7 @@ namespace sun::parsing {
 /**
  * Parse source and reprint it in the canonical style (2-space indent,
  * K&R braces, a soft 100-column limit, one manifest list entry per line,
- * sorted global imports first, ordered manifests last, and comments and
+ * sorted global using statements first, ordered manifests last, and comments and
  * literal contents preserved). Throws SunError on parse failure;
  * the input is never partially formatted.
  */

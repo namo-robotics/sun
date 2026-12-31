@@ -1,3 +1,4 @@
+#include "../../support/analysis_construction.h"
 /** Checks diagnostic provenance in source and serialized interface claims. */
 #include <gtest/gtest.h>
 
@@ -11,7 +12,7 @@
 #include "ast/prototype_ast.h"
 #include "driver/driver.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -32,11 +33,10 @@ std::unique_ptr<sun::ast::BlockExprAST> missingInterface() {
 
 /** Runs semantic checks and preserves structured diagnostics for assertions. */
 std::optional<sun::support::SunError> failureFor(sun::ast::BlockExprAST& tree) {
-  auto results =
-      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   try {
-    analyzer.analyzeProgram(tree, std::string(64, 'f'));
+    sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f'));
   } catch (const sun::support::SunError& error) {
     return error;
   }
@@ -75,7 +75,7 @@ TEST(Tooling_Diagnostics_Locations, implemented_interface_round_trip) {
 TEST(Tooling_Diagnostics_Locations, legacy_interface_uses_class_location) {
   auto tree = missingInterface();
   auto encoded = sun::serialization::ASTSerializer().serialize(*tree);
-  auto* declaration = encoded.mutable_block_expr()->mutable_body(0);
+  auto* declaration = encoded.mutable_source_file()->mutable_body(0);
   declaration->mutable_class_def()
       ->mutable_implemented_interfaces(0)
       ->clear_location();
@@ -163,7 +163,7 @@ TEST(Tooling_Diagnostics_Locations, generic_arguments_round_trip) {
   auto stripped = sun::serialization::ASTSerializer({.include_location = false})
                       .serialize(*tree);
   const auto& claim =
-      stripped.block_expr().body(0).class_def().implemented_interfaces(1);
+      stripped.source_file().body(0).class_def().implemented_interfaces(1);
   EXPECT_FALSE(claim.has_location());
   EXPECT_FALSE(claim.type_arguments(0).has_location());
 }

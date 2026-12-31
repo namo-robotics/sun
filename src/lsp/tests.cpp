@@ -37,6 +37,11 @@ void collect(const BlockExprAST& block, std::vector<std::string>& modulePath,
     if (!stmt) {
       continue;
     }
+    if (stmt->getType() == ASTNodeType::SOURCE_FILE) {
+      collect(static_cast<const BlockExprAST&>(*stmt), modulePath, documentPath,
+              source, out);
+      continue;
+    }
     if (stmt->getType() == ASTNodeType::MODULE) {
       const auto& module = static_cast<const sun::ast::ModuleAST&>(*stmt);
       modulePath.push_back(module.getName());
@@ -95,6 +100,10 @@ void collectSpans(const BlockExprAST& block,
                   std::vector<TestSpan>& out) {
   for (const auto& stmt : block.getBody()) {
     if (!stmt) {
+      continue;
+    }
+    if (stmt->getType() == ASTNodeType::SOURCE_FILE) {
+      collectSpans(static_cast<const BlockExprAST&>(*stmt), modulePath, out);
       continue;
     }
     if (stmt->getType() == ASTNodeType::MODULE) {

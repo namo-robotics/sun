@@ -1,7 +1,7 @@
 #pragma once
 #include <google/protobuf/message.h>
 
-#include "semantic_analysis/semantic_context.h"
+#include "semantic_analysis/analysis_context.h"
 #include "types.pb.h"
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
@@ -14,9 +14,9 @@ sun::proto::ast::TypeAnnotation exportType(
 /** Bind serialized declarations in their definition context without
  * specializing templates. */
 void bindMetadataTypes(google::protobuf::Message& message,
-                       sun::semantic_analysis::SemanticContext& context);
+                       sun::semantic_analysis::AnalysisContext& context);
 /** Bind module expressions and using targets before exporting generic bodies.
  */
 void bindMetadataModules(google::protobuf::Message& message,
-                         sun::semantic_analysis::SemanticContext& context);
+                         sun::semantic_analysis::AnalysisContext& context);
 }  // namespace sun::moon_bundling

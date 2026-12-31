@@ -3,7 +3,7 @@
 // _print_i32/_print_i64/_print_u64/_print_f64/_print_newline/_println_str/
 // _print_bytes.
 // Integer formatting is emitted IR (portable); the final write goes through
-// libc (see include/codegen/intrinsics/libc.h).
+// libc (see src/codegen/intrinsics/libc.h).
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>

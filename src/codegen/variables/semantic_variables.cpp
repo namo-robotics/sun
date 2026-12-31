@@ -18,9 +18,9 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/storage_access.h"
 #include "codegen/variables/variable_generator.h"
-#include "semantic_analysis/program/declarations/callable_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
 #include "semantic_analysis/program/nodes/assign_node.h"
 #include "semantic_analysis/program/nodes/dereference_node.h"
 #include "semantic_analysis/program/nodes/field_node.h"
@@ -34,12 +34,15 @@
 /** Generates storage and access operations for Sun variables. */
 namespace sun::codegen::variables {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
 
 void VariableGenerator::declareSemanticGlobals() {
   const auto& program = state_.semanticUnit();
   semanticGlobals_.clear();
   for (auto id : program.declarations().ids()) {
-    const auto& declaration = program.declarations().get(id);
+    const auto& declaration = program.declarations().getDefinedRecord(id);
     if (declaration.getKind() != DeclarationKind::Variable) {
       continue;
     }
@@ -47,33 +50,33 @@ void VariableGenerator::declareSemanticGlobals() {
       semanticGlobals_.emplace(
           id.index(),
           gen_.externCEmitter().declareGlobal(
-              declaration.externalSymbol,
+              declaration.getExternalSymbol(),
               typeResolver.resolve(program, declaration.getType())));
       continue;
     }
     if (declaration.definition != DefinitionKind::Imported) {
       continue;
     }
-    auto* global = module->getGlobalVariable(declaration.externalSymbol);
+    auto* global = module->getGlobalVariable(declaration.getExternalSymbol());
     if (!global) {
       global = new llvm::GlobalVariable(
           *module, typeResolver.resolve(program, declaration.getType()), false,
           llvm::GlobalValue::ExternalLinkage, nullptr,
-          declaration.externalSymbol);
+          declaration.getExternalSymbol());
     }
     semanticGlobals_.emplace(id.index(), global);
   }
 
   for (const auto& initialization : program.initializationOrder()) {
     const auto& declaration =
-        program.declarations().get(initialization.declaration);
+        program.declarations().getDefinedRecord(initialization.declaration);
     auto* type = typeResolver.resolve(program, declaration.getType());
     auto* value = initialization.constantEvalResult
                       ? gen_.codegenConstant(*initialization.constantEvalResult)
                       : llvm::Constant::getNullValue(type);
-    auto* global = new llvm::GlobalVariable(*module, type, false,
-                                            llvm::GlobalValue::ExternalLinkage,
-                                            value, declaration.externalSymbol);
+    auto* global = new llvm::GlobalVariable(
+        *module, type, false, llvm::GlobalValue::ExternalLinkage, value,
+        declaration.getExternalSymbol());
     semanticGlobals_.emplace(initialization.declaration.index(), global);
     if (initialization.operation) {
       staticInits.push_back(initialization.operation);
@@ -85,11 +88,15 @@ void VariableGenerator::createFunctionStorage(
     semantic_analysis::program::DeclarationId id, llvm::Function& function) {
   const auto& program = state_.semanticUnit();
   const auto& declaration =
-      program.declarations().get<CallableDeclarationRecord>(id);
+      program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   semanticStorage_.clear();
   semanticReceiver_ = nullptr;
   for (auto local : program.declarations().ownedBy(id)) {
-    const auto& record = program.declarations().get(local);
+    const auto& record = program.declarations().getDefinedRecord(local);
+    /** The source pack binder has no storage; its expanded parameters do. */
+    if (local == declaration.variadicParameter) {
+      continue;
+    }
     if (record.getKind() == DeclarationKind::Variable ||
         record.getKind() == DeclarationKind::Parameter ||
         record.getKind() == DeclarationKind::Binding) {
@@ -116,11 +123,14 @@ void VariableGenerator::createFunctionStorage(
     for (size_t i = 0; i < declaration.captures.size(); ++i) {
       const auto& capture = declaration.captures[i];
       auto* slot = ctx.builder->CreateStructGEP(layout, environment, i);
-      const auto sourceType =
-          program.declarations().get(capture.declaration).getType();
+      const auto sourceType = program.declarations()
+                                  .getDefinedRecord(capture.declaration)
+                                  .getType();
       semanticStorage_[capture.declaration.index()] =
-          program.types().get(capture.type).kind == TypeKind::Reference &&
-                  program.types().get(sourceType).kind != TypeKind::Reference
+          program.types().getTypeRecord(capture.type).kind ==
+                      TypeKind::Reference &&
+                  program.types().getTypeRecord(sourceType).kind !=
+                      TypeKind::Reference
               ? loadStorage(*ctx.builder,
                             typeResolver.resolve(program, capture.type), slot)
               : slot;
@@ -129,14 +139,13 @@ void VariableGenerator::createFunctionStorage(
             *ctx.builder, llvm::PointerType::getUnqual(ctx.getContext()),
             ctx.builder->CreateStructGEP(layout, environment, flagIndex++));
         scopes().trackSemanticCapture(
-            slot, program.declarations().get(capture.declaration).name,
+            slot,
+            program.declarations().getDefinedRecord(capture.declaration).name,
             capture.type, flag);
       }
     }
   }
-  if (!declaration.parameters.empty() &&
-      program.declarations().get(declaration.parameters.front()).name ==
-          "this") {
+  if (declaration.receiver) {
     auto* environment =
         ctx.builder->CreateStructGEP(typeResolver.getClosureType(),
                                      function.getArg(0), 1, "this.environment");
@@ -144,18 +153,22 @@ void VariableGenerator::createFunctionStorage(
         *ctx.builder, llvm::PointerType::getUnqual(ctx.getContext()),
         environment, "this.receiver");
   }
-  size_t parameter = 0;
+  size_t explicitParameterIndex = 0;
+  unsigned debugParameterIndex = 0;
   for (auto& argument : function.args()) {
-    if (program.types().get(declaration.type).kind == TypeKind::Lambda &&
+    if (program.types().getTypeRecord(declaration.type).kind ==
+            TypeKind::Lambda &&
         argument.getArgNo() == 0) {
       continue;
     }
-    const auto id = declaration.parameters[parameter++];
-    const auto& record = program.declarations().get(id);
+    const auto id = declaration.receiver && argument.getArgNo() == 0
+                        ? declaration.receiver
+                        : declaration.parameters[explicitParameterIndex++];
+    const auto& record = program.declarations().getDefinedRecord(id);
     argument.setName(record.name);
     auto* storage =
         llvm::cast<llvm::AllocaInst>(semanticStorage_.at(id.index()));
-    llvm::Value* incoming = record.name == "this" && semanticReceiver_
+    llvm::Value* incoming = id == declaration.receiver && semanticReceiver_
                                 ? semanticReceiver_
                                 : &argument;
     auto* value = isInterfaceReference(program, record.getType())
@@ -168,7 +181,7 @@ void VariableGenerator::createFunctionStorage(
     scopes().trackSemanticAllocation(storage, record.name, record.getType());
     debugInfo.declareSemanticVariable(
         *ctx.builder, storage, record.name, program, record.getType(),
-        state_.position(record.origins.front()), parameter);
+        state_.position(record.origins.front()), ++debugParameterIndex);
   }
 }
 
@@ -180,7 +193,7 @@ void VariableGenerator::bindSemanticPayload(
 void VariableGenerator::initializeSemanticBinding(
     semantic_analysis::program::DeclarationId binding, llvm::Value* value) {
   const auto& program = state_.semanticUnit();
-  const auto& record = program.declarations().get(binding);
+  const auto& record = program.declarations().getDefinedRecord(binding);
   auto* storage =
       llvm::cast<llvm::AllocaInst>(semanticStorage_.at(binding.index()));
   storeStorage(*ctx.builder, value, storage);
@@ -209,7 +222,7 @@ llvm::Value* VariableGenerator::codegen(const FieldNode& node) {
 }
 
 llvm::Value* VariableGenerator::codegen(const StorageNode& node) {
-  state_.semanticUnit().declarations().get(node.declaration);
+  state_.semanticUnit().declarations().getDefinedRecord(node.declaration);
   if (auto global = semanticGlobals_.find(node.declaration.index());
       global != semanticGlobals_.end()) {
     return global->second;
@@ -221,7 +234,8 @@ llvm::Value* VariableGenerator::codegen(const LoadNode& node) {
   const auto& program = state_.semanticUnit();
   if (const auto* storage = dynamic_cast<const StorageNode*>(
           &program.tree().node(node.storage))) {
-    const auto& binding = program.declarations().get(storage->declaration);
+    const auto& binding =
+        program.declarations().getDefinedRecord(storage->declaration);
     if (binding.getKind() == DeclarationKind::Parameter &&
         binding.name == "this") {
       return semanticReceiver_;
@@ -286,10 +300,11 @@ llvm::Value* VariableGenerator::codegen(const AssignNode& node) {
           if (const auto* storage = dynamic_cast<const StorageNode*>(
                   &program.tree().node(loaded->storage))) {
             const auto& binding =
-                program.declarations().get(storage->declaration);
+                program.declarations().getDefinedRecord(storage->declaration);
             if (binding.getKind() == DeclarationKind::Parameter &&
                 binding.name == "this" && binding.owner &&
-                program.declarations().get(binding.owner).name == "init") {
+                program.declarations().getDefinedRecord(binding.owner).name ==
+                    "init") {
               scopes().trackSemanticAllocation(destination, "constructor.field",
                                                valueType, true);
             }
@@ -305,7 +320,8 @@ llvm::Value* VariableGenerator::codegen(const AssignNode& node) {
       const auto& program = state_.semanticUnit();
       const auto& storage =
           static_cast<const StorageNode&>(program.tree().node(node.storage));
-      const auto& declaration = program.declarations().get(storage.declaration);
+      const auto& declaration =
+          program.declarations().getDefinedRecord(storage.declaration);
       debugInfo.declareSemanticVariable(*ctx.builder, local, declaration.name,
                                         program, declaration.getType(),
                                         state_.position(node.origin));

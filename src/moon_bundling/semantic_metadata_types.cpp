@@ -5,11 +5,11 @@
 #include <string>
 
 #include "ast.pb.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/lifetime_contract.h"
+#include "semantic_analysis/declarations/lifetime_kind.h"
+#include "semantic_analysis/declarations/lifetime_use.h"
 #include "semantic_analysis/program/constant_eval_result.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/lifetime_contract.h"
-#include "semantic_analysis/program/declarations/lifetime_kind.h"
-#include "semantic_analysis/program/declarations/lifetime_use.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
@@ -20,6 +20,11 @@
 namespace sun::moon_bundling {
 namespace pbc = sun::proto::ast;
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::EnumDeclarationRecord;
+using sun::semantic_analysis::LifetimeContract;
+using sun::semantic_analysis::LifetimeKind;
+using sun::semantic_analysis::LifetimeUse;
 
 /** Helpers for encoding lifetime contracts in the existing syntax wire format.
  */
@@ -36,7 +41,7 @@ std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
     case LifetimeKind::Receiver:
       return "this";
     case LifetimeKind::Parameter:
-      return program.declarations().get(lifetime.parameter).name;
+      return program.declarations().getDefinedRecord(lifetime.parameter).name;
   }
   support::logAndThrowError("Unknown exported lifetime kind");
 }
@@ -44,7 +49,7 @@ std::string lifetimeName(const SemanticUnit& program, LifetimeUse lifetime) {
 
 pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
                                        const LifetimeContract& lifetimes) {
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   pbc::TypeAnnotation output;
   switch (type.kind) {
     case TypeKind::Void:
@@ -64,15 +69,17 @@ pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
       output.set_base_name("f" + std::to_string(type.bitWidth));
       break;
     case TypeKind::Nominal: {
-      const auto& declaration = program.declarations().get(type.declaration);
-      const auto origin = declaration.specialization
-                              ? declaration.specialization->origin
+      const auto& declaration =
+          program.declarations().getDefinedRecord(type.declaration);
+      const auto origin = declaration.getSpecialization()
+                              ? declaration.getSpecialization()->origin
                               : type.declaration;
-      output.set_base_name(program.declarations().get(origin).name);
+      output.set_base_name(
+          program.declarations().getDefinedRecord(origin).name);
       output.set_declaration_persistent_id(
           program.persistentId(origin).encoding());
-      if (declaration.specialization) {
-        for (auto argument : declaration.specialization->arguments) {
+      if (declaration.getSpecialization()) {
+        for (auto argument : declaration.getSpecialization()->arguments) {
           *output.add_type_arguments() = exportSemanticType(program, argument);
         }
       }
@@ -129,14 +136,15 @@ pbc::TypeAnnotation exportSemanticType(const SemanticUnit& program, TypeId id,
 void exportSemanticConstant(const SemanticUnit& program,
                             const ConstantEvalResult& value,
                             pbc::ConstantValue& output) {
-  const auto& type = program.types().get(value.type);
+  const auto& type = program.types().getTypeRecord(value.type);
   const auto& representation =
       type.kind == TypeKind::Nominal &&
-              program.declarations().get(type.declaration).getKind() ==
-                  DeclarationKind::Enum
-          ? program.types().get(
+              program.declarations()
+                      .getDefinedRecord(type.declaration)
+                      .getKind() == DeclarationKind::Enum
+          ? program.types().getTypeRecord(
                 program.declarations()
-                    .get<EnumDeclarationRecord>(type.declaration)
+                    .getDefinedRecord<EnumDeclarationRecord>(type.declaration)
                     .underlyingType)
           : type;
   switch (value.kind) {

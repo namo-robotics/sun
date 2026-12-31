@@ -25,9 +25,9 @@ TEST(Tooling_Backend_Optimization, buffer_accessor_inlines_after_moon_linking) {
     ASSERT_NE(analysis.semanticUnit, nullptr);
     const auto& program = *analysis.semanticUnit;
     for (auto id : program.declarations().ids()) {
-      const auto& declaration = program.declarations().get(id);
+      const auto& declaration = program.declarations().getDefinedRecord(id);
       if (declaration.name == "read_byte") {
-        readerSymbol = declaration.externalSymbol;
+        readerSymbol = declaration.getExternalSymbol();
       }
     }
     ASSERT_FALSE(readerSymbol.empty());

@@ -13,7 +13,7 @@
 
 #include "codegen/classes/class_generator.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/error.h"
@@ -27,11 +27,11 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
     semantic_analysis::program::TypeId source,
     semantic_analysis::program::TypeId target) {
   const auto& program = state_.semanticUnit();
-  const auto& concrete = program.types().get(source);
-  const auto& contract = program.types().get(target);
+  const auto& concrete = program.types().getTypeRecord(source);
+  const auto& contract = program.types().getTypeRecord(target);
   const auto& definition =
       program.declarations()
-          .get<semantic_analysis::program::ClassDeclarationRecord>(
+          .getDefinedRecord<sun::semantic_analysis::ClassDeclarationRecord>(
               concrete.declaration);
   const auto name = program.instanceSymbol(contract.declaration,
                                            concrete.declaration, "vtable");
@@ -49,7 +49,8 @@ llvm::GlobalVariable* ClassGenerator::getOrCreateInterfaceVtable(
       }
       auto* method = functions().lookupFunctionById(implementation->second);
       auto* signature = typeResolver.resolveDirectFunctionSignature(
-          program, program.declarations().get(requirement).getType());
+          program,
+          program.declarations().getDefinedRecord(requirement).getType());
       if (method->getFunctionType() != signature) {
         sun::support::logAndThrowError(
             "Interface conversion requires a compatible dispatch result "
@@ -80,7 +81,7 @@ llvm::Value* ClassGenerator::createSemanticInterfaceView(
   if (semantic_analysis::program::isInterfaceValue(program, source)) {
     view = ctx.builder->CreateLoad(layout, address, "interface.view");
     while (source != target) {
-      const auto& current = program.types().get(source);
+      const auto& current = program.types().getTypeRecord(source);
       if (current.interfaces.empty()) {
         sun::support::logAndThrowError(
             "Interface view has no requested ancestor");

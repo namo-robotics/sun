@@ -18,6 +18,44 @@ using sun::driver::analyzeString;
 using sun::driver::executeString;
 using sun::driver::executeStringWithStdlib;
 
+/** Collected extension signatures and bodies retain their file-local using bindings. */
+TEST(Interfaces, partial_contract_preserves_file_imports) {
+  sun::driver::compileFiles({"tests/programs/partial_contract_primary.sun",
+                             "tests/programs/partial_contract_extension.sun"});
+}
+
+/** Source extensions satisfy interface requirements before body analysis. */
+TEST(Interfaces, partial_method_completes_collected_contract) {
+  EXPECT_EQ(executeString(R"(
+    /** Uses a contract supplied by a partial declaration. */
+    function read(item: ref Item) i32 { return item.value(); }
+    /** Provides the method before the primary definition in source order. */
+    partial class Item { method value() i32 { return 42; } }
+    /** Declares the requirement implemented by the extension. */
+    interface Answer { method value() i32; }
+    /** Receives the extension signature during collection. */
+    class Item implements Answer {}
+    /** Exercises the prepared extension and its later checked body. */
+    function main() i32 { var item = Item(); return read(item); }
+  )"),
+            42);
+}
+
+/** An earlier body can call a default method on a later class definition. */
+TEST(Interfaces, forward_class_default_method_contract) {
+  EXPECT_EQ(executeString(R"(
+    /** Uses the collected class contract before its body traversal. */
+    function read(item: ref Item) i32 { return item.value(); }
+    /** Supplies the default implementation. */
+    interface Answer { method value() i32 { return 42; } }
+    /** Inherits the default before read is checked. */
+    class Item implements Answer {}
+    /** Exercises the prepared contract and the later checked default body. */
+    function main() i32 { var item = Item(); return read(item); }
+  )"),
+            42);
+}
+
 // ============================================================================
 // Basic Interface Definition Tests
 // ============================================================================

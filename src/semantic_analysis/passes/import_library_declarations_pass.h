@@ -13,18 +13,18 @@ namespace passes {
 
 /** Register every imported declaration record before dependency validation. */
 class ImportLibraryDeclarationsPass {
+  DeclarationRegistry& declarations_;
+
  public:
   /** Borrow the analysis session's declarations. */
   explicit ImportLibraryDeclarationsPass(DeclarationRegistry& declarations)
       : declarations_(declarations) {}
 
-  /** Register every imported declaration record before dependency validation.
+  /** Register imported declarations, normalizing legacy catch kinds first.
+   * Retained catch syntax identifies old Variable records that are Bindings.
    * Borrows imported scopes without changing AST ownership or loading files.
    */
   void run(const std::vector<sun::ast::MoonScopeAST*>& imports) const;
-
- private:
-  DeclarationRegistry& declarations_;
 };
 
 }  // namespace passes

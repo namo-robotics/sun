@@ -27,9 +27,9 @@
 #include "codegen/codegen_visitor.h"
 #include "codegen/llvm_value_layouts.h"
 #include "codegen/scopes/scope_manager.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program/value_properties.h"
 #include "support/source_location.h"
@@ -301,6 +301,9 @@ Value* ScopeManager::trackSemanticCapture(
     Value* storage, const std::string& name,
     sun::semantic_analysis::program::TypeId type, Value* flags) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   std::vector<Value*> sharedFlags;
   /** Register one owned storage path and recursively register its class fields.
@@ -332,8 +335,8 @@ Value* ScopeManager::trackSemanticCapture(
     if (isClassValue(program, selected)) {
       auto* layout = state_.typeResolver.resolve(program, selected);
       for (auto member :
-           nominalMembers(program, program.types().get(selected))) {
-        const auto& record = program.declarations().get(member);
+           nominalMembers(program, program.types().getTypeRecord(selected))) {
+        const auto& record = program.declarations().getDefinedRecord(member);
         if (record.getKind() != DeclarationKind::Field ||
             !needsDrop(program, record.getType())) {
           continue;
@@ -414,18 +417,22 @@ void ScopeManager::emitSemanticDrop(
     sun::semantic_analysis::program::TypeId type, Value* storage,
     const std::string& name) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
+  using sun::semantic_analysis::DeclarationKind;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   if (!needsDrop(program, type)) {
     return;
   }
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   if (isInterfaceValue(program, type)) {
     emitInterfaceDrop(storage, name);
     return;
   }
   if (isClassValue(program, type)) {
     const auto& declaration =
-        program.declarations().get<ClassDeclarationRecord>(record.declaration);
+        program.declarations().getDefinedRecord<ClassDeclarationRecord>(
+            record.declaration);
     if (declaration.destructor) {
       auto* destructor =
           gen_.functionRegistry().lookupFunctionById(declaration.destructor);
@@ -435,7 +442,7 @@ void ScopeManager::emitSemanticDrop(
     }
     auto* layout = state_.typeResolver.resolve(program, type);
     for (auto member : nominalMembers(program, record)) {
-      const auto& field = program.declarations().get(member);
+      const auto& field = program.declarations().getDefinedRecord(member);
       if (field.getKind() != DeclarationKind::Field ||
           !needsDrop(program, field.getType())) {
         continue;
@@ -487,7 +494,8 @@ void ScopeManager::emitSemanticDrop(
         tag, invalid, nominalMembers(program, record).size());
     for (auto member : nominalMembers(program, record)) {
       const auto& variant =
-          program.declarations().get<VariantDeclarationRecord>(member);
+          program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+              member);
       auto* body =
           BasicBlock::Create(ctx.getContext(), name + ".drop.variant", parent);
       selected->addCase(ctx.builder->getInt32(*variant.variantTag), body);

@@ -2,8 +2,8 @@
 
 #include "ast/block_expr_ast.h"
 #include "ast/variable_creation_ast.h"
+#include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
 
 /** Provides the ordered passes for semantic analysis. */
@@ -14,11 +14,11 @@ void GlobalRegistrationPass::run(const sun::ast::BlockExprAST& block) const {
       block, [&](const sun::ast::VariableCreationAST& global) {
         // A library's globals and C globals have no initializer to analyze
         if (global.isPrecompiled() || global.isCExtern() ||
-            !expressionFacts_.hasName(global) ||
+            !declarationNames_.hasName(global) ||
             !declarations_.getDeclarationId(global)) {
           return;
         }
-        declarations_.registerGlobal(expressionFacts_.name(global),
+        declarations_.registerGlobal(declarationNames_.name(global),
                                      declarations_.getDeclarationId(global));
       });
 }

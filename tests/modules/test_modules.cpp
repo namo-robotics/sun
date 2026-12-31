@@ -31,9 +31,8 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "support/content_hash.h"
 #include "support/error.h"
 
@@ -46,6 +45,32 @@ using sun::driver::Driver;
 using sun::driver::executeString;
 using sun::driver::initTestEnvironment;
 using sun::parsing::Parser;
+
+/** Reopened fragments retain one class owner and prepare partial signatures. */
+TEST(Modules, reopened_module_partial_contract) {
+  EXPECT_EQ(executeString(R"(
+    /** Supplies the first fragment and an earlier caller. */
+    module model {
+      /** Uses the partial signature before checking its body. */
+      function read(item: ref Item) i32 { return item.value(); }
+      /** Owns the primary declaration. */
+      class Item {}
+    }
+    /** Reopens the same logical module. */
+    module model {
+      /** Adds a method to the same module's primary declaration. */
+      partial class Item {
+        /** Supplies the value for the earlier caller. */
+        method value() i32 { return 42; }
+      }
+      /** Makes the result available to the entry point. */
+      public function run() i32 { var item = Item(); return read(item); }
+    }
+    /** Exercises both fragments. */
+    function main() i32 { return model.run(); }
+  )"),
+            42);
+}
 
 // === Module declaration tests ===
 
@@ -1064,6 +1089,80 @@ TEST(Modules, moon_nested_module_can_be_imported_on_its_own) {
     }
   )");
   EXPECT_EQ(value, 2);
+}
+
+/** Methods added inside a library remain callable after importing it. */
+TEST(Modules, moon_preserves_own_module_partial_methods) {
+  auto moonPath = writeMoonLib("partialmethods", R"(
+    /** Owns both parts of the class. */
+    public module partialmethods {
+      /** Receives a method from its own module. */
+      public class Item {}
+      /** Completes the class before exporting its contract. */
+      partial class Item {
+        /** Returns the library's value. */
+        public method value() i32 { return 42; }
+      }
+    }
+  )");
+  auto driver = Driver::createForJIT("partial_import_call");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    using partialmethods;
+    /** Uses the method already present in the imported contract. */
+    function main() i32 { var item = Item(); return item.value(); }
+  )"),
+            42);
+}
+
+/** Generic partial methods retain their primary owner in library metadata. */
+TEST(Modules, moon_preserves_generic_partial_methods) {
+  auto moonPath = writeMoonLib("genericpartial", R"(
+    /** Owns the primary template and its partial methods. */
+    public module genericpartial {
+      /** Receives the method before any specialization. */
+      public class Box<T> {}
+      /** Adds a method whose result uses the primary's type parameter. */
+      partial class Box {
+        /** Returns a value in the specialized result type. */
+        public method value() T { return 42; }
+      }
+    }
+  )");
+  auto driver = Driver::createForJIT("generic_partial_import");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  EXPECT_EQ(driver->executeString(R"(
+    using genericpartial;
+    /** Specializes the partial method in the importing program. */
+    function main() i32 { var item = Box<i32>(); return item.value(); }
+  )"),
+            42);
+}
+
+/** A consumer cannot add methods to a class supplied by a Moon library. */
+TEST(Modules, moon_rejects_partial_class_extension) {
+  auto moonPath = writeMoonLib("partialowner", R"(
+    /** Owns the exported class. */
+    public module partialowner {
+      /** Remains owned by this library. */
+      public class Item {}
+    }
+  )");
+  auto driver = Driver::createForJIT("partial_import_rejection");
+  driver->setMoonImports({MoonImport(moonPath.string())});
+  try {
+    driver->executeString(R"(
+      using partialowner;
+      /** Attempts to mutate an imported class's contract. */
+      partial class Item {}
+      /** The invalid extension must fail before this runs. */
+      function main() i32 { return 0; }
+    )");
+    FAIL() << "Expected an imported class diagnostic";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("cannot extend imported class"),
+              std::string::npos);
+  }
 }
 
 // A .moon carrying a module-level class variable and a program with one of
@@ -2295,37 +2394,44 @@ TEST(Modules, global_shadowing_is_independent_of_order) {
 /** Keeps library lexical lookup inside its bundle while retaining file imports.
  */
 TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
+  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  sun::semantic_analysis::AnalysisContext context(state);
   using namespace sun::semantic_analysis;
-  GlobalScope program;
-  program.declareVariable("consumer", nullptr);
+  auto& program = *state->rootScope;
+  program.declareVariable(context, "consumer", nullptr, false, false,
+                          state->declarationRegistry.registerDeclaration(
+                              DeclarationKind::Variable, "consumer"));
   auto& library = program.declareModule("$library$");
-  library.declareVariable("libraryValue", nullptr);
+  library.declareVariable(context, "libraryValue", nullptr, false, false,
+                          state->declarationRegistry.registerDeclaration(
+                              DeclarationKind::Variable, "libraryValue",
+                              library.declarationId, library.declarationId));
   auto& module = library.declareModule("api");
-  BlockScope body;
+  BlockScope body(state->declarationRegistry, *state->types);
   body.parent = &module;
   EXPECT_EQ(body.lookupVariable("consumer"), nullptr);
   EXPECT_NE(body.lookupVariable("libraryValue"), nullptr);
-  DeclarationRegistry declarations;
+  auto& analysis = *state;
+  auto& declarations = analysis.declarationRegistry;
   sun::ast::VariableCreationAST later("later", nullptr);
   const auto laterId =
       declarations.registerDeclaration(DeclarationKind::Variable, "later");
-  declarations.bindAstNode(laterId, &later);
+  analysis.bindDeclarationSyntax(laterId, &later);
+  analysis.registerDeclarationDefinitionScope(laterId, &program);
   declarations.registerGlobal(QualifiedName({}, "later"), laterId);
   ExpressionFacts expressionFacts;
   EXPECT_EQ(
-      program.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
+      program.findUnanalyzedGlobal("later", analysis, expressionFacts).node,
       &later);
-  EXPECT_EQ(
-      body.findUnanalyzedGlobal("later", declarations, expressionFacts).node,
-      nullptr);
-  EXPECT_NO_THROW(body.declareVariable("consumer", nullptr));
-  EXPECT_THROW(body.declareVariable("libraryValue", nullptr),
+  EXPECT_EQ(body.findUnanalyzedGlobal("later", analysis, expressionFacts).node,
+            nullptr);
+  EXPECT_NO_THROW(body.declareVariable(context, "consumer", nullptr));
+  EXPECT_THROW(body.declareVariable(context, "libraryValue", nullptr),
                sun::support::SunError);
 
-  ImportScope importedFile;
-  importedFile.scopeName = "$import_file$";
-  importedFile.parent = &program;
-  EXPECT_NE(importedFile.lookupVariable("consumer"), nullptr);
+  FileScope file(state->declarationRegistry, *state->types, 0);
+  file.parent = &program;
+  EXPECT_NE(file.lookupVariable("consumer"), nullptr);
 }
 
 /** Parameters and references obey the same rule as ordinary local variables. */
@@ -2527,7 +2633,7 @@ TEST(Modules, imported_interface_contract_is_completed_on_first_use) {
   ASSERT_NE(output.semantic, nullptr);
   bool named = false, method = false;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "count");
     named |= record.name == "Named";
@@ -2555,7 +2661,7 @@ TEST(Modules, imported_interface_contracts_resolve_recursive_references) {
   ASSERT_NE(output.semantic, nullptr);
   size_t left = 0, right = 0;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     left += record.name == "Left";
     right += record.name == "Right";
   }
@@ -2587,7 +2693,7 @@ TEST(Modules, imported_class_completes_inherited_contract_dependencies) {
   ASSERT_NE(output.semantic, nullptr);
   std::set<std::string> names;
   for (auto id : output.semantic->declarations().ids()) {
-    names.insert(output.semantic->declarations().get(id).name);
+    names.insert(output.semantic->declarations().getDefinedRecord(id).name);
   }
   EXPECT_TRUE(names.contains("Base"));
   EXPECT_TRUE(names.contains("Child"));
@@ -2615,13 +2721,12 @@ TEST(Modules, imported_generic_interface_contract_is_completed_on_first_use) {
   ASSERT_NE(output.semantic, nullptr);
   bool specialized = false;
   for (auto id : output.semantic->declarations().ids()) {
-    const auto& record = output.semantic->declarations().get(id);
+    const auto& record = output.semantic->declarations().getDefinedRecord(id);
     EXPECT_NE(record.name, "Unused");
     EXPECT_NE(record.name, "unused");
-    specialized |=
-        record.getKind() ==
-            sun::semantic_analysis::program::DeclarationKind::Interface &&
-        record.specialization.has_value();
+    specialized |= record.getKind() ==
+                       sun::semantic_analysis::DeclarationKind::Interface &&
+                   record.getSpecialization().has_value();
   }
   EXPECT_TRUE(specialized);
 }
@@ -2672,13 +2777,18 @@ TEST(Modules, duplicate_parameter_names_are_rejected) {
 
 /** Rejecting a duplicate leaves the original binding and its flags intact. */
 TEST(Modules, duplicate_registration_preserves_existing_binding) {
-  sun::semantic_analysis::BlockScope scope;
-  const auto id = sun::semantic_analysis::createDeclarationId();
-  scope.declareVariable("value", nullptr, true, true, id);
+  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  sun::semantic_analysis::AnalysisContext context(state);
+  sun::semantic_analysis::BlockScope scope(state->declarationRegistry,
+                                           *state->types);
+  const auto id = state->declarationRegistry.registerDeclaration(
+      sun::semantic_analysis::DeclarationKind::Variable, "value");
+  scope.declareVariable(context, "value", nullptr, true, true, id);
   const auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
-  EXPECT_THROW(scope.declareVariable("value", nullptr, false, false, id),
-               sun::support::SunError);
+  EXPECT_THROW(
+      scope.declareVariable(context, "value", nullptr, false, false, id),
+      sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value"), original);
   EXPECT_TRUE(original->isFunctionParam);
   EXPECT_TRUE(original->isConst);
@@ -2699,35 +2809,48 @@ TEST(Modules, single_statement_branches_allow_local_shadowing) {
 
 /** Repeated import registration retains the original binding and metadata. */
 TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
-  sun::semantic_analysis::ModuleScope scope;
+  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  sun::semantic_analysis::AnalysisContext context(state);
+  sun::semantic_analysis::ModuleScope scope(
+      state->declarationRegistry, *state->types,
+      state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,
       .isGlobal = true,
       .isFunctionParam = false,
       .isConst = true,
-      .declarationId = sun::semantic_analysis::createDeclarationId()};
-  scope.declareImportedVariable("value", info);
+      .declarationId = state->declarationRegistry.registerDeclaration(
+          sun::semantic_analysis::DeclarationKind::Variable, "value",
+          scope.declarationId, scope.declarationId)};
+  scope.declareImportedVariable(context, "value", info);
   auto* original = scope.lookupVariable("value");
   ASSERT_NE(original, nullptr);
-  original->isMoved = true;
-  scope.declareImportedVariable("value", info);
+  info.isConst = false;
+  scope.declareImportedVariable(context, "value", info);
   EXPECT_EQ(scope.lookupVariable("value"), original);
-  EXPECT_TRUE(original->isMoved);
   EXPECT_TRUE(original->isConst);
 }
 
 /** Different imported declarations must not silently overwrite each other. */
 TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
-  sun::semantic_analysis::ModuleScope scope;
+  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  sun::semantic_analysis::AnalysisContext context(state);
+  sun::semantic_analysis::ModuleScope scope(
+      state->declarationRegistry, *state->types,
+      state->declarationRegistry.getOrCreateModule("test"));
   sun::semantic_analysis::VariableInfo info{
       .type = nullptr,
       .isGlobal = true,
       .isFunctionParam = false,
-      .declarationId = sun::semantic_analysis::createDeclarationId()};
-  scope.declareImportedVariable("value", info);
+      .declarationId = state->declarationRegistry.registerDeclaration(
+          sun::semantic_analysis::DeclarationKind::Variable, "value",
+          scope.declarationId, scope.declarationId)};
+  scope.declareImportedVariable(context, "value", info);
   const auto originalId = info.declarationId;
-  info.declarationId = sun::semantic_analysis::createDeclarationId();
-  EXPECT_THROW(scope.declareImportedVariable("value", info),
+  info.declarationId = state->declarationRegistry.registerDeclaration(
+      sun::semantic_analysis::DeclarationKind::Variable, "value",
+      scope.declarationId, scope.declarationId);
+  EXPECT_THROW(scope.declareImportedVariable(context, "value", info),
                sun::support::SunError);
   EXPECT_EQ(scope.lookupVariable("value")->declarationId, originalId);
 }

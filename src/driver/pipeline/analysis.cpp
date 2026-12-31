@@ -22,9 +22,11 @@
 #include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
 #include "moon_bundling/library_cache.h"
+#include "moon_bundling/metadata_extractor.h"
 #include "moon_bundling/moon_import.h"
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "serialization/ast_serializer.h"
 #include "stdlib_support.h"
@@ -71,6 +73,10 @@ bool hasStdlibImport(const std::vector<MoonImport>& moonImports) {
  */
 bool declaresStdlibString(const BlockExprAST& block) {
   for (const auto& stmt : block.getBody()) {
+    if (stmt && stmt->getType() == ASTNodeType::SOURCE_FILE &&
+        declaresStdlibString(static_cast<const BlockExprAST&>(*stmt))) {
+      return true;
+    }
     if (!stmt || stmt->getType() != ASTNodeType::MODULE) {
       continue;
     }
@@ -165,12 +171,17 @@ static void prependMoonRootNodes(
 
   // Collect top-level module names from source files
   std::unordered_set<std::string> sourceModuleNames;
-  for (const auto& stmt : blockAst.getBody()) {
-    if (stmt && stmt->getType() == ASTNodeType::MODULE) {
-      auto& mod = static_cast<const ModuleAST&>(*stmt);
-      sourceModuleNames.insert(mod.getName());
+  const auto collectNames = [&](auto&& self, const BlockExprAST& block) -> void {
+    for (const auto& statement : block.getBody()) {
+      if (statement->getType() == ASTNodeType::SOURCE_FILE) {
+        self(self, static_cast<const BlockExprAST&>(*statement));
+      } else if (statement->getType() == ASTNodeType::MODULE) {
+        sourceModuleNames.insert(
+            static_cast<const ModuleAST&>(*statement).getName());
+      }
     }
-  }
+  };
+  collectNames(collectNames, blockAst);
 
   // Collect, deduplicate, and check for collisions in one pass
   std::vector<std::unique_ptr<ExprAST>> distinctRootNodes;
@@ -269,6 +280,9 @@ static void renameOwnExterns(BlockExprAST& block,
       continue;
     }
     switch (stmt->getType()) {
+      case ASTNodeType::SOURCE_FILE:
+        renameOwnExterns(static_cast<BlockExprAST&>(*stmt), renames, unmapped);
+        break;
       case ASTNodeType::MODULE:
         renameOwnExterns(static_cast<ModuleAST&>(*stmt).mutableBody(), renames,
                          unmapped);
@@ -317,7 +331,8 @@ static void appendOwnSourceBytes(const ExprAST& node,
   if (node.getType() == ASTNodeType::MOON_SCOPE) {
     return;
   }
-  if (node.getType() == ASTNodeType::BLOCK) {
+  if (node.getType() == ASTNodeType::BLOCK ||
+      node.getType() == ASTNodeType::SOURCE_FILE) {
     sun::ast::forEachChild(node, [&](const ExprAST& child) {
       appendOwnSourceBytes(child, serializer, out);
     });
@@ -340,6 +355,12 @@ static std::string computeOwnSourceHash(const BlockExprAST& blockAst) {
 
 std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
     std::unique_ptr<BlockExprAST>&& parsedAst, Parser& parser) {
+  if (parsedAst->getType() == ASTNodeType::SOURCE_FILE) {
+    auto program = std::make_unique<BlockExprAST>();
+    program->setKind(sun::ast::BlockKind::Module);
+    program->addExpression(std::move(parsedAst));
+    parsedAst = std::move(program);
+  }
   auto& blockAst = *parsedAst;
   // Lower the lossless parse tree into the core AST before semantic analysis
   sun::parsing::LoweringPass lowering;
@@ -381,22 +402,43 @@ std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
 }
 
 Driver::CompilationOutput Driver::runSemanticAnalysis(
-    BlockExprAST& blockAst, std::shared_ptr<SemanticAnalysisState> state,
+    BlockExprAST& blockAst, std::shared_ptr<ProgramInterface> programInterface,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  SemanticAnalyzer analyzer(state ? std::move(state)
-                                  : std::make_shared<SemanticAnalysisState>());
+  SemanticAnalyzer analyzer(std::move(programInterface));
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {
     TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
-    if (ownBundleHash_.empty()) {
-      result.semanticUnit = analyzer.analyzeProgram(
-          blockAst, computeOwnSourceHash(blockAst), partial);
-    } else {
-      auto output = analyzer.analyzeLibrary(blockAst, ownBundleHash_);
-      result.libraryMetadata = std::move(output.syntaxMetadata);
-      result.semanticUnit = std::move(output.program);
+    const auto artifactHash = ownBundleHash_.empty()
+                                  ? computeOwnSourceHash(blockAst)
+                                  : ownBundleHash_;
+    std::unique_ptr<const semantic_analysis::ProgramAnalysisResult>
+        partialAnalysis;
+    try {
+      const auto preparedInterface = analyzer.prepareProgramInterface(
+          blockAst, artifactHash, partial ? &partialAnalysis : nullptr,
+          groupModuleInitializers_);
+      for (const auto module : preparedInterface->getSourceModuleIds()) {
+        analyzer.analyzeModule(*preparedInterface, module,
+                               partial ? &partialAnalysis : nullptr);
+      }
+      const auto analysis = analyzer.finishProgram(
+          *preparedInterface, partial ? &partialAnalysis : nullptr);
+      result.semanticUnit =
+          semantic_analysis::program::SemanticUnitBuilder::build(*analysis,
+                                                                 partial);
+      if (!ownBundleHash_.empty()) {
+        result.libraryMetadata = moon_bundling::prepareLibraryMetadata(
+            blockAst, analyzer.state(), *result.semanticUnit, artifactHash);
+      }
+    } catch (...) {
+      if (partial && partialAnalysis) {
+        *partial =
+            semantic_analysis::program::SemanticUnitBuilder::buildSnapshot(
+                *partialAnalysis);
+      }
+      throw;
     }
   }
   writeDebugScopes(analyzer);

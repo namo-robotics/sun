@@ -4,7 +4,7 @@
 
 #include "ast/ast_fwd.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/program_interface.h"
 
 /** Provides the ordered preparation and registration passes for analysis. */
 namespace sun::semantic_analysis::passes {
@@ -12,8 +12,8 @@ using sun::ast::ExprAST;
 
 /** Assign identities throughout a syntax tree without resolving signatures. */
 class DeclarationIdentityPass {
+  ProgramInterface& programInterface_;
   DeclarationRegistry& table_;
-  const PrototypeFacts& prototypes_;
 
  public:
   /** Run this stage across all borrowed imported bundles before the next stage.
@@ -21,9 +21,9 @@ class DeclarationIdentityPass {
   void run(const std::vector<sun::ast::MoonScopeAST*>& imports) const;
 
   /** Use the declaration table owned by the analysis session. */
-  explicit DeclarationIdentityPass(DeclarationRegistry& table,
-                                   const PrototypeFacts& prototypes)
-      : table_(table), prototypes_(prototypes) {}
+  explicit DeclarationIdentityPass(ProgramInterface& programInterface)
+      : programInterface_(programInterface),
+        table_(programInterface.declarationRegistry) {}
 
   /** Register source or generated declarations, retaining assigned identities.
    * Imported declaration records must already be registered by import

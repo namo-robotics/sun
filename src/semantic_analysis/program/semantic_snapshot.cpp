@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/program/declarations/declaration_record.h"
+#include "semantic_analysis/declarations/records/declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/semantic_node.h"
 #include "semantic_analysis/program/type.h"
@@ -26,19 +26,35 @@ const TypeRecord* SemanticSnapshot::type(TypeId id) const {
   if (!id) {
     return nullptr;
   }
-  auto index = id.checkedIndex(program_->programId_, types_.size());
-  return types_[index] == RecordState::Complete ? &program_->types().get(id)
-                                                : nullptr;
+  return program_->types().getTypeState(id) == RecordState::Complete
+             ? &program_->types().getTypeRecord(id)
+             : nullptr;
 }
 
 const DeclarationRecord* SemanticSnapshot::declaration(DeclarationId id) const {
   if (!id) {
     return nullptr;
   }
-  return program_->declarations_.getDeclarationDefinitionState(id) ==
-                 DeclarationDefinitionState::Defined
-             ? &program_->declarations().get(id)
+  return program_->declarations_.getDeclarationState(id) ==
+                 DeclarationState::Defined
+             ? &program_->declarations().getDefinedRecord(id)
              : nullptr;
+}
+
+SemanticNodeId SemanticSnapshot::getCallableBody(DeclarationId id) const {
+  if (!declaration(id)) {
+    return {};
+  }
+  const auto body = program_->getCallableBody(id);
+  return node(body) ? body : SemanticNodeId{};
+}
+
+SemanticNodeId SemanticSnapshot::getGlobalInitializer(DeclarationId id) const {
+  if (!declaration(id)) {
+    return {};
+  }
+  const auto initializer = program_->getGlobalInitializer(id);
+  return node(initializer) ? initializer : SemanticNodeId{};
 }
 
 std::vector<SemanticNodeId> SemanticSnapshot::nodes() const {
@@ -55,7 +71,7 @@ std::vector<DeclarationId> SemanticSnapshot::declarations() const {
   std::vector<DeclarationId> result;
   for (size_t i = 0; i < program_->declarations_.size(); ++i) {
     if (program_->declarations_.entries_[i].state ==
-        DeclarationDefinitionState::Defined) {
+        DeclarationState::Defined) {
       result.push_back(program_->declarations_.ids()[i]);
     }
   }

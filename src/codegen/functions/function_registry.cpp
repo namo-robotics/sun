@@ -6,7 +6,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
 
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/ids.h"
 #include "support/error.h"
 
@@ -19,11 +19,10 @@ namespace sun::codegen::functions {
 
 void FunctionRegistry::registerFunction(
     semantic_analysis::program::DeclarationId declaration, Function* function) {
-  const auto& record = state_.semanticUnit().declarations().get(declaration);
-  if ((record.getKind() !=
-           semantic_analysis::program::DeclarationKind::Function &&
-       record.getKind() !=
-           semantic_analysis::program::DeclarationKind::Lambda) ||
+  const auto& record =
+      state_.semanticUnit().declarations().getDefinedRecord(declaration);
+  if ((record.getKind() != sun::semantic_analysis::DeclarationKind::Function &&
+       record.getKind() != sun::semantic_analysis::DeclarationKind::Lambda) ||
       !function) {
     logAndThrowError(
         "Function registration requires an emitted callable declaration");

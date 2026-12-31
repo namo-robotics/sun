@@ -6,20 +6,20 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
 #include "moon_bundling/metadata_types.h"
+#include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/qualified_name.h"
-#include "semantic_analysis/semantic_context.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "types.pb.h"
 
+using sun::semantic_analysis::AnalysisContext;
 using sun::semantic_analysis::ModuleScope;
-using sun::semantic_analysis::SemanticContext;
 
 /** Builds and loads compiled Moon libraries and their declaration metadata. */
 namespace sun::moon_bundling {
 
 /** Names the guard that restores semantic scope after metadata lookup. */
 using ScopeSwitchGuard =
-    sun::semantic_analysis::SemanticContext::ScopeSwitchGuard;
+    sun::semantic_analysis::AnalysisContext::ScopeSwitchGuard;
 namespace pbc = sun::proto::ast;
 
 /** Keeps the implementation helpers in this file private to this translation
@@ -65,12 +65,12 @@ void addLocal(const pbc::ASTNode& node, Names& locals) {
 /**
  * The traversal follows lexical scopes without instantiating generic types.
  */
-void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
+void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
                  Names locals) {
   const auto* desc = message.GetDescriptor();
   const auto* reflection = message.GetReflection();
   auto source = desc->FindFieldByName("source_file_id");
-  sun::semantic_analysis::SemanticContext::SourceFileGuard file(
+  sun::semantic_analysis::AnalysisContext::SourceFileGuard file(
       ctx, source ? reflection->GetUInt64(message, source) : 0);
 
   if (desc == pbc::TypeAnnotation::descriptor()) {
@@ -86,7 +86,7 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
       auto& use = *node.mutable_using_stmt();
       auto path = sun::semantic_analysis::QualifiedName::joinPath(
           {use.namespace_path().begin(), use.namespace_path().end()});
-      sun::semantic_analysis::SemanticScopeBase* module = nullptr;
+      sun::semantic_analysis::LexicalScope* module = nullptr;
       if (!use.is_module_import()) {
         auto full = path.empty() ? use.target() : path + "." + use.target();
         module = ctx.lookupModuleScope(full);
@@ -101,30 +101,29 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
         node.set_module_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
-                ctx.state().declarationRegistry)
+                ctx.programInterface().declarationRegistry)
                 .encoding());
         auto target = use.is_module_import() ? "*" : use.target();
-        ctx.addUsingImport(sun::semantic_analysis::UsingImport(
+        ctx.addUsingStatement(sun::semantic_analysis::UsingStatementInfo(
             static_cast<const ModuleScope&>(*module).qualifiedName.lookupName(),
             target));
-        ctx.addImportBinding(
+        ctx.addUsingBinding(
             target == "*"
-                ? sun::semantic_analysis::ImportBinding::wildcard(module)
-                : sun::semantic_analysis::ImportBinding(target, module,
-                                                        target));
+                ? sun::semantic_analysis::UsingBinding::wildcard(module)
+                : sun::semantic_analysis::UsingBinding(target, module, target));
       }
       return;
     }
     auto path = moduleSpelling(node);
     auto first = path.substr(0, path.find('.'));
     if (!path.empty() && !locals.contains(first) &&
-        !ctx.currentScope().lookupVariable(first) && !ctx.lookupEnum(first) &&
+        !ctx.lookupVariable(first) && !ctx.lookupEnum(first) &&
         ctx.getAllFunctions(first).empty()) {
       if (auto* module = ctx.lookupModuleScope(path)) {
         node.set_module_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
-                ctx.state().declarationRegistry)
+                ctx.programInterface().declarationRegistry)
                 .encoding());
         return;
       }
@@ -133,8 +132,8 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
 
   if (desc == pbc::BlockExpr::descriptor()) {
     auto& block = static_cast<pbc::BlockExpr&>(message);
-    ScopeSwitchGuard scope(ctx, ctx.scope());
-    ctx.enterScope();
+    ScopeSwitchGuard scope(ctx, &ctx.currentScope());
+    ctx.createAndEnterScope();
     for (auto& node : *block.mutable_body()) {
       bindModules(node, ctx, locals);
       addLocal(node, locals);
@@ -143,8 +142,8 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
   }
   if (desc == pbc::ForExpr::descriptor()) {
     auto& loop = static_cast<pbc::ForExpr&>(message);
-    ScopeSwitchGuard scope(ctx, ctx.scope());
-    ctx.enterScope();
+    ScopeSwitchGuard scope(ctx, &ctx.currentScope());
+    ctx.createAndEnterScope();
     if (loop.has_init()) {
       bindModules(*loop.mutable_init(), ctx, locals);
       addLocal(loop.init(), locals);
@@ -238,9 +237,9 @@ void bindModules(google::protobuf::Message& message, SemanticContext& ctx,
 
 /** Resolves serialized module references in the active semantic context. */
 void bindMetadataModules(google::protobuf::Message& message,
-                         SemanticContext& context) {
-  ScopeSwitchGuard scope(context, context.scope());
-  context.enterScope();
+                         AnalysisContext& context) {
+  ScopeSwitchGuard scope(context, &context.currentScope());
+  context.createAndEnterScope();
   bindModules(message, context, {});
 }
 }  // namespace sun::moon_bundling

@@ -10,6 +10,8 @@
 namespace sun::semantic_analysis::program {
 
 /** A resolved call; arguments include explicit conversions in evaluation order.
+ * Direct method calls retain the receiver as their first operand, separately
+ * described by the signature's receiver type.
  */
 struct CallNode final : SemanticNode {
   DeclarationId callee;

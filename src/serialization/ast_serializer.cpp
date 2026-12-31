@@ -72,28 +72,26 @@ namespace sun::serialization {
 namespace pbc = sun::proto::ast;
 
 pbc::DeclarationIdentity ASTSerializer::serializeIdentity(
-    const sun::semantic_analysis::DeclarationIdentity& identity) const {
+    sun::semantic_analysis::DeclarationId declaration) const {
   pbc::DeclarationIdentity result;
-  if (!config_.declarations || !identity.id) {
+  if (!config_.declarations || !declaration) {
     return result;
   }
-  if (identity.session.lock() != config_.declarations->getSessionIdentity()) {
-    sun::support::logAndThrowError(
-        "Cannot export declarations from another analysis session");
-  }
+  const auto& identity =
+      config_.declarations->getDeclarationRecord(declaration);
   auto key = [&](sun::semantic_analysis::DeclarationId id) {
     return sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                id, *config_.declarations)
         .encoding();
   };
-  result.set_persistent_id(key(identity.id));
-  for (auto id : identity.parameters) {
+  result.set_persistent_id(key(declaration));
+  for (auto id : config_.declarations->getSourceParameters(declaration)) {
     result.add_parameters(key(id));
   }
-  for (auto id : identity.typeParameters) {
+  for (auto id : identity.getTypeParameters()) {
     result.add_type_parameters(key(id));
   }
-  for (auto id : identity.lifetimeParameters) {
+  for (auto id : identity.getLifetimeParameters()) {
     result.add_lifetime_parameters(key(id));
   }
   return result;
@@ -203,7 +201,7 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
   }
   if (config_.declarations && config_.declarations->getDeclarationId(expr)) {
     *node->mutable_declaration_identity() =
-        serializeIdentity(config_.declarations->getDeclarationIdentity(expr));
+        serializeIdentity(config_.declarations->getDeclarationId(expr));
   }
   node->set_source_file_id(expr.getSourceFileId());
   if (expr.getModuleDeclaration()) {
@@ -216,7 +214,13 @@ void ASTSerializer::serializeExprBase(const ExprAST& expr,
 pbc::Program ASTSerializer::serializeProgram(const BlockExprAST& root) const {
   pbc::Program program;
   program.set_version(1);
-  serializeBlockInto(root, program.mutable_body());
+  if (root.getType() == ASTNodeType::SOURCE_FILE) {
+    auto* body = program.mutable_body();
+    body->set_block_kind(static_cast<uint32_t>(sun::ast::BlockKind::Module));
+    *body->add_body() = serialize(root);
+  } else {
+    serializeBlockInto(root, program.mutable_body());
+  }
   return program;
 }
 
@@ -229,6 +233,17 @@ void ASTSerializer::serializeBlockInto(const BlockExprAST& block,
   }
   if (config_.include_location && block.getLocation().endOffset) {
     *proto->mutable_location() = serializePosition(block.getLocation());
+  }
+}
+
+void ASTSerializer::serializeSourceFileInto(
+    const sun::ast::SourceFileAST& file, pbc::SourceFile* proto) const {
+  proto->set_source_file_id(file.getSourceFileId());
+  for (const auto& stmt : file.getBody()) {
+    *proto->add_body() = serialize(*stmt);
+  }
+  if (config_.include_location && file.getLocation().endOffset) {
+    *proto->mutable_location() = serializePosition(file.getLocation());
   }
 }
 
@@ -255,7 +270,7 @@ pbc::Prototype ASTSerializer::serializePrototype(
   pbc::Prototype result;
   if (config_.declarations) {
     *result.mutable_declaration_identity() =
-        serializeIdentity(config_.declarations->getDeclarationIdentity(proto));
+        serializeIdentity(config_.declarations->getDeclarationId(proto));
   }
   result.set_name(proto.getName());
 
@@ -449,6 +464,10 @@ pbc::ASTNode ASTSerializer::serialize(const ExprAST& expr) const {
       break;
     case ASTNodeType::MODULE:
       serializeModule(static_cast<const sun::ast::ModuleAST&>(expr), &node);
+      break;
+    case ASTNodeType::SOURCE_FILE:
+      serializeSourceFileInto(static_cast<const sun::ast::SourceFileAST&>(expr),
+                              node.mutable_source_file());
       break;
     case ASTNodeType::MANIFEST:
       serializeManifest(static_cast<const sun::ast::ManifestAST&>(expr), &node);
@@ -786,7 +805,7 @@ void ASTSerializer::serializeMatch(const sun::ast::MatchExprAST& expr,
       if (config_.declarations &&
           config_.declarations->getDeclarationId(binding.declaration)) {
         *bindingProto->mutable_declaration_identity() = serializeIdentity(
-            config_.declarations->getDeclarationIdentity(binding.declaration));
+            config_.declarations->getDeclarationId(binding.declaration));
       }
       bindingProto->set_name(binding.name);
       bindingProto->set_is_wildcard(binding.isWildcard);
@@ -1084,7 +1103,7 @@ void ASTSerializer::serializeEnumDef(const sun::ast::EnumDefinitionAST& expr,
     auto* variantProto = enumDef->add_variants();
     if (config_.declarations) {
       *variantProto->mutable_declaration_identity() = serializeIdentity(
-          config_.declarations->getDeclarationIdentity(variant.declaration));
+          config_.declarations->getDeclarationId(variant.declaration));
     }
     variantProto->set_name(variant.name);
     variantProto->set_value(variant.value);

@@ -102,6 +102,7 @@ message ASTNode {
     ModuleDef module_def = 73;
     UsingStmt using_stmt = 74;
     QualifiedNameExpr qualified_name = 75;
+    SourceFile source_file = 76;
     
     // Definitions
     ClassDef class_def = 80;
@@ -342,6 +343,13 @@ message PackExpansion {
 // =============================================================================
 // Control flow nodes
 // =============================================================================
+
+/** Stores one source file's statements and source span, without block semantics. */
+message SourceFile {
+  uint64 source_file_id = 100;
+  repeated ASTNode body = 1;
+  optional Position location = 2;
+}
 
 /** Stores block expression data in the compiler serialization format. */
 message BlockExpr {
@@ -784,5 +792,5 @@ message DeclareType {
 /** Stores program data in the compiler serialization format. */
 message Program {
   uint32 version = 1;  // Schema version for compatibility
-  BlockExpr body = 2;  // Root block containing all declarations
+  BlockExpr body = 2;  // Program block containing source-file nodes
 }

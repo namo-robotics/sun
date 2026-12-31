@@ -328,6 +328,21 @@ TEST(Functions_Generic_Variadics, pack_template_survives_a_moon_round_trip) {
   EXPECT_EQ(value, 25);
 }
 
+/** Generated parameter labels cannot be read from source code. */
+TEST(Functions_Generic_Variadics, generated_element_label_is_not_visible) {
+  EXPECT_SUN_ERROR_WITH_MESSAGE(executeString(R"(
+    /** Attempts to read the internal label instead of expanding the pack. */
+    function run<F: _Lambda>(f: F, args...: _params_of<F>) i32 {
+        return _args_0;
+    }
+    /** Instantiates the variadic body so its source reference is checked. */
+    function main() i32 {
+        var identity = (value: i32) => i32 { return value; };
+        return run(identity, 42);
+    }
+  )"), "Unknown variable: '_args_0'");
+}
+
 // -------------------------------------------------------------------
 // _return_type_of<F>
 // -------------------------------------------------------------------

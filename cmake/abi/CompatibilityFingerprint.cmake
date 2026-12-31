@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.21)
 # semantics. Runtime libraries on the consuming host are diagnostic provenance;
 # they must not change the identity of an already built compiler.
 file(GLOB_RECURSE inputs FOLLOW_SYMLINKS LIST_DIRECTORIES false
-    "${SOURCE_DIR}/src/*" "${SOURCE_DIR}/include/*"
+    "${SOURCE_DIR}/src/*"
     "${SOURCE_DIR}/stdlib/*" "${SOURCE_DIR}/third_party/*"
     "${SOURCE_DIR}/cmake/*" "${BINARY_DIR}/_deps/*-src/*")
 foreach(directory IN LISTS EXTERNAL_INCLUDES)

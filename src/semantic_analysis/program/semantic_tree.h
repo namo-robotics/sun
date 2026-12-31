@@ -18,15 +18,11 @@ class SemanticTree {
   ProgramId programId_;
   std::vector<std::unique_ptr<const SemanticNode>> records_;
 
-  /** Bind this storage to its containing program. */
-  explicit SemanticTree(ProgramId programId) : programId_(programId) {}
-
  public:
   /** Prevent duplicating program-owned storage. */
   SemanticTree(const SemanticTree&) = delete;
   /** Prevent replacing program-owned storage. */
   SemanticTree& operator=(const SemanticTree&) = delete;
-
   /** Read an existing record after validating its program identity and range.
    */
   const SemanticNode& node(SemanticNodeId id) const;
@@ -48,6 +44,10 @@ class SemanticTree {
    * references and loop-exit targets are not children. The returned list is a
    * detached copy. */
   std::vector<SemanticNodeId> children(SemanticNodeId id) const;
+
+ private:
+  /** Bind this storage to its containing program. */
+  explicit SemanticTree(ProgramId programId) : programId_(programId) {}
 };
 
 }  // namespace sun::semantic_analysis::program

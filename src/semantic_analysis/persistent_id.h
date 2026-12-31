@@ -28,10 +28,6 @@ class DeclarationRegistry;
 class PersistentTypeId {
   std::string encoded_;
 
-  /** Stores an encoded type identity that can cross compilation sessions. */
-  explicit PersistentTypeId(std::string encoded)
-      : encoded_(std::move(encoded)) {}
-
  public:
   /** Encode a concrete semantic type at an artifact boundary. */
   static PersistentTypeId fromType(const sun::types::Type& type,
@@ -63,16 +59,16 @@ class PersistentTypeId {
   bool operator==(const PersistentTypeId& other) const {
     return encoded_ == other.encoded_;
   }
+
+ private:
+  /** Stores an encoded type identity that can cross compilation sessions. */
+  explicit PersistentTypeId(std::string encoded)
+      : encoded_(std::move(encoded)) {}
 };
 
 /** An opaque declaration identifier shared across compiler sessions. */
 class PersistentDeclarationId {
   std::string encoded_;
-
-  /** Stores an encoded declaration identity that can cross compilation
-   * sessions. */
-  explicit PersistentDeclarationId(std::string encoded)
-      : encoded_(std::move(encoded)) {}
 
  public:
   /** Construct an unset key for declarations not yet assigned an artifact. */
@@ -127,6 +123,12 @@ class PersistentDeclarationId {
   bool operator<(const PersistentDeclarationId& other) const {
     return encoded_ < other.encoded_;
   }
+
+ private:
+  /** Stores an encoded declaration identity that can cross compilation
+   * sessions. */
+  explicit PersistentDeclarationId(std::string encoded)
+      : encoded_(std::move(encoded)) {}
 };
 
 }  // namespace sun::semantic_analysis

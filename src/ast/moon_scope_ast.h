@@ -43,12 +43,12 @@ class MoonScopeAST : public ExprAST {
   };
 
   /** Exact declarations referenced by this bundle's metadata, with any kind
-   * requirement imposed by their use. Import preparation validates these
+   * requirement imposed by their use. Moon-library importing validates these
    * after registering every bundle's records, including requirements from
    * generic declarations that are never instantiated.
    */
   std::vector<DeclarationRequirement> requiredDeclarations;
-  // Registered by import preparation before syntax identities are assigned.
+  // Registered by Moon-library importing before syntax identities are assigned.
   std::vector<sun::semantic_analysis::LibraryDeclarationRecord>
       importedDeclarations;
 

@@ -1,4 +1,5 @@
-/** Checks import preparation and source ordering in whole-program analysis. */
+#include "../support/analysis_construction.h"
+/** Checks Moon-library importing and source ordering in whole-program analysis. */
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
 #include "ast/class_definition_ast.h"
+#include "ast/declare_type_ast.h"
 #include "ast/expr_ast.h"
 #include "ast/function_ast.h"
 #include "ast/interface_definition_ast.h"
@@ -19,15 +21,16 @@
 #include "ast/prototype_ast.h"
 #include "ast/type_annotation.h"
 #include "ast/variable_creation_ast.h"
+#include "ast/variable_reference_ast.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/declaration_id.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_context.h"
 #include "support/error.h"
 #include "types/type.h"
 #include "types/type_factory.h"
@@ -107,10 +110,10 @@ std::unique_ptr<ClassDefinitionAST> classWithDefault(const std::string& name) {
 /** Owns a complete AST and a fresh analysis session without a parser. */
 class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
  protected:
-  std::shared_ptr<SemanticAnalysisState> results =
-      std::make_shared<SemanticAnalysisState>();
+  std::shared_ptr<ProgramInterface> results =
+      std::make_shared<ProgramInterface>();
   SemanticAnalyzer analyzer{results};
-  SemanticContext& context = analyzer.context();
+  AnalysisContext& context = analyzer.state();
   BlockExprAST tree;
 
   /** Adds one already loaded bundle to the complete AST. */
@@ -122,11 +125,55 @@ class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
     return result;
   }
 
+  /** Adds an imported function with an intentionally unresolved body name.
+   * For example, an unspecialized template must retain that syntax unchecked.
+   * @param generic Whether to declare a template or a concrete function.
+   * @return Imported syntax owned by this fixture's tree.
+   */
+  const FunctionAST& addImportedFunctionBody(bool generic) {
+    auto moon = bundle('a');
+    auto proto = std::make_unique<PrototypeAST>(
+        "retained", std::vector<std::pair<std::string, TypeAnnotation>>{},
+        TypeAnnotation("void"),
+        generic ? std::vector<TypeParameter>{TypeParameter("T")}
+                : std::vector<TypeParameter>{});
+    std::vector<std::unique_ptr<ExprAST>> statements;
+    statements.push_back(std::make_unique<VariableReferenceAST>("missing"));
+    auto function = std::make_unique<FunctionAST>(
+        std::move(proto),
+        std::make_unique<BlockExprAST>(std::move(statements)));
+    const auto* retained = function.get();
+    function->setPrecompiled(true);
+    function->sourceDeclaration().imported =
+        LibraryDeclarationIdentity{key('a', 10).encoding()};
+    if (generic) {
+      function->sourceDeclaration().imported->typeParameters.push_back(
+          key('a', 11).encoding());
+    }
+    const auto root = key('a', 1).encoding();
+    moon->importedDeclarations.push_back(
+        {key('a', 10).encoding(),
+         static_cast<uint32_t>(DeclarationKind::Function), "retained", root,
+         root});
+    if (generic) {
+      moon->importedDeclarations.push_back(
+          {key('a', 11).encoding(),
+           static_cast<uint32_t>(DeclarationKind::TypeParameter), "T",
+           key('a', 10).encoding(), root});
+    }
+    std::vector<std::unique_ptr<ExprAST>> declarations;
+    declarations.push_back(std::move(function));
+    const_cast<BlockExprAST&>(moon->getBody())
+        .prependExpressions(std::move(declarations));
+    add(std::move(moon));
+    return *retained;
+  }
+
   /** Checks that preparation rejects a requirement with its original context.
    */
   void expectDependencyError(const std::string& detail = "") {
     try {
-      analyzer.analyzeProgram(tree, std::string(64, 'f'));
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f'));
       FAIL() << "Expected an exact dependency error";
     } catch (const sun::support::SunError& error) {
       const std::string message = error.what();
@@ -160,14 +207,14 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
       nodes.push_back(bundle('b'));
     }
     BlockExprAST ordered(std::move(nodes), BlockKind::Module);
-    auto session = std::make_shared<SemanticAnalysisState>();
+    auto session = std::make_shared<ProgramInterface>();
     SemanticAnalyzer isolatedAnalyzer(session);
-    auto& isolated = isolatedAnalyzer.context();
-    ASSERT_NO_THROW(
-        isolatedAnalyzer.analyzeProgram(ordered, std::string(64, 'f')));
+    auto& isolated = isolatedAnalyzer.state();
+    ASSERT_NO_THROW(sun::test::analyzeAndBuild(isolatedAnalyzer, ordered,
+                                               std::string(64, 'f')));
     EXPECT_TRUE(
         session->declarationRegistry.findDeclarationByPersistentId(key('b')));
-    EXPECT_EQ(isolated.rootScope().childModules.size(), 2u);
+    EXPECT_EQ(isolated.rootScope().getModuleChildren().size(), 2u);
     for (const auto& node : ordered.getBody()) {
       const auto& moon = static_cast<const MoonScopeAST&>(*node);
       const auto& type = *moon.getBody().getBody()[0];
@@ -218,7 +265,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, UnusedGenericRequirement) {
   moon.requiredDeclarations.push_back(
       {key('b'), "Value", sun::types::Type::Kind::Interface});
   expectDependencyError();
-  EXPECT_EQ(context.lookupGenericClass("Value"), nullptr);
+  EXPECT_FALSE(context.lookupGenericClass("Value"));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(
       *(moon.getBody().getBody()[0])));
 }
@@ -245,19 +292,21 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, TreatsOwnBundleAsSource) {
   own->requiredDeclarations.push_back({key('b'), "Value", std::nullopt});
   add(std::move(own));
 
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
   EXPECT_TRUE(context.expressionFacts().get(*sourceType));
   EXPECT_TRUE(context.expressionFacts().get(*ownType));
   EXPECT_FALSE(
       results->declarationRegistry.findDeclarationByPersistentId(key('b')));
 }
 
-/** Import preparation attaches template identities without specializing them.
+/** Moon-library importing attaches template identities without specializing them.
  */
 TEST_F(TypeAnalysis_SemanticAnalyzer,
        RegistersGenericTemplatesForLaterSpecialization) {
   auto& moon = add(bundle('a', true));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
   const auto expected =
       results->declarationRegistry.findDeclarationByPersistentId(key('a'));
   const auto count = results->declarationRegistry.getDeclarationCount();
@@ -265,27 +314,27 @@ TEST_F(TypeAnalysis_SemanticAnalyzer,
       static_cast<const ClassDefinitionAST&>(*moon.getBody().getBody()[0]);
   EXPECT_EQ(results->declarationRegistry.getDeclarationId(type), expected);
   EXPECT_EQ(
-      results->declarationRegistry
-          .getDeclarationIdentity(type.getFields()[0].declaration)
-          .id,
+      results->declarationRegistry.getDeclarationId(
+          type.getFields()[0].declaration),
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 3)));
-  ASSERT_EQ(results->declarationRegistry.getDeclarationIdentity(type)
-                .typeParameters.size(),
+  ASSERT_EQ(results->declarationRegistry.getSourceDeclaration(type)
+                .getTypeParameters()
+                .size(),
             1u);
   EXPECT_EQ(
-      results->declarationRegistry.getDeclarationIdentity(type)
-          .typeParameters[0],
+      results->declarationRegistry.getSourceDeclaration(type)
+          .getTypeParameters()[0],
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 4)));
   EXPECT_EQ(results->declarationRegistry.getDeclarationCount(), count);
   EXPECT_TRUE(context.expressionFacts().get(type));
-  const auto* generic = context.lookupGenericClass(expected);
-  ASSERT_NE(generic, nullptr);
+  const auto generic = context.lookupGenericClass(expected);
+  ASSERT_TRUE(generic);
   auto specialized = analyzer.generics().instantiateGenericClass(
-      *generic, {sun::types::Types::Int32()});
+      analyzer, generic, {sun::types::Types::Int32()});
   ASSERT_NE(specialized->getField("value"), nullptr);
   EXPECT_EQ(specialized->getField("value")->type, sun::types::Types::Int32());
-  ASSERT_NO_THROW(analyzer.generics().analyzePendingBodies());
-  EXPECT_FALSE(analyzer.generics().hasPendingBodies());
+  ASSERT_NO_THROW(analyzer.generics().analyzeQueuedSpecializations(analyzer));
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }
 
 /** Imported function signatures and interface fields are ready on return. */
@@ -324,9 +373,11 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, CompletesSignaturesAndInterfaces) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
-  EXPECT_EQ(results->prototypes.get(importedFunction->getProto())
-                .getResolvedReturnType(),
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
+  EXPECT_EQ(results->getCallableReturnType(
+                results->declarationRegistry.getDeclarationId(
+                    importedFunction->getProto())),
             sun::types::Types::Int32());
   auto interfaceType = results->types->getInterface(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 11)));
@@ -343,7 +394,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, AnalyzerSkipsCompletedImports) {
   std::vector<std::unique_ptr<ExprAST>> sourceNodes;
   sourceNodes.push_back(std::move(source));
   tree.prependExpressions(std::move(sourceNodes));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
   const auto& importedType = *moon.getBody().getBody()[0];
   ASSERT_TRUE(context.expressionFacts().get(importedType));
   EXPECT_TRUE(results->types
@@ -389,7 +441,8 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
   const_cast<BlockExprAST&>(moon->getBody())
       .prependExpressions(std::move(declarations));
   add(std::move(moon));
-  ASSERT_NO_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
   auto* scope = context.lookupModuleScope(
       results->declarationRegistry.findDeclarationByPersistentId(key('a', 10)));
   ASSERT_NE(scope, nullptr);
@@ -408,10 +461,10 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, RegistersModuleGlobals) {
 TEST_F(TypeAnalysis_SemanticAnalyzer,
        FailedResolutionRestoresPreparationState) {
   add(bundle('a', false, key('b')));
-  auto* originalScope = context.scope();
-  EXPECT_THROW(analyzer.analyzeProgram(tree, std::string(64, 'f')),
+  auto* originalScope = &context.currentScope();
+  EXPECT_THROW(sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')),
                sun::support::SunError);
-  EXPECT_EQ(context.scope(), originalScope);
+  EXPECT_EQ(&context.currentScope(), originalScope);
   EXPECT_FALSE(context.isCollectingDeclarations());
 }
 
@@ -443,18 +496,17 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
                                      BlockKind::Module)));
 
   passes::FieldInitializerPreparationPass fields;
-  passes::DeclarationIdentityPass identities(results->declarationRegistry,
-                                             results->prototypes);
+  passes::DeclarationIdentityPass identities(*results);
   fields.run(tree, /*skipImportedMoons=*/true);
   identities.run(tree, /*skipImportedMoons=*/true);
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(sourceClass)));
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(ownClass)));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
-  passes::DeclarationNamingPass names(results->expressions);
+  passes::DeclarationNamingPass names(results->declarationNames);
   names.run(tree, {}, true, /*skipImportedMoons=*/true);
-  EXPECT_TRUE(results->expressions.hasName(*(sourceClass)));
-  EXPECT_TRUE(results->expressions.hasName(*(ownClass)));
-  EXPECT_FALSE(results->expressions.hasName(*(retainedClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(sourceClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(ownClass)));
+  EXPECT_FALSE(results->declarationNames.hasName(*(retainedClass)));
   EXPECT_EQ(retainedClass->getConstructor(), nullptr);
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
@@ -467,7 +519,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
   fields.run(tree);
   identities.run(tree);
   names.run(tree);
-  EXPECT_TRUE(results->expressions.hasName(*(retainedClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(retainedClass)));
   ASSERT_NE(retainedClass->getConstructor(), nullptr);
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(imported));
@@ -477,38 +529,77 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
             1u);
 }
 
-/** Lifetime scopes restore outer bindings and receiver permission after errors.
- */
-TEST_F(TypeAnalysis_SemanticAnalyzer, LifetimeScopesRestoreAfterErrors) {
-  using sun::semantic_analysis::SemanticAnalysisState;
-  using sun::semantic_analysis::SemanticContext;
-  SemanticContext context(std::make_shared<SemanticAnalysisState>());
-  {
-    SemanticContext::LifetimeScopeGuard outer(context, true);
-    context.declareLifetime("outer");
-    {
-      SemanticContext::LifetimeScopeGuard inner(context, false);
-      context.declareLifetime("inner");
-      EXPECT_EQ(context.activeLifetimeNames(),
-                (std::vector<std::string>{"outer", "inner"}));
-      EXPECT_FALSE(context.allowsThisLifetime());
-    }
-    EXPECT_EQ(context.activeLifetimeNames(),
-              (std::vector<std::string>{"outer"}));
-    EXPECT_TRUE(context.allowsThisLifetime());
-    EXPECT_THROW(
-        {
-          SemanticContext::LifetimeScopeGuard global(context, false, true);
-          EXPECT_TRUE(context.activeLifetimeNames().empty());
-          EXPECT_FALSE(context.allowsThisLifetime());
-          context.declareLifetime("global");
-          sun::support::logAndThrowError("initializer analysis failed");
-        },
-        sun::support::SunError);
-    EXPECT_EQ(context.activeLifetimeNames(),
-              (std::vector<std::string>{"outer"}));
-    EXPECT_TRUE(context.allowsThisLifetime());
+/** Imported shapes can resolve an alias before import completion visits it. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesImportedAliasBeforeClassShape) {
+  auto moon = bundle('a');
+  auto& body = const_cast<BlockExprAST&>(moon->getBody());
+  auto& definition = static_cast<ClassDefinitionAST&>(*body.getBody().front());
+  definition.getMutableFields().front().type = TypeAnnotation("Scalar");
+  auto alias =
+      std::make_unique<DeclareTypeAST>(TypeAnnotation("i32"), "Scalar");
+  alias->setPrecompiled(true);
+  alias->sourceDeclaration().imported =
+      LibraryDeclarationIdentity{key('a', 10).encoding()};
+  body.addExpression(std::move(alias));
+  const auto root = key('a', 1).encoding();
+  moon->importedDeclarations.push_back(
+      {key('a', 10).encoding(), static_cast<uint32_t>(DeclarationKind::Alias),
+       "Scalar", root, root});
+  add(std::move(moon));
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
+  auto* scope = context.lookupModuleScope(
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
+  ASSERT_NE(scope, nullptr);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
+  EXPECT_EQ(context.findTypeAlias("Scalar"), sun::types::Types::Int32());
+}
+
+/** Moon-library importing retains template syntax without inspecting its body. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, SkipsImportedTemplateBody) {
+  const auto& retained = addImportedFunctionBody(true);
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
+  EXPECT_FALSE(
+      context.expressionFacts().get(*retained.getBody().getBody().front()));
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+}
+
+/** A real body reaching Moon-library importing is an internal phase violation. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, RejectsBodyDuringImportPreparation) {
+  const auto& function = addImportedFunctionBody(false);
+  try {
+    sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f'));
+    FAIL() << "Expected body entry to fail during Moon-library importing";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what())
+                  .find("cannot analyze a body in this semantic phase"),
+              std::string::npos);
   }
-  EXPECT_TRUE(context.activeLifetimeNames().empty());
-  EXPECT_FALSE(context.allowsThisLifetime());
+  EXPECT_FALSE(
+      context.expressionFacts().get(*function.getBody().getBody().front()));
+  EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
+}
+
+/** Skipping an imported template never skips checking its concrete instance. */
+TEST_F(TypeAnalysis_SemanticAnalyzer, ChecksImportedTemplateSpecialization) {
+  addImportedFunctionBody(true);
+  ASSERT_NO_THROW(
+      sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f')));
+  auto* scope = context.lookupModuleScope(
+      results->declarationRegistry.findDeclarationByPersistentId(key('a', 1)));
+  ASSERT_NE(scope, nullptr);
+  AnalysisContext::ScopeSwitchGuard definitionScope(context, scope);
+  const auto generic = context.lookupGenericFunction("retained");
+  ASSERT_TRUE(generic);
+  ASSERT_TRUE(analyzer.generics().instantiateGenericFunction(
+      analyzer, generic, {sun::types::Types::Int32()}));
+  try {
+    analyzer.generics().analyzeQueuedSpecializations(analyzer);
+    FAIL() << "Expected the concrete body to reject its unresolved name";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(std::string(error.what()).find("missing"), std::string::npos);
+  }
+  EXPECT_FALSE(analyzer.generics().hasQueuedSpecializations());
 }

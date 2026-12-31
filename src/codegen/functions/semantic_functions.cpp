@@ -12,9 +12,9 @@
 #include "codegen/functions/function_generator.h"
 #include "codegen/storage_access.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "semantic_analysis/program/declarations/callable_declaration_record.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
-#include "semantic_analysis/program/declarations/definition_kind.h"
+#include "semantic_analysis/declaration_kind.h"
+#include "semantic_analysis/declarations/definition_kind.h"
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/return_node.h"
 #include "semantic_analysis/program/type.h"
@@ -24,26 +24,32 @@
 /** Emits functions, closures and returns using shared backend state. */
 namespace sun::codegen::functions {
 using namespace semantic_analysis::program;
+using sun::semantic_analysis::CallableDeclarationRecord;
+using sun::semantic_analysis::ClassDeclarationRecord;
+using sun::semantic_analysis::DeclarationKind;
+using sun::semantic_analysis::DefinitionKind;
+using sun::semantic_analysis::EnumDeclarationRecord;
 
 void FunctionGenerator::forwardDeclareFunction(
     semantic_analysis::program::DeclarationId id) {
   const auto& program = state_.semanticUnit();
   const auto& declaration =
-      program.declarations().get<CallableDeclarationRecord>(id);
+      program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   const auto& symbol = declaration.externalSymbol;
   if (declaration.definition == DefinitionKind::Foreign) {
-    const auto& signature = program.types().get(declaration.type);
+    const auto& signature = program.types().getTypeRecord(declaration.type);
     abi::SignednessInfo signs;
     /** Use the integer representation when a C parameter or result is an enum.
      */
     const auto signedInteger = [&](TypeId id) {
-      const auto* type = &program.types().get(id);
+      const auto* type = &program.types().getTypeRecord(id);
       if (type->kind == TypeKind::Nominal &&
-          program.declarations().get(type->declaration).getKind() ==
-              DeclarationKind::Enum) {
-        type = &program.types().get(
+          program.declarations()
+                  .getDefinedRecord(type->declaration)
+                  .getKind() == DeclarationKind::Enum) {
+        type = &program.types().getTypeRecord(
             program.declarations()
-                .get<EnumDeclarationRecord>(type->declaration)
+                .getDefinedRecord<EnumDeclarationRecord>(type->declaration)
                 .underlyingType);
       }
       return type->kind == TypeKind::Integer && type->isSigned;
@@ -135,13 +141,15 @@ void FunctionGenerator::codegenFunc(
     semantic_analysis::program::DeclarationId id) {
   const auto& program = state_.semanticUnit();
   const auto& declaration =
-      program.declarations().get<CallableDeclarationRecord>(id);
+      program.declarations().getDefinedRecord<CallableDeclarationRecord>(id);
   auto* function = functions().lookupFunctionById(id);
   CodegenState::ReturnGuard restoreReturn(state_);
-  state_.frame.canError = program.types().get(declaration.type).canThrow;
+  state_.frame.canError =
+      program.types().getTypeRecord(declaration.type).canThrow;
   state_.frame.returnsRef =
-      program.types().get(program.types().get(declaration.type).result).kind ==
-      TypeKind::Reference;
+      program.types()
+          .getTypeRecord(program.types().getTypeRecord(declaration.type).result)
+          .kind == TypeKind::Reference;
   ctx.builder->SetInsertPoint(
       llvm::BasicBlock::Create(ctx.getContext(), "entry", function));
   state_.debugInfo.enterFunction(*ctx.builder, function, declaration.name,
@@ -150,7 +158,7 @@ void FunctionGenerator::codegenFunc(
   /** Restore the existing scope stack on success or an emission error. */
   auto restoreScope = llvm::make_scope_exit([&] { scopes().pop(); });
   gen_.variableGenerator().createFunctionStorage(id, *function);
-  gen_.codegen(declaration.body);
+  gen_.codegen(program.getCallableBody(id));
   if (!ctx.builder->GetInsertBlock()->getTerminator()) {
     state_.debugInfo.attachExpressionLocation(
         *ctx.builder, state_.position(declaration.origins.front()));
@@ -158,10 +166,10 @@ void FunctionGenerator::codegenFunc(
     ctx.builder->CreateRetVoid();
   }
   if (declaration.owner &&
-      program.declarations().get(declaration.owner).getKind() ==
+      program.declarations().getDefinedRecord(declaration.owner).getKind() ==
           DeclarationKind::Class &&
       program.declarations()
-              .get<ClassDeclarationRecord>(declaration.owner)
+              .getDefinedRecord<ClassDeclarationRecord>(declaration.owner)
               .destructor == id) {
     gen_.exceptionGenerator().protectDestructor(function);
   }
@@ -176,7 +184,7 @@ llvm::Value* FunctionGenerator::codegen(const ReturnNode& node) {
   auto* value = gen_.codegen(node.value);
   const auto& program = state_.semanticUnit();
   const auto type = program.tree().node(node.value).type;
-  const auto& result = program.types().get(type);
+  const auto& result = program.types().getTypeRecord(type);
   if (result.kind == TypeKind::Reference &&
       isInterfaceValue(program, result.element)) {
     value = loadStorage(*ctx.builder,

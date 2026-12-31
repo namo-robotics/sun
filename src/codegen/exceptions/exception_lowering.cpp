@@ -29,7 +29,7 @@
 #include "intrinsics/intrinsic.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/TargetParser/Triple.h"
-#include "semantic_analysis/program/declarations/class_declaration_record.h"
+#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/nodes/intrinsic_node.h"
 #include "semantic_analysis/program/nodes/throw_node.h"
@@ -80,10 +80,12 @@ AllocaInst* ExceptionGenerator::exceptionStorage(Type* type,
 Constant* ExceptionGenerator::exceptionDescriptor(
     sun::semantic_analysis::program::TypeId type) {
   using namespace sun::semantic_analysis::program;
+  using sun::semantic_analysis::ClassDeclarationRecord;
   const auto& program = state_.semanticUnit();
-  const auto& nominal = program.types().get(type);
+  const auto& nominal = program.types().getTypeRecord(type);
   const auto& declaration =
-      program.declarations().get<ClassDeclarationRecord>(nominal.declaration);
+      program.declarations().getDefinedRecord<ClassDeclarationRecord>(
+          nominal.declaration);
   const Triple target(Triple::normalize(module->getTargetTriple()));
   if ((target.getArch() != Triple::x86_64 &&
        target.getArch() != Triple::aarch64) ||
@@ -413,7 +415,9 @@ Value* ExceptionGenerator::codegen(
     state_.debugInfo.attachExpressionLocation(builder, location);
     recordThrowSource(
         *module, location,
-        program.declarations().get(program.types().get(type).declaration).name);
+        program.declarations()
+            .getDefinedRecord(program.types().getTypeRecord(type).declaration)
+            .name);
     auto raise =
         module->getOrInsertFunction("sun_eh_throw", builder.getVoidTy(),
                                     builder.getPtrTy(), builder.getPtrTy());
@@ -438,8 +442,9 @@ Value* ExceptionGenerator::codegen(
   for (const auto& source : statement.handlers) {
     Constant* type =
         source.binding
-            ? exceptionDescriptor(
-                  program.declarations().get(source.binding).getType())
+            ? exceptionDescriptor(program.declarations()
+                                      .getDefinedRecord(source.binding)
+                                      .getType())
             : ConstantPointerNull::get(builder.getPtrTy());
     auto* block = BasicBlock::Create(ctx.getContext(), "catch.body", function);
     auto* exception =

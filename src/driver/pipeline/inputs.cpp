@@ -1,21 +1,16 @@
-/** Parses and merges compiler inputs and provides compilation entrypoints. */
+/** Parses compiler inputs, retains source files, and provides entrypoints. */
 #include <llvm/Support/raw_ostream.h>
 
-#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <sstream>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
-#include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
-#include "ast/expr_ast.h"
-#include "ast/module_ast.h"
 #include "driver/c_bindings.h"
 #include "driver/driver.h"
 #include "driver/manifest_processor.h"
@@ -24,22 +19,19 @@
 #include "moon_bundling/proto_importer.h"
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/display_path.h"
 #include "support/error.h"
 #include "support/source_manager.h"
 #include "support/terminal.h"
 
-using sun::ast::ASTNodeType;
 using sun::ast::BlockExprAST;
-using sun::ast::ExprAST;
-using sun::ast::ModuleAST;
 using sun::driver::SunValue;
 using sun::driver::VoidValue;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::support::logAndThrowError;
 using sun::support::SourceManager;
 using sun::support::SunError;
@@ -49,6 +41,7 @@ namespace sun::driver {
 
 SunValue Driver::executeString(const std::string& source, int argc, char** argv,
                                const std::string& filePath) {
+  groupModuleInitializers_ = false;
   std::string effectivePath = filePath;
   if (!filePath.empty()) {
     std::filesystem::path sourcePath = std::filesystem::absolute(filePath);
@@ -133,12 +126,13 @@ SunValue Driver::executeFile(const std::string& filename, int argc,
   // Add the entrypoint file itself
   sunFiles.insert(sunFiles.begin(), canonical);
 
-  // Use merged compilation
+  // Analyze all source files in one compilation session.
   return executeFiles(sunFiles, moonImports, argc, argv, protoFiles);
 }
 
 Parser Driver::prepareStringParser(const std::string& source,
                                    const std::string& filePath) {
+  groupModuleInitializers_ = false;
   std::string effectivePath = filePath;
   if (!filePath.empty()) {
     std::filesystem::path sourcePath = std::filesystem::absolute(filePath);
@@ -174,7 +168,7 @@ Driver::CompilationOutput Driver::compileString(const std::string& source,
 Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
                                               const std::string& filePath) {
   AnalyzedProgram result;
-  result.state = std::make_shared<SemanticAnalysisState>();
+  result.programInterface = std::make_shared<ProgramInterface>();
   try {
     auto parser = prepareStringParser(source, filePath);
     result.ast = parser.parseProgram();
@@ -182,7 +176,8 @@ Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
       sun::parsing::attachDocComments(*result.ast, source);
       result.ast = prepareProgramForAnalysis(std::move(result.ast), parser);
       result.semantic =
-          runSemanticAnalysis(*result.ast, result.state, &result.partial)
+          runSemanticAnalysis(*result.ast, result.programInterface,
+                              &result.partial)
               .semanticUnit;
     }
   } catch (const SunError& error) {
@@ -197,15 +192,15 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     const std::vector<std::string>& protoFiles,
     const std::map<std::string, std::string>& sourceOverrides) {
   AnalyzedProgram result;
-  result.state = std::make_shared<SemanticAnalysisState>();
+  result.programInterface = std::make_shared<ProgramInterface>();
   moonImports_ = moonImports;
   try {
-    result.ast = parseAndMergeFiles(sourceFiles, protoFiles, sourceOverrides);
+    result.ast = parseSourceFiles(sourceFiles, protoFiles, sourceOverrides);
     auto stubParser = Parser::createStringParser("");
     result.ast = prepareProgramForAnalysis(std::move(result.ast), stubParser);
-    result.semantic =
-        runSemanticAnalysis(*result.ast, result.state, &result.partial)
-            .semanticUnit;
+    result.semantic = runSemanticAnalysis(*result.ast, result.programInterface,
+                                          &result.partial)
+                          .semanticUnit;
   } catch (const SunError& error) {
     result.error = error;
   }
@@ -262,108 +257,13 @@ void Driver::compileFile(const std::string& filename) {
   // Add the entrypoint file itself
   sunFiles.insert(sunFiles.begin(), canonical);
 
-  // Use merged compilation
+  // Analyze all source files in one compilation session.
   compileFiles(sunFiles, moonImports, protoFiles);
-}
-
-// ---------------------------------------------------------------------------
-// Merged-AST compilation: compile multiple source files together
-// ---------------------------------------------------------------------------
-
-/**
- * Merge multiple parsed BlockExprASTs into a single unified AST.
- * Same-named modules are merged together.
- */
-static std::unique_ptr<BlockExprAST> mergeASTs(
-    std::vector<std::unique_ptr<BlockExprAST>>& parsedFiles) {
-  std::vector<std::unique_ptr<ExprAST>> mergedBody;
-
-  // Track modules by name so we can merge same-named modules. Emission keeps
-  // first-seen order: declaration order across modules must stay stable
-  // (a class field of a type from a sibling module resolves in the
-  // declaration pre-pass in this order).
-  std::unordered_map<std::string, std::vector<std::unique_ptr<ExprAST>>>
-      moduleContents;
-  std::vector<std::string> moduleOrder;
-  std::map<std::string, const ModuleAST*> moduleOrigins;
-
-  // Track non-module statements separately so we can order them after modules
-  std::vector<std::unique_ptr<ExprAST>> nonModuleStatements;
-
-  for (size_t fileIdx = 0; fileIdx < parsedFiles.size(); ++fileIdx) {
-    auto& fileAST = parsedFiles[fileIdx];
-    if (!fileAST) {
-      continue;
-    }
-
-    auto& body =
-        const_cast<std::vector<std::unique_ptr<ExprAST>>&>(fileAST->getBody());
-
-    for (auto& stmt : body) {
-      if (!stmt) {
-        continue;
-      }
-
-      if (stmt->getType() == ASTNodeType::MODULE) {
-        // Collect module contents for merging
-        auto& mod = static_cast<ModuleAST&>(*stmt);
-        const std::string& modName = mod.getName();
-
-        // Move the module body statements to our collection
-        auto& modBody = const_cast<std::vector<std::unique_ptr<ExprAST>>&>(
-            mod.getBody().getBody());
-        if (!moduleContents.count(modName)) {
-          moduleOrder.push_back(modName);
-          moduleOrigins[modName] = &mod;
-          moduleContents[modName];
-        } else if (moduleOrigins[modName]->getVisibility() !=
-                   mod.getVisibility()) {
-          logAndThrowError("all declarations of module '" + modName +
-                               "' must agree on its visibility",
-                           mod.getLocation());
-        }
-        for (auto& modStmt : modBody) {
-          if (modStmt) {
-            moduleContents[modName].push_back(std::move(modStmt));
-          }
-        }
-      } else {
-        // Non-module top-level statement - collect separately
-        nonModuleStatements.push_back(std::move(stmt));
-      }
-    }
-  }
-
-  // First add merged modules (so they're defined before using statements)
-  for (const auto& modName : moduleOrder) {
-    auto& contents = moduleContents[modName];
-    auto modBody = std::make_unique<BlockExprAST>(std::move(contents),
-                                                  sun::ast::BlockKind::Module);
-    auto mergedMod = std::make_unique<ModuleAST>(modName, std::move(modBody));
-    const auto& origin = *moduleOrigins.at(modName);
-    mergedMod->setVisibility(origin.getVisibility());
-    mergedMod->setDoc(origin.getDoc());
-    if (origin.getNameLocation()) {
-      mergedMod->setNameLocation(*origin.getNameLocation());
-    }
-    mergedMod->setLocation(origin.getLocation());
-    mergedMod->setSourceFileId(origin.getSourceFileId());
-    mergedBody.push_back(std::move(mergedMod));
-  }
-
-  // Then add non-module statements (using, functions, etc.)
-  for (auto& stmt : nonModuleStatements) {
-    mergedBody.push_back(std::move(stmt));
-  }
-
-  return std::make_unique<BlockExprAST>(std::move(mergedBody),
-                                        sun::ast::BlockKind::Module);
 }
 
 void Driver::parseSynthesizedProtoModules(
     const std::vector<sun::moon_bundling::SynthesizedProtoModule>& protoModules,
-    std::vector<std::unique_ptr<BlockExprAST>>& parsedFiles,
-    std::vector<std::string>& canonicalPaths) {
+    BlockExprAST& program) {
   for (const auto& synthesized : protoModules) {
     // Registered under its pseudo-path so diagnostics cite the .proto and
     // show the synthesized source line
@@ -381,18 +281,18 @@ void Driver::parseSynthesizedProtoModules(
           SunError::Kind::Parse,
           "Failed to parse synthesized module for " + synthesized.pseudoPath);
     }
-    canonicalPaths.push_back(synthesized.pseudoPath);
     sun::parsing::attachDocComments(*blockAst, synthesized.sunSource);
-    parsedFiles.push_back(std::move(blockAst));
+    program.addExpression(std::move(blockAst));
   }
 }
 
-std::unique_ptr<BlockExprAST> Driver::parseAndMergeFiles(
+std::unique_ptr<BlockExprAST> Driver::parseSourceFiles(
     const std::vector<std::string>& sourceFiles,
     const std::vector<std::string>& protoFiles,
     const std::map<std::string, std::string>& sourceOverrides,
     const std::vector<sun::moon_bundling::SynthesizedProtoModule>&
         protoModules) {
+  groupModuleInitializers_ = true;
   if (sourceFiles.empty()) {
     throw SunError(SunError::Kind::Parse, "No source files specified");
   }
@@ -403,16 +303,13 @@ std::unique_ptr<BlockExprAST> Driver::parseAndMergeFiles(
       std::filesystem::absolute(sourceFiles.front()).parent_path().string(),
       ctx->mainModule->getTargetTriple());
 
-  // Parse all source files independently
-  std::vector<std::unique_ptr<BlockExprAST>> parsedFiles;
-  std::vector<std::string> canonicalPaths;
-  parsedFiles.reserve(sourceFiles.size());
-  canonicalPaths.reserve(sourceFiles.size());
+  auto program = std::make_unique<BlockExprAST>();
+  program->setKind(sun::ast::BlockKind::Module);
+  program->mutableBody().reserve(sourceFiles.size());
 
   for (const auto& filename : sourceFiles) {
     std::filesystem::path filePath = std::filesystem::absolute(filename);
     std::string canonical = std::filesystem::canonical(filePath).string();
-    canonicalPaths.push_back(canonical);
 
     std::string source;
     auto override = sourceOverrides.find(canonical);
@@ -432,7 +329,7 @@ std::unique_ptr<BlockExprAST> Driver::parseAndMergeFiles(
     // Register source for error reporting
     SourceManager::instance().addSource(canonical, source);
 
-    // Parse (imports always error now - we use merged compilation)
+    // Parse independently; the driver loads dependencies for the whole program.
     auto parser = Parser::createStringParser(source);
     parser.setFilePath(canonical);
 
@@ -441,19 +338,18 @@ std::unique_ptr<BlockExprAST> Driver::parseAndMergeFiles(
       throw SunError(SunError::Kind::Parse, "Failed to parse " + filename);
     }
     sun::parsing::attachDocComments(*blockAst, source);
-    parsedFiles.push_back(std::move(blockAst));
+    program->addExpression(std::move(blockAst));
   }
 
   // Native protobuf import: each .proto becomes ordinary Sun source, parsed
-  // like any other file so the merged AST (and everything after it) sees
+  // like any other file so the program AST (and everything after it) sees
   // normal code
   const auto importedModules =
       sun::moon_bundling::ProtoImporter::importAll(protoFiles, baseDir);
-  parseSynthesizedProtoModules(importedModules, parsedFiles, canonicalPaths);
-  parseSynthesizedProtoModules(protoModules, parsedFiles, canonicalPaths);
+  parseSynthesizedProtoModules(importedModules, *program);
+  parseSynthesizedProtoModules(protoModules, *program);
 
-  // Merge all parsed files into a single AST
-  return mergeASTs(parsedFiles);
+  return program;
 }
 
 Driver::CompilationOutput Driver::compileFiles(
@@ -463,21 +359,21 @@ Driver::CompilationOutput Driver::compileFiles(
     const std::map<std::string, std::string>& sourceOverrides,
     const std::vector<sun::moon_bundling::SynthesizedProtoModule>&
         protoModules) {
-  auto mergedAst = parseAndMergeFiles(sourceFiles, protoFiles, sourceOverrides,
-                                      protoModules);
+  auto program = parseSourceFiles(sourceFiles, protoFiles, sourceOverrides,
+                                  protoModules);
   auto stubParser = Parser::createStringParser("");
   moonImports_ = moonImports;
-  return compileAst(std::move(mergedAst), stubParser, false);
+  return compileAst(std::move(program), stubParser, false);
 }
 
 SunValue Driver::executeFiles(const std::vector<std::string>& sourceFiles,
                               const std::vector<MoonImport>& moonImports,
                               int argc, char** argv,
                               const std::vector<std::string>& protoFiles) {
-  auto mergedAst = parseAndMergeFiles(sourceFiles, protoFiles, {});
+  auto program = parseSourceFiles(sourceFiles, protoFiles, {});
   auto stubParser = Parser::createStringParser("");
   moonImports_ = moonImports;
-  auto output = compileAst(std::move(mergedAst), stubParser, true);
+  auto output = compileAst(std::move(program), stubParser, true);
   if (!output.semanticUnit) {
     return VoidValue{};
   }

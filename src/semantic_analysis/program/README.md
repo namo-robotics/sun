@@ -1,7 +1,9 @@
 # Semantic unit storage
 
 `sun::semantic_analysis::program` holds the resolved data produced by semantic
-analysis and read by later compiler phases. The diagram shows the
+analysis and read by later compiler phases. Declaration records are shared with
+registration and checking in [`sun::semantic_analysis`](../declarations/records/declaration_record.h);
+this namespace owns their published storage rather than another record hierarchy. The diagram shows the
 pipeline: **blue is stored data; orange is work performed by the compiler**.
 Production analysis, borrow checking and the existing code generators use this
 storage for every supported language feature and compilation mode. Editor
@@ -14,17 +16,16 @@ flowchart TD
 
     subgraph Analysis["Semantic analysis"]
         Analyze["Resolve declarations and types"]
-        Builder["SemanticUnitBuilder"]
-        Publish["Validate and publish"]
-        Analyze -->|Build records| Builder
-        Builder --> Publish
     end
+    Analyze --> Checked["ProgramAnalysisResult"]
+    Checked -->|Driver starts construction| Builder["SemanticUnitBuilder"]
+    Builder --> Publish["Validate and publish"]
 
     Publish --> Program
     subgraph Program["SemanticUnit"]
         Tree["SemanticTree"]
         Declarations["DeclarationRegistry"]
-        Types["TypeTable"]
+        Types["TypeRegistry"]
         Sources["Source mappings"]
         Initialization["Initialization order"]
         Ownership["Ownership effects"]
@@ -44,20 +45,40 @@ flowchart TD
     style Program fill:#eff6ff,stroke:#2563eb,color:#172554;
 ```
 
-`SemanticAnalyzer` creates and owns the [builder](builder/semantic_unit_builder.h)
-when analysis starts. Handlers resolve names, types, lifetime contracts and
-operands during traversal, then call its `construct...()` or paired
-`begin...Construction()` / `finish...Construction()` operations. Source-facing
-operations read checked facts from an explicitly supplied `SemanticContext` and
-retain source mappings inside the builder. They never invoke the analyzer,
-resolve written type annotations, or select overloads. Lower-level `build*`
-operations assemble nodes, conversions, storage and closures from resolved inputs.
-Temporary expression mappings, pending declarations and traversal state belong
-to the builder's `SourceConstructionState`, not to `SemanticAnalysisState`.
+The driver runs `SemanticAnalyzer` first and receives a read-only
+[`ProgramAnalysisResult`](../program_analysis_result.h). It then invokes
+[`SemanticUnitBuilder::build`](builder/semantic_unit_builder.cpp) in a
+separate pass. The analyzer has no builder. Checked results retain typed source
+decisions, declaration dependencies, completed prerequisite bodies, and generated
+syntax through the program interface. The driver retains the original source tree
+until construction completes.
+
+Analysis prepares declaration contracts and resolves names, types, lifetime
+requirements, captures, overloads, and compatibility decisions. Construction reads
+those results and owns private declaration and type copies. It adds semantic
+operations, source mappings, and template export environments without modifying
+analysis records or calling analysis services. Interrupted checked results can be
+constructed into an editor snapshot with `buildSnapshot`.
+
+`SemanticUnitBuilder::buildModule(checked, moduleId)` constructs one logical
+source module from completed program results. Reopened fragments share the unit;
+nested modules have separate units. Bodies and initializers follow declaration
+module ownership, including late specializations. Dependencies retain private
+contract copies without their bodies or initializers. The unit preserves its
+subset of the prepared initialization order; program-wide startup coordination
+still belongs to the final join. This API supports serial module construction;
+the driver still uses `build`, and module-owned analysis results remain pending.
+
+Temporary expression mappings and construction traversal state belong to
+`SourceConstructionState`; checking facts and lexical position belong to
+`AnalysisContext`. Lower-level `build*` operations assemble nodes, conversions,
+storage, and closures from resolved inputs. Module scheduling remains serial;
+module-local result publication is tracked in the
+[parallel compilation plan](../../../parallel-module-compilation-plan.md).
 
 Lambda construction has an explicit lifecycle. `beginLambdaConstruction` receives resolved
 captures and returns a `LambdaConstruction` containing their operations and the
-environment initialization. After body analysis, `finishLambdaConstruction` consumes those
+environment initialization. After body construction, `finishLambdaConstruction` consumes those
 inputs to complete the declaration and build the closure expression. Each lambda
 has its own construction value, so nested lambdas do not share capture maps.
 The builder preserves declaration IDs assigned by the frontend and allocates
@@ -66,19 +87,17 @@ filling its record allows recursive declarations to refer to each other. Publica
 checks that construction is complete, consumes the builder and exposes a
 read-only [program](semantic_unit.h). It does not perform borrow checking.
 
-Builder headers live in `program/builder/`; implementations live in
-`src/semantic_analysis/program/builder/`, grouped by operation:
+`SemanticUnitBuilder` methods live in
+[`builder/semantic_unit_builder.cpp`](builder/semantic_unit_builder.cpp), including
+source construction, operations, identity derivation, validation, and publication.
+The `builder` folder also contains its supporting types:
 
 | Files | Responsibility |
 | --- | --- |
-| `source_*.cpp` | Checked source inputs, construction lifecycles and source publication |
-| `values.cpp`, `conversions.cpp` | Constants, arithmetic, aggregates and representation conversions |
-| `memory.cpp` | Storage access, projections, loads, stores and raw memory |
-| `calls.cpp`, `control_flow.cpp` | Calls, closures, blocks, branches, loops and exceptions |
-| `declarations.cpp`, `types.cpp` | Declaration and type construction |
-| `storage.cpp`, `sources.cpp` | Node reservations and source mappings |
-| `identities.cpp` | Persistent identity derivation during construction |
-| `validation.cpp`, `ownership.cpp`, `publication.cpp` | Validation, ownership effects and publication |
+| `source_construction_state.h` | Mutable source traversal and construction state |
+| `call_inputs.h`, `expression_inputs.h` | Resolved inputs and construction results |
+| `construction_checks.h` | Shared construction-state checks |
+| `ownership_effects.h`, `ownership_effects.cpp` | The separate ownership-effects helper |
 
 When editor analysis stops at a diagnostic, `takeSnapshot()` consumes the builder
 into a [SemanticSnapshot](semantic_snapshot.h). Its optional lookups expose only
@@ -123,32 +142,86 @@ Node, type and syntax lookups check both program and table position. Declaration
 lookups check table membership. Different ID kinds cannot be passed or compared
 interchangeably.
 
-Declaration records live in [declarations/](declarations/), with each class and
-supporting metadata type in its own header. [DeclarationRecord](declarations/declaration_record.h)
+Declaration record classes live in [declarations/records/](../declarations/records/),
+with supporting metadata in [declarations/](../declarations/) and
+[specialization/](../specialization/). Each type has its
+own header. [DeclarationRecord](../declarations/records/declaration_record.h)
 holds common identity, provenance and definition metadata. Concrete classes fix
 their declaration kind; a variable cannot be changed into a function by assigning
 an enum value.
 
 | Record base or concrete type | Additional data |
 | --- | --- |
-| `TypedDeclarationRecord` | Type and its lifetime contract |
-| `ScopedDeclarationRecord` | Declared lifetime parameters for callables and nominal declarations |
-| `CallableDeclarationRecord` | Body, ordered parameters and closure captures |
+| `DeclarationRecord` | Common identity, provenance and definition metadata |
+| `TypedDeclarationRecord` | Canonical type and lifetime contract |
+| `GenericDeclarationRecord` | Generic binders, retained template and specialization metadata |
+| `CallableDeclarationRecord` | Qualified source name, visibility, forward-declaration status, ordered parameters, closure captures and linker symbol |
 | `EnumDeclarationRecord` | Declared integer representation |
 | `VariantDeclarationRecord` | Enum tag and payload types |
 | `ModuleDeclarationRecord`, `LifetimeParameterDeclarationRecord` | Common metadata only |
 
-For example, `FunctionDeclarationRecord` inherits callable data, while
-`FieldDeclarationRecord` inherits only typed data. Template and specialization
-metadata remain shared because they cross declaration categories.
-`declarations().get<FunctionDeclarationRecord>(id)` checks the requested concrete
-type and returns a read-only reference. The builder's `getDeclaration(id)` returns
-an owned clone, preserving the concrete type and excluding aliases to stored data.
-The session and published unit use the same [declaration registry](../README.md#declarationrecord)
-implementation. Registration creates `Reserved` metadata; only
-`SemanticUnitBuilder` defines a record. `getDeclarationRecord` accepts registered
-metadata, while `get` requires a `Defined` record. Reference and catch bindings
-retain their original source kind for library compatibility.
+For example, `FunctionDeclarationRecord` inherits callable data through
+`GenericDeclarationRecord` and `TypedDeclarationRecord`, while
+`FieldDeclarationRecord` inherits from `TypedDeclarationRecord`. Class, enum and
+interface records also inherit from `GenericDeclarationRecord`. Shared consumers
+read optional data through base accessors, which return empty values when the
+fields do not apply. Mutations use the corresponding concrete or shared base type.
+`declarations().getDefinedRecord<FunctionDeclarationRecord>(id)` checks the
+concrete kind and returns a read-only reference. The builder's `getDeclaration(id)`
+returns an owned clone without aliases to stored data.
+
+The session and published unit use the same [declaration registry](../README.md#declarationrecord).
+`getDeclarationRecord(id, requiredState)` defaults to `Registered`, allowing
+unfinished or failed metadata. `getDeclaredRecord` accepts `Declared`, `Defining`,
+or `Defined`; `getDefinedRecord` requires `Defined`. Both helpers reject failures
+and delegate to the common getter, which rejects other requested states. These
+checks remain serial. Reference and catch bindings retain their source kind for
+library compatibility.
+
+The session's `TypeRegistry` owns canonical records, reservation and completion
+state, structural interning, persistent type IDs, and frontend nominal views.
+The builder delegates type operations to it and coordinates dependencies involving
+declaration specializations. `getTypeRecord` requires completed records by default;
+`getTypeState` exposes readiness. Snapshots read that same readiness from their
+isolated registry rather than retaining a separate type-state vector.
+`findType` looks up completed nominal types by declaration local ID. Other types
+use a separate structural hash index followed by full equality checks. Names
+and persistent IDs do not affect lookup. Interning and duplicate validation
+reuse these indexes. Completion rejects a second type local ID for an existing
+nominal declaration or structural description before changing the reservation.
+References to a rejected reservation keep their original local ID; callers that
+want to reuse a completed type use interning instead. Nominal interning also
+rejects conflicting descriptions. Registry copies own their indexes;
+lookup ignores types excluded from a published selection.
+
+Canonical type storage preserves record references as later declarations reserve
+and complete more types. Type local IDs still identify indexed slots; published
+selections and snapshots retain isolated registry copies bound to their own
+declarations, without frontend caches. Stable references do not provide
+synchronization: reservation, completion, and persistent ID assignment remain
+serial operations.
+
+Lifetime contracts retain declaration local IDs selected through lexical scope
+lookup. Declaration parameter scopes supply named binders and the implicit member
+receiver lifetime; a nested lambda can refer to an enclosing binder. Construction
+uses those same retained scopes instead of a separate owner-only name search.
+Nominal specializations register their binders before preparing member scopes.
+Published contracts retain neither the scopes nor a context-wide list of names,
+and lifetime uses remain separate from canonical type identity.
+
+Callable body roots belong to the semantic unit's `callableBodies_` table, keyed
+by declaration local ID. `finishFunctionConstruction` and
+`finishLambdaConstruction` complete declarations and store their roots there.
+Cloning a callable contract does not copy an executable root. The builder and
+published unit expose `getCallableBody`; a prepared or imported callable without
+a local body returns an absent local ID. Unknown and non-callable declarations
+are rejected. Snapshots expose only completed callable roots. Publication still
+requires bodies for executable declarations and validates every retained root.
+Global initializer roots likewise belong to the separate `globalInitializers_`
+table. `getGlobalInitializer` preserves checked roots even after constant folding;
+variable contracts contain no executable roots. Snapshots expose completed roots
+and publication validates their blocks and global ownership. This separation
+does not yet make publication or construction safe for concurrent workers.
 
 The builder copies selected definitions into the unit's own registry. Unused
 source registrations stay outside it; imported contracts and templates need no
@@ -197,7 +270,7 @@ The producer representation API includes:
 
 - Numeric precision, unsized arrays, lambda environment requirements and nominal
   interface membership in [type records](type.h). Display names are diagnostic
-  metadata. Lifetime names and resolved uses live on [declarations](declaration.h)
+  metadata. Lifetime names and resolved uses live on [declarations](../declaration.h)
   so they do not split type or specialization identity.
 - `reserveSpecialization(key)` to reuse an instance before its body is complete.
   Lookup also returns failed instances, whose state can be inspected but cannot
@@ -330,7 +403,8 @@ uses the existing allocation helper directly. Raw resource-free initialization
 publishes a store, with an exact zero representation when no value is supplied.
 Destruction of a resource-free element evaluates its pointer and performs no drop.
 
-Class methods publish an explicit receiver parameter. Calls retain the selected
+Class methods publish a separate receiver declaration and receiver type.
+Their parameter and lifetime lists contain only explicit parameters. Calls retain the selected
 method declaration and converted receiver; construction retains its selected
 initializer. `MethodResultView` preserves representation while applying a const
 method's receiver-dependent result permissions. Publication checks the method
@@ -365,7 +439,7 @@ Packed and explicitly aligned classes share the existing ABI layout helper.
 Memory accesses use alignment proved for their actual addresses, including
 aggregate transfers and nested cleanup. Generic class and method templates
 retain source syntax; concrete instances retain specialization identities,
-selected constructors and explicit receiver parameters. Class nominal members
+selected constructors and separate receiver declarations. Class nominal members
 describe stored fields; method ownership is recorded on the callable declarations.
 Class records are finalized after extension analysis so their selected destructor
 includes methods added by partial definitions.
@@ -434,7 +508,9 @@ in their existing backend layout. Borrowing selects the embedded two-pointer
 view; upcasting transfers ownership while replacing only the dispatch table.
 The ordinary scope manager invokes the stored cleanup function exactly once.
 
-Method signatures publish an explicit semantic receiver. LLVM entrypoints retain
+Method signatures publish a semantic receiver separately from their explicit
+parameter types. Resolved call operands remain in evaluation order, with the
+receiver first; validation maps these operands to receiver and parameter types. LLVM entrypoints retain
 the established method closure convention: calls package the function and
 receiver, and method bodies extract the receiver once. Constructors, destructors,
 bound methods and interface dispatch share that convention with imported code.
@@ -461,7 +537,7 @@ Module-level C layout and target assertions are explicit semantic roots in
 `targetAssertions()`. Publication requires literal operands and a concrete class
 for layout checks. The borrow checker visits these roots; the existing intrinsic
 generator verifies their requirements against the selected backend target before
-emitting executable bodies. Imported assertions retain these checks in consumers.
+emitting executable bodies. Moon library assertions retain these checks in consumers.
 
 Class conformance is completed on `ClassDeclarationRecord`, alongside selected
 interface method bindings. Interface type records retain only their parent
@@ -473,18 +549,27 @@ fields therefore live on `ClassDeclarationRecord`, alongside completed interface
 conformance. Semantic consumers use `nominalMembers` to read class fields, enum
 variants, or interface method slots from their published owner.
 
+During frontend analysis, class, interface, and enum records store their mutable
+definitions inline. Their nominal type views only borrow those records. Record
+cloning removes frontend data, and publication rejects retained mutable
+definitions. Published metadata remains independent of the analysis session.
+
 Typed match arms retain their selected variants and reference type. Concrete
 class patterns and enum payload patterns share checked binding identities;
 interface borrows preserve their existing view representation. Index getter calls
 record their indexing protocol so returned borrows follow the receiver rather
 than the temporary buffer of index values.
 
-Library compilation returns a `LibraryAnalysisOutput` with separate ownership of
-the semantic unit and prepared syntax metadata. Definition-scope binding finishes
-inside analysis. The library writer receives neither the analyzer nor an annotated
-AST. Concrete signatures and constants are serialized from semantic records; retained
-templates use the existing Moon syntax format. Throwing template declarations record
-their exception effect even before any concrete function signature exists.
+The driver retains the constructed semantic unit and prepared library syntax
+metadata separately. Definition-scope binding finishes during analysis; metadata
+extraction follows construction. The library writer receives neither the analyzer
+nor an annotated AST. Concrete signatures and constants are serialized from
+semantic records; retained templates use the existing Moon syntax format.
+
+Constant evaluation can request prerequisite body analysis before all declarations
+are ready. Those checked decisions remain in `ProgramAnalysisResult` and are reused by
+the separate construction traversal. Neither prerequisite checking nor constant
+evaluation requires constructing a semantic tree.
 
 Ownership transfers and explicit destructor cleanup are completed by
 `SemanticUnitBuilder` before publication. These effects describe execution,

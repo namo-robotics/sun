@@ -17,8 +17,15 @@ namespace sun::semantic_analysis::program {
  * program.
  */
 struct SourceConstructionState {
-  /** Whether analysis is currently supplying concrete operations. */
-  bool enabled = false;
+  /** Resolved class indexing operands, completed only when a read is
+   * required.
+   */
+  struct ClassIndex {
+    DeclarationId getter;
+    program::TypeId resultType;
+    program::SemanticNodeId receiverStorage;
+    program::SemanticNodeId indicesStorage;
+  };
 
   /** Imported module roots whose semantic records are constructed on demand.
    */
@@ -45,12 +52,10 @@ struct SourceConstructionState {
   /** Declarations selected for class definition construction; records live in
    * the registry. */
   std::set<DeclarationId> classDefinitions;
-  std::map<size_t, std::vector<DeclarationId>> classLifetimeScopes;
   std::set<DeclarationId> completedEnums;
   std::map<DeclarationId, program::TypeId> classes;
   std::set<size_t> interfaceTypes;
   std::map<DeclarationId, program::TypeId> interfaces;
-  std::map<DeclarationId, DeclarationId> receivers;
   std::vector<DeclarationId> activeFunctions;
   /** Declarations selected for module construction; records live in the
    * registry. */
@@ -61,17 +66,6 @@ struct SourceConstructionState {
   /** Selected enum patterns retain metadata instead of executable pattern
    * values. */
   std::map<const ast::ExprAST *, program::MatchArm> enumPatterns;
-
-  /** Resolved class indexing operands, completed only when a read is
-   * required.
-   */
-  struct ClassIndex {
-    DeclarationId getter;
-    program::TypeId resultType;
-    program::SemanticNodeId receiverStorage;
-    program::SemanticNodeId indicesStorage;
-  };
-
   std::map<const ast::ExprAST *, ClassIndex> classIndices;
   std::map<const ast::ExprAST *, program::SemanticNodeId> nodes;
   /** Places are loaded only when a consumer asks for their value. */

@@ -28,6 +28,7 @@ namespace sun::codegen {
 llvm::Value* CodegenVisitor::codegen(
     const semantic_analysis::program::MatchNode& match) {
   using namespace semantic_analysis::program;
+  using sun::semantic_analysis::VariantDeclarationRecord;
   const auto& program = state_.semanticUnit();
   auto* resultType = isAggregateValue(program, match.type)
                          ? llvm::PointerType::get(ctx.getContext(), 0)
@@ -87,10 +88,10 @@ llvm::Value* CodegenVisitor::codegen(
         test = ctx.builder->getFalse();
         for (auto variant : arm.variants) {
           auto* matches = ctx.builder->CreateICmpEQ(
-              tag,
-              ctx.builder->getInt32(*program.declarations()
-                                         .get<VariantDeclarationRecord>(variant)
-                                         .variantTag));
+              tag, ctx.builder->getInt32(
+                       *program.declarations()
+                            .getDefinedRecord<VariantDeclarationRecord>(variant)
+                            .variantTag));
           test = ctx.builder->CreateOr(test, matches);
         }
       }
@@ -107,7 +108,8 @@ llvm::Value* CodegenVisitor::codegen(
     if (consuming && !arm.variants.empty()) {
       const auto variant = arm.variants.front();
       const auto& description =
-          program.declarations().get<VariantDeclarationRecord>(variant);
+          program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+              variant);
       auto* view = typeResolver.getEnumVariantStruct(program, variant);
       for (size_t index = 0; index < description.payloadTypes.size(); ++index) {
         auto* field = ctx.builder->CreateStructGEP(
@@ -127,19 +129,19 @@ llvm::Value* CodegenVisitor::codegen(
         continue;
       }
       if (arm.kind == PatternKind::Type) {
-        const auto target = program.types().get(binding.type).element;
+        const auto target = program.types().getTypeRecord(binding.type).element;
         /** Borrow the selected payload, preserving interface owner and view
          * layouts. */
         auto borrow = [&](llvm::Value* address, TypeId source) -> llvm::Value* {
           const bool reference =
-              program.types().get(source).kind == TypeKind::Reference;
+              program.types().getTypeRecord(source).kind == TypeKind::Reference;
           if (reference) {
             if (!isInterfaceReference(program, source)) {
               address = loadStorage(
                   *ctx.builder, typeResolver.resolveStorage(program, source),
                   address);
             }
-            source = program.types().get(source).element;
+            source = program.types().getTypeRecord(source).element;
           }
           if (isInterfaceValue(program, source) && !reference) {
             address = ctx.builder->CreateStructGEP(
@@ -163,7 +165,8 @@ llvm::Value* CodegenVisitor::codegen(
           for (size_t index = 0; index < arm.variants.size(); ++index) {
             const auto variant = arm.variants[index];
             const auto& description =
-                program.declarations().get<VariantDeclarationRecord>(variant);
+                program.declarations()
+                    .getDefinedRecord<VariantDeclarationRecord>(variant);
             llvm::BasicBlock* remaining = nullptr;
             if (index + 1 < arm.variants.size()) {
               auto* selected = llvm::BasicBlock::Create(

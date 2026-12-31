@@ -32,7 +32,7 @@ class SemanticQueries {
   /** Read a resolved type, or null when it has not been completed. */
   const semantic::TypeRecord* type(semantic::TypeId id) const;
   /** Read a resolved declaration, or null when it has not been completed. */
-  const semantic::DeclarationRecord* declaration(
+  const sun::semantic_analysis::DeclarationRecord* declaration(
       semantic::DeclarationId id) const;
   /** Read a source range retained by the selected analysis. */
   const sun::support::SourceLocation& source(semantic::SyntaxId id) const;

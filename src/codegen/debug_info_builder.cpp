@@ -29,8 +29,8 @@
 
 #include "codegen/llvm_type_resolver.h"
 #include "codegen/llvm_value_layouts.h"
-#include "semantic_analysis/program/declarations/enum_declaration_record.h"
-#include "semantic_analysis/program/declarations/variant_declaration_record.h"
+#include "semantic_analysis/declarations/records/enum_declaration_record.h"
+#include "semantic_analysis/declarations/records/variant_declaration_record.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
@@ -318,7 +318,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
       found != programTypeCache_.end()) {
     return llvm::cast_or_null<llvm::DIType>(found->second.get());
   }
-  const auto& type = program.types().get(id);
+  const auto& type = program.types().getTypeRecord(id);
   using semantic_analysis::program::TypeKind;
   DIType* metadata = nullptr;
   switch (type.kind) {
@@ -355,6 +355,8 @@ DIType* DebugInfoBuilder::resolveSemanticType(
     }
     case TypeKind::Nominal: {
       using namespace semantic_analysis::program;
+      using sun::semantic_analysis::EnumDeclarationRecord;
+      using sun::semantic_analysis::VariantDeclarationRecord;
       if (isClassValue(program, id)) {
         auto* storage =
             llvm::cast<llvm::StructType>(typeResolver_->resolve(program, id));
@@ -366,7 +368,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
         llvm::SmallVector<llvm::Metadata*, 8> fields;
         unsigned index = 0;
         for (auto member : nominalMembers(program, type)) {
-          const auto& field = program.declarations().get(member);
+          const auto& field = program.declarations().getDefinedRecord(member);
           auto* fieldStorage = storage->getElementType(index);
           fields.push_back(di_->createMemberType(
               forward, field.name, cu_->getFile(), 0,
@@ -397,12 +399,15 @@ DIType* DebugInfoBuilder::resolveSemanticType(
         break;
       }
       const auto& enumeration =
-          program.declarations().get<EnumDeclarationRecord>(type.declaration);
-      const auto& integer = program.types().get(enumeration.underlyingType);
+          program.declarations().getDefinedRecord<EnumDeclarationRecord>(
+              type.declaration);
+      const auto& integer =
+          program.types().getTypeRecord(enumeration.underlyingType);
       llvm::SmallVector<llvm::Metadata*, 8> variants;
       for (auto member : nominalMembers(program, type)) {
         const auto& variant =
-            program.declarations().get<VariantDeclarationRecord>(member);
+            program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+                member);
         variants.push_back(di_->createEnumerator(
             variant.name, *variant.variantTag, !integer.isSigned));
       }
@@ -434,10 +439,13 @@ DIType* DebugInfoBuilder::resolveSemanticType(
     }
     case TypeKind::Function: {
       llvm::SmallVector<llvm::Metadata*, 4> signature;
-      signature.push_back(program.types().get(type.result).kind ==
+      signature.push_back(program.types().getTypeRecord(type.result).kind ==
                                   TypeKind::Void
                               ? nullptr
                               : resolveSemanticType(program, type.result));
+      if (type.receiver) {
+        signature.push_back(resolveSemanticType(program, type.receiver));
+      }
       for (auto parameter : type.parameters) {
         signature.push_back(resolveSemanticType(program, parameter));
       }
@@ -446,7 +454,7 @@ DIType* DebugInfoBuilder::resolveSemanticType(
       break;
     }
     case TypeKind::Reference: {
-      const auto& referent = program.types().get(type.element);
+      const auto& referent = program.types().getTypeRecord(type.element);
       metadata =
           (referent.kind == TypeKind::Array && referent.dimensions.empty()) ||
                   semantic_analysis::program::isInterfaceValue(program,

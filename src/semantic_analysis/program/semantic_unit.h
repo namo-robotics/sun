@@ -3,14 +3,15 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <vector>
 
+#include "semantic_analysis/declaration.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/program/declaration.h"
 #include "semantic_analysis/program/initialization.h"
 #include "semantic_analysis/program/semantic_tree.h"
-#include "semantic_analysis/program/type_table.h"
+#include "semantic_analysis/type_registry.h"
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
@@ -22,10 +23,15 @@ namespace sun::semantic_analysis::program {
 class SemanticUnit {
   friend class SemanticUnitBuilder;
   friend class SemanticSnapshot;
-  ProgramId programId_ = createProgramId();
+  /** Shared local identity domain supplied by the type registry. */
+  ProgramId programId_;
   SemanticTree tree_{programId_};
-  TypeTable types_{programId_};
   DeclarationRegistry declarations_;
+  std::shared_ptr<TypeRegistry> types_;
+  /** Executable roots owned separately from prepared callable contracts. */
+  std::map<DeclarationId, SemanticNodeId> callableBodies_;
+  /** Checked global roots retained even when constant evaluation folds them. */
+  std::map<DeclarationId, SemanticNodeId> globalInitializers_;
   std::vector<sun::support::SourceLocation> syntax_;
   std::vector<SourceValue> sourceValues_;
   std::vector<Initialization> initialization_;
@@ -39,8 +45,6 @@ class SemanticUnit {
   std::set<size_t> ownershipTransfers_;
   /** Explicit destructor calls that finish the receiver's cleanup. */
   std::set<size_t> cleanupSuppressions_;
-  /** Create storage privately for one builder. */
-  SemanticUnit() = default;
 
  public:
   /** Prevent copying the identity of a published unit. */
@@ -73,14 +77,28 @@ class SemanticUnit {
     return cleanupSuppressions_.contains(id.index());
   }
 
-  /** Read the operation tree; function declarations retain its body roots. */
+  /** Read the operation tree containing callable bodies and initializers. */
   const SemanticTree& tree() const { return tree_; }
 
-  /** Read the unit's language type table. */
-  const TypeTable& types() const { return types_; }
+  /** Read the unit's canonical type registry. */
+  const TypeRegistry& types() const { return *types_; }
 
   /** Read the unit's resolved declaration table. */
   const DeclarationRegistry& declarations() const { return declarations_; }
+
+  /** Read a callable body root, or an absent local ID for bodyless code.
+   * For example, an imported function has a contract but no local body.
+   * @param id Callable declaration local ID belonging to this unit.
+   * @return Executable root; unknown or non-callable declarations are errors.
+   */
+  SemanticNodeId getCallableBody(DeclarationId id) const;
+  /** Read a checked global initializer separately from its variable contract.
+   * For example, an imported variable has no local initializer root.
+   * @param id Variable declaration local ID belonging to this unit.
+   * @return Completed root, or an absent local ID when no root is available;
+   * unknown or non-variable declarations are errors.
+   */
+  SemanticNodeId getGlobalInitializer(DeclarationId id) const;
 
   /** Read a declaration's immutable artifact identity for ABI metadata. */
   const std::string& artifactIdentity(DeclarationId id) const;
@@ -104,7 +122,6 @@ class SemanticUnit {
   /** Return declarations associated with a source node, including generated
    * ones. */
   std::vector<DeclarationId> declarationsFor(SyntaxId id) const;
-
   /** Read the persistent ID assigned during construction; missing IDs are
    * errors. */
   const semantic_analysis::PersistentTypeId& persistentId(TypeId id) const;
@@ -122,6 +139,11 @@ class SemanticUnit {
   const std::vector<Initialization>& initializationOrder() const {
     return initialization_;
   }
+
+ private:
+  /** Create storage privately for one builder. */
+  explicit SemanticUnit(std::shared_ptr<TypeRegistry> types)
+      : programId_(types->getProgramId()), types_(std::move(types)) {}
 };
 
 }  // namespace sun::semantic_analysis::program

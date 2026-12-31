@@ -1,20 +1,30 @@
-/** @file Coordinate whole-program and on-demand semantic analysis. */
+/** @file Coordinates semantic analysis and returns retained checking decisions.
+ */
 #include "semantic_analysis/semantic_analyzer.h"
 
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "ast/ast_common.h"
 #include "ast/block_expr_ast.h"
+#include "ast/expr_ast.h"
 #include "ast/function_ast.h"
+#include "ast/module_ast.h"
+#include "ast/moon_scope_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/expression_analysis/expression_properties.h"
+#include "semantic_analysis/globals.h"
 #include "semantic_analysis/passes/body_analysis_pass.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/passes/global_initializer_evaluation_pass.h"
+#include "semantic_analysis/passes/global_initialization_planning_pass.h"
 #include "semantic_analysis/passes/global_registration_pass.h"
 #include "semantic_analysis/passes/import_completion_pass.h"
 #include "semantic_analysis/passes/import_dependency_validation_pass.h"
@@ -22,94 +32,175 @@
 #include "semantic_analysis/passes/import_traversal.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/program/builder/semantic_unit_builder.h"
+#include "support/error.h"
+#include "support/timing/timing_stage.h"
+#include "types/type.h"
 
-/** Resolves declarations and checks the types and meaning of Sun programs. */
+/** Coordinates semantic analysis and returns retained checking decisions. */
 namespace sun::semantic_analysis {
 
-void SemanticAnalyzer::analyzePreparedProgram(
-    ast::BlockExprAST& block, const std::string& artifactHash) try {
-  prepareDeclarations(block, artifactHash);
-  resolveTypesAndSignatures(block);
-  prepareConstructionInputs(block);
-  builder().beginDeclarationsConstruction(block);
-  analyzeBodies(block);
-  evaluateGlobalInitializers(block);
-} catch (...) {
-  generics_.discardPendingBodies();
-  throw;
-}
-
-void SemanticAnalyzer::prepareImports(sun::ast::BlockExprAST& block) {
-  /** Import preparation reuses analysis routines that invoke the builder;
-   * defer semantic construction until imported contracts are resolved. */
-  const auto enabled = builder().setConstructionEnabled(false);
-  auto restore =
-      llvm::make_scope_exit([&] { builder().setConstructionEnabled(enabled); });
-  const auto imports = passes::collectMoonScopeASTs(block);
-
-  auto& registry = ctx_.state().declarationRegistry;
-  passes::ImportLibraryDeclarationsPass(registry).run(imports);
-  passes::ImportDependencyValidationPass(ctx_).run(imports);
-  passes::FieldInitializerPreparationPass().run(imports);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
-      .run(imports);
-  for (const auto* moon : imports) {
-    builder().addImportedRoot(registry.getDeclarationId(*moon));
+std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::runPhase(
+    SemanticAnalysisPhase phase, ast::BlockExprAST& block,
+    const std::string& artifactHash) {
+  const auto previous = state_.phase_;
+  auto restore = llvm::make_scope_exit([&] { state_.phase_ = previous; });
+  state_.phase_ = phase;
+  switch (phase) {
+    case SemanticAnalysisPhase::ImportMoonLibraries: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticImportMoonLibraries);
+      importMoonLibraries(block);
+      break;
+    }
+    case SemanticAnalysisPhase::RegisterDeclarations: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticRegisterDeclarations);
+      registerDeclarations(block, artifactHash);
+      break;
+    }
+    case SemanticAnalysisPhase::BindUsingStatements: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticBindUsingStatements);
+      bindUsingStatements(block);
+      break;
+    }
+    case SemanticAnalysisPhase::MergePartialClasses: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticMergePartialClasses);
+      mergePartialClasses(block);
+      break;
+    }
+    case SemanticAnalysisPhase::CollectDeclarations: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticCollectDeclarations);
+      collectDeclarations(block);
+      break;
+    }
+    case SemanticAnalysisPhase::EvaluateConstants: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticEvaluateConstants);
+      evaluateConstants(block);
+      break;
+    }
+    case SemanticAnalysisPhase::AnalyzeBodies: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticAnalyzeBodies);
+      genericSpecializer_.analyzeQueuedSpecializations(*this);
+      break;
+    }
+    case SemanticAnalysisPhase::CheckLibraryAssertions: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticCheckLibraryAssertions);
+      checkLibraryAssertions(block);
+      break;
+    }
+    case SemanticAnalysisPhase::FinishAnalysis: {
+      support::TimingStage timing(
+          support::timing_stages::SemanticFinishAnalysis);
+      // Expanded interface defaults retain derived identities in exports.
+      PersistentDeclarationId::assignOriginals(
+          block, state_.declarationRegistry(), artifactHash);
+      analysisResult_->facts = state_.expressionFacts();
+      analysisResult_->recordNominalBorrowCompatibility();
+      analysisResult_->complete = true;
+      return std::move(analysisResult_);
+    }
+    case SemanticAnalysisPhase::OutsideProgramAnalysis:
+      support::logAndThrowError(
+          "Internal error: OutsideProgramAnalysis is not an executable phase");
   }
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
-      .run(imports, ctx_.getCurrentScopePath());
-  passes::TypeRegistrationPass(ctx_).run(imports);
-  declarations_.collectDeclarations(imports);
-  passes::ImportCompletionPass(*this).run(imports);
+  return nullptr;
 }
 
-void SemanticAnalyzer::prepareDeclarations(sun::ast::BlockExprAST& block,
-                                           const std::string& artifactHash) {
-  auto& registry = ctx_.state().declarationRegistry;
+void SemanticAnalyzer::importMoonLibraries(sun::ast::BlockExprAST& block) {
+  /** Moon-library importing resolves contracts without selecting unused bodies
+   * for later semantic output. */
+  const auto enabled = analysisResult().setRecordingEnabled(false);
+  auto restore = llvm::make_scope_exit(
+      [&] { analysisResult().setRecordingEnabled(enabled); });
+  const auto moonLibraries = passes::collectMoonScopeASTs(block);
+
+  auto& registry = state_.declarationRegistry();
+  passes::ImportLibraryDeclarationsPass(registry).run(moonLibraries);
+  passes::ImportDependencyValidationPass(state_).run(moonLibraries);
+  passes::FieldInitializerPreparationPass().run(moonLibraries);
+  passes::DeclarationIdentityPass(state_.prepareProgramInterface())
+      .run(moonLibraries);
+  for (const auto* moon : moonLibraries) {
+    analysisResult().addImportedRoot(registry.getDeclarationId(*moon));
+  }
+  passes::DeclarationNamingPass(state_.declarationNames())
+      .run(moonLibraries, state_.getCurrentScopePath());
+  passes::TypeRegistrationPass(state_).run(moonLibraries);
+  passes::forEachImportedBody(
+      moonLibraries, state_,
+      [this](ast::BlockExprAST& body) { bindUsingStatements(body); });
+  passes::forEachImportedBody(
+      moonLibraries, state_,
+      [this](ast::BlockExprAST& body) { mergePartialClasses(body); });
+  declarationAnalyzer_.collectDeclarations(moonLibraries);
+  passes::ImportCompletionPass(*this).run(moonLibraries);
+}
+
+void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
+                                            const std::string& artifactHash) {
+  auto& registry = state_.declarationRegistry();
   passes::FieldInitializerPreparationPass().run(block,
                                                 /*skipImportedMoons=*/true);
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
+  passes::DeclarationIdentityPass(state_.prepareProgramInterface())
       .run(block, /*skipImportedMoons=*/true);
   PersistentDeclarationId::assignOriginals(block, registry, artifactHash);
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
-      .run(block, ctx_.getCurrentScopePath(), ctx_.isAtModuleLevel(),
+  passes::DeclarationNamingPass(state_.declarationNames())
+      .run(block, state_.getCurrentScopePath(), state_.isAtModuleLevel(),
            /*skipImportedMoons=*/true);
-  passes::GlobalRegistrationPass(registry, ctx_.expressionFacts()).run(block);
+  passes::GlobalRegistrationPass(registry, state_.declarationNames())
+      .run(block);
+  passes::TypeRegistrationPass(state_).run(block);
 }
 
-void SemanticAnalyzer::resolveTypesAndSignatures(
-    sun::ast::BlockExprAST& block) {
-  passes::TypeRegistrationPass(ctx_).run(block);
-  declarations_.collectDeclarations(block);
+void SemanticAnalyzer::bindUsingStatements(sun::ast::BlockExprAST& block) {
+  AnalysisContext::CollectDeclarationsGuard collection(state_);
+  declarationAnalyzer_.bindUsingStatements(block);
 }
 
-void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
-  generics_.analyzePendingBodies();
-  passes::BodyAnalysisPass(*this).run(block);
-  generics_.analyzePendingBodies();
+void SemanticAnalyzer::mergePartialClasses(sun::ast::BlockExprAST& block) {
+  AnalysisContext::CollectDeclarationsGuard collection(state_);
+  declarationAnalyzer_.mergePartialClasses(block);
 }
 
-void SemanticAnalyzer::evaluateGlobalInitializers(
-    sun::ast::BlockExprAST& block) {
-  passes::GlobalInitializerEvaluationPass(ctx_.state().declarationRegistry,
-                                          ctx_.expressionFacts(),
-                                          ctx_.state().prototypes)
-      .run(block, [this](const ast::VariableCreationAST& variable,
-                         const constants::GlobalInitRecord& decision) {
-        builder().constructGlobalInitialization(variable, decision);
-      });
+void SemanticAnalyzer::collectDeclarations(sun::ast::BlockExprAST& block) {
+  declarationAnalyzer_.collectDeclarations(block);
+}
+
+void SemanticAnalyzer::evaluateConstants(ast::BlockExprAST& block) {
+  declarationAnalyzer_.resolvePendingDeclarations();
+  if (declarationAnalyzer_.pendingDeclarationCount() != 0) {
+    support::logAndThrowError(
+        "Constant evaluation left unresolved declarations");
+  }
+  /** Check and evaluate each initializer in its definition environment. */
+  forEachGlobalDeclaration(block, [&](const ast::VariableCreationAST& global) {
+    if (!global.isPrecompiled()) {
+      const auto id = state_.declarationRegistry().getDeclarationId(global);
+      AnalysisContext::DeclarationScopeGuard definitionScope(state_, id);
+      declarationAnalyzer_.analyzeVariableCreation(
+          const_cast<ast::VariableCreationAST&>(global));
+    }
+    evaluateDeclarationConstant(global);
+  });
+  const passes::GlobalInitializationPlanningPass planning(
+      state_.programInterface(), state_.expressionFacts());
+  analysisResult().globals = planning.run(block);
 }
 
 void SemanticAnalyzer::prepareGenerated(const ExprAST& expression,
                                         DeclarationId owner,
                                         const ExprAST* origin) {
-  auto& registry = ctx_.state().declarationRegistry;
-  passes::DeclarationIdentityPass(registry, ctx_.state().prototypes)
-      .run(
-          expression, owner,
-          owner ? registry.getDeclarationRecord(owner).module : DeclarationId{},
-          origin);
+  auto& registry = state_.declarationRegistry();
+  state_.registerGeneratedDeclarations(expression, owner, origin);
+  if (const auto id = registry.getDeclarationId(expression)) {
+    state_.registerDeclarationDefinitionScope(id, &state_.currentScope());
+  }
 }
 
 void SemanticAnalyzer::prepareGenerated(ExprAST& expression,
@@ -117,16 +208,274 @@ void SemanticAnalyzer::prepareGenerated(ExprAST& expression,
                                         DeclarationId owner,
                                         const ExprAST* origin) {
   prepareGenerated(expression, owner, origin);
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
+  passes::DeclarationNamingPass(state_.declarationNames())
       .run(expression, scope, false);
 }
 
+void SemanticAnalyzer::requireBodyAnalysisAllowed(
+    const ast::ExprAST& expression) const {
+  if (state_.isCollectingDeclarations()) {
+    support::logAndThrowError(
+        "Internal error: cannot analyze a body while collecting declarations",
+        expression.getLocation());
+  }
+  if (state_.phase_ != SemanticAnalysisPhase::AnalyzeBodies &&
+      state_.phase_ != SemanticAnalysisPhase::EvaluateConstants &&
+      state_.phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
+    support::logAndThrowError(
+        "Internal error: cannot analyze a body in this semantic phase",
+        expression.getLocation());
+  }
+}
+
+const constants::GlobalInitRecord&
+SemanticAnalyzer::evaluateDeclarationConstant(
+    const ast::VariableCreationAST& global) {
+  std::function<void(const ast::FunctionAST&)> prepareBody;
+  if (state_.phase_ == SemanticAnalysisPhase::EvaluateConstants) {
+    prepareBody = [this](const ast::FunctionAST& function) {
+      analyzePrerequisiteBody(function);
+    };
+  }
+  return constants::ConstantEvaluator(state_, std::move(prepareBody))
+      .evaluateGlobalInitializer(global);
+}
+
+void SemanticAnalyzer::analyzePrerequisiteBody(
+    const ast::FunctionAST& function) {
+  if (state_.expressionFacts().get(function)) {
+    return;
+  }
+  if (!state_.prerequisiteBodiesInProgress_.insert(&function).second) {
+    support::logAndThrowError(
+        "Compile-time declaration dependency cycle through function '" +
+            function.getProto().getName() + "'",
+        function.getLocation());
+  }
+  auto restore = llvm::make_scope_exit(
+      [&] { state_.prerequisiteBodiesInProgress_.erase(&function); });
+  support::TimingStage timing(
+      support::timing_stages::SemanticAnalyzePrerequisiteBodies);
+  const auto id = state_.declarationRegistry().getDeclarationId(function);
+  AnalysisContext::DeclarationScopeGuard definitionScope(state_, id);
+  const auto currentClass = state_.getCurrentClass();
+  state_.setCurrentClass(nullptr);
+  auto restoreClass =
+      llvm::make_scope_exit([&] { state_.setCurrentClass(currentClass); });
+  declarationAnalyzer_.resolvePendingDeclaration(id);
+  analyzeExpr(const_cast<ast::FunctionAST&>(function));
+  state_.prerequisiteBodies_.insert(&function);
+}
+
 void SemanticAnalyzer::analyzeTemplateBody(ast::FunctionAST& function) {
-  const auto enabled = builder().setConstructionEnabled(false);
+  // Moon-library importing needs signatures, not another check of retained
+  // bodies. Specialization clones and checks those bodies with concrete type
+  // arguments.
+  if (state_.phase_ == SemanticAnalysisPhase::ImportMoonLibraries &&
+      state_.isInMoonScope()) {
+    return;
+  }
+  const auto enabled = analysisResult().setRecordingEnabled(false);
   /** Restore output even when template checking reports a diagnostic. */
-  auto restore =
-      llvm::make_scope_exit([&] { builder().setConstructionEnabled(enabled); });
-  bodies_.analyzeFunction(function);
+  auto restore = llvm::make_scope_exit(
+      [&] { analysisResult().setRecordingEnabled(enabled); });
+  bodyAnalyzer_.analyzeFunction(function);
+}
+
+void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
+                                   sun::types::TypePtr expectedType) {
+  AnalysisContext::SourceFileGuard sourceFile(state_, expr.getSourceFileId());
+  AnalysisContext::LocationGuard location(state_, expr.getLocation());
+  passes::assignLocalDeclarationName(state_.declarationNames(), expr,
+                                     state_.getCurrentScopePath());
+  if (!declarationAnalyzer_.tryAnalyzeDeclaration(expr) &&
+      !bodyAnalyzer_.tryAnalyzeStatement(expr, expectedType)) {
+    expressionAnalyzer_.analyzeExpression(expr, expectedType);
+  }
+}
+
+SemanticAnalyzer::~SemanticAnalyzer() {
+  if (preparedProgram_) {
+    genericSpecializer_.discardQueuedSpecializations();
+  }
+}
+
+void SemanticAnalyzer::resetAnalysisResult() {
+  preparedProgram_ = nullptr;
+  preparedArtifactHash_.clear();
+  analyzedSourceModules_.clear();
+  genericSpecializer_.discardQueuedSpecializations();
+  analysisResult_ =
+      std::make_unique<ProgramAnalysisResult>(state_.programInterface_);
+}
+
+std::shared_ptr<const ProgramInterface>
+SemanticAnalyzer::prepareProgramInterface(
+    ast::BlockExprAST& block, const std::string& artifactHash,
+    std::unique_ptr<const ProgramAnalysisResult>* partial,
+    bool groupModuleInitializers) {
+  if (analysisResult().isRecordingEnabled()) {
+    support::logAndThrowError("Cannot nest semantic unit construction");
+  }
+  state_.prepareProgramInterface().groupModuleInitializers =
+      groupModuleInitializers;
+  analysisResult().setRecordingEnabled(true);
+  analysisResult().source = &block;
+  auto resetOnFailure = llvm::make_scope_exit([&] { resetAnalysisResult(); });
+  if (partial) {
+    partial->reset();
+  }
+  try {
+    runPhase(SemanticAnalysisPhase::ImportMoonLibraries, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::BindUsingStatements, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::MergePartialClasses, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
+    runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
+    state_.prepareProgramInterface().prepareSourceModules(block);
+    state_.finishDeclarationPreparation();
+    preparedArtifactHash_ = artifactHash;
+    preparedProgram_ = &block;
+    resetOnFailure.release();
+    return state_.programInterface_;
+  } catch (...) {
+    if (partial) {
+      analysisResult_->facts = state_.expressionFacts();
+      *partial = std::move(analysisResult_);
+    }
+    throw;
+  }
+}
+
+void SemanticAnalyzer::requirePreparedProgram(
+    const ProgramInterface& programInterface) const {
+  if (&programInterface != &state_.programInterface()) {
+    support::logAndThrowError(
+        "Prepared program interface belongs to another analysis session");
+  }
+  if (!preparedProgram_ || !analysisResult_->isRecordingEnabled() ||
+      !programInterface.isDeclarationPreparationFinished()) {
+    support::logAndThrowError(
+        "Program analysis requires an unconsumed prepared program interface");
+  }
+}
+
+void SemanticAnalyzer::analyzeModule(
+    const ProgramInterface& programInterface, DeclarationId module,
+    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+  requirePreparedProgram(programInterface);
+  programInterface.getSourceModuleFragments(module);
+  if (state_.phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
+    support::logAndThrowError("Cannot nest source module analysis");
+  }
+  if (analyzedSourceModules_.contains(module)) {
+    support::logAndThrowError("Source module has already been analyzed");
+  }
+  const auto previous = state_.phase_;
+  auto restorePhase = llvm::make_scope_exit([&] { state_.phase_ = previous; });
+  state_.phase_ = SemanticAnalysisPhase::AnalyzeBodies;
+  support::TimingStage timing(support::timing_stages::SemanticAnalyzeBodies);
+  auto resetOnFailure = llvm::make_scope_exit([&] { resetAnalysisResult(); });
+  if (partial) {
+    partial->reset();
+  }
+  try {
+    genericSpecializer_.analyzeQueuedSpecializations(*this, module);
+    passes::BodyAnalysisPass(*this).run(programInterface, module);
+    genericSpecializer_.analyzeQueuedSpecializations(*this, module);
+    analyzedSourceModules_.insert(module);
+    resetOnFailure.release();
+  } catch (...) {
+    if (partial) {
+      analysisResult_->facts = state_.expressionFacts();
+      *partial = std::move(analysisResult_);
+    }
+    throw;
+  }
+}
+
+std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
+    const ProgramInterface& programInterface,
+    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+  requirePreparedProgram(programInterface);
+  for (const auto module : programInterface.getSourceModuleIds()) {
+    if (!analyzedSourceModules_.contains(module)) {
+      support::logAndThrowError(
+          "Cannot finish program before every source module is analyzed");
+    }
+  }
+  auto reset = llvm::make_scope_exit([&] { resetAnalysisResult(); });
+  if (partial) {
+    partial->reset();
+  }
+  auto& block = *preparedProgram_;
+  const auto& artifactHash = preparedArtifactHash_;
+  try {
+    if (genericSpecializer_.hasQueuedSpecializations()) {
+      runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
+    }
+    runPhase(SemanticAnalysisPhase::CheckLibraryAssertions, block,
+             artifactHash);
+    if (genericSpecializer_.hasQueuedSpecializations()) {
+      runPhase(SemanticAnalysisPhase::AnalyzeBodies, block, artifactHash);
+    }
+    std::set<const ast::VariableCreationAST*> plannedGlobals;
+    for (const auto& initialization : analysisResult().globals) {
+      plannedGlobals.insert(initialization.first);
+    }
+    /** Completion verifies coverage without reevaluating or reordering globals. */
+    forEachGlobalDeclaration(block, [&](const ast::VariableCreationAST& global) {
+      if (!plannedGlobals.contains(&global)) {
+        support::logAndThrowError(
+            "Global initializer was not included in preparation: '" +
+                global.getName() + "'",
+            global.getLocation());
+      }
+    });
+    return runPhase(SemanticAnalysisPhase::FinishAnalysis, block, artifactHash);
+  } catch (...) {
+    if (partial) {
+      analysisResult_->facts = state_.expressionFacts();
+      *partial = std::move(analysisResult_);
+    }
+    throw;
+  }
+}
+
+std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::analyzeProgram(
+    ast::BlockExprAST& block, const std::string& artifactHash,
+    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+  const auto prepared = prepareProgramInterface(
+      block, artifactHash, partial,
+      state_.programInterface().groupModuleInitializers);
+  for (const auto module : prepared->getSourceModuleIds()) {
+    analyzeModule(*prepared, module, partial);
+  }
+  return finishProgram(*prepared, partial);
+}
+
+void SemanticAnalyzer::checkLibraryAssertions(const ast::BlockExprAST& block,
+                                              bool inImportedLibrary) {
+  for (const auto& expression : block.getBody()) {
+    if (const auto* moon =
+            dynamic_cast<const ast::MoonScopeAST*>(expression.get())) {
+      auto* scope = state_.lookupModuleScope(
+          state_.declarationRegistry().getDeclarationId(*moon));
+      AnalysisContext::ScopeSwitchGuard restore(state_, scope);
+      checkLibraryAssertions(moon->getBody(),
+                             inImportedLibrary || !moon->isOwnBundle());
+    } else if (const auto* module =
+                   dynamic_cast<const ast::ModuleAST*>(expression.get())) {
+      auto* scope = state_.lookupModuleScope(
+          state_.declarationRegistry().getDeclarationId(*module));
+      AnalysisContext::ScopeSwitchGuard restore(state_, scope);
+      checkLibraryAssertions(module->getBody(), inImportedLibrary);
+    } else if (inImportedLibrary &&
+               (expression->getType() == ast::ASTNodeType::CALL ||
+                expression->getType() == ast::ASTNodeType::GENERIC_CALL)) {
+      analyzeExpr(*expression);
+    }
+  }
 }
 
 }  // namespace sun::semantic_analysis

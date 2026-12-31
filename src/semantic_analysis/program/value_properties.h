@@ -17,10 +17,10 @@ namespace sun::semantic_analysis::program {
 inline const std::vector<DeclarationId>& nominalMembers(
     const SemanticUnit& program, const TypeRecord& type) {
   if (type.kind == TypeKind::Nominal &&
-      program.declarations().get(type.declaration).getKind() ==
+      program.declarations().getDefinedRecord(type.declaration).getKind() ==
           DeclarationKind::Class) {
     return program.declarations()
-        .get<ClassDeclarationRecord>(type.declaration)
+        .getDefinedRecord<ClassDeclarationRecord>(type.declaration)
         .fields;
   }
   return type.members;
@@ -33,16 +33,17 @@ inline const std::vector<DeclarationId>& nominalMembers(
  * @return Whether at least one enum variant carries a payload.
  */
 inline bool hasEnumPayload(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
-         program.declarations().get(record.declaration).getKind() ==
-             DeclarationKind::Enum &&
-         std::any_of(record.members.begin(), record.members.end(),
-                     [&](auto variant) {
-                       return !program.declarations()
-                                   .get<VariantDeclarationRecord>(variant)
-                                   .payloadTypes.empty();
-                     });
+         program.declarations()
+                 .getDefinedRecord(record.declaration)
+                 .getKind() == DeclarationKind::Enum &&
+         std::any_of(
+             record.members.begin(), record.members.end(), [&](auto variant) {
+               return !program.declarations()
+                           .getDefinedRecord<VariantDeclarationRecord>(variant)
+                           .payloadTypes.empty();
+             });
 }
 
 /** Report whether a nominal value has class field storage.
@@ -51,23 +52,25 @@ inline bool hasEnumPayload(const SemanticUnit& program, TypeId type) {
  * @return Whether the value is a class instance.
  */
 inline bool isClassValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
-         program.declarations().get(record.declaration).getKind() ==
-             DeclarationKind::Class;
+         program.declarations()
+                 .getDefinedRecord(record.declaration)
+                 .getKind() == DeclarationKind::Class;
 }
 
 /** Report whether a nominal type denotes an interface contract. */
 inline bool isInterfaceValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Nominal &&
-         program.declarations().get(record.declaration).getKind() ==
-             DeclarationKind::Interface;
+         program.declarations()
+                 .getDefinedRecord(record.declaration)
+                 .getKind() == DeclarationKind::Interface;
 }
 
 /** Report whether a reference stores a complete borrowed interface view. */
 inline bool isInterfaceReference(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Reference &&
          isInterfaceValue(program, record.element);
 }
@@ -88,11 +91,11 @@ inline bool implementsInterface(const SemanticUnit& program, TypeId source,
       continue;
     }
     visited.push_back(current);
-    const auto& type = program.types().get(current);
+    const auto& type = program.types().getTypeRecord(current);
     const auto& parents =
         isClassValue(program, current)
             ? program.declarations()
-                  .get<ClassDeclarationRecord>(type.declaration)
+                  .getDefinedRecord<ClassDeclarationRecord>(type.declaration)
                   .interfaces
             : type.interfaces;
     pending.insert(pending.end(), parents.begin(), parents.end());
@@ -109,7 +112,7 @@ inline bool implementsInterface(const SemanticUnit& program, TypeId source,
  * separately.
  */
 inline bool isAggregateValue(const SemanticUnit& program, TypeId type) {
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   return record.kind == TypeKind::Array || isClassValue(program, type) ||
          isInterfaceValue(program, type) || hasEnumPayload(program, type);
 }
@@ -124,18 +127,18 @@ inline bool needsDrop(const SemanticUnit& program, TypeId type) {
   if (isInterfaceValue(program, type)) {
     return true;
   }
-  const auto& record = program.types().get(type);
+  const auto& record = program.types().getTypeRecord(type);
   if (record.kind == TypeKind::Array) {
     return !record.dimensions.empty() && needsDrop(program, record.element);
   }
   if (isClassValue(program, type)) {
     if (program.declarations()
-            .get<ClassDeclarationRecord>(record.declaration)
+            .getDefinedRecord<ClassDeclarationRecord>(record.declaration)
             .destructor) {
       return true;
     }
     for (auto member : nominalMembers(program, record)) {
-      const auto& field = program.declarations().get(member);
+      const auto& field = program.declarations().getDefinedRecord(member);
       if (field.getKind() == DeclarationKind::Field &&
           needsDrop(program, field.getType())) {
         return true;
@@ -143,9 +146,10 @@ inline bool needsDrop(const SemanticUnit& program, TypeId type) {
     }
   } else if (hasEnumPayload(program, type)) {
     for (auto member : nominalMembers(program, record)) {
-      for (auto payload : program.declarations()
-                              .get<VariantDeclarationRecord>(member)
-                              .payloadTypes) {
+      for (auto payload :
+           program.declarations()
+               .getDefinedRecord<VariantDeclarationRecord>(member)
+               .payloadTypes) {
         if (needsDrop(program, payload)) {
           return true;
         }
@@ -167,8 +171,8 @@ inline bool isReadOnlyView(const SemanticUnit& program, TypeId source,
   if (source == target) {
     return true;
   }
-  const auto& from = program.types().get(source);
-  const auto& to = program.types().get(target);
+  const auto& from = program.types().getTypeRecord(source);
+  const auto& to = program.types().getTypeRecord(target);
   if (from.kind != to.kind) {
     return false;
   }
@@ -178,29 +182,33 @@ inline bool isReadOnlyView(const SemanticUnit& program, TypeId source,
   if (from.kind != TypeKind::Nominal) {
     return false;
   }
-  const auto& original = program.declarations().get(from.declaration);
-  const auto& viewed = program.declarations().get(to.declaration);
+  const auto& original =
+      program.declarations().getDefinedRecord(from.declaration);
+  const auto& viewed = program.declarations().getDefinedRecord(to.declaration);
   if (original.getKind() != DeclarationKind::Enum ||
-      viewed.getKind() != DeclarationKind::Enum || !original.specialization ||
-      !viewed.specialization ||
-      original.specialization->origin != viewed.specialization->origin ||
-      original.specialization->arguments.size() !=
-          viewed.specialization->arguments.size() ||
+      viewed.getKind() != DeclarationKind::Enum ||
+      !original.getSpecialization() || !viewed.getSpecialization() ||
+      original.getSpecialization()->origin !=
+          viewed.getSpecialization()->origin ||
+      original.getSpecialization()->arguments.size() !=
+          viewed.getSpecialization()->arguments.size() ||
       from.members.size() != to.members.size()) {
     return false;
   }
-  for (size_t index = 0; index < original.specialization->arguments.size();
+  for (size_t index = 0; index < original.getSpecialization()->arguments.size();
        ++index) {
-    if (!isReadOnlyView(program, original.specialization->arguments[index],
-                        viewed.specialization->arguments[index])) {
+    if (!isReadOnlyView(program, original.getSpecialization()->arguments[index],
+                        viewed.getSpecialization()->arguments[index])) {
       return false;
     }
   }
   for (size_t index = 0; index < from.members.size(); ++index) {
-    const auto& left = program.declarations().get<VariantDeclarationRecord>(
-        from.members[index]);
+    const auto& left =
+        program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+            from.members[index]);
     const auto& right =
-        program.declarations().get<VariantDeclarationRecord>(to.members[index]);
+        program.declarations().getDefinedRecord<VariantDeclarationRecord>(
+            to.members[index]);
     if (left.variantTag != right.variantTag ||
         left.payloadTypes.size() != right.payloadTypes.size()) {
       return false;

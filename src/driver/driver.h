@@ -19,8 +19,9 @@
 #include "moon_bundling/moon_import.h"
 #include "moon_bundling/proto_importer.h"
 #include "parsing/parser.h"
+#include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/semantic_unit.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -29,7 +30,7 @@ namespace sun::driver {
 using sun::ast::BlockExprAST;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::SemanticAnalysisState;
+using sun::semantic_analysis::ProgramInterface;
 using sun::semantic_analysis::SemanticAnalyzer;
 
 /**
@@ -94,6 +95,8 @@ class Driver {
   std::string ownBundleHash_;
   // See getStaticInitOrder. Known once the imports have been read.
   uint32_t staticInitOrder_ = 0;
+  /** File-list entrypoints retain their historical module-first initialization. */
+  bool groupModuleInitializers_ = false;
   // See setExternSymbolRenames. Empty for a program build.
   std::map<std::string, std::string> externRenames_;
   // Link names of the program's own C externs that no rename applied to,
@@ -235,7 +238,7 @@ class Driver {
    */
   CompilationOutput runSemanticAnalysis(
       BlockExprAST& blockAst,
-      std::shared_ptr<SemanticAnalysisState> state = nullptr,
+      std::shared_ptr<ProgramInterface> programInterface = nullptr,
       std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
           partial = nullptr);
 
@@ -251,12 +254,12 @@ class Driver {
                              const std::string& filePath);
 
   /**
-   * Generate configured C binding files, then read, parse and merge manifest
+   * Generate configured C binding files, then read and parse manifest
    * sources and protobuf modules. sourceOverrides maps a canonical path to text
    * used instead of the file on disk (an editor's unsaved buffer). Prepared
    * protobuf modules are parsed alongside any schemas named in protoFiles.
    */
-  std::unique_ptr<BlockExprAST> parseAndMergeFiles(
+  std::unique_ptr<BlockExprAST> parseSourceFiles(
       const std::vector<std::string>& sourceFiles,
       const std::vector<std::string>& protoFiles,
       const std::map<std::string, std::string>& sourceOverrides,
@@ -276,14 +279,13 @@ class Driver {
   }
 
   /**
-   * Parse prepared protobuf Sun modules into parsedFiles/canonicalPaths
-   * and register their generated text for diagnostics.
+   * Append prepared protobuf sources as file nodes in the program and register
+   * their generated text for diagnostics.
    */
   void parseSynthesizedProtoModules(
       const std::vector<sun::moon_bundling::SynthesizedProtoModule>&
           protoModules,
-      std::vector<std::unique_ptr<BlockExprAST>>& parsedFiles,
-      std::vector<std::string>& canonicalPaths);
+      BlockExprAST& program);
 
   /** Writes LLVM IR for user-defined code to the supplied stream. */
   void dumpUserDefinedIR(llvm::raw_ostream& OS);
@@ -356,10 +358,11 @@ class Driver {
    */
   struct AnalyzedProgram {
     /**
-     * Retains frontend working data for callers inspecting the analysis
-     * session. Semantic output and editor queries do not depend on this state.
+     * Retains the shared program interface for session inspection. Private
+     * worker state belongs to the analyzer. Semantic output and editor queries
+     * own their records independently of both.
      */
-    std::shared_ptr<SemanticAnalysisState> state;
+    std::shared_ptr<ProgramInterface> programInterface;
     /** Complete semantic output when analysis succeeds; absent after an error.
      */
     std::unique_ptr<const semantic_analysis::program::SemanticUnit> semantic;
@@ -376,7 +379,7 @@ class Driver {
                                 const std::string& filePath = "");
 
   /**
-   * Parse and analyze a set of files (merged like compileFiles) without
+   * Parse and analyze a set of retained source files without
    * generating code. sourceOverrides maps a canonical path to in-memory text
    * used instead of the file on disk.
    */
@@ -446,8 +449,8 @@ class Driver {
 
   /**
    * Compile multiple source files with optional precompiled moon libraries
-   * This is the merged-AST compilation model: all files are parsed and merged
-   * into a single AST before semantic analysis and codegen.
+   * Each file retains its syntax and module fragments in the program AST.
+   * Semantic analysis shares logical module identities across those fragments.
    * @param sourceFiles List of .sun source files to compile
    * @param moonImports Precompiled .moon libraries with optional aliasing
    * @param protoFiles .proto schemas to synthesize into Sun modules

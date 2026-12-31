@@ -55,6 +55,7 @@ std::set<std::string> collectFreeVariables(const ExprAST& expr,
       break;
     }
 
+    case ASTNodeType::SOURCE_FILE:
     case ASTNodeType::BLOCK: {
       const auto& block = static_cast<const BlockExprAST&>(expr);
       auto blockFree = collectFreeVariablesInBlock(block, bound);

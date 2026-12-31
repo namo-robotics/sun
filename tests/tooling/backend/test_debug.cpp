@@ -34,7 +34,11 @@ TEST(Tooling_Backend_Debug, debug_mode_generates_scope_html) {
   driver->setDebugMode(true, debugName);
 
   std::string source = R"(
+    /** Root alias displayed in the global scope. */
+    declare RootScalar = i32;
+    /** Supplies a lexical alias displayed inside the function. */
     function main() i32 {
+      declare LocalScalar = i64;
       return 42;
     }
   )";
@@ -48,6 +52,12 @@ TEST(Tooling_Backend_Debug, debug_mode_generates_scope_html) {
   std::string scopeFile = debugFolder + "/scope_tree.html";
   EXPECT_TRUE(std::filesystem::exists(scopeFile))
       << "Debug file " << scopeFile << " should be created";
+
+  std::ifstream scopeInput(scopeFile);
+  const std::string html((std::istreambuf_iterator<char>(scopeInput)),
+                         std::istreambuf_iterator<char>());
+  EXPECT_NE(html.find("\"RootScalar\": \"i32\""), std::string::npos);
+  EXPECT_NE(html.find("\"LocalScalar\": \"i64\""), std::string::npos);
 
   // Clean up
   if (std::filesystem::exists(debugFolder)) {

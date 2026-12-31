@@ -128,8 +128,8 @@ endif()
 # ------------------------------------------------------------------
 # Generate Protobuf sources (AST serialization + Moon library)
 # ------------------------------------------------------------------
-set(AST_PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/ast)
-set(MOON_PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/moon_bundling)
+set(AST_PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/ast)
+set(MOON_PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/moon_bundling)
 
 # AST proto files
 set(AST_PROTO_FILES
@@ -139,7 +139,7 @@ set(AST_PROTO_FILES
 
 # Bundle and ABI schemas (Moon also imports the AST schemas).
 set(BUNDLE_PROTO_FILES
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/abi/compatibility.proto
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/abi/compatibility.proto
     ${MOON_PROTO_DIR}/moon.proto
 )
 
@@ -177,10 +177,10 @@ foreach(PROTO_FILE ${BUNDLE_PROTO_FILES})
         ARGS --cpp_out=${CMAKE_CURRENT_BINARY_DIR}
              --proto_path=${AST_PROTO_DIR}
              --proto_path=${MOON_PROTO_DIR}
-             --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/include/abi
+             --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src/abi
              ${PROTO_FILE}
         DEPENDS ${PROTO_FILE} ${AST_PROTO_FILES}
-                ${CMAKE_CURRENT_SOURCE_DIR}/include/abi/compatibility.proto
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/abi/compatibility.proto
         COMMENT "Running protoc on ${PROTO_NAME}.proto"
         VERBATIM
     )
@@ -190,7 +190,7 @@ endforeach()
 add_executable(sun_embed_abi_support
     cmake/abi/embed_support.cpp src/abi/support_manifest.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/compatibility.pb.cc)
-target_include_directories(sun_embed_abi_support PRIVATE include ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(sun_embed_abi_support PRIVATE src ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(sun_embed_abi_support PRIVATE protobuf::libprotobuf)
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/sun_abi_support.h
@@ -224,7 +224,7 @@ set(SUN_EXCEPTION_RUNTIME_SOURCES
     src/runtime/exception_personality.cpp
     src/runtime/panic.cpp)
 add_library(sun_exception_runtime STATIC ${SUN_EXCEPTION_RUNTIME_SOURCES})
-target_include_directories(sun_exception_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sun_exception_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Native propagation must unwind through sun_eh_raise even without C++ exceptions.
 # Darwin Clang otherwise omits the runtime's unwind tables in optimized builds.
 # This archive is embedded and linked by the consumer's toolchain. Keep native
@@ -237,7 +237,7 @@ set_target_properties(sun_exception_runtime PROPERTIES
 # Compiler-side JIT support is separate from the runtime linked into Sun programs.
 add_library(sun_jit_support STATIC src/driver/jit/unwind_registration.cpp
     src/driver/jit/exception_storage.cpp src/driver/jit/exception_sources.cpp)
-target_include_directories(sun_jit_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sun_jit_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sun_jit_support PUBLIC LLVM PRIVATE ${CMAKE_DL_LIBS})
 set_target_properties(sun_jit_support PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -256,7 +256,7 @@ add_library(sun_lib ${PROTO_SRCS} ${SUN_COMPILER_SOURCES})
 
 # Build the token automaton once instead of rebuilding it in every compiler process.
 add_executable(sun_token_table_generator scripts/generate_token_table.cpp)
-target_include_directories(sun_token_table_generator PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(sun_token_table_generator PRIVATE ${CMAKE_SOURCE_DIR}/src)
 set(TOKEN_TABLE ${CMAKE_BINARY_DIR}/generated/token_table.inc)
 add_custom_command(
     OUTPUT ${TOKEN_TABLE}
@@ -268,14 +268,11 @@ add_custom_command(
 add_custom_target(token_table DEPENDS ${TOKEN_TABLE})
 add_dependencies(sun_lib token_table)
 
-# Public headers go in include/SunCompiler/ or include/
+# Compiler headers live beside their implementations; dependent targets share this root.
 target_include_directories(sun_lib
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>  # For generated proto headers
-        $<INSTALL_INTERFACE:include>  # For potential installation later
-    PRIVATE
-        src  # If you have private headers in src/
 )
 
 target_include_directories(sun_lib SYSTEM PRIVATE ${SUN_LIBCLANG_INCLUDE_DIR})
@@ -338,23 +335,23 @@ target_include_directories(sun_lib SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 # Precompile the common headers (each TU otherwise parses ~330k preprocessed
 # lines of AST + LLVM headers; measured ~2x per-file compile speedup)
 target_precompile_headers(sun_lib PRIVATE
-    include/ast.h
-    include/codegen/codegen.h
-    include/codegen/codegen_state.h
-    include/codegen/codegen_visitor.h
-    include/parsing/parser.h
-    include/codegen/support/scalar_ops.h
-    include/codegen/storage_access.h
-    include/codegen/scopes/scope_manager.h
-    include/codegen/classes/class_generator.h
-    include/codegen/enums/enum_generator.h
-    include/codegen/functions/function_generator.h
-    include/codegen/functions/function_registry.h
-    include/codegen/variables/variable_generator.h
-    include/codegen/loops/loop_generator.h
-    include/codegen/exceptions/exception_generator.h
-    include/codegen/intrinsics/intrinsics.h
-    include/codegen/intrinsics/intrinsics_generator.h
+    src/ast.h
+    src/codegen/codegen.h
+    src/codegen/codegen_state.h
+    src/codegen/codegen_visitor.h
+    src/parsing/parser.h
+    src/codegen/support/scalar_ops.h
+    src/codegen/storage_access.h
+    src/codegen/scopes/scope_manager.h
+    src/codegen/classes/class_generator.h
+    src/codegen/enums/enum_generator.h
+    src/codegen/functions/function_generator.h
+    src/codegen/functions/function_registry.h
+    src/codegen/variables/variable_generator.h
+    src/codegen/loops/loop_generator.h
+    src/codegen/exceptions/exception_generator.h
+    src/codegen/intrinsics/intrinsics.h
+    src/codegen/intrinsics/intrinsics_generator.h
 )
 # This file must include LLVM Mach-O headers before Protobuf introduces Apple
 # Mach macros. The shared precompiled header would reverse that order.

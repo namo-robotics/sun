@@ -15,14 +15,13 @@
 
 #include "ast/type_annotation.h"
 #include "ast/type_constraint.h"
-#include "semantic_analysis/constants/constant_evaluator.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/lexical_scope.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
-#include "semantic_analysis/semantic_scope.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
 #include "support/error.h"
@@ -220,8 +219,10 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
       }
       if (changed) {
         // Re-instantiate the generic with substituted type args
-        if (auto* info = generics_.lookupGenericClassOf(*ct)) {
-          return generics_.instantiateGenericClass(*info, newArgs);
+        if (const auto templateDeclaration =
+                specializer_.lookupGenericClassOf(sema_, *ct)) {
+          return specializer_.instantiateGenericClass(
+              sema_, templateDeclaration, newArgs);
         }
         logAndThrowError("Cannot resolve generic class for '" +
                          ct->getDisplayName() + "'");
@@ -247,12 +248,13 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        auto* info = ctx_.lookupGenericInterface(
-            it->sourceDeclaration(ctx_.state().declarationRegistry));
-        if (!info) {
+        const auto templateDeclaration = ctx_.lookupGenericInterface(
+            it->sourceDeclaration(ctx_.declarationRegistry()));
+        if (!templateDeclaration) {
           logAndThrowError("Selected generic interface is not registered");
         }
-        return generics_.instantiateGenericInterface(*info, newArgs);
+        return specializer_.instantiateGenericInterface(
+            sema_, templateDeclaration, newArgs);
       }
     }
     return type;
@@ -274,12 +276,13 @@ TypePtr TypeResolver::substituteTypeParameters(TypePtr type) {
         }
       }
       if (changed) {
-        auto* info = ctx_.lookupGenericEnum(
-            et->sourceDeclaration(ctx_.state().declarationRegistry));
-        if (!info) {
+        const auto templateDeclaration = ctx_.lookupGenericEnum(
+            et->sourceDeclaration(ctx_.declarationRegistry()));
+        if (!templateDeclaration) {
           logAndThrowError("Selected generic enum is not registered");
         }
-        return generics_.instantiateGenericEnum(*info, newArgs);
+        return specializer_.instantiateGenericEnum(sema_, templateDeclaration,
+                                                   newArgs);
       }
     }
     return type;
@@ -327,14 +330,17 @@ size_t TypeResolver::resolveArrayDimension(
   };
 
   // A global may be used before the line that declares it
-  VariableInfo* info = nullptr;
+  const VariableInfo* info = nullptr;
   if (auto dot = name.rfind('.'); dot != std::string::npos) {
-    sema_.declarations().ensureModuleGlobalAnalyzed(name.substr(0, dot),
-                                                    name.substr(dot + 1));
-    info = ctx_.lookupQualifiedVariable(name);
+    const auto modulePath = name.substr(0, dot);
+    const QualifiedName qualifiedName(splitModulePath(modulePath),
+                                       name.substr(dot + 1));
+    sema_.declarations().ensureModuleGlobalAnalyzed(modulePath,
+                                                    qualifiedName.baseName);
+    info = ctx_.lookupQualifiedVariable(qualifiedName);
   } else {
     sema_.declarations().ensureGlobalAnalyzed(name);
-    info = ctx_.currentScope().lookupVariable(name);
+    info = ctx_.lookupVariable(name);
   }
   if (!info) {
     reject("is not the name of a constant that is visible here");
@@ -350,19 +356,17 @@ size_t TypeResolver::resolveArrayDimension(
 
   using sun::semantic_analysis::constants::GlobalInitKind;
   const auto& declarations = ctx_.declarationRegistry();
-  const auto* declaration = findVariableNode(declarations, info->declarationId);
+  const auto* declaration =
+      findVariableNode(ctx_.programInterface(), info->declarationId);
   if (!declaration) {
     reject(
         "must be known at compile time, but the compiler has no value for '" +
         name + "'");
   }
   const auto& constant = *declaration;
-  const auto* decision = ctx_.expressionFacts().globalInitializer(constant);
+  const auto* decision = ctx_.programInterface().getGlobalInitializer(constant);
   if (!decision) {
-    decision =
-        &constants::ConstantEvaluator(declarations, ctx_.expressionFacts(),
-                                      ctx_.state().prototypes)
-             .evaluateGlobalInitializer(constant);
+    decision = &sema_.evaluateDeclarationConstant(constant);
   }
   if (decision->kind != GlobalInitKind::Image || !decision->value) {
     reject("must be known at compile time, but '" + name +
@@ -397,22 +401,25 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.state().declarationRegistry.getSourceKind(id);
+    auto kind = ctx_.programInterface().declarationRegistry.getSourceKind(id);
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
-        auto* info = ctx_.lookupGenericClass(id);
-        if (info) {
-          return generics_.instantiateGenericClass(*info, arguments);
+        const auto templateDeclaration = ctx_.lookupGenericClass(id);
+        if (templateDeclaration) {
+          return specializer_.instantiateGenericClass(
+              sema_, templateDeclaration, arguments);
         }
       } else if (kind == DeclarationKind::Interface) {
-        auto* info = ctx_.lookupGenericInterface(id);
-        if (info) {
-          return generics_.instantiateGenericInterface(*info, arguments);
+        const auto templateDeclaration = ctx_.lookupGenericInterface(id);
+        if (templateDeclaration) {
+          return specializer_.instantiateGenericInterface(
+              sema_, templateDeclaration, arguments);
         }
       } else if (kind == DeclarationKind::Enum) {
-        auto* info = ctx_.lookupGenericEnum(id);
-        if (info) {
-          return generics_.instantiateGenericEnum(*info, arguments);
+        const auto templateDeclaration = ctx_.lookupGenericEnum(id);
+        if (templateDeclaration) {
+          return specializer_.instantiateGenericEnum(sema_, templateDeclaration,
+                                                     arguments);
         }
       }
       logAndThrowError("Imported generic type has no registered template",
@@ -627,7 +634,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
       typeArgs.push_back(argType);
     }
 
-    // Resolve the base name through using imports
+    // Resolve the base name through using statements
     sun::semantic_analysis::QualifiedName resolved =
         ctx_.resolveNameWithUsings(annot.baseName);
 
@@ -640,17 +647,19 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
                                  : resolved.baseName;
     // Generic enum (e.g., Option<i32>) — checked first to avoid the noisy
     // unknown-class/interface fallthrough below
-    if (auto* info = ctx_.lookupGenericEnum(lookupName)) {
-      auto specializedEnum = generics_.instantiateGenericEnum(*info, typeArgs);
+    if (const auto templateDeclaration = ctx_.lookupGenericEnum(lookupName)) {
+      auto specializedEnum = specializer_.instantiateGenericEnum(
+          sema_, templateDeclaration, typeArgs);
       if (specializedEnum) {
         return specializedEnum;
       }
     }
 
     // Generic interface (e.g., IIterator<i32, Range>)
-    if (auto* info = ctx_.lookupGenericInterface(lookupName)) {
-      auto specializedInterface =
-          generics_.instantiateGenericInterface(*info, typeArgs);
+    if (const auto templateDeclaration =
+            ctx_.lookupGenericInterface(lookupName)) {
+      auto specializedInterface = specializer_.instantiateGenericInterface(
+          sema_, templateDeclaration, typeArgs);
       if (specializedInterface) {
         return specializedInterface;
       }
@@ -660,7 +669,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // rather than from inside the instantiation helper.
     if (ctx_.lookupGenericClass(lookupName)) {
       auto specializedClass =
-          generics_.instantiateGenericClass(lookupName, typeArgs);
+          specializer_.instantiateGenericClass(sema_, lookupName, typeArgs);
       if (specializedClass) {
         return specializedClass;
       }
@@ -673,7 +682,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
                      annotationLocation(annot.span, ctx_.currentLocation()));
   }
 
-  // Resolve the base name through using imports. A dotted name keeps its
+  // Resolve the base name through using statements. A dotted name keeps its
   // module path, so the lookups below can find the symbol inside that module
   // (the generic branch above does the same).
   sun::semantic_analysis::QualifiedName resolved =
@@ -683,7 +692,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
                                       : resolved.baseName;
 
   // Check for type aliases (lexically scoped)
-  auto aliasType = ctx_.findTypeAlias(lookupName);
+  auto aliasType = sema_.declarations().resolveTypeAlias(lookupName);
   if (aliasType) {
     return aliasType;
   }
@@ -691,20 +700,23 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
   // Check for user-defined class types
   auto classType = ctx_.lookupClass(lookupName);
   if (classType) {
+    if (!ctx_.isCollectingDeclarations()) {
+      sema_.declarations().resolvePendingDeclaration(
+          classType->getDeclarationId());
+    }
     return classType;
   }
 
   // Check for generic class definitions (used as type parameter in nested
   // generics)
-  auto* genericInfo = ctx_.lookupGenericClass(lookupName);
-  if (genericInfo) {
+  const auto templateDeclaration = ctx_.lookupGenericClass(lookupName);
+  if (templateDeclaration) {
     // This is a reference to a generic class without type arguments
     // Return a type parameter type (this should really be an error in most
     // contexts)
     return Types::TypeParameter(
-        annot.baseName, {},
-        ctx_.declarationRegistry().getDeclarationId(*(genericInfo->AST)),
-        ctx_.state().declarationRegistry.getSessionIdentity());
+        annot.baseName, {}, templateDeclaration,
+        ctx_.programInterface().declarationRegistry.getSessionIdentity());
   }
 
   // Check for user-defined interface types
@@ -762,12 +774,13 @@ TypePtr TypeResolver::createConstView(TypePtr type) {
     if (!changed) {
       return type;
     }
-    auto* info = ctx_.lookupGenericEnum(
-        enumType->sourceDeclaration(ctx_.state().declarationRegistry));
-    if (!info) {
+    const auto templateDeclaration = ctx_.lookupGenericEnum(
+        enumType->sourceDeclaration(ctx_.declarationRegistry()));
+    if (!templateDeclaration) {
       logAndThrowError("Selected generic enum is not registered");
     }
-    return generics_.instantiateGenericEnum(*info, args);
+    return specializer_.instantiateGenericEnum(sema_, templateDeclaration,
+                                               args);
   }
   return type;
 }

@@ -1,3 +1,4 @@
+#include "../support/analysis_construction.h"
 /** Checks return diagnostics before any LLVM code is generated. */
 #include <gtest/gtest.h>
 
@@ -8,7 +9,7 @@
 
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/semantic_analysis_state.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -20,10 +21,9 @@ void analyzeReturns(const std::string& source) {
   sun::parsing::Parser parser(input);
   auto tree = parser.parseString(source);
   sun::parsing::LoweringPass().run(*tree);
-  auto results =
-      std::make_shared<sun::semantic_analysis::SemanticAnalysisState>();
+  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
-  analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  sun::test::analyzeAndBuild(analyzer, *tree, std::string(64, 'f'));
 }
 
 /** Require a missing-value diagnostic at the bare return's source location. */

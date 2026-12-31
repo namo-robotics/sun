@@ -7,7 +7,7 @@ class BlockExprAST;
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-class SemanticContext;
+class AnalysisContext;
 }
 
 #include <string>
@@ -23,7 +23,7 @@ namespace sun::moon_bundling {
  */
 std::vector<moon::ModuleMetadata> prepareLibraryMetadata(
     const sun::ast::BlockExprAST& program,
-    sun::semantic_analysis::SemanticContext& context,
+    sun::semantic_analysis::AnalysisContext& context,
     const sun::semantic_analysis::program::SemanticUnit& semantic,
     const std::string& bundleHash);
 

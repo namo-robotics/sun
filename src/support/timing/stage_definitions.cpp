@@ -92,6 +92,74 @@ constinit const StageDefinition SemanticAnalysis =
         "semantic analysis", Category::Compiler,
         "Resolves names and types and checks program semantics.");
 
+constinit const StageDefinition SemanticImportMoonLibraries =
+    detail::DefinitionFactory::make("semantic import Moon libraries",
+                                    Category::Compiler,
+                                    "Registers and completes Moon library "
+                                    "declarations on the serial frontend "
+                                    "path.");
+
+constinit const StageDefinition SemanticRegisterDeclarations =
+    detail::DefinitionFactory::make(
+        "semantic register declarations", Category::Compiler,
+        "Assigns source identities and names and registers globals, types, and "
+        "templates in their scopes.");
+
+constinit const StageDefinition SemanticBindUsingStatements =
+    detail::DefinitionFactory::make(
+        "semantic bind using statements", Category::Compiler,
+        "Binds using statements in registered module scopes "
+        "before contract resolution.");
+
+constinit const StageDefinition SemanticMergePartialClasses =
+    detail::DefinitionFactory::make("semantic merge partial classes",
+                                    Category::Compiler,
+                                    "Merges partial-class methods into primary "
+                                    "definitions before contract resolution.");
+
+constinit const StageDefinition SemanticCollectDeclarations =
+    detail::DefinitionFactory::make("semantic collect declarations",
+                                    Category::Compiler,
+                                    "Resolves available declaration types and "
+                                    "queues pending declarations.");
+
+constinit const StageDefinition SemanticEvaluateConstants =
+    detail::DefinitionFactory::make("semantic evaluate constants",
+                                    Category::Compiler,
+                                    "Completes pending declarations and "
+                                    "evaluates global initializers and validates "
+                                    "their startup order.");
+
+constinit const StageDefinition SemanticAnalyzePrerequisiteBodies =
+    detail::DefinitionFactory::make("semantic analyze prerequisite bodies",
+                                    Category::Compiler,
+                                    "Checks only bodies requested by "
+                                    "declaration-time constant evaluation.");
+
+constinit const StageDefinition SemanticAnalyzeBodies =
+    detail::DefinitionFactory::make(
+        "semantic analyze bodies", Category::Compiler,
+        "Checks source bodies and runtime initializers and drains "
+        "specialization bodies.");
+
+constinit const StageDefinition SemanticAnalyzeSpecializationBodies =
+    detail::DefinitionFactory::make(
+        "semantic analyze specialization bodies", Category::Compiler,
+        "Drains prepared specialization bodies, including recursively "
+        "discovered requests.");
+
+constinit const StageDefinition SemanticCheckLibraryAssertions =
+    detail::DefinitionFactory::make("semantic check library assertions",
+                                    Category::Compiler,
+                                    "Checks Moon library target assertions "
+                                    "before publishing semantic output.");
+
+constinit const StageDefinition SemanticFinishAnalysis =
+    detail::DefinitionFactory::make(
+        "semantic finish analysis", Category::Compiler,
+        "Finalizes persistent identities and "
+        "returns checked results for construction.");
+
 constinit const StageDefinition BorrowCheck = detail::DefinitionFactory::make(
     "borrow checking", Category::Compiler,
     "Checks ownership, borrowing, and reference lifetimes.");
@@ -351,6 +419,17 @@ std::span<const StageDefinition* const> stageDefinitions() {
       &Lowering,
       &MoonImports,
       &SemanticAnalysis,
+      &SemanticImportMoonLibraries,
+      &SemanticRegisterDeclarations,
+      &SemanticBindUsingStatements,
+      &SemanticMergePartialClasses,
+      &SemanticCollectDeclarations,
+      &SemanticEvaluateConstants,
+      &SemanticAnalyzePrerequisiteBodies,
+      &SemanticAnalyzeBodies,
+      &SemanticAnalyzeSpecializationBodies,
+      &SemanticCheckLibraryAssertions,
+      &SemanticFinishAnalysis,
       &BorrowCheck,
       &BorrowCheckSetup,
       &IRGeneration,

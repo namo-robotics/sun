@@ -1,7 +1,7 @@
 # Compiler API Reference generation
 
 The reference is generated from compiler declarations and documentation comments
-in `include/` and `src/`. Edit those files to change reference content. Generated
+in `src/`. Edit those files to change reference content. Generated
 MDX and Doxygen XML are ignored by Git. The generated section uses Nextra's
 navigation, theme, and search; the Architecture pages remain a separate overview.
 
@@ -83,7 +83,7 @@ Methods and fields stay with their owning types. These indexes expose declaratio
 without filling the sidebar with hundreds of entries.
 
 Compiler namespaces follow the directory of their declaring header: for example,
-`include/parsing/` uses `sun::parsing`. Implementations keep that namespace even
+`src/parsing/` uses `sun::parsing`. Implementations keep that namespace even
 when their source files are split into deeper directories. Compiler AST types use
 `sun::ast`; generated protobuf AST types use `sun::proto::ast` and are excluded
 from the reference.

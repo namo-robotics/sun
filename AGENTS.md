@@ -23,10 +23,36 @@ A file for guiding coding agents.
 
 - Errors: `logError()` / `logAndThrowError()` for compilation errors.
 
+## Analysis and Semantic Output Boundary
+
+- The driver owns the phase sequence: run semantic analysis, obtain explicit
+  checked results, then invoke `SemanticUnitBuilder` to construct a `SemanticUnit`.
+  Apply this sequence per logical module; do not require a whole-program barrier
+  between module analysis and module construction.
+- Analysis owns resolving and publishing declaration records, types, lifetime
+  requirements, captures, overload selections, and conversion decisions.
+- The builder consumes checked results and retains independent output copies. It
+  must not resolve source names or annotations, prepare missing declarations,
+  modify shared declaration contracts, or invoke analysis.
+- The builder input is a read-only `ProgramAnalysisResult`, never a mutable
+  `AnalysisContext`. `SemanticAnalyzer` must neither own nor call a builder.
+  Retain explicit checking decisions, not deferred builder callbacks.
+- Declaration preparation belongs to analysis, including named functions,
+  intrinsics, lambdas, nominal types, variables, bindings, and generated storage.
+  Construction adds body operations, source mappings, and export environments to
+  private output records. Missing analysis data is an error, not permission to
+  resolve or prepare it in the builder.
+- Constant evaluation consumes checked ASTs and analysis facts. Checking a
+  prerequisite body must not require constructing semantic output.
+
 ## Naming Conventions
 
 - Use names that describe their purpose or contents, including private helpers and variables. Method names should typically start with a verb; prefer `getDeclarationRecord()` over `get()`. Avoid unnecessary abbreviations; preserve names required by external interfaces.
 - Boolean methods should start with `is`, `has`, `can`, or a similar predicate.
+
+## Class Member Order
+
+- In semantic analysis, order class members: public fields, private fields, public methods, then private methods.
 
 ## Code Comments (all code, including .sun files)
 

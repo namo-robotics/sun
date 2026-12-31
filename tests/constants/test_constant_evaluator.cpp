@@ -48,12 +48,13 @@ ConstantValue comparisonValue(
     const sun::semantic_analysis::program::SemanticUnit& program,
     const sun::semantic_analysis::program::ConstantEvalResult& value) {
   using namespace sun::semantic_analysis::program;
-  const auto* type = &program.types().get(value.type);
+  using sun::semantic_analysis::EnumDeclarationRecord;
+  const auto* type = &program.types().getTypeRecord(value.type);
   if (type->kind == TypeKind::Nominal) {
-    type =
-        &program.types().get(program.declarations()
-                                 .get<EnumDeclarationRecord>(type->declaration)
-                                 .underlyingType);
+    type = &program.types().getTypeRecord(
+        program.declarations()
+            .getDefinedRecord<EnumDeclarationRecord>(type->declaration)
+            .underlyingType);
   }
   if (value.kind == ConstantEvalResultKind::Integer) {
     const auto width = type->kind == TypeKind::Bool   ? 1
@@ -96,7 +97,8 @@ GlobalInitRecord decideGlobal(const std::string& source,
   }
   const auto& program = *analysis.semantic;
   for (const auto& initializer : program.initializationOrder()) {
-    if (program.declarations().get(initializer.declaration).name != name) {
+    if (program.declarations().getDefinedRecord(initializer.declaration).name !=
+        name) {
       continue;
     }
     decision.isConst = initializer.isConst;

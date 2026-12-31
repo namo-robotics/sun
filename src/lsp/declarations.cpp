@@ -31,7 +31,7 @@
 #include "ast/variable_reference_ast.h"
 #include "lsp/name_ranges.h"
 #include "lsp/semantic_queries.h"
-#include "semantic_analysis/program/declarations/declaration_kind.h"
+#include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/ids.h"
 #include "semantic_analysis/program/source.h"
 #include "semantic_analysis/program/type.h"
@@ -107,13 +107,10 @@ bool NodeFinder::visit(const ExprAST& node) {
     return false;
   }
   const SourceLocation& loc = node.getLocation();
-  // A merged module keeps its first declaration's location, but its children
-  // can come from other files or later declarations in the same file.
-  bool isModule = node.getType() == ASTNodeType::MODULE;
   bool matchesFile = isDocumentFile(loc);
   bool hasSpan =
       matchesFile && loc.endOffset.has_value() && spanContains(loc, offset_);
-  if (!isModule && (!matchesFile || (loc.endOffset && !hasSpan))) {
+  if (!matchesFile || (loc.endOffset && !hasSpan)) {
     return false;
   }
   if (hasSpan) {
@@ -246,6 +243,7 @@ std::string storedDoc(const ExprAST& node) {
 void forEachDeclaration(const ExprAST& node,
                         const std::function<void(const ExprAST&)>& fn) {
   switch (node.getType()) {
+    case ASTNodeType::SOURCE_FILE:
     case ASTNodeType::BLOCK:
     case ASTNodeType::MODULE:
     case ASTNodeType::MOON_SCOPE:
@@ -311,7 +309,8 @@ const ExprAST* findDeclaration(const BlockExprAST& program,
     if (const auto* module = dynamic_cast<const sun::ast::ModuleAST*>(&node)) {
       path += module->getName() + ".";
     }
-    if (node.getType() == ASTNodeType::BLOCK ||
+    if (node.getType() == ASTNodeType::SOURCE_FILE ||
+        node.getType() == ASTNodeType::BLOCK ||
         node.getType() == ASTNodeType::MODULE ||
         node.getType() == ASTNodeType::MOON_SCOPE) {
       forEachChild(node, [&](const ExprAST& child) { visit(child, path); });
@@ -331,8 +330,8 @@ std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
   if (!record) {
     return std::nullopt;
   }
-  if (record->getKind() == semantic::DeclarationKind::Field ||
-      record->getKind() == semantic::DeclarationKind::Variant) {
+  if (record->getKind() == sun::semantic_analysis::DeclarationKind::Field ||
+      record->getKind() == sun::semantic_analysis::DeclarationKind::Variant) {
     auto owner = semanticDeclaration(program, queries, record->owner);
     if (owner && owner->node) {
       if (auto member = findMember(*owner->node, record->name)) {
@@ -340,9 +339,9 @@ std::optional<Declaration> semanticDeclaration(const BlockExprAST& program,
       }
     }
   }
-  if (record->specialization) {
-    if (auto original = semanticDeclaration(program, queries,
-                                            record->specialization->origin)) {
+  if (record->getSpecialization()) {
+    if (auto original = semanticDeclaration(
+            program, queries, record->getSpecialization()->origin)) {
       return original;
     }
   }
@@ -428,7 +427,8 @@ std::optional<Declaration> findLocalDeclaration(
   int offset = node.getLocation().offset;
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
     const ExprAST& ancestor = **it;
-    if (ancestor.getType() == ASTNodeType::BLOCK) {
+    if (ancestor.getType() == ASTNodeType::SOURCE_FILE ||
+        ancestor.getType() == ASTNodeType::BLOCK) {
       const ExprAST* latest = nullptr;
       for (const auto& stmt :
            static_cast<const BlockExprAST&>(ancestor).getBody()) {

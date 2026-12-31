@@ -422,7 +422,7 @@ TEST(Classes_Generic_Scoping,
 // ============================================================================
 
 TEST(Classes_Generic_Errors, error_on_generic_type_not_in_scope) {
-  // Nothing imports std, so Vec is not visible where the return type is
+  // No using statement exposes std, so Vec is not visible where the return type is
   // written. The error must be the one at that annotation, not a failure
   // surfacing later from a body analyzed against half-registered declarations.
   EXPECT_SUN_ERROR_WITH_MESSAGE(sun::driver::compileFileWithStdlib(
@@ -436,7 +436,7 @@ TEST(Classes_Generic_Errors, error_on_generic_type_not_in_scope) {
 // Bodies always saw a file-level import. The declaration pre-pass resolves
 // class fields and function signatures before bodies, and merged compilation
 // places every file-level `using` after the modules, so the pre-pass has to
-// bind imports before it resolves anything (issue #198).
+// bind using statements before it resolves anything (issue #198).
 // ============================================================================
 
 TEST(Classes_Generic_Scoping,

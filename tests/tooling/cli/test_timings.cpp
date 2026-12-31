@@ -154,7 +154,13 @@ TEST_F(Tooling_Cli_Timings, executable_backend) {
   for (const auto* name :
        {"machine code generation", "object file flush", "object file reading",
         "exception source indexing", "object file rewriting",
-        "native linker execution", "compiler cleanup"}) {
+        "native linker execution", "compiler cleanup", "semantic analysis",
+        "semantic import Moon libraries", "semantic register declarations",
+        "semantic bind using statements", "semantic merge partial classes",
+        "semantic collect declarations", "semantic evaluate constants",
+        "semantic check library assertions", "semantic analyze bodies",
+        "semantic analyze specialization bodies",
+        "semantic finish analysis"}) {
     EXPECT_TRUE(names.contains(name)) << name;
   }
 }

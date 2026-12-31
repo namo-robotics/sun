@@ -135,6 +135,7 @@ void AstDotGenerator::visitChildren(const ExprAST* node, int parentId) {
   };
 
   switch (node->getType()) {
+    case ASTNodeType::SOURCE_FILE:
     case ASTNodeType::BLOCK: {
       const auto* block = static_cast<const sun::ast::BlockExprAST*>(node);
       for (const auto& expr : block->getBody()) {

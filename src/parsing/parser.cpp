@@ -25,6 +25,7 @@
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
 #include "ast/block_expr_ast.h"
+#include "ast/source_file_ast.h"
 #include "ast/bool_literal_ast.h"
 #include "ast/break_ast.h"
 #include "ast/call_expr_ast.h"
@@ -2559,7 +2560,7 @@ unique_ptr<BlockExprAST> Parser::parseProgram() {
   }
 
   return finishNode(
-      std::make_unique<BlockExprAST>(std::move(body), BlockKind::Module),
+      std::make_unique<sun::ast::SourceFileAST>(std::move(body)),
       start);
 }
 

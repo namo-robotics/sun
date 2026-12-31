@@ -1,0 +1,225 @@
+/** @file Reads completed callable signatures and retains only unfinished
+ * inputs.
+ */
+
+#include "semantic_analysis/declarations/records/callable_declaration_record.h"
+#include "semantic_analysis/program_interface.h"
+
+/** Resolves callable construction without retaining completed signature copies.
+ */
+namespace sun::semantic_analysis {
+/** Implementation details for canonical callable reads. */
+namespace {
+/** Reject a changed or missing type when checking a prepared signature. */
+void requireSameType(const sun::types::TypePtr& expected,
+                     const sun::types::TypePtr& actual) {
+  if (!expected || !actual || !expected->equals(*actual)) {
+    logAndThrowError("Cannot change a prepared callable signature");
+  }
+}
+
+/** Require repeated preparation to preserve an already published type list.
+ * For example, checking a function body cannot change its parameter types.
+ * @param expected Previously prepared types.
+ * @param actual Types recomputed by a later checker.
+ */
+void requireSameTypes(const std::vector<sun::types::TypePtr>& expected,
+                      const std::vector<sun::types::TypePtr>& actual) {
+  if (expected.size() != actual.size()) {
+    logAndThrowError("Cannot change a prepared callable signature");
+  }
+  for (size_t i = 0; i < expected.size(); ++i) {
+    requireSameType(expected[i], actual[i]);
+  }
+}
+}  // namespace
+
+bool ProgramInterface::isCallablePrepared(DeclarationId id) const {
+  if (!id) {
+    return false;
+  }
+  const auto& record =
+      declarationRegistry.getDeclarationRecord<CallableDeclarationRecord>(id);
+  if (declarationRegistry.getDeclarationState(id) == DeclarationState::Failed) {
+    logAndThrowError("Callable declaration previously failed");
+  }
+  if (record.type) {
+    declarationRegistry.getDeclaredRecord(id);
+  }
+  return bool(record.type);
+}
+
+const CallableAnalysisState& ProgramInterface::getPendingCallableInputs(
+    DeclarationId id) const {
+  static const CallableAnalysisState empty;
+  const auto found = pendingCallables.find(id);
+  return found == pendingCallables.end() ? empty : found->second;
+}
+
+CallableAnalysisState& ProgramInterface::getPendingCallableInputs(
+    DeclarationId id) {
+  if (!id) {
+    logAndThrowError("Callable inputs require a reserved declaration");
+  }
+  return pendingCallables[id];
+}
+
+std::vector<sun::types::TypePtr> ProgramInterface::getCallableParamTypes(
+    DeclarationId id) const {
+  if (!isCallablePrepared(id)) {
+    return getPendingCallableInputs(id).parameters.value_or(
+        std::vector<sun::types::TypePtr>{});
+  }
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+  const auto& signature = types->getTypeRecord(record.type);
+  std::vector<sun::types::TypePtr> result;
+  for (size_t i = 0;
+       i < signature.parameters.size() && i < record.fixedParameterCount; ++i) {
+    result.push_back(types->getFrontendType(
+        signature.parameters[i], i < record.lifetimes.parameters.size()
+                                     ? record.lifetimes.parameters[i]
+                                     : LifetimeContract{}));
+  }
+  return result;
+}
+
+bool ProgramInterface::hasCallableParamTypes(DeclarationId id) const {
+  return isCallablePrepared(id) ||
+         getPendingCallableInputs(id).parameters.has_value();
+}
+
+void ProgramInterface::setCallableParamTypes(
+    DeclarationId id, std::vector<sun::types::TypePtr> types) {
+  if (isCallablePrepared(id)) {
+    requireSameTypes(getCallableParamTypes(id), types);
+  } else {
+    getPendingCallableInputs(id).parameters = std::move(types);
+  }
+}
+
+sun::types::TypePtr ProgramInterface::getCallableReturnType(
+    DeclarationId id) const {
+  if (!isCallablePrepared(id)) {
+    return getPendingCallableInputs(id).result;
+  }
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+  return types->getFrontendType(types->getTypeRecord(record.type).result,
+                                record.lifetimes.results.empty()
+                                    ? LifetimeContract{}
+                                    : record.lifetimes.results.front());
+}
+
+bool ProgramInterface::hasCallableReturnType(DeclarationId id) const {
+  return isCallablePrepared(id) || bool(getPendingCallableInputs(id).result);
+}
+
+void ProgramInterface::setCallableReturnType(DeclarationId id,
+                                             sun::types::TypePtr type) {
+  if (isCallablePrepared(id)) {
+    requireSameType(getCallableReturnType(id), type);
+  } else {
+    getPendingCallableInputs(id).result = std::move(type);
+  }
+}
+
+std::vector<sun::types::TypePtr> ProgramInterface::getCallableVariadicTypes(
+    DeclarationId id) const {
+  if (!isCallablePrepared(id)) {
+    return getPendingCallableInputs(id).pack.value_or(
+        std::vector<sun::types::TypePtr>{});
+  }
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+  if (!record.variadicParameter) {
+    return {};
+  }
+  const auto& signature = types->getTypeRecord(record.type);
+  std::vector<sun::types::TypePtr> result;
+  for (size_t i = record.fixedParameterCount; i < signature.parameters.size();
+       ++i) {
+    result.push_back(types->getFrontendType(
+        signature.parameters[i], i < record.lifetimes.parameters.size()
+                                     ? record.lifetimes.parameters[i]
+                                     : LifetimeContract{}));
+  }
+  return result;
+}
+
+bool ProgramInterface::hasCallableVariadicTypes(DeclarationId id) const {
+  if (isCallablePrepared(id)) {
+    const auto& record =
+        declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+    return bool(record.variadicParameter);
+  }
+  return getPendingCallableInputs(id).pack.has_value();
+}
+
+void ProgramInterface::setCallableVariadicTypes(
+    DeclarationId id, std::vector<sun::types::TypePtr> types) {
+  if (isCallablePrepared(id)) {
+    requireSameTypes(getCallableVariadicTypes(id), types);
+  } else {
+    getPendingCallableInputs(id).pack = std::move(types);
+  }
+}
+
+std::vector<Capture> ProgramInterface::getCallableCaptures(
+    DeclarationId id) const {
+  if (!isCallablePrepared(id)) {
+    return getPendingCallableInputs(id).captures;
+  }
+  const auto& record =
+      declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
+  std::vector<Capture> result;
+  for (const auto& capture : record.captures) {
+    using program::CaptureMode;
+    const bool borrowed = capture.mode == CaptureMode::Borrow ||
+                          capture.mode == CaptureMode::BorrowMutable;
+    const auto type =
+        borrowed ? types->getTypeRecord(capture.type).element : capture.type;
+    result.push_back(
+        {declarationRegistry.getDeclarationRecord(capture.declaration).name,
+         types->getFrontendType(type),
+         borrowed                            ? CaptureKind::Borrow
+         : capture.mode == CaptureMode::Move ? CaptureKind::Owned
+                                             : CaptureKind::ByValue,
+         capture.isConst, capture.declaration});
+  }
+  return result;
+}
+
+void ProgramInterface::setCallableCaptures(
+    DeclarationId id, const std::vector<Capture>& captures) {
+  if (!isCallablePrepared(id)) {
+    getPendingCallableInputs(id).captures = captures;
+    return;
+  }
+  const auto prepared = getCallableCaptures(id);
+  if (prepared.size() != captures.size()) {
+    logAndThrowError("Cannot change a prepared callable environment");
+  }
+  for (size_t i = 0; i < prepared.size(); ++i) {
+    if (prepared[i].declarationId != captures[i].declarationId ||
+        prepared[i].kind != captures[i].kind ||
+        prepared[i].isConst != captures[i].isConst) {
+      logAndThrowError("Cannot change a prepared callable environment");
+    }
+    requireSameType(prepared[i].type, captures[i].type);
+  }
+}
+
+bool ProgramInterface::hasCallableClosure(DeclarationId id) const {
+  return !getCallableCaptures(id).empty();
+}
+
+bool ProgramInterface::hasCallableRefCaptures(DeclarationId id) const {
+  for (const auto& capture : getCallableCaptures(id)) {
+    if (capture.kind != CaptureKind::ByValue) {
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace sun::semantic_analysis

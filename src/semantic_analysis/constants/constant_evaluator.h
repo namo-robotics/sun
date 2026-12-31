@@ -13,6 +13,7 @@
 // are refused rather than given a value.
 
 #pragma once
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -23,28 +24,20 @@
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/program_interface.h"
+
+/** Supplies private evaluation facts and controlled constant publication. */
+namespace sun::semantic_analysis {
+class AnalysisContext;
+}
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
 
 /** Evaluates the initializers of a program's file-scope variables. */
 class ConstantEvaluator {
-  // Finds the node that declares a variable an initializer reads.
-  const DeclarationRegistry& declarations_;
-  ExpressionFacts& expressionFacts_;
-  const PrototypeFacts& prototypes_;
-  // The first obstacle met while evaluating the current initializer.
-  std::optional<StartupReason> blocker_;
   /** The parameters and local variables of one function being evaluated. */
   using Frame = std::unordered_map<DeclarationId, ConstantValue>;
-  // One frame per function call in progress, innermost last.
-  std::vector<Frame> frames_;
-  // The value handed back by the `return` that is ending the current call.
-  std::optional<ConstantValue> returned_;
-  // Statements and loop turns evaluated for the initializer being decided.
-  size_t steps_ = 0;
-
   /** What running a statement asks the code around it to do next. */
   enum class Flow {
     Next,      // carry on with the following statement
@@ -53,40 +46,45 @@ class ConstantEvaluator {
     Continue,  // start the innermost loop's next turn
     Failed,    // could not be evaluated; the obstacle has been recorded
   };
-
+  // Finds the node that declares a variable an initializer reads.
+  const ProgramInterface& analysis_;
+  /** Publishes completed decisions through the state's constant cache service.
+   */
+  AnalysisContext& state_;
+  const DeclarationRegistry& declarations_;
+  const ExpressionFacts& expressionFacts_;
+  // The first obstacle met while evaluating the current initializer.
+  std::optional<StartupReason> blocker_;
+  // One frame per function call in progress, innermost last.
+  std::vector<Frame> frames_;
+  // The value handed back by the `return` that is ending the current call.
+  std::optional<ConstantValue> returned_;
+  // Statements and loop turns evaluated for the initializer being decided.
+  size_t steps_ = 0;
+  /** Optional prerequisite service used only for declaration-time evaluation.
+   */
+  std::function<void(const sun::ast::FunctionAST&)> prepareBody_;
   // The globals being decided, outermost first: deciding one may mean
   // deciding a global declared further down that it reads.
   std::vector<const sun::ast::VariableCreationAST*> deciding_;
 
  public:
-  /**
-   * Decisions are stored in session facts; `declarations` is used to
-   * reach the node of a variable that another initializer reads, and must
-   * outlive the evaluator.
+  /** Evaluate using private facts and the state's constant publication service.
+   * For example, body checking can cache a global without reopening interface
+   * preparation.
+   * @param state Requesting state, which must outlive this evaluator.
+   * @param prepareBody Optional synchronous prerequisite body checker.
    */
-  ConstantEvaluator(const DeclarationRegistry& declarations,
-                    ExpressionFacts& expressionFacts,
-                    const PrototypeFacts& prototypes)
-      : declarations_(declarations),
-        expressionFacts_(expressionFacts),
-        prototypes_(prototypes) {}
+  explicit ConstantEvaluator(
+      AnalysisContext& state,
+      std::function<void(const sun::ast::FunctionAST&)> prepareBody = {});
 
   /**
-   * Decides every file-scope variable in the block, in source order, looking
-   * inside modules and bundle scopes. A variable that already has a decision
-   * is left alone. Then checks the order of the variables left to startup
-   * (see checkStartupOrder), then supplies each decision to observer when set.
-   */
-  void evaluateGlobals(const sun::ast::BlockExprAST& block,
-                       const GlobalInitializationObserver& observer = {});
-
-  /**
-   * Decides one file-scope variable and stores the decision on its node.
+   * Decides one file-scope variable, reusing a completed session decision.
    * Returns the stored decision.
    */
   const GlobalInitRecord& evaluateGlobalInitializer(
       const sun::ast::VariableCreationAST& global);
-
   /**
    * The value of an analyzed expression, or nothing when it cannot be
    * computed; the obstacle is then recorded with recordBlocker.
@@ -95,15 +93,6 @@ class ConstantEvaluator {
       const sun::ast::ExprAST& expr);
 
  private:
-  /** A program's file-scope variables, in the order startup runs them. */
-  using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
-
-  /**
-   * Startup initializers run in the given order, so one that directly reads a
-   * variable initialized later would see it still zeroed. Reports that as an
-   * error. A read hidden inside a called function is not detected.
-   */
-  void checkStartupOrder(const GlobalOrder& order);
   /** Evaluates a number, bool, char or string literal. */
   std::optional<ConstantValue> evaluateLiteral(const sun::ast::ExprAST& expr);
   /**
@@ -147,7 +136,6 @@ class ConstantEvaluator {
       const sun::ast::ExprAST& array,
       const std::vector<const sun::ast::ExprAST*>& indices,
       const sun::support::SourceLocation& position);
-
   /**
    * Evaluates a call to a plain function by running its analyzed body. The
    * function must be pure as far as the evaluator can see: it has a body in
@@ -186,7 +174,6 @@ class ConstantEvaluator {
    * the limit the initializer is left to startup.
    */
   bool countStep(const sun::support::SourceLocation& position);
-
   /**
    * Brings two operands to one width the way generated code does, then
    * applies the operator. `leftType` decides the signedness of the operation.
@@ -196,7 +183,6 @@ class ConstantEvaluator {
       const sun::types::TypePtr& leftType,
       const sun::types::TypePtr& resultType,
       const sun::support::SourceLocation& position);
-
   /**
    * Applies an arithmetic, bitwise, shift or comparison operator to two
    * operands of one width, the way generated code does after widening them.
@@ -207,7 +193,6 @@ class ConstantEvaluator {
       const ConstantValue& right, bool unsignedOperation,
       const sun::types::TypePtr& resultType,
       const sun::support::SourceLocation& position);
-
   /**
    * Brings a value to the type it is stored as, the way generated code
    * converts an initializer: a narrower integer widens by its own signedness
@@ -217,7 +202,6 @@ class ConstantEvaluator {
   std::optional<ConstantValue> convertToDeclaredType(
       ConstantValue value, const sun::types::TypePtr& declaredType,
       const sun::support::SourceLocation& position);
-
   /**
    * Notes why the current initializer cannot be evaluated. Only the first
    * obstacle is kept, since that is the one a diagnostic should name.

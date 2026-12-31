@@ -78,7 +78,7 @@ succeed before passing the same program to codegen, which owns LLVM state.
 tables, and source mappings. The [builder](semantic_analysis/program/builder/semantic_unit_builder.h)
 completes ownership effects and publishes validated records through read-only
 interfaces. Syntax retains source spelling and persistent import metadata;
-frontend analysis facts belong to the analysis session.
+frontend expression facts belong to each analysis context.
 
 See the [semantic storage overview](semantic_analysis/program/README.md),
 [stage-decoupling plan](../stage-decoupling-plan.md), and

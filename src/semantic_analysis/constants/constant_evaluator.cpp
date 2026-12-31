@@ -19,7 +19,6 @@
 
 #include "ast/array_index_ast.h"
 #include "ast/array_literal_ast.h"
-#include "ast/ast_children.h"
 #include "ast/ast_common.h"
 #include "ast/binary_expr_ast.h"
 #include "ast/block_expr_ast.h"
@@ -40,6 +39,7 @@
 #include "ast/variable_reference_ast.h"
 #include "ast/while_expr_ast.h"
 #include "parsing/lexer.h"
+#include "semantic_analysis/analysis_context.h"
 #include "semantic_analysis/constants/constant_value.h"
 #include "semantic_analysis/constants/evaluation_limits.h"
 #include "semantic_analysis/constants/global_init.h"
@@ -48,7 +48,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/prototype_facts.h"
+#include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -69,6 +69,15 @@ using sun::types::TypePtr;
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
+
+ConstantEvaluator::ConstantEvaluator(
+    AnalysisContext& state,
+    std::function<void(const sun::ast::FunctionAST&)> prepareBody)
+    : analysis_(state.programInterface()),
+      state_(state),
+      declarations_(state.declarationRegistry()),
+      expressionFacts_(state.expressionFacts()),
+      prepareBody_(std::move(prepareBody)) {}
 
 /** Helpers private to the evaluator. */
 namespace {
@@ -176,78 +185,11 @@ std::string describeUnsupported(const ExprAST& expr) {
 // Deciding globals
 // -------------------------------------------------------------------
 
-void ConstantEvaluator::evaluateGlobals(
-    const sun::ast::BlockExprAST& block,
-    const GlobalInitializationObserver& observer) {
-  GlobalOrder order;
-  forEachGlobalDeclaration(block,
-                           [&](const sun::ast::VariableCreationAST& global) {
-                             order.push_back(&global);
-                           });
-  for (const auto* global : order) {
-    if (!expressionFacts_.globalInitializer(*(global))) {
-      evaluateGlobalInitializer(*global);
-    }
-  }
-  checkStartupOrder(order);
-  if (observer) {
-    for (const auto* global : order) {
-      observer(*global, *expressionFacts_.globalInitializer(*(global)));
-    }
-  }
-}
-
-void ConstantEvaluator::checkStartupOrder(const GlobalOrder& order) {
-  std::unordered_map<const sun::ast::VariableCreationAST*, size_t> position;
-  for (size_t i = 0; i < order.size(); ++i) {
-    position[order[i]] = i;
-  }
-
-  // A library's globals and C globals are ready before any of these run.
-  auto initializedAtStartup =
-      [this](const sun::ast::VariableCreationAST& global) {
-        const GlobalInitRecord* decision =
-            expressionFacts_.globalInitializer(global);
-        return decision && decision->kind == GlobalInitKind::Startup &&
-               !global.isPrecompiled() && !global.isCExtern();
-      };
-
-  // Only reads the initializer performs itself: a lambda's body runs
-  // whenever the lambda is called, which may be much later.
-  size_t readerIndex = 0;
-  sun::ast::ChildFn visit = [&](const ExprAST& expr) {
-    if (expr.getType() == ASTNodeType::LAMBDA) {
-      return;
-    }
-    if (expr.getType() == ASTNodeType::VARIABLE_REFERENCE ||
-        expr.getType() == ASTNodeType::MEMBER_ACCESS ||
-        expr.getType() == ASTNodeType::QUALIFIED_NAME) {
-      const auto* read =
-          findVariableNode(declarations_, expressionFacts_.target(expr));
-      auto found = read ? position.find(read) : position.end();
-      if (found != position.end() && found->second > readerIndex &&
-          initializedAtStartup(*read)) {
-        const std::string& reader = order[readerIndex]->getName();
-        sun::support::logAndThrowError(
-            "'" + reader + "' is initialized before '" + read->getName() +
-                "', which it reads; move '" + read->getName() + "' above '" +
-                reader + "'",
-            expr.getLocation());
-      }
-    }
-    sun::ast::forEachChild(expr, visit);
-  };
-
-  for (; readerIndex < order.size(); ++readerIndex) {
-    const auto& reader = *order[readerIndex];
-    if (initializedAtStartup(reader) && reader.getValue()) {
-      visit(*reader.getValue());
-    }
-  }
-}
-
 const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
     const sun::ast::VariableCreationAST& global) {
+  if (const auto* cached = analysis_.getGlobalInitializer(global)) {
+    return *cached;
+  }
   GlobalInitRecord record;
   record.isConst = global.isConst();
   // Deciding this variable may interrupt the evaluation of one that reads it
@@ -291,8 +233,7 @@ const GlobalInitRecord& ConstantEvaluator::evaluateGlobalInitializer(
   }
   blocker_ = std::move(interrupted);
   deciding_.pop_back();
-  expressionFacts_.setGlobalInitializer(global, std::move(record));
-  return *expressionFacts_.globalInitializer(global);
+  return state_.cacheGlobalInitializer(global, std::move(record));
 }
 
 void ConstantEvaluator::recordBlocker(std::string message,
@@ -433,10 +374,10 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateLiteral(
 const ConstantValue* ConstantEvaluator::findGlobalValue(
     DeclarationId target, const std::string& name,
     const SourceLocation& position) {
-  // The decision lives on the node that declares the variable being read.
+  // Completed decisions are shared even when another context checked the body.
   const GlobalInitRecord* record = nullptr;
-  if (const auto* global = findVariableNode(declarations_, target)) {
-    record = expressionFacts_.globalInitializer(*(global));
+  if (const auto* global = findVariableNode(analysis_, target)) {
+    record = analysis_.getGlobalInitializer(*(global));
     // Globals may be read before the line that declares them, so the one
     // read here may not have had its turn yet. Analysis has already refused
     // a variable that depends on itself.
@@ -988,7 +929,7 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
 
   DeclarationId target = expressionFacts_.target(call);
   const ExprAST* node =
-      target ? declarations_.getSourceDeclaration(target).astNode : nullptr;
+      target ? analysis_.getDeclarationSyntax(target) : nullptr;
   if (!node || node->getType() != ASTNodeType::FUNCTION ||
       declarations_.getSourceKind(target) != DeclarationKind::Function) {
     return refuse("calls something other than a plain function");
@@ -1004,7 +945,7 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     return refuse("calls " + name +
                   ", which is defined in a precompiled library");
   }
-  if (proto.isGeneric() || prototypes_.isTemplate(proto) ||
+  if (proto.isGeneric() || analysis_.isTemplate(proto) ||
       proto.hasVariadicParam()) {
     return refuse("calls " + name + ", which is generic");
   }
@@ -1012,19 +953,23 @@ const sun::ast::FunctionAST* ConstantEvaluator::findEvaluableCallee(
     return refuse("calls " + name + ", which can throw");
   }
   // Analysis gives a function its type once its body has been checked
+  if (!expressionFacts_.get(function) && prepareBody_) {
+    prepareBody_(function);
+  }
   if (!expressionFacts_.get(function)) {
     return refuse("calls " + name +
                   ", which has not been analyzed at this point; declare " +
                   name + " above the first use of the value");
   }
-  for (const auto& paramType : prototypes_.get(proto).getResolvedParamTypes()) {
+  const auto paramTypes =
+      analysis_.getCallableParamTypes(declarations_.getDeclarationId(proto));
+  for (const auto& paramType : paramTypes) {
     if (!paramType || paramType->isReference()) {
       return refuse("calls " + name + ", which takes a reference");
     }
   }
-  if (call.getArgs().size() !=
-          prototypes_.get(proto).getResolvedParamTypes().size() ||
-      declarations_.getDeclarationIdentity(proto).parameters.size() !=
+  if (call.getArgs().size() != paramTypes.size() ||
+      declarations_.getSourceParameters(proto).size() !=
           call.getArgs().size()) {
     return refuse("calls " + name + " in a form the compiler cannot evaluate");
   }
@@ -1050,8 +995,9 @@ std::optional<ConstantValue> ConstantEvaluator::evaluateCall(
   // Arguments are evaluated in the caller, then become the callee's
   // parameters, converted as a call converts them.
   Frame frame;
-  const auto& paramTypes = prototypes_.get(proto).getResolvedParamTypes();
-  const auto& paramIds = declarations_.getDeclarationIdentity(proto).parameters;
+  const auto& paramTypes = analysis_.getCallableParamTypes(
+      analysis_.declarationRegistry.getDeclarationId(proto));
+  const auto& paramIds = declarations_.getSourceParameters(proto);
   for (size_t i = 0; i < call.getArgs().size(); ++i) {
     auto argument = evaluateExpression(*call.getArgs()[i]);
     if (argument) {
