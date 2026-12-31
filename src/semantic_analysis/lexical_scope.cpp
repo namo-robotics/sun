@@ -475,10 +475,7 @@ void LexicalScope::declareGenericFunction(
                          "function overloads are not supported",
                      location);
   }
-  if (declarations_.getSourceKind(declaration) != DeclarationKind::Function) {
-    logAndThrowError(
-        "Generic function binding requires a function declaration");
-  }
+  declarations_.validateFunctionTemplateRegistration(declaration);
   if (const auto module = getModuleBindingOwner()) {
     declarations_.registerModuleBinding(*module, name, declaration);
   } else {
@@ -488,8 +485,7 @@ void LexicalScope::declareGenericFunction(
     requireMutableLexicalName(name, location);
     bindings.genericFunctions.try_emplace(name, declaration);
   }
-  declarations_.getMutableDeclarationRecord(declaration).definition =
-      DefinitionKind::Template;
+  declarations_.markFunctionTemplate(declaration);
 }
 
 DeclarationId LexicalScope::findGenericFunction(const std::string& name) const {

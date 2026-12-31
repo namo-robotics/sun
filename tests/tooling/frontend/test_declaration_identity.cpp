@@ -1468,9 +1468,139 @@ TEST(Tooling_Frontend_DeclarationIdentity, module_bindings_are_explicit) {
             std::vector<DeclarationId>{root});
 }
 
+/** Failed or active prerequisite work leaves the session open for preparation.
+ */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     preparation_failure_preserves_mutability) {
+  using sun::semantic_analysis::DeclarationState;
+  for (const auto unfinished :
+       {DeclarationState::Resolving, DeclarationState::Defining,
+        DeclarationState::Failed}) {
+    SCOPED_TRACE(static_cast<int>(unfinished));
+    AnalysisState state;
+    auto& registry = state.declarationRegistry;
+    const auto id =
+        registry.registerDeclaration(DeclarationKind::Function, "unfinished");
+    if (unfinished == DeclarationState::Resolving) {
+      registry.setDeclarationState(id, DeclarationState::Pending);
+    } else if (unfinished == DeclarationState::Defining) {
+      registry.setDeclarationState(id, DeclarationState::Declared);
+    }
+    registry.setDeclarationState(id, unfinished);
+    EXPECT_THROW(state.finishDeclarationPreparation(), sun::support::SunError);
+    EXPECT_FALSE(state.rootScope->areLookupBindingsFrozen());
+    EXPECT_NO_THROW(state.prepareFileScope(42));
+    EXPECT_NO_THROW(registry.markFunctionTemplate(id));
+    EXPECT_NO_THROW(registry.registerModuleBinding({}, "unfinished", id));
+  }
+}
+
+/** Frozen binders reject changes while identical registrations remain valid. */
+TEST(Tooling_Frontend_DeclarationIdentity, frozen_declaration_binders) {
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
+  const auto declaration =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  const auto type = registry.registerDeclaration(DeclarationKind::TypeParameter,
+                                                 "T", declaration);
+  const auto lifetime = registry.registerDeclaration(
+      DeclarationKind::LifetimeParameter, "a", declaration);
+  registry.setTypeParameters(declaration, {type});
+  registry.setLifetimeParameters(declaration, {lifetime});
+  const auto& record = registry.getDeclarationRecord(declaration);
+  state.finishDeclarationPreparation();
+  EXPECT_NO_THROW(registry.setTypeParameters(declaration, {type}));
+  EXPECT_NO_THROW(registry.setLifetimeParameters(declaration, {lifetime}));
+  EXPECT_THROW(registry.setTypeParameters(declaration, {}),
+               sun::support::SunError);
+  EXPECT_THROW(registry.setLifetimeParameters(declaration, {}),
+               sun::support::SunError);
+  EXPECT_EQ(record.getTypeParameters(), (std::vector<DeclarationId>{type}));
+  EXPECT_EQ(record.getLifetimeParameters(),
+            (std::vector<DeclarationId>{lifetime}));
+}
+
+/** Invalid relationships leave all previously registered parameter lists
+ * intact. */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     declaration_parameters_validate_ownership_and_layout) {
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
+  const auto function =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  const auto other =
+      registry.registerDeclaration(DeclarationKind::Function, "other");
+  const auto parameter =
+      registry.registerDeclaration(DeclarationKind::Parameter, "x", function);
+  const auto pack = registry.registerDeclaration(DeclarationKind::Parameter,
+                                                 "args", function);
+  const auto element = registry.registerDeclaration(DeclarationKind::Parameter,
+                                                    "_args_0", function);
+  const auto foreignOwner =
+      registry.registerDeclaration(DeclarationKind::TypeParameter, "T", other);
+  EXPECT_THROW(registry.setTypeParameters(function, {foreignOwner}),
+               sun::support::SunError);
+  EXPECT_THROW(registry.setLifetimeParameters(function, {parameter}),
+               sun::support::SunError);
+  EXPECT_TRUE(
+      registry.getDeclarationRecord(function).getTypeParameters().empty());
+  EXPECT_TRUE(
+      registry.getDeclarationRecord(function).getLifetimeParameters().empty());
+  registry.setCallableParameters(function, {parameter, element}, 1, pack);
+  EXPECT_THROW(registry.setCallableParameters(function, {parameter}, 2, pack),
+               sun::support::SunError);
+  EXPECT_THROW(registry.setCallableParameters(function, {parameter}, 0),
+               sun::support::SunError);
+  EXPECT_THROW(
+      registry.setCallableParameters(function, {parameter, pack}, 1, pack),
+      sun::support::SunError);
+  EXPECT_THROW(
+      registry.setCallableParameters(function, {parameter, parameter}, 2),
+      sun::support::SunError);
+  state.finishDeclarationPreparation();
+  EXPECT_NO_THROW(
+      registry.setCallableParameters(function, {parameter, element}, 1, pack));
+  EXPECT_THROW(registry.setCallableParameters(function, {parameter}, 1),
+               sun::support::SunError);
+  EXPECT_EQ(registry.getSourceParameters(function),
+            (std::vector<DeclarationId>{parameter, pack}));
+  EXPECT_EQ(registry.getVariadicParameters(function),
+            (std::vector<DeclarationId>{element}));
+}
+
+/** Template classification cannot change once registration is frozen. */
+TEST(Tooling_Frontend_DeclarationIdentity,
+     frozen_declaration_template_classification) {
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
+  const auto function =
+      registry.registerDeclaration(DeclarationKind::Function, "read");
+  const auto ordinary =
+      registry.registerDeclaration(DeclarationKind::Function, "ordinary");
+  const auto nominal =
+      registry.registerDeclaration(DeclarationKind::Class, "Box");
+  registry.markFunctionTemplate(function);
+  registry.setClassHasGenericMethods(nominal, true);
+  state.finishDeclarationPreparation();
+  EXPECT_NO_THROW(registry.markFunctionTemplate(function));
+  EXPECT_NO_THROW(registry.setClassHasGenericMethods(nominal, true));
+  EXPECT_THROW(registry.markFunctionTemplate(ordinary), sun::support::SunError);
+  EXPECT_THROW(registry.setClassHasGenericMethods(nominal, false),
+               sun::support::SunError);
+  EXPECT_EQ(registry.getDeclarationRecord(ordinary).definition,
+            sun::semantic_analysis::DefinitionKind::Data);
+  EXPECT_TRUE(registry.isNominalTemplate(nominal, DeclarationKind::Class));
+
+  sun::semantic_analysis::BlockScope scope(registry, *state.types);
+  EXPECT_THROW(scope.declareGenericFunction("rejected", ordinary),
+               sun::support::SunError);
+  EXPECT_FALSE(scope.findGenericFunction("rejected"));
+}
+
 /** Frozen module names preserve overload order and permit private reservations. */
 TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_bindings_preserve_lookup) {
-  DeclarationRegistry registry;
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
   const auto module = registry.getOrCreateModule("app");
   const auto first = registry.registerDeclaration(DeclarationKind::Function,
                                                  "read", module, module);
@@ -1478,7 +1608,7 @@ TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_bindings_preserve_looku
                                                   "read", module, module);
   registry.registerModuleBinding(module, "read", first);
   registry.registerModuleBinding(module, "read", second);
-  registry.freezeModuleBindings();
+  state.finishDeclarationPreparation();
   const auto generated = registry.registerDeclaration(DeclarationKind::Function,
                                                      "generated", module, module);
   EXPECT_NO_THROW(registry.registerModuleBinding(module, "read", first));
@@ -1498,7 +1628,8 @@ TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_bindings_preserve_looku
  */
 TEST(Tooling_Frontend_DeclarationIdentity,
      frozen_module_lookup_metadata_variables) {
-  DeclarationRegistry registry;
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
   const auto module = registry.getOrCreateModule("app");
   for (const auto owner : {DeclarationId{}, module}) {
     const auto variable = registry.registerDeclaration(
@@ -1512,7 +1643,7 @@ TEST(Tooling_Frontend_DeclarationIdentity,
         owner, {{}, "value"}, sun::semantic_analysis::Visibility::Public, false,
         variable);
   }
-  registry.freezeModuleBindings();
+  state.finishDeclarationPreparation();
   for (const auto owner : {DeclarationId{}, module}) {
     const auto& metadata = registry.getModuleLookupMetadata(owner);
     const auto& info = metadata.variables.begin()->second;
@@ -1543,14 +1674,15 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 /** Reads do not prepare storage, and frozen visibility remains shared. */
 TEST(Tooling_Frontend_DeclarationIdentity,
      frozen_module_lookup_metadata_visibility) {
-  DeclarationRegistry registry;
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
   const auto module = registry.getOrCreateModule("app");
   const auto unprepared = registry.getOrCreateModule("unprepared");
   const auto& metadata = registry.prepareModuleLookupMetadata(module);
   registry.setModuleVisibility(module,
                                sun::semantic_analysis::Visibility::Public);
   EXPECT_TRUE(registry.getModuleLookupMetadata(unprepared).variables.empty());
-  registry.freezeModuleBindings();
+  state.finishDeclarationPreparation();
   EXPECT_EQ(&registry.prepareModuleLookupMetadata(module), &metadata);
   EXPECT_NO_THROW(registry.setModuleVisibility(
       module, sun::semantic_analysis::Visibility::Public));
@@ -1565,11 +1697,12 @@ TEST(Tooling_Frontend_DeclarationIdentity,
 
 /** Frozen aliases cannot expose a new name or add another module candidate. */
 TEST(Tooling_Frontend_DeclarationIdentity, frozen_module_aliases_preserve_lookup) {
-  DeclarationRegistry registry;
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
   const auto first = registry.getOrCreateModule("first");
   const auto second = registry.getOrCreateModule("second");
   registry.registerModuleAlias({}, "selected", first);
-  registry.freezeModuleBindings();
+  state.finishDeclarationPreparation();
   EXPECT_NO_THROW(registry.registerModuleAlias({}, "selected", first));
   EXPECT_THROW(registry.registerModuleAlias({}, "selected", second),
                sun::support::SunError);

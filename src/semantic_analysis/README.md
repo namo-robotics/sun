@@ -135,8 +135,10 @@ driver runs borrow checking before code generation.
    pending declarations, and queues specialization bodies for later checking.
 6. `evaluateConstants()` resolves required constants and pending contracts,
    analyzing prerequisite bodies as needed. Unresolved declarations are errors.
-7. `analyzeBodies()` freezes prepared lookup bindings, drains queued
-   specializations, checks ordinary bodies, and drains newly discovered work.
+7. `analyzeBodies()` calls `AnalysisState::finishDeclarationPreparation()` before
+   draining specializations or checking bodies. This boundary rejects unfinished
+   prerequisite work and freezes prepared scopes, module lookup, and declaration
+   registration together. Repeated calls leave new construction unchanged.
 8. `evaluateGlobalInitializers()` determines computed initial values and startup
    operations for globals.
 9. `checkLibraryAssertions()` checks top-level assertions in imported libraries.
@@ -155,13 +157,16 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 [AnalysisState](analysis_state.h) owns the session's declaration and type
 registries, lexical tree and scope indexes, expression facts, construction inputs,
 and specializer. Analyzers share this state; published output owns separate
-records.
+records. `finishDeclarationPreparation()` owns the one-time boundary between
+shared preparation and body construction. New scopes and declarations remain
+mutable under their constructing task; the boundary does not yet publish
+contracts or bodies to concurrent readers.
 
 ### AnalysisContext
 
 [AnalysisContext](analysis_context.h) tracks one analyzer's active scope, class,
 source file, diagnostic stack, and analysis flags. Guards restore that position
-on success or failure. Navigation enters prepared environments; construction
+on success or failure. Navigation enters prepared scopes; construction
 explicitly creates scopes in the session-owned tree, where they remain alive
 independently of the creating context.
 

@@ -60,6 +60,7 @@ enum class DeclarationState {
  * Frontend construction inputs belong to the owning analysis state.
  */
 class DeclarationRegistry {
+  friend struct AnalysisState;
   friend class TypeRegistry;
   friend class program::SemanticUnit;
   friend class program::SemanticUnitBuilder;
@@ -99,8 +100,12 @@ class DeclarationRegistry {
    */
   std::map<std::pair<DeclarationId, std::string>, std::vector<DeclarationId>>
       moduleBindings_;
-  /** Whether prepared module names must remain unchanged during body analysis. */
-  bool moduleBindingsFrozen_ = false;
+  /** Number of declarations present when session preparation finished.
+   * Presence closes module registration, including an empty registry. Entries
+   * before this allocation position have frozen registration metadata; later
+   * entries belong to new construction. Local IDs are not allocation positions.
+   */
+  std::optional<size_t> preparedDeclarationCount_;
   /** Shared variable lookup information and module visibility, excluded from
    * published units. Source-name bindings live in moduleBindings_. */
   std::map<DeclarationId, std::shared_ptr<ModuleLookupMetadata>>
@@ -177,13 +182,47 @@ class DeclarationRegistry {
     return getVariadicParameters(getDeclarationId(syntax));
   }
 
-  /** Access a registered record while preparing its declaration relationships.
+  /** Set ordered type binders before registration metadata is frozen.
+   * @param id Generic-capable declaration local ID.
+   * @param parameters Type parameter local IDs owned by the declaration.
    */
-  template <typename Record = DeclarationRecord>
-  Record& getMutableDeclarationRecord(DeclarationId id) {
-    return const_cast<Record&>(
-        std::as_const(*this).getDeclarationRecord<Record>(id));
-  }
+  void setTypeParameters(DeclarationId id,
+                         std::vector<DeclarationId> parameters);
+
+  /** Set ordered lifetime binders before registration metadata is frozen.
+   * @param id Generic-capable declaration local ID.
+   * @param parameters Lifetime parameter local IDs owned by the declaration.
+   */
+  void setLifetimeParameters(DeclarationId id,
+                             std::vector<DeclarationId> parameters);
+
+  /** Set source and expanded callable parameters during registration.
+   * For example, a pack has one source binder and several expanded parameters.
+   * @param id Callable declaration local ID.
+   * @param parameters Fixed parameters followed by expanded pack elements.
+   * @param fixedCount Number of fixed parameters in the supplied list.
+   * @param variadic Source pack binder, or absent for a nonvariadic callable.
+   */
+  void setCallableParameters(DeclarationId id,
+                             std::vector<DeclarationId> parameters,
+                             size_t fixedCount, DeclarationId variadic = {});
+
+  /** Record whether a class retains generic methods before body analysis.
+   * @param id Class declaration local ID.
+   * @param hasGenericMethods Whether original or partial methods are generic.
+   */
+  void setClassHasGenericMethods(DeclarationId id, bool hasGenericMethods);
+
+  /** Validate template marking before a caller inserts a source-name binding.
+   * @param id Function declaration local ID; rejects frozen classification
+   * changes without modifying the record.
+   */
+  void validateFunctionTemplateRegistration(DeclarationId id) const;
+
+  /** Mark a function as a template during name registration.
+   * @param id Function declaration local ID; identical markings are read-only.
+   */
+  void markFunctionTemplate(DeclarationId id);
 
   /** Start an independent registry whose declaration handles cannot be copied.
    */
@@ -278,15 +317,6 @@ class DeclarationRegistry {
    */
   void registerModuleAlias(DeclarationId module, const std::string& name,
                            DeclarationId target);
-
-  /** Freeze source-name bindings before checking bodies.
-   * For example, specialization may reserve a private declaration afterward,
-   * but cannot expose a new module name. Identical registrations remain valid.
-   * Requires exclusive access; this does not synchronize registry publication
-   * or freeze declaration records. Lookup metadata additions and changes
-   * are frozen with the source names.
-   */
-  void freezeModuleBindings() { moduleBindingsFrozen_ = true; }
 
   /** Make a direct module member available under a source name.
    * For example, two overloads of app.read share one binding with two local
@@ -597,6 +627,37 @@ class DeclarationRegistry {
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
 
  private:
+  /** Whether session preparation has closed existing registration data. */
+  bool isRegistrationFrozen() const {
+    return preparedDeclarationCount_.has_value();
+  }
+
+  /** Reject unfinished prerequisite resolution before any shared data freezes.
+   * Registered metadata-only records and unchecked bodies remain permitted.
+   */
+  void validateDeclarationPreparation() const;
+
+  /** Close module registration and existing declaration registration together.
+   * Called only by the session preparation boundary, with exclusive access.
+   */
+  void freezeRegistration();
+
+  /** Access a registered record while preparing its declaration relationships.
+   */
+  template <typename Record = DeclarationRecord>
+  Record& getMutableDeclarationRecord(DeclarationId id) {
+    return const_cast<Record&>(
+        std::as_const(*this).getDeclarationRecord<Record>(id));
+  }
+
+  /** Reject changes to a declaration's prepared registration metadata. */
+  void requireMutableRegistration(DeclarationId id) const;
+
+  /** Validate binder kinds and ownership before changing registration data. */
+  void validateParameters(DeclarationId owner,
+                          const std::vector<DeclarationId>& parameters,
+                          DeclarationKind kind) const;
+
   /** Create module lookup metadata before freezing, or reuse existing storage.
    */
   ModuleLookupMetadata& prepareMutableModuleLookupMetadata(

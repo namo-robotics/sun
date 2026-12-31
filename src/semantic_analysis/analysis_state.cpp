@@ -15,6 +15,15 @@ AnalysisState::AnalysisState()
 
 AnalysisState::~AnalysisState() = default;
 
+void AnalysisState::finishDeclarationPreparation() {
+  if (declarationRegistry.isRegistrationFrozen()) {
+    return;
+  }
+  declarationRegistry.validateDeclarationPreparation();
+  rootScope->freezeLookupBindings();
+  declarationRegistry.freezeRegistration();
+}
+
 FileScope& AnalysisState::prepareFileScope(sun::support::SourceFileId file) {
   if (const auto found = fileScopes_.find(file); found != fileScopes_.end()) {
     return *found->second;

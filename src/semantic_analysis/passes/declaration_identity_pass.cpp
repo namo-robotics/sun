@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ast/ast_children.h"
@@ -18,7 +19,6 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declarations/records/callable_declaration_record.h"
-#include "semantic_analysis/declarations/records/class_declaration_record.h"
 #include "semantic_analysis/module_path.h"
 #include "support/error.h"
 
@@ -52,8 +52,7 @@ DeclarationId registerParameter(DeclarationRegistry& table,
 
 /** Allocate identities for the parameters attached to one declaration. */
 template <typename Declaration>
-void registerTypeParameters(const Declaration& node,
-                            GenericDeclarationRecord& record,
+void registerTypeParameters(const Declaration& node, DeclarationId declaration,
                             DeclarationRegistry& table, DeclarationId module,
                             const DeclarationRecord* origin) {
   const auto& imported = node.sourceDeclaration().imported;
@@ -62,21 +61,23 @@ void registerTypeParameters(const Declaration& node,
     logAndThrowError(
         "Imported type parameter identities do not match the declaration");
   }
-  if (record.typeParameters.empty()) {
+  if (table.getDeclarationRecord(declaration).getTypeParameters().empty()) {
+    std::vector<DeclarationId> parameters;
     for (size_t i = 0; i < node.getTypeParameters().size(); ++i) {
-      record.typeParameters.push_back(registerParameter(
+      parameters.push_back(registerParameter(
           table, DeclarationKind::TypeParameter,
-          node.getTypeParameters()[i].name, table.getDeclarationId(node),
+          node.getTypeParameters()[i].name, declaration,
           module, origin ? origin->getTypeParameters().at(i) : DeclarationId{},
           imported ? &imported->typeParameters : nullptr, i));
     }
+    table.setTypeParameters(declaration, std::move(parameters));
   }
 }
 
 /** Allocate identities for lifetime parameters without resolving lifetimes. */
 template <typename Declaration>
 void registerLifetimeParameters(const Declaration& node,
-                                GenericDeclarationRecord& record,
+                                DeclarationId declaration,
                                 DeclarationRegistry& table,
                                 DeclarationId module,
                                 const DeclarationRecord* origin) {
@@ -86,15 +87,17 @@ void registerLifetimeParameters(const Declaration& node,
     logAndThrowError(
         "Imported lifetime identities do not match the declaration");
   }
-  if (record.lifetimeParameters.empty()) {
+  if (table.getDeclarationRecord(declaration).getLifetimeParameters().empty()) {
+    std::vector<DeclarationId> parameters;
     for (size_t i = 0; i < node.getLifetimeParameters().size(); ++i) {
-      record.lifetimeParameters.push_back(registerParameter(
+      parameters.push_back(registerParameter(
           table, DeclarationKind::LifetimeParameter,
-          node.getLifetimeParameters()[i].name, table.getDeclarationId(node),
+          node.getLifetimeParameters()[i].name, declaration,
           module,
           origin ? origin->getLifetimeParameters().at(i) : DeclarationId{},
           imported ? &imported->lifetimeParameters : nullptr, i));
     }
+    table.setLifetimeParameters(declaration, std::move(parameters));
   }
 }
 
@@ -194,20 +197,23 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
                           ? DeclarationKind::Function
                           : DeclarationKind::Lambda,
                       proto.getName());
-      auto& record = static_cast<CallableDeclarationRecord&>(
-          table_.getMutableDeclarationRecord(owner));
+      const auto& record =
+          table_.getDeclarationRecord<CallableDeclarationRecord>(owner);
+      auto parameters = record.parameters;
+      auto fixedParameterCount = record.fixedParameterCount;
+      auto variadicParameter = record.variadicParameter;
       const auto& imported = proto.sourceDeclaration().imported;
       const auto sourceParameters = table_.getSourceParameters(sourceId);
-      registerTypeParameters(proto, record, table_, module, sourceRecord);
-      registerLifetimeParameters(proto, record, table_, module, sourceRecord);
+      registerTypeParameters(proto, owner, table_, module, sourceRecord);
+      registerLifetimeParameters(proto, owner, table_, module, sourceRecord);
       const size_t parameterCount =
           proto.getArgs().size() + proto.hasVariadicParam();
       if (imported && imported->parameters.size() != parameterCount) {
         logAndThrowError(
             "Imported parameter identities do not match the signature");
       }
-      if (record.parameters.empty() && !record.variadicParameter) {
-        record.fixedParameterCount = proto.getArgs().size();
+      if (parameters.empty() && !variadicParameter) {
+        fixedParameterCount = proto.getArgs().size();
         for (size_t i = 0; i < parameterCount; ++i) {
           const auto& name = i < proto.getArgs().size()
                                  ? proto.getArgs()[i].first
@@ -216,22 +222,18 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
               table_, DeclarationKind::Parameter, name, owner, module,
               sourceRecord ? sourceParameters.at(i) : DeclarationId{},
               imported ? &imported->parameters : nullptr, i);
-          if (i < record.fixedParameterCount) {
-            record.parameters.push_back(id);
+          if (i < fixedParameterCount) {
+            parameters.push_back(id);
           } else {
-            record.variadicParameter = id;
+            variadicParameter = id;
           }
         }
       }
       if (proto.hasVariadicParam() &&
-          record.parameters.size() == record.fixedParameterCount) {
-        const auto packSize =
-            state_
-                .getCallableVariadicTypes(
-                    state_.declarationRegistry.getDeclarationId(proto))
-                .size();
+          parameters.size() == fixedParameterCount) {
+        const auto packSize = state_.getCallableVariadicTypes(owner).size();
         for (size_t i = 0; i < packSize; ++i) {
-          record.parameters.push_back(table_.registerDeclaration(
+          parameters.push_back(table_.registerDeclaration(
               DeclarationKind::Parameter,
               proto.getVariadicParam().getElementLabel(i), owner, module, {},
               sourceRecord ? sourceParameters.at(proto.getArgs().size())
@@ -239,23 +241,16 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
               "variadic-element", i));
         }
       }
+      table_.setCallableParameters(owner, std::move(parameters),
+                                   fixedParameterCount, variadicParameter);
       break;
     }
     case ASTNodeType::CLASS_DEFINITION: {
       const auto& node = static_cast<const ClassDefinitionAST&>(root);
       owner = declare(DeclarationKind::Class, node.getName());
-      table_.getMutableDeclarationRecord<ClassDeclarationRecord>(owner)
-          .hasGenericMethods = node.hasGenericMethods();
-      registerTypeParameters(
-          node,
-          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-              table_.getDeclarationId(node)),
-          table_, module, sourceRecord);
-      registerLifetimeParameters(
-          node,
-          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-              table_.getDeclarationId(node)),
-          table_, module, sourceRecord);
+      table_.setClassHasGenericMethods(owner, node.hasGenericMethods());
+      registerTypeParameters(node, owner, table_, module, sourceRecord);
+      registerLifetimeParameters(node, owner, table_, module, sourceRecord);
       for (size_t i = 0; i < node.getFields().size(); ++i) {
         const auto& field = node.getFields()[i];
         auto source = origin
@@ -272,16 +267,8 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
     case ASTNodeType::INTERFACE_DEFINITION: {
       const auto& node = static_cast<const InterfaceDefinitionAST&>(root);
       owner = declare(DeclarationKind::Interface, node.getName());
-      registerTypeParameters(
-          node,
-          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-              table_.getDeclarationId(node)),
-          table_, module, sourceRecord);
-      registerLifetimeParameters(
-          node,
-          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-              table_.getDeclarationId(node)),
-          table_, module, sourceRecord);
+      registerTypeParameters(node, owner, table_, module, sourceRecord);
+      registerLifetimeParameters(node, owner, table_, module, sourceRecord);
       for (size_t i = 0; i < node.getFields().size(); ++i) {
         const auto& field = node.getFields()[i];
         auto source =
@@ -298,11 +285,7 @@ void DeclarationIdentityPass::visit(const ExprAST& root, DeclarationId owner,
     case ASTNodeType::ENUM_DEFINITION: {
       const auto& node = static_cast<const EnumDefinitionAST&>(root);
       owner = declare(DeclarationKind::Enum, node.getName());
-      registerTypeParameters(
-          node,
-          table_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-              table_.getDeclarationId(node)),
-          table_, module, sourceRecord);
+      registerTypeParameters(node, owner, table_, module, sourceRecord);
       for (size_t i = 0; i < node.getVariants().size(); ++i) {
         const auto& variant = node.getVariants()[i];
         auto source = origin

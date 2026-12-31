@@ -185,8 +185,7 @@ void SemanticAnalyzer::evaluateConstants() {
 }
 
 void SemanticAnalyzer::analyzeBodies(sun::ast::BlockExprAST& block) {
-  ctx_.state().rootScope->freezeLookupBindings();
-  ctx_.state().declarationRegistry.freezeModuleBindings();
+  ctx_.state().finishDeclarationPreparation();
   genericSpecializer_.analyzeQueuedSpecializations(*this);
   passes::BodyAnalysisPass(*this).run(block);
   genericSpecializer_.analyzeQueuedSpecializations(*this);

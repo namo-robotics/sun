@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,124 @@
 
 /** Resolves declarations and constructs semantic units. */
 namespace sun::semantic_analysis {
+
+void DeclarationRegistry::validateDeclarationPreparation() const {
+  for (const auto& entry : entries_) {
+    switch (entry.state) {
+      case DeclarationState::Pending:
+      case DeclarationState::Resolving:
+      case DeclarationState::Defining:
+      case DeclarationState::Failed:
+        logAndThrowError(
+            "Cannot finish declaration preparation with an unresolved or "
+            "failed declaration: " +
+            (entry.declaration ? entry.declaration->name
+                               : "<reserved declaration>"));
+      case DeclarationState::Registered:
+      case DeclarationState::Declared:
+      case DeclarationState::Defined:
+        break;
+    }
+  }
+}
+
+void DeclarationRegistry::freezeRegistration() {
+  preparedDeclarationCount_ = entries_.size();
+}
+
+void DeclarationRegistry::requireMutableRegistration(DeclarationId id) const {
+  const auto position = getDeclarationPosition(id);
+  if (isRegistrationFrozen() && position < *preparedDeclarationCount_) {
+    logAndThrowError("Declaration registration metadata is frozen");
+  }
+}
+
+void DeclarationRegistry::validateParameters(
+    DeclarationId owner, const std::vector<DeclarationId>& parameters,
+    DeclarationKind kind) const {
+  std::unordered_set<DeclarationId> seen;
+  for (const auto id : parameters) {
+    const auto& parameter = getDeclarationRecord(id);
+    if (parameter.getKind() != kind || parameter.owner != owner ||
+        !seen.insert(id).second) {
+      logAndThrowError("Invalid declaration parameter relationship");
+    }
+  }
+}
+
+void DeclarationRegistry::setTypeParameters(
+    DeclarationId id, std::vector<DeclarationId> parameters) {
+  auto& record = getMutableDeclarationRecord<GenericDeclarationRecord>(id);
+  if (record.typeParameters == parameters) {
+    return;
+  }
+  requireMutableRegistration(id);
+  validateParameters(id, parameters, DeclarationKind::TypeParameter);
+  record.typeParameters = std::move(parameters);
+}
+
+void DeclarationRegistry::setLifetimeParameters(
+    DeclarationId id, std::vector<DeclarationId> parameters) {
+  auto& record = getMutableDeclarationRecord<GenericDeclarationRecord>(id);
+  if (record.lifetimeParameters == parameters) {
+    return;
+  }
+  requireMutableRegistration(id);
+  validateParameters(id, parameters, DeclarationKind::LifetimeParameter);
+  record.lifetimeParameters = std::move(parameters);
+}
+
+void DeclarationRegistry::setCallableParameters(
+    DeclarationId id, std::vector<DeclarationId> parameters, size_t fixedCount,
+    DeclarationId variadic) {
+  auto& record = getMutableDeclarationRecord<CallableDeclarationRecord>(id);
+  if (record.parameters == parameters &&
+      record.fixedParameterCount == fixedCount &&
+      record.variadicParameter == variadic) {
+    return;
+  }
+  requireMutableRegistration(id);
+  if (fixedCount > parameters.size() ||
+      (!variadic && fixedCount != parameters.size()) ||
+      (variadic && std::find(parameters.begin(), parameters.end(), variadic) !=
+                       parameters.end())) {
+    logAndThrowError("Invalid callable parameter layout");
+  }
+  validateParameters(id, parameters, DeclarationKind::Parameter);
+  if (variadic) {
+    validateParameters(id, {variadic}, DeclarationKind::Parameter);
+  }
+  record.parameters = std::move(parameters);
+  record.fixedParameterCount = fixedCount;
+  record.variadicParameter = variadic;
+}
+
+void DeclarationRegistry::setClassHasGenericMethods(DeclarationId id,
+                                                    bool hasGenericMethods) {
+  auto& record = getMutableDeclarationRecord<ClassDeclarationRecord>(id);
+  if (record.hasGenericMethods == hasGenericMethods) {
+    return;
+  }
+  requireMutableRegistration(id);
+  record.hasGenericMethods = hasGenericMethods;
+}
+
+void DeclarationRegistry::validateFunctionTemplateRegistration(
+    DeclarationId id) const {
+  const auto& record = getDeclarationRecord<FunctionDeclarationRecord>(id);
+  if (record.definition != DefinitionKind::Template) {
+    requireMutableRegistration(id);
+  }
+}
+
+void DeclarationRegistry::markFunctionTemplate(DeclarationId id) {
+  auto& record = getMutableDeclarationRecord<FunctionDeclarationRecord>(id);
+  if (record.definition == DefinitionKind::Template) {
+    return;
+  }
+  requireMutableRegistration(id);
+  record.definition = DefinitionKind::Template;
+}
 
 bool DeclarationRegistry::isNominalTemplate(DeclarationId id,
                                             DeclarationKind kind) const {
@@ -79,7 +198,7 @@ ModuleLookupMetadata& DeclarationRegistry::prepareMutableModuleLookupMetadata(
   if (found != moduleLookupMetadata_.end()) {
     return *found->second;
   }
-  if (moduleBindingsFrozen_) {
+  if (isRegistrationFrozen()) {
     logAndThrowError(
         "Cannot prepare module lookup metadata after module bindings "
         "are frozen");
@@ -182,7 +301,7 @@ void DeclarationRegistry::registerModuleAlias(DeclarationId module,
 
 void DeclarationRegistry::requireMutableModuleName(
     const std::string& name) const {
-  if (moduleBindingsFrozen_) {
+  if (isRegistrationFrozen()) {
     logAndThrowError("Cannot change module name '" + name +
                      "' after module bindings are frozen");
   }

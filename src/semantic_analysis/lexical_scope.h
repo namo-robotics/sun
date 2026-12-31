@@ -399,14 +399,16 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   void addUsingBinding(const UsingBinding& binding);
 
-  /** Reject new using statements/bindings, file environments, module fragments,
+  /** Reject new using statements/bindings, file scopes, module fragments,
    * and module metadata preparation in this scope and retained descendants.
-   * For example, body entry freezes the prepared tree before checking bodies.
+   * For example, the session preparation boundary freezes its retained scopes.
+   * Use AnalysisState::finishDeclarationPreparation() for that boundary; this
+   * method freezes only a scope subtree, not registry registration data.
    * Existing entries remain reusable. New non-module children remain mutable
    * until frozen, but cannot add modules beneath a frozen root. The session
    * also rejects new file-index entries once its root is frozen.
    * Type and lifetime parameters, nominal and alias names, function names,
-   * and variable bindings are also guarded. Registry records are not yet guarded.
+   * and variable bindings are also guarded.
    * Requires exclusive access; does not publish contents to other tasks.
    */
   void freezeLookupBindings();

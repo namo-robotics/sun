@@ -114,6 +114,15 @@ struct AnalysisState {
   std::map<std::string, ModuleScope*> namedModuleFragments_;
 
  public:
+  /** Finish shared declaration and scope preparation before checking bodies.
+   * For example, module names and template parameter bindings become read-only,
+   * while a new specialization can still construct its own registration data.
+   * Rejects unresolved or failed prerequisites before freezing anything. Repeated
+   * calls do nothing; they do not freeze newly constructed scopes or declarations.
+   * Requires exclusive access and does not yet synchronize worker publication.
+   */
+  void finishDeclarationPreparation();
+
   /** Prepare a file beneath the session root before body analysis.
    * For example, registration retains one file scope for each source file.
    * @param file Source-file local ID, including zero for synthetic source.

@@ -677,6 +677,27 @@ TEST_F(TypeAnalysis_SpecializationBodies, CollectionPopulatesNominalRecords) {
   EXPECT_TRUE(registry.getDeclarationRecord(item.fields.front()).getType());
 }
 
+/** Inherited generic defaults classify the class before body analysis. */
+TEST_F(TypeAnalysis_SpecializationBodies,
+       CollectsInheritedGenericMethodClassification) {
+  prepare(R"(
+    /** Supplies a generic default whose body must remain unchecked. */
+    interface Base {
+      /** Return a value only after specializing the method. */
+      method identity<T>(value: T) T { return missing; }
+    }
+    /** Retains the inherited default. */
+    interface Child extends Base {}
+    /** Receives the default while completing its contract. */
+    class Item implements Child {}
+  )", true);
+  const auto item = context.lookupClass("Item");
+  ASSERT_TRUE(item);
+  auto& registry = results->declarationRegistry;
+  EXPECT_TRUE(registry.isNominalTemplate(item->getDeclarationId(),
+                                        DeclarationKind::Class));
+}
+
 /** Interface defaults have ready signatures without checking their bodies. */
 TEST_F(TypeAnalysis_SpecializationBodies, CollectsDefaultMethodContract) {
   prepare(R"(
@@ -774,6 +795,17 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
   EXPECT_EQ(results->declarationRegistry.getDeclarationState(id),
             DeclarationState::Pending);
+  try {
+    results->finishDeclarationPreparation();
+    FAIL() << "Preparation must reject unresolved prerequisites";
+  } catch (const sun::support::SunError& error) {
+    EXPECT_NE(
+        std::string(error.what()).find("Cannot finish declaration preparation"),
+        std::string::npos);
+  }
+  EXPECT_FALSE(results->rootScope->areLookupBindingsFrozen());
+  EXPECT_FALSE(analyzer.builder().getCallableBody(id));
+  EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 1u);
   analyzer.declarations().resolvePendingDeclarations();
   const auto& record =
       dynamic_cast<const sun::semantic_analysis::FunctionDeclarationRecord&>(
@@ -784,6 +816,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
             DeclarationState::Declared);
   EXPECT_FALSE(context.expressionFacts().get(syntax));
   EXPECT_EQ(analyzer.declarations().pendingDeclarationCount(), 0u);
+  EXPECT_NO_THROW(results->finishDeclarationPreparation());
+  EXPECT_TRUE(results->rootScope->areLookupBindingsFrozen());
 }
 
 /** Collection resolves an unused interface without checking its default body.
@@ -2154,9 +2188,42 @@ TEST_F(TypeAnalysis_SpecializationBodies, RenamedCallableImportsSelectOverloads)
   EXPECT_FALSE(target->lookupFunction(context, "value", exact));
 }
 
+/** Repeating the session boundary leaves new construction privately mutable. */
+TEST(AnalysisState, PreparationBoundaryPreservesNewConstruction) {
+  AnalysisState state;
+  auto& registry = state.declarationRegistry;
+  ASSERT_EQ(registry.size(), 0u);
+  state.finishDeclarationPreparation();
+  EXPECT_TRUE(state.getFileScope(0).areLookupBindingsFrozen());
+  EXPECT_THROW(state.prepareFileScope(42), sun::support::SunError);
+  auto child = std::make_shared<BlockScope>(registry, *state.types);
+  state.rootScope->retainChild(child);
+  auto& body = *child;
+  const auto generated =
+      registry.registerDeclaration(DeclarationKind::Function, "generated");
+  const auto binder = registry.registerDeclaration(
+      DeclarationKind::TypeParameter, "T", generated);
+  const auto lifetime = registry.registerDeclaration(
+      DeclarationKind::LifetimeParameter, "a", generated);
+  EXPECT_NO_THROW(registry.setLifetimeParameters(generated, {lifetime}));
+  state.finishDeclarationPreparation();
+  EXPECT_FALSE(body.areLookupBindingsFrozen());
+  EXPECT_NO_THROW(registry.setLifetimeParameters(generated, {}));
+  EXPECT_NO_THROW(registry.setTypeParameters(generated, {binder}));
+  EXPECT_NO_THROW(body.declareGenericFunction("generated", generated));
+  EXPECT_EQ(body.findGenericFunction("generated"), generated);
+  EXPECT_THROW(registry.registerModuleBinding({}, "generated", generated),
+               sun::support::SunError);
+  EXPECT_TRUE(registry.lookupModuleBindings({}, "generated").empty());
+  body.freezeLookupBindings();
+  EXPECT_THROW(body.declareGenericFunction("another", generated),
+               sun::support::SunError);
+}
+
 /** Body entry freezes prepared using bindings while repeated binding stays
  * read-only. */
-TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesPreparedUsingBindings) {
+TEST_F(TypeAnalysis_SpecializationBodies,
+       BodyEntryFreezesPreparedUsingBindings) {
   parse(R"(
     module Source {
       /** Imported contract used after freezing. */
@@ -2215,12 +2282,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, FrozenTypeParametersPreserveLookup) {
   EXPECT_EQ(context.findTypeParameter("U"), nullptr);
 }
 
-/** Body entry freezes prepared declaration lifetimes while repeated preparation
- * reuses their original environment and binders. */
+/** Body entry freezes parameter scopes and declaration relationships. */
 TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesDeclarationParameters) {
   parse(R"(
     /** Declares a lifetime before its body is checked. */
-    function apply<'owner>() i32 { return 1; }
+    function apply<'owner>(value: i32) i32 { return value; }
   )");
   const auto program = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
   const auto declaration = results->declarationRegistry.getDeclarationId(
@@ -2241,6 +2307,12 @@ TEST_F(TypeAnalysis_SpecializationBodies, BodyEntryFreezesDeclarationParameters)
   EXPECT_EQ(scope->findLifetime("owner")->parameter, prepared->parameter);
   EXPECT_EQ(scope->findLifetime("owner")->kind, prepared->kind);
   EXPECT_FALSE(scope->findLifetime("other"));
+  auto& registry = results->declarationRegistry;
+  const auto parameters = registry.getSourceParameters(declaration);
+  ASSERT_EQ(parameters.size(), 1u);
+  EXPECT_THROW(registry.setCallableParameters(declaration, {}, 0),
+               sun::support::SunError);
+  EXPECT_EQ(registry.getSourceParameters(declaration), parameters);
 }
 
 /** Specialization children can prepare parameters beneath frozen definitions

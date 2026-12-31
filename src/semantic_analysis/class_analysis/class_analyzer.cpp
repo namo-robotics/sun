@@ -113,10 +113,9 @@ void ClassAnalyzer::analyzeClassDefinition(
 
   validateClassDeclaration(classDef);
   // Partial declarations may have added generic methods since registration.
-  ctx_.declarationRegistry()
-      .getMutableDeclarationRecord<ClassDeclarationRecord>(
-          ctx_.declarationRegistry().getDeclarationId(classDef))
-      .hasGenericMethods = classDef.hasGenericMethods();
+  ctx_.declarationRegistry().setClassHasGenericMethods(
+      ctx_.declarationRegistry().getDeclarationId(classDef),
+      classDef.hasGenericMethods());
 
   if (classDef.isGeneric()) {
     ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
@@ -614,6 +613,9 @@ void ClassAnalyzer::completeClassContract(
       ctx_, ctx_.state().getDeclarationParameterScope(id));
   ctx_.enterClassScope(ctx_.expressionFacts().name(classDef));
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);
+  // Inherited defaults can add generic methods while completing the contract.
+  ctx_.declarationRegistry().setClassHasGenericMethods(
+      id, classDef.hasGenericMethods());
   sema_.builder().constructClassDefinition(classType, &classDef);
   sema_.builder().completeClassContracts(id);
   preparedClassContracts_.insert(id);

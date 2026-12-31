@@ -240,16 +240,16 @@ GenericSpecializer::getFunctionInstances(
 
 void GenericSpecializer::registerLifetimeParameters(DeclarationId instance,
                                                     DeclarationId origin) {
-  auto& record =
-      declarations_.getMutableDeclarationRecord<GenericDeclarationRecord>(
-          instance);
+  const auto& record = declarations_.getDeclarationRecord(instance);
+  auto parameters = record.getLifetimeParameters();
   for (const auto source :
        declarations_.getDeclarationRecord(origin).getLifetimeParameters()) {
     const auto& parameter = declarations_.getDeclarationRecord(source);
-    record.lifetimeParameters.push_back(declarations_.registerDeclaration(
+    parameters.push_back(declarations_.registerDeclaration(
         DeclarationKind::LifetimeParameter, parameter.name, instance,
         record.module, {}, source));
   }
+  declarations_.setLifetimeParameters(instance, std::move(parameters));
 }
 
 void GenericSpecializer::queueSpecialization(
@@ -1562,6 +1562,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
         AnalysisContext::ScopeSwitchGuard methodScope(context,
                                                       &context.currentScope());
         std::vector<TypePtr> methodArguments;
+        std::vector<DeclarationId> methodBinders;
         for (size_t i = 0; i < proto.getTypeParameters().size(); ++i) {
           const auto& parameter = proto.getTypeParameters()[i];
           auto binder = declarations.registerDeclaration(
@@ -1573,14 +1574,13 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
                   .at(i));
           // Cloned method registration reuses the binders retained on this
           // record.
-          declarations
-              .getMutableDeclarationRecord<GenericDeclarationRecord>(methodId)
-              .typeParameters.push_back(binder);
+          methodBinders.push_back(binder);
           context.state().registerDeclarationDefinitionScope(
               binder, &context.currentScope());
           methodArguments.push_back(sun::semantic_analysis::makeTypeParameter(
               parameter, declarations, binder));
         }
+        declarations.setTypeParameters(methodId, std::move(methodBinders));
         context.enterTypeParamScope(proto.getTypeParameterNames(),
                                     methodArguments);
 
