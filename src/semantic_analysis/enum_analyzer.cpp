@@ -138,12 +138,12 @@ void EnumAnalyzer::analyzeEnumDefinition(sun::ast::EnumDefinitionAST& enumDef) {
   // Create the enum type
   auto enumType = ctx_.types()->getEnum(
       ctx_.declarationRegistry().getDeclarationId(enumDef),
-      ctx_.expressionFacts().name(enumDef));
+      ctx_.declarationNames().name(enumDef));
   enumType->setBaseName(enumDef.getName());
   enumType->setUnderlyingType(
       Types::fromString(enumDef.getUnderlyingTypeName()));
   enumType->setVisibility(enumDef.getVisibility());
-  enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
+  enumType->setQualifiedName(ctx_.declarationNames().name(enumDef));
 
   // Add variants to the enum type (idempotent: declaration collection
   // already registered them)

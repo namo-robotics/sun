@@ -109,7 +109,7 @@ void ClassAnalyzer::analyzeClassDefinition(
     return;
   }
 
-  const QualifiedName& qualifiedClass = ctx_.expressionFacts().name(classDef);
+  const QualifiedName& qualifiedClass = ctx_.declarationNames().name(classDef);
 
   validateClassDeclaration(classDef);
   // Partial declarations may have added generic methods since registration.
@@ -155,7 +155,7 @@ void ClassAnalyzer::analyzeClassDefinition(
 
 std::shared_ptr<sun::types::ClassType> ClassAnalyzer::registerClassType(
     sun::ast::ClassDefinitionAST& classDef) {
-  const auto& qualifiedClass = ctx_.expressionFacts().name(classDef);
+  const auto& qualifiedClass = ctx_.declarationNames().name(classDef);
   // Create the class type with the qualified name
   auto classType = ctx_.types()->bindClassName(
       ctx_.declarationRegistry().getDeclarationId(classDef), qualifiedClass);
@@ -611,7 +611,7 @@ void ClassAnalyzer::completeClassContract(
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
   AnalysisContext::ScopeSwitchGuard parameters(
       ctx_, ctx_.state().getDeclarationParameterScope(id));
-  ctx_.enterClassScope(ctx_.expressionFacts().name(classDef));
+  ctx_.enterClassScope(ctx_.declarationNames().name(classDef));
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);
   // Inherited defaults can add generic methods while completing the contract.
   ctx_.declarationRegistry().setClassHasGenericMethods(

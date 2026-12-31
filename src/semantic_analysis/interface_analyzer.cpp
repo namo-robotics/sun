@@ -741,8 +741,8 @@ void InterfaceAnalyzer::prepareInterfaceDefaultBody(
   sema_.prepareGenerated(*function, classType.getDeclarationId(), original);
   ctx_.state().bindDeclarationSyntax(method.declarationId, function.get());
   auto& proto = const_cast<sun::ast::PrototypeAST&>(function->getProto());
-  ctx_.expressionFacts().setName(
-      proto, ctx_.expressionFacts().name(classDef).memberNamed(method.name));
+  ctx_.declarationNames().setName(
+      proto, ctx_.declarationNames().name(classDef).memberNamed(method.name));
   ctx_.state().setCallableParamTypes(method.declarationId, method.paramTypes);
   ctx_.state().setCallableReturnType(method.declarationId, method.returnType);
   ctx_.state().registerDeclarationDefinitionScope(
@@ -758,7 +758,7 @@ void InterfaceAnalyzer::prepareInterfaceDefaultBody(
 void InterfaceAnalyzer::prepareInterfaceShape(
     sun::ast::InterfaceDefinitionAST& interfaceDef) {
   const QualifiedName& qualifiedInterface =
-      ctx_.expressionFacts().name(interfaceDef);
+      ctx_.declarationNames().name(interfaceDef);
   std::string interfaceName = qualifiedInterface.lookupName();
 
   ctx_.currentScope().registerTypeDeclaration(
@@ -830,7 +830,7 @@ void InterfaceAnalyzer::prepareInterfaceShape(
                 .at(i)));
       }
       specializer_.instantiateGenericInterface(
-          sema_, ctx_.expressionFacts().name(interfaceDef).lookupName(),
+          sema_, ctx_.declarationNames().name(interfaceDef).lookupName(),
           arguments);
     }
     ctx_.expressionFacts().setExpressionType(interfaceDef, Types::Void());
@@ -924,7 +924,7 @@ void InterfaceAnalyzer::analyzeInterfaceDefinition(
   }
   auto interfaceType = ctx_.types()->getInterface(id);
   sema_.builder().constructInterfaceDefinition(interfaceType, interfaceDef);
-  const auto& qualifiedInterface = ctx_.expressionFacts().name(interfaceDef);
+  const auto& qualifiedInterface = ctx_.declarationNames().name(interfaceDef);
   auto pseudoClass = createInterfaceReceiver(interfaceDef, interfaceType);
   // Enter Interface scope to contain method scopes
   ctx_.enterInterfaceScope(qualifiedInterface);

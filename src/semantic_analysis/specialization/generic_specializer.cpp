@@ -625,7 +625,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
       // Update the cloned method's prototype with resolved types
       PrototypeAST& clonedProto =
           const_cast<PrototypeAST&>(methodClone.function->getProto());
-      context.expressionFacts().setName(clonedProto, signature.qualifiedName);
+      context.declarationNames().setName(clonedProto, signature.qualifiedName);
       context.state().setCallableParamTypes(
           context.state().declarationRegistry.getDeclarationId(clonedProto),
           paramTypes);
@@ -920,9 +920,9 @@ void GenericSpecializer::analyzeCallableBody(
     returnType = analyzer.typeResolver().createConstView(returnType);
   }
   context.enterFunctionScope(
-      formatFunctionSignature(context.expressionFacts().name(proto).display(),
+      formatFunctionSignature(context.declarationNames().name(proto).display(),
                               paramTypes),
-      context.expressionFacts().name(proto), proto.canThrow(), returnType,
+      context.declarationNames().name(proto), proto.canThrow(), returnType,
       /*isGenericSpecialization=*/true);
   prepareVariadicPack(analyzer, proto);
   if (isMethod) {
@@ -1203,7 +1203,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
         const_cast<PrototypeAST&>(clonedFunc->getProto());
     // Name the emitted function and its nested declarations. The prototype's
     // plain name stays the one written in the source.
-    context.expressionFacts().setName(clonedProto, specializedName);
+    context.declarationNames().setName(clonedProto, specializedName);
 
     clonedProto.clearTypeParameters();
     context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
@@ -1390,7 +1390,7 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
 
     // Name the specialization here, where it is made; call sites copy this name
     // rather than spelling one of their own.
-    context.expressionFacts().setName(clonedProto, specializedName);
+    context.declarationNames().setName(clonedProto, specializedName);
 
     // Clear type parameters (this is no longer a generic method)
     clonedProto.clearTypeParameters();
@@ -1675,8 +1675,8 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           context.state().bindDeclarationSyntax(member->declarationId,
                                                 function.get());
           auto& proto = const_cast<PrototypeAST&>(function->getProto());
-          context.expressionFacts().setName(
-              proto, context.expressionFacts().name(original.getProto()));
+          context.declarationNames().setName(
+              proto, context.declarationNames().name(original.getProto()));
           context.state().setCallableParamTypes(
               context.state().declarationRegistry.getDeclarationId(proto),
               member->paramTypes);

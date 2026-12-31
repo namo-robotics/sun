@@ -552,7 +552,7 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
     registerNativeFunction(proto, paramTypes, returnType);
   }
 
-  const auto& qualifiedName = ctx_.expressionFacts().name(proto);
+  const auto& qualifiedName = ctx_.declarationNames().name(proto);
 
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
   ctx_.state().setCallableParamTypes(declaration, std::move(paramTypes));
@@ -1207,7 +1207,7 @@ void DeclarationAnalyzer::registerImportedVariable(
   // Prepare lookup metadata directly because imported globals have no body.
   const auto declarationId =
       ctx_.declarationRegistry().getDeclarationId(varCreate);
-  const auto& qualifiedName = ctx_.expressionFacts().name(varCreate);
+  const auto& qualifiedName = ctx_.declarationNames().name(varCreate);
   ctx_.currentScope().declareImportedVariable(
       ctx_, varCreate.getName(),
       VariableInfo{.type = type,
@@ -1355,9 +1355,9 @@ CallableInputs DeclarationAnalyzer::resolveCallableInputs(FunctionAST& func) {
     }
   }
 
-  assert(ctx_.expressionFacts().hasName(proto) &&
+  assert(ctx_.declarationNames().hasName(proto) &&
          "Function declaration must be named first");
-  const auto& qualifiedName = ctx_.expressionFacts().name(proto);
+  const auto& qualifiedName = ctx_.declarationNames().name(proto);
 
   CallableInputs info;
   info.returnType = returnType;
@@ -1646,10 +1646,10 @@ void DeclarationAnalyzer::analyzeVariableCreation(
 
 bool DeclarationAnalyzer::isTrackedGlobal(
     const sun::ast::VariableCreationAST& varCreate) {
-  return ctx_.isAtModuleLevel() && ctx_.expressionFacts().hasName(varCreate) &&
+  return ctx_.isAtModuleLevel() && ctx_.declarationNames().hasName(varCreate) &&
          ctx_.declarationRegistry().getDeclarationId(varCreate) &&
          ctx_.declarationRegistry().findGlobal(
-             ctx_.expressionFacts().name(varCreate)) ==
+             ctx_.declarationNames().name(varCreate)) ==
              ctx_.declarationRegistry().getDeclarationId(varCreate);
 }
 
@@ -1730,7 +1730,7 @@ void DeclarationAnalyzer::analyzeGlobal(sun::ast::VariableCreationAST& global,
 void DeclarationAnalyzer::setModuleVariableMetadata(
     const sun::ast::VariableCreationAST& variable) {
   ctx_.currentScope().setModuleVariableMetadata(
-      ctx_.expressionFacts().name(variable), variable.getVisibility(),
+      ctx_.declarationNames().name(variable), variable.getVisibility(),
       variable.isCExtern(),
       ctx_.declarationRegistry().getDeclarationId(variable));
 }

@@ -13,6 +13,7 @@
 
 #include "ast/ast_fwd.h"
 #include "semantic_analysis/callable_analysis_state.h"
+#include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
@@ -86,6 +87,8 @@ struct AnalysisState {
   // Who is declared: the identity of every declaration in the program.
   // Declared before `types`, which is built on top of it.
   DeclarationRegistry declarationRegistry;
+  /** Prepared declaration names retained independently of body facts. */
+  DeclarationNames declarationNames;
   /** Inferred expression types keyed by stable syntax identity. */
   ExpressionFacts expressions;
   /** Unfinished callable inputs, erased when canonical contracts are ready. */
@@ -251,13 +254,13 @@ struct AnalysisState {
   const QualifiedName& getDeclarationName(DeclarationId id) const {
     const auto kind = declarationRegistry.getDeclarationRecord(id).getKind();
     if (kind == DeclarationKind::Function || kind == DeclarationKind::Lambda) {
-      return expressions.name(getDeclarationPrototype(id));
+      return declarationNames.name(getDeclarationPrototype(id));
     }
     const auto* syntax = getDeclarationSyntax(id);
     if (!syntax) {
       sun::support::logAndThrowError("Declaration has no source name");
     }
-    return expressions.name(*syntax);
+    return declarationNames.name(*syntax);
   }
 
   /** Read the prepared callable inputs without retaining another signature.

@@ -26,6 +26,11 @@ storage, and synchronized scope-child retention. The central
 `AnalysisState::finishDeclarationPreparation()` boundary validates tracked
 prerequisites and freezes prepared scopes and registration metadata.
 
+Declaration names now have session-owned storage separate from expression facts.
+Clearing body-checking facts preserves source and generated declaration names;
+resolved reference and call names remain body-checking facts. Expression facts
+still belong to the shared state and must move into private contexts.
+
 Semantic analysis is still serial. Construction state and nominal frontend views
 remain mutable, and `SemanticUnitBuilder` publishes a whole semantic unit.
 Freezing registration metadata does not make contracts immutable or registries

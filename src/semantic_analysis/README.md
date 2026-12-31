@@ -155,12 +155,12 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 ### AnalysisState
 
 [AnalysisState](analysis_state.h) owns the session's declaration and type
-registries, lexical tree and scope indexes, expression facts, construction inputs,
-and specializer. Analyzers share this state; published output owns separate
-records. `finishDeclarationPreparation()` owns the one-time boundary between
-shared preparation and body construction. New scopes and declarations remain
-mutable under their constructing task; the boundary does not yet publish
-contracts or bodies to concurrent readers.
+registries, lexical tree and scope indexes, declaration names, expression facts,
+construction inputs, and specializer. Analyzers share this state; published
+output owns separate records. `finishDeclarationPreparation()` owns the one-time
+boundary between shared preparation and body construction. New scopes and
+declarations remain mutable under their constructing task; the boundary does
+not yet publish contracts or bodies to concurrent readers.
 
 ### AnalysisContext
 
@@ -248,7 +248,8 @@ published output.
 | [CallableAnalysisState](callable_analysis_state.h) | Unfinished callable inputs until a canonical contract is prepared. |
 | [CallableInputs](lexical_scope.h) | Temporary signature view used for checking calls and overloads. |
 | [Capture](capture.h) | A lambda's selected enclosing binding and capture mode. |
-| [ExpressionFacts](expression_facts.h) | Checked types, selected declarations, and other decisions associated with syntax. |
+| [DeclarationNames](declaration_names.h) | Session-owned source and generated declaration names, independent of body facts. |
+| [ExpressionFacts](expression_facts.h) | Checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |
 
 [RecordState](program/record_state.h) tracks whether a type or operation is

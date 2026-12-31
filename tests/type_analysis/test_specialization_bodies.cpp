@@ -86,9 +86,9 @@ class TypeAnalysis_SpecializationBodies : public ::testing::Test {
     parse(source);
     passes::FieldInitializerPreparationPass().run(*tree);
     passes::DeclarationIdentityPass(*results).run(*tree);
-    passes::DeclarationNamingPass(results->expressions).run(*tree);
+    passes::DeclarationNamingPass(results->declarationNames).run(*tree);
     passes::GlobalRegistrationPass(results->declarationRegistry,
-                                   results->expressions)
+                                   results->declarationNames)
         .run(*tree);
     passes::TypeRegistrationPass(context).run(*tree);
     if (constructRecords) {
@@ -384,7 +384,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function value(argument: Number) Number { return argument; }
   )");
   passes::DeclarationIdentityPass(*results).run(*tree);
-  passes::DeclarationNamingPass(results->expressions).run(*tree);
+  passes::DeclarationNamingPass(results->declarationNames).run(*tree);
   passes::TypeRegistrationPass(context).run(*tree);
   auto& function = static_cast<sun::ast::FunctionAST&>(*tree->getBody()[1]);
   auto* definitionScope = &results->getFileScope(function.getSourceFileId());

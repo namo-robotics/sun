@@ -12,8 +12,9 @@ namespace sun::semantic_analysis {
 
 /** Stores inferred types and checking decisions outside source syntax.
  * For example, a contextual integer literal can acquire an i16 type while its
- * parsed spelling stays unchanged. Syntax identities prevent address reuse
- * from exposing an earlier object's analysis result.
+ * parsed spelling stays unchanged. Names here describe references and calls;
+ * DeclarationNames stores declaration names. Syntax identities prevent address
+ * reuse from exposing an earlier object's analysis result.
  */
 class ExpressionFacts {
   /** Call and access decisions retained while analyzing an expression. */
@@ -33,9 +34,8 @@ class ExpressionFacts {
   std::unordered_map<ast::SyntaxIdentity, Facts> facts_;
 
  public:
-  /** Read a computed name or the original name retained by an imported stub. */
-  template <typename Syntax>
-  const QualifiedName& name(const Syntax& syntax) const {
+  /** Read a resolved reference name or its original imported name. */
+  const QualifiedName& name(const ast::ExprAST& syntax) const {
     const auto found = facts_.find(syntax.syntaxIdentity());
     if (found != facts_.end() && !found->second.name.empty()) {
       return found->second.name;
@@ -45,14 +45,12 @@ class ExpressionFacts {
 
   /** Record a resolved name without changing source spelling or import
    * metadata. */
-  template <typename Syntax>
-  void setName(const Syntax& syntax, QualifiedName name) {
+  void setName(const ast::ExprAST& syntax, QualifiedName name) {
     facts_[syntax.syntaxIdentity()].name = std::move(name);
   }
 
-  /** Report whether analysis or import metadata supplies a declaration name. */
-  template <typename Syntax>
-  bool hasName(const Syntax& syntax) const {
+  /** Report whether analysis or import metadata supplies a reference name. */
+  bool hasName(const ast::ExprAST& syntax) const {
     return !name(syntax).empty();
   }
 

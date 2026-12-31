@@ -13,7 +13,7 @@
 #include "ast/moon_scope_ast.h"
 #include "ast/reference_creation_ast.h"
 #include "ast/variable_creation_ast.h"
-#include "semantic_analysis/expression_facts.h"
+#include "semantic_analysis/declaration_names.h"
 #include "semantic_analysis/qualified_name.h"
 
 using sun::ast::ASTNodeType;
@@ -29,35 +29,36 @@ namespace {
  */
 template <typename Declaration>
 const QualifiedName& nameDeclaration(
-    ExpressionFacts& expressionFacts, Declaration& declaration,
+    DeclarationNames& declarationNames, const Declaration& declaration,
     const std::vector<std::string>& scopePath) {
-  if (!expressionFacts.hasName(declaration)) {
-    expressionFacts.setName(declaration,
-                            QualifiedName(scopePath, declaration.getName()));
+  if (!declarationNames.hasName(declaration)) {
+    declarationNames.setName(declaration,
+                             QualifiedName(scopePath, declaration.getName()));
   }
-  return expressionFacts.name(declaration);
+  return declarationNames.name(declaration);
 }
 
 /** Share name assignment while each pass supplies its own scope boundary. */
-void assignNames(ExpressionFacts& expressionFacts, ExprAST& root,
+void assignNames(DeclarationNames& declarationNames, const ExprAST& root,
                  const std::vector<std::string>& scopePath, bool moduleLevel,
                  bool skipImportedMoons) {
   const auto visitChildren = [&](const std::vector<std::string>& childScope,
                                  bool childModuleLevel) {
     sun::ast::forEachChild(root, [&](const ExprAST& child) {
-      assignNames(expressionFacts, const_cast<ExprAST&>(child), childScope,
-                  childModuleLevel, skipImportedMoons);
+      assignNames(declarationNames, child, childScope, childModuleLevel,
+                  skipImportedMoons);
     });
   };
   const QualifiedName* namedScope = nullptr;
   switch (root.getType()) {
     case ASTNodeType::MODULE:
       namedScope = &nameDeclaration(
-          expressionFacts, static_cast<sun::ast::ModuleAST&>(root), scopePath);
+          declarationNames, static_cast<const sun::ast::ModuleAST&>(root),
+          scopePath);
       moduleLevel = true;
       break;
     case ASTNodeType::MOON_SCOPE: {
-      const auto& moon = static_cast<sun::ast::MoonScopeAST&>(root);
+      const auto& moon = static_cast<const sun::ast::MoonScopeAST&>(root);
       if (skipImportedMoons && !moon.isOwnBundle()) {
         return;
       }
@@ -70,40 +71,43 @@ void assignNames(ExpressionFacts& expressionFacts, ExprAST& root,
     }
     case ASTNodeType::CLASS_DEFINITION:
       namedScope = &nameDeclaration(
-          expressionFacts, static_cast<sun::ast::ClassDefinitionAST&>(root),
-          scopePath);
+          declarationNames,
+          static_cast<const sun::ast::ClassDefinitionAST&>(root), scopePath);
       moduleLevel = false;
       break;
     case ASTNodeType::INTERFACE_DEFINITION:
       namedScope = &nameDeclaration(
-          expressionFacts, static_cast<sun::ast::InterfaceDefinitionAST&>(root),
+          declarationNames,
+          static_cast<const sun::ast::InterfaceDefinitionAST&>(root),
           scopePath);
       moduleLevel = false;
       break;
     case ASTNodeType::ENUM_DEFINITION:
-      nameDeclaration(expressionFacts,
-                      static_cast<sun::ast::EnumDefinitionAST&>(root),
+      nameDeclaration(declarationNames,
+                      static_cast<const sun::ast::EnumDefinitionAST&>(root),
                       scopePath);
       return;
     case ASTNodeType::FUNCTION:
-      nameDeclaration(expressionFacts,
-                      static_cast<sun::ast::FunctionAST&>(root).getProtoMut(),
-                      scopePath);
+      nameDeclaration(
+          declarationNames,
+          static_cast<const sun::ast::FunctionAST&>(root).getProto(),
+          scopePath);
       return;
     case ASTNodeType::LAMBDA:
       return;
     case ASTNodeType::VARIABLE_CREATION:
       if (moduleLevel) {
-        nameDeclaration(expressionFacts,
-                        static_cast<sun::ast::VariableCreationAST&>(root),
+        nameDeclaration(declarationNames,
+                        static_cast<const sun::ast::VariableCreationAST&>(root),
                         scopePath);
       }
       break;
     case ASTNodeType::REFERENCE_CREATION:
       if (moduleLevel) {
-        nameDeclaration(expressionFacts,
-                        static_cast<sun::ast::ReferenceCreationAST&>(root),
-                        scopePath);
+        nameDeclaration(
+            declarationNames,
+            static_cast<const sun::ast::ReferenceCreationAST&>(root),
+            scopePath);
       }
       break;
     default:
@@ -120,43 +124,45 @@ void assignNames(ExpressionFacts& expressionFacts, ExprAST& root,
 
 }  // namespace
 
-void DeclarationNamingPass::run(ExprAST& root,
+void DeclarationNamingPass::run(const ExprAST& root,
                                 const std::vector<std::string>& scopePath,
                                 bool moduleLevel,
                                 bool skipImportedMoons) const {
-  assignNames(expressionFacts_, root, scopePath, moduleLevel,
+  assignNames(declarationNames_, root, scopePath, moduleLevel,
               skipImportedMoons);
 }
 
 /** Assigns a qualified name to a declaration within its lexical scope. */
-void assignLocalDeclarationName(ExpressionFacts& expressionFacts,
-                                ExprAST& declaration,
+void assignLocalDeclarationName(DeclarationNames& declarationNames,
+                                const ExprAST& declaration,
                                 const std::vector<std::string>& scopePath) {
-  const auto nameType = [&](auto& type) {
-    const auto& name = nameDeclaration(expressionFacts, type, scopePath);
+  const auto nameType = [&](const auto& type) {
+    const auto& name = nameDeclaration(declarationNames, type, scopePath);
     auto methodScope = name.scopePath;
     methodScope.push_back(name.baseName);
     for (const auto& method : type.getMethods()) {
-      nameDeclaration(expressionFacts, method.function->getProtoMut(),
+      nameDeclaration(declarationNames, method.function->getProto(),
                       methodScope);
     }
   };
   switch (declaration.getType()) {
     case ASTNodeType::CLASS_DEFINITION:
-      nameType(static_cast<sun::ast::ClassDefinitionAST&>(declaration));
+      nameType(static_cast<const sun::ast::ClassDefinitionAST&>(declaration));
       break;
     case ASTNodeType::INTERFACE_DEFINITION:
-      nameType(static_cast<sun::ast::InterfaceDefinitionAST&>(declaration));
+      nameType(
+          static_cast<const sun::ast::InterfaceDefinitionAST&>(declaration));
       break;
     case ASTNodeType::ENUM_DEFINITION:
-      nameDeclaration(expressionFacts,
-                      static_cast<sun::ast::EnumDefinitionAST&>(declaration),
-                      scopePath);
+      nameDeclaration(
+          declarationNames,
+          static_cast<const sun::ast::EnumDefinitionAST&>(declaration),
+          scopePath);
       break;
     case ASTNodeType::FUNCTION:
       nameDeclaration(
-          expressionFacts,
-          static_cast<sun::ast::FunctionAST&>(declaration).getProtoMut(),
+          declarationNames,
+          static_cast<const sun::ast::FunctionAST&>(declaration).getProto(),
           scopePath);
       break;
     default:

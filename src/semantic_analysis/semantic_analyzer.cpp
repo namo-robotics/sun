@@ -134,7 +134,7 @@ void SemanticAnalyzer::importMoonLibraries(sun::ast::BlockExprAST& block) {
   for (const auto* moon : moonLibraries) {
     builder().addImportedRoot(registry.getDeclarationId(*moon));
   }
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
+  passes::DeclarationNamingPass(ctx_.declarationNames())
       .run(moonLibraries, ctx_.getCurrentScopePath());
   passes::TypeRegistrationPass(ctx_).run(moonLibraries);
   passes::forEachImportedBody(
@@ -155,10 +155,10 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
   passes::DeclarationIdentityPass(ctx_.state())
       .run(block, /*skipImportedMoons=*/true);
   PersistentDeclarationId::assignOriginals(block, registry, artifactHash);
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
+  passes::DeclarationNamingPass(ctx_.declarationNames())
       .run(block, ctx_.getCurrentScopePath(), ctx_.isAtModuleLevel(),
            /*skipImportedMoons=*/true);
-  passes::GlobalRegistrationPass(registry, ctx_.expressionFacts()).run(block);
+  passes::GlobalRegistrationPass(registry, ctx_.declarationNames()).run(block);
   passes::TypeRegistrationPass(ctx_).run(block);
 }
 
@@ -219,7 +219,7 @@ void SemanticAnalyzer::prepareGenerated(ExprAST& expression,
                                         DeclarationId owner,
                                         const ExprAST* origin) {
   prepareGenerated(expression, owner, origin);
-  passes::DeclarationNamingPass(ctx_.expressionFacts())
+  passes::DeclarationNamingPass(ctx_.declarationNames())
       .run(expression, scope, false);
 }
 
@@ -297,7 +297,7 @@ void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
                                    sun::types::TypePtr expectedType) {
   AnalysisContext::SourceFileGuard sourceFile(ctx_, expr.getSourceFileId());
   AnalysisContext::LocationGuard location(ctx_, expr.getLocation());
-  passes::assignLocalDeclarationName(ctx_.expressionFacts(), expr,
+  passes::assignLocalDeclarationName(ctx_.declarationNames(), expr,
                                      ctx_.getCurrentScopePath());
   if (!declarationAnalyzer_.tryAnalyzeDeclaration(expr) &&
       !bodyAnalyzer_.tryAnalyzeStatement(expr, expectedType)) {

@@ -496,11 +496,11 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(sourceClass)));
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(ownClass)));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
-  passes::DeclarationNamingPass names(results->expressions);
+  passes::DeclarationNamingPass names(results->declarationNames);
   names.run(tree, {}, true, /*skipImportedMoons=*/true);
-  EXPECT_TRUE(results->expressions.hasName(*(sourceClass)));
-  EXPECT_TRUE(results->expressions.hasName(*(ownClass)));
-  EXPECT_FALSE(results->expressions.hasName(*(retainedClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(sourceClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(ownClass)));
+  EXPECT_FALSE(results->declarationNames.hasName(*(retainedClass)));
   EXPECT_EQ(retainedClass->getConstructor(), nullptr);
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
   EXPECT_FALSE(results->declarationRegistry.getDeclarationId(imported));
@@ -513,7 +513,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparationPassesOptionallySkipImports) {
   fields.run(tree);
   identities.run(tree);
   names.run(tree);
-  EXPECT_TRUE(results->expressions.hasName(*(retainedClass)));
+  EXPECT_TRUE(results->declarationNames.hasName(*(retainedClass)));
   ASSERT_NE(retainedClass->getConstructor(), nullptr);
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(*(retainedClass)));
   EXPECT_TRUE(results->declarationRegistry.getDeclarationId(imported));

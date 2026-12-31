@@ -805,12 +805,12 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
 
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
-      ctx_.expressionFacts().name(proto).display(),
+      ctx_.declarationNames().name(proto).display(),
       ctx_.state().getCallableParamTypes(declaration));
 
   const auto scopeReturnType = resolveFunctionBodyReturnType(func);
   enterGenericParameterScope(proto);
-  ctx_.enterFunctionScope(funcSig, ctx_.expressionFacts().name(proto),
+  ctx_.enterFunctionScope(funcSig, ctx_.declarationNames().name(proto),
                           proto.canThrow(), scopeReturnType);
 
   declareReceiver(func);

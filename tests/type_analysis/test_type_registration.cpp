@@ -248,7 +248,7 @@ TEST(TypeAnalysis_TypeRegistration, RegistersNamesWithoutResolvingTypes) {
   auto results = std::make_shared<AnalysisState>();
   AnalysisContext context(results);
   passes::DeclarationIdentityPass(*results).run(*tree);
-  passes::DeclarationNamingPass(results->expressions).run(*tree);
+  passes::DeclarationNamingPass(results->declarationNames).run(*tree);
   passes::TypeRegistrationPass registration(context);
   ASSERT_NO_THROW(registration.run(*tree));
 
@@ -297,7 +297,7 @@ class TypeAnalysis_TypeDeclarationLookup : public ::testing::Test {
     sun::parsing::Parser parser(input);
     tree = parser.parseString(source);
     passes::DeclarationIdentityPass(*results).run(*tree);
-    passes::DeclarationNamingPass(results->expressions).run(*tree);
+    passes::DeclarationNamingPass(results->declarationNames).run(*tree);
     if (registerTypes) {
       passes::TypeRegistrationPass(context).run(*tree);
     }

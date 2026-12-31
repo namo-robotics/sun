@@ -206,6 +206,14 @@ class AnalysisContext : public AccessContext {
   /** Read-only view of the program-wide analysis state. */
   const AnalysisState &state() const { return *state_; }
 
+  /** Access session-owned names during declaration preparation. */
+  DeclarationNames &declarationNames() { return state_->declarationNames; }
+
+  /** Read prepared source and generated declaration names. */
+  const DeclarationNames &declarationNames() const {
+    return state_->declarationNames;
+  }
+
   /** Access inferred expression types owned by this analysis session. */
   ExpressionFacts &expressionFacts() { return state_->expressions; }
 

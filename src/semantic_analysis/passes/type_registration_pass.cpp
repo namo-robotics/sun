@@ -73,7 +73,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         }
         auto enumType = ctx_.types()->getEnum(
             ctx_.declarationRegistry().getDeclarationId(enumDef),
-            ctx_.expressionFacts().name(enumDef));
+            ctx_.declarationNames().name(enumDef));
         for (const auto& variant : enumDef.getVariants()) {
           enumType->addVariant(
               variant.name, variant.value,
@@ -83,7 +83,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         enumType->setUnderlyingType(
             Types::fromString(enumDef.getUnderlyingTypeName()));
         enumType->setVisibility(enumDef.getVisibility());
-        enumType->setQualifiedName(ctx_.expressionFacts().name(enumDef));
+        enumType->setQualifiedName(ctx_.declarationNames().name(enumDef));
         break;
       }
       case ASTNodeType::INTERFACE_DEFINITION: {
@@ -98,7 +98,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         }
         if (!interfaceDef.isGeneric()) {
           QualifiedName qualifiedInterface =
-              ctx_.expressionFacts().name(interfaceDef);
+              ctx_.declarationNames().name(interfaceDef);
           std::string interfaceName = qualifiedInterface.lookupName();
           auto interfaceType = ctx_.types()->getInterface(
               ctx_.declarationRegistry().getDeclarationId(interfaceDef),
@@ -123,7 +123,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         if (ctx_.lookupClass(classDef.getName())) {
           break;
         }
-        QualifiedName qualifiedClass = ctx_.expressionFacts().name(classDef);
+        QualifiedName qualifiedClass = ctx_.declarationNames().name(classDef);
         if (!classDef.isGeneric()) {
           auto classType = ctx_.types()->bindClassName(
               ctx_.declarationRegistry().getDeclarationId(classDef),
@@ -150,7 +150,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
       case ASTNodeType::MODULE: {
         auto& module = static_cast<ModuleAST&>(*expr);
         auto& scope = ctx_.currentScope().declareModule(
-            module, ctx_.expressionFacts().name(module),
+            module, ctx_.declarationNames().name(module),
             ctx_.declarationRegistry().getDeclarationId(module));
         AnalysisContext::ScopeSwitchGuard enterModule(ctx_, &scope);
         run(const_cast<BlockExprAST&>(module.getBody()));

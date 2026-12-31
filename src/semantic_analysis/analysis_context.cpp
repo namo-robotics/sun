@@ -602,7 +602,7 @@ void AnalysisContext::registerBuiltinFunctions() {
     declarationRegistry().setDeclarationId(*proto, declaration);
     state().declarations[declaration].intrinsicPrototype = proto;
     state().registerDeclarationDefinitionScope(declaration, &currentScope());
-    expressionFacts().setName(*proto, QualifiedName({}, proto->getName()));
+    declarationNames().setName(*proto, QualifiedName({}, proto->getName()));
     if (proto->isGeneric()) {
       currentScope().declareGenericFunction(proto->getName(), declaration);
     } else {
