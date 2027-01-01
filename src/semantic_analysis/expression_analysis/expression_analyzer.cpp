@@ -43,7 +43,7 @@
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/builtin_methods.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
@@ -449,7 +449,7 @@ void ExpressionAnalyzer::analyzeExpression(ExprAST& expr,
         if (matches.empty()) {
           if (const auto generic =
                   ctx_.lookupGenericFunction(resolved.baseName);
-              generic && !ctx_.programInterface()
+              generic && !ctx_.analysisSession()
                               .getDeclarationConstruction(generic)
                               .intrinsicPrototype) {
             ctx_.expressionFacts().setName(
@@ -1080,7 +1080,7 @@ bool ExpressionAnalyzer::analyzeModuleMemberValue(
                                          memberAccess.getMemberName(),
                                          SymbolKind::GenericFunction);
   if (generic.genericFunction &&
-      !ctx_.programInterface()
+      !ctx_.analysisSession()
            .getDeclarationConstruction(generic.genericFunction)
            .intrinsicPrototype) {
     ctx_.expressionFacts().setName(
@@ -1224,7 +1224,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
       case SymbolKind::Function:
         if (match.function) {
           resolvedName =
-              ctx_.programInterface().getDeclarationName(match.function);
+              ctx_.analysisSession().getDeclarationName(match.function);
         }
         break;
       case SymbolKind::Variable:
@@ -1240,7 +1240,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
       case SymbolKind::GenericClass:
         if (match.genericClass) {
           resolvedName =
-              ctx_.programInterface().getDeclarationName(match.genericClass);
+              ctx_.analysisSession().getDeclarationName(match.genericClass);
         }
         break;
       case SymbolKind::Interface:
@@ -1321,7 +1321,7 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
       case SymbolKind::Function:
         ctx_.expressionFacts().setTarget(memberAccess, match.function);
         sema_.analysisResult().recordRead(memberAccess, match.function);
-        return ctx_.programInterface().getCallableType(match.function);
+        return ctx_.analysisSession().getCallableType(match.function);
       case SymbolKind::GenericFunction: {
         // m.f<i32>(...): instantiate here, and point the call site at the
         // specialization rather than at the template's name. A call site
@@ -1358,10 +1358,10 @@ TypePtr ExpressionAnalyzer::resolveModuleMemberType(
             memberAccess.getLocation());
         ctx_.expressionFacts().setName(
             memberAccess,
-            ctx_.programInterface().getDeclarationName(specialized));
+            ctx_.analysisSession().getDeclarationName(specialized));
         ctx_.expressionFacts().setTarget(memberAccess, specialized);
         sema_.analysisResult().recordRead(memberAccess, specialized);
-        return ctx_.programInterface().getCallableType(specialized);
+        return ctx_.analysisSession().getCallableType(specialized);
       }
       case SymbolKind::Variable:
         ctx_.expressionFacts().setTarget(memberAccess,
@@ -1711,7 +1711,7 @@ TypePtr ExpressionAnalyzer::resolveMemberType(
 
 TypePtr ExpressionAnalyzer::resolveModuleReference(const ExprAST& expr) {
   auto id =
-      ctx_.programInterface().declarationRegistry.findDeclarationByPersistentId(
+      ctx_.analysisSession().declarationRegistry.findDeclarationByPersistentId(
           *expr.getModuleDeclaration());
   auto* module = ctx_.lookupModuleScope(id);
   ctx_.requireModuleAccessible(*module, expr.getLocation());
@@ -1984,8 +1984,8 @@ void ExpressionAnalyzer::analyzeLambdaExpr(sun::ast::LambdaAST& lambda) {
   auto lambdaType =
       Types::Lambda(lambdaInfo.returnType, lambdaInfo.paramTypes,
                     proto.hasReturnType() && proto.getReturnType()->canError);
-  if (ctx_.programInterface().hasCallableRefCaptures(
-          ctx_.programInterface().declarationRegistry.getDeclarationId(
+  if (ctx_.analysisSession().hasCallableRefCaptures(
+          ctx_.analysisSession().declarationRegistry.getDeclarationId(
               proto)) ||
       !proto.getRefCaptureNames().empty() ||
       !proto.getOwnedCaptureNames().empty()) {

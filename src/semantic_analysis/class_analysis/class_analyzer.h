@@ -12,10 +12,6 @@ class SemanticAnalyzer;
 /** Checks class definitions, partial classes, and packed layout restrictions.
  */
 class ClassAnalyzer {
-  /** Extensions whose methods were moved to their primary source definition. */
-  std::set<const sun::ast::ClassDefinitionAST *> mergedSourceExtensions_;
-  /** Classes whose conformance and inherited method contracts are complete. */
-  std::set<DeclarationId> preparedClassContracts_;
   AnalysisContext &ctx_;
   SemanticAnalyzer &sema_;
 

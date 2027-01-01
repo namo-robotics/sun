@@ -95,7 +95,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         ref = generic;
       } else if (auto type = ctx.findTypeAlias(name)) {
         auto expanded =
-            exportType(type, ctx.programInterface().declarationRegistry);
+            exportType(type, ctx.analysisSession().declarationRegistry);
         expanded.set_can_error(annotation.can_error() || expanded.can_error());
         if (!annotation.lifetime_arguments().empty()) {
           *expanded.mutable_lifetime_arguments() =
@@ -104,13 +104,13 @@ void bindDeclarationTypes(google::protobuf::Message& message,
         annotation = std::move(expanded);
       } else if (auto type = ctx.lookupClass(name)) {
         ref =
-            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
+            type->sourceDeclaration(ctx.analysisSession().declarationRegistry);
       } else if (auto type = ctx.lookupInterface(name)) {
         ref =
-            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
+            type->sourceDeclaration(ctx.analysisSession().declarationRegistry);
       } else if (auto type = ctx.lookupEnum(name)) {
         ref =
-            type->sourceDeclaration(ctx.programInterface().declarationRegistry);
+            type->sourceDeclaration(ctx.analysisSession().declarationRegistry);
       } else if (!inBody) {
         sun::support::logAndThrowError(
             "Cannot bind exported type '" + name + "'", ctx.currentLocation());
@@ -118,7 +118,7 @@ void bindDeclarationTypes(google::protobuf::Message& message,
       if (ref) {
         annotation.set_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
-                ref, ctx.programInterface().declarationRegistry)
+                ref, ctx.analysisSession().declarationRegistry)
                 .encoding());
       }
     }

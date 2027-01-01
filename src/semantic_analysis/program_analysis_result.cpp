@@ -18,9 +18,9 @@ ProgramAnalysisResult::extractModuleResult(DeclarationId module) const {
   if (!complete) {
     support::logAndThrowError("Module results require completed program analysis");
   }
-  const auto& fragments = programInterface().getSourceModuleFragments(module);
+  const auto& fragments = analysisSession().getSourceModuleFragments(module);
   auto result = std::unique_ptr<ModuleAnalysisResult>(
-      new ModuleAnalysisResult(module, interface));
+      new ModuleAnalysisResult(module, session));
   auto& retained = result->checked_;
   std::set<const ast::ExprAST*> moduleSyntax;
   /** Retain only syntax within this module, excluding nested module boundaries. */

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "support/error.h"
 #include "types/array_type.h"
 #include "types/enum_type.h"
 #include "types/type.h"
@@ -20,6 +21,33 @@ using SunType = sun::types::Type;
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
+
+program::ConstantEvalResult retainConstantResult(
+    const ConstantValue& value,
+    const std::function<program::TypeId(const sun::types::TypePtr&)>&
+        resolveType) {
+  using program::ConstantEvalResultKind;
+  program::ConstantEvalResult result;
+  result.type = resolveType(value.type);
+  if (value.isArray()) {
+    result.kind = ConstantEvalResultKind::Array;
+    for (const auto& element : value.getElements()) {
+      result.elements.push_back(retainConstantResult(element, resolveType));
+    }
+  } else if (value.isString()) {
+    result.kind = ConstantEvalResultKind::String;
+    result.text = value.getString();
+  } else if (value.isFloat()) {
+    result.kind = ConstantEvalResultKind::Float;
+    result.bits = value.getFloat().bitcastToAPInt().getZExtValue();
+  } else if (value.isInteger()) {
+    result.kind = ConstantEvalResultKind::Integer;
+    result.bits = value.getInteger().getZExtValue();
+  } else {
+    support::logAndThrowError("Unsupported semantic image constant");
+  }
+  return result;
+}
 
 std::optional<unsigned> getIntegerBitWidth(const SunType& type) {
   switch (type.getKind()) {

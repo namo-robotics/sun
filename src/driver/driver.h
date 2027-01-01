@@ -21,7 +21,7 @@
 #include "parsing/parser.h"
 #include "semantic_analysis/program/semantic_snapshot.h"
 #include "semantic_analysis/program/semantic_unit.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -30,7 +30,7 @@ namespace sun::driver {
 using sun::ast::BlockExprAST;
 using sun::moon_bundling::MoonImport;
 using sun::parsing::Parser;
-using sun::semantic_analysis::ProgramInterface;
+using sun::semantic_analysis::AnalysisSession;
 using sun::semantic_analysis::SemanticAnalyzer;
 
 /**
@@ -160,7 +160,7 @@ class Driver {
   /** Write the analyzed scope tree when debug output is enabled.
    * @param analyzer Analysis session whose scopes are written.
    */
-  void writeDebugScopes(const SemanticAnalyzer& analyzer);
+  void writeDebugScopes(const AnalysisSession& session);
 
   /** Run borrow checking before code generation or returning library metadata.
    * For example, an invalid borrow stops compilation here.
@@ -238,7 +238,7 @@ class Driver {
    */
   CompilationOutput runSemanticAnalysis(
       BlockExprAST& blockAst,
-      std::shared_ptr<ProgramInterface> programInterface = nullptr,
+      std::shared_ptr<AnalysisSession> analysisSession = nullptr,
       std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
           partial = nullptr);
 
@@ -362,7 +362,7 @@ class Driver {
      * worker state belongs to the analyzer. Semantic output and editor queries
      * own their records independently of both.
      */
-    std::shared_ptr<ProgramInterface> programInterface;
+    std::shared_ptr<AnalysisSession> analysisSession;
     /** Complete semantic output when analysis succeeds; absent after an error.
      */
     std::unique_ptr<const semantic_analysis::program::SemanticUnit> semantic;

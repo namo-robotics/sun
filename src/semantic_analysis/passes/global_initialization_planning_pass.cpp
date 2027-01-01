@@ -7,7 +7,7 @@
 #include "ast/ast_common.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "support/error.h"
 
 /** Provides the ordered passes for semantic analysis. */

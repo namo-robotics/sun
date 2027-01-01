@@ -101,7 +101,7 @@ void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
         node.set_module_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
-                ctx.programInterface().declarationRegistry)
+                ctx.analysisSession().declarationRegistry)
                 .encoding());
         auto target = use.is_module_import() ? "*" : use.target();
         ctx.addUsingStatement(sun::semantic_analysis::UsingStatementInfo(
@@ -123,7 +123,7 @@ void bindModules(google::protobuf::Message& message, AnalysisContext& ctx,
         node.set_module_declaration_persistent_id(
             sun::semantic_analysis::PersistentDeclarationId::fromDeclaration(
                 static_cast<const ModuleScope&>(*module).declarationId,
-                ctx.programInterface().declarationRegistry)
+                ctx.analysisSession().declarationRegistry)
                 .encoding());
         return;
       }

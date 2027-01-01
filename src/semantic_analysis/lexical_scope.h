@@ -23,7 +23,7 @@
 
 /** Resolves declarations and checks the types and meaning of Sun programs. */
 namespace sun::semantic_analysis {
-struct ProgramInterface;
+struct AnalysisSession;
 class TypeRegistry;
 using sun::ast::FunctionAST;
 using sun::support::SourceFileId;
@@ -402,7 +402,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
   /** Reject new using statements/bindings, file scopes, module fragments,
    * and module metadata preparation in this scope and retained descendants.
    * For example, the session preparation boundary freezes its retained scopes.
-   * Use ProgramInterface::finishDeclarationPreparation() for that boundary;
+   * Use AnalysisSession::finishDeclarationPreparation() for that boundary;
    * this method freezes only a scope subtree, not registry registration data.
    * Existing entries remain reusable. New non-module children remain mutable
    * until frozen, but cannot add modules beneath a frozen root. The session
@@ -696,7 +696,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    */
   std::optional<TypeDeclarationLookup> lookupTypeDeclaration(
       const AccessContext& context, const std::string& name,
-      const ProgramInterface& analysis);
+      const AnalysisSession& analysis);
   /**
    * Lookup a class by name in the scope chain
    */
@@ -755,7 +755,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
    * globals.
    */
   UnanalyzedGlobal findUnanalyzedGlobal(const std::string& name,
-                                        const ProgramInterface& analysis,
+                                        const AnalysisSession& analysis,
                                         const ExpressionFacts& expressionFacts);
   /**
    * Lookup a generic function by name in the scope chain
@@ -851,7 +851,7 @@ struct LexicalScope : public std::enable_shared_from_this<LexicalScope> {
       std::optional<sun::support::SourceLocation> location) const;
 
   /** Borrow session indexes through this scope's retained lexical root. */
-  ProgramInterface& getProgramInterfaceForPreparation() const;
+  AnalysisSession& getAnalysisSessionForPreparation() const;
 
   /** Register a binding after reserved-name, duplicate, and shadowing checks.
    * @param context Requesting context supplying declaration locations.
@@ -905,11 +905,11 @@ struct GlobalScope : LexicalScope {
  private:
   friend struct LexicalScope;
   /** Borrowed session owning this tree and its scope indexes. */
-  ProgramInterface& programInterface;
+  AnalysisSession& analysisSession;
 
  public:
   /** Construct the session root, borrowing its registries and scope indexes. */
-  explicit GlobalScope(ProgramInterface& programInterface);
+  explicit GlobalScope(AnalysisSession& analysisSession);
 
   /** Returns the lexical scope category used for scope-specific lookup. */
   ScopeType getType() const override { return ScopeType::Global; }

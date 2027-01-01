@@ -13,8 +13,9 @@ Update existing descriptions; link elsewhere for implementation details and hist
 
 ## Overview
 
-`SemanticAnalyzer` resolves names and types, prepares declaration contracts,
-checks bodies, and evaluates constants. It returns read-only `ProgramAnalysisResult`
+`ProgramInterfacePreparer` prepares initial contracts and constants;
+`ModuleAnalyzer` checks source modules. Both compose the shared checking operations
+in `SemanticAnalyzer`, whose constructor requires an explicit `AnalysisSession`. It returns read-only `ProgramAnalysisResult`
 results. The driver then runs `SemanticUnitBuilder::build` as a separate pass to
 construct an immutable [`SemanticUnit`](program/README.md). Interrupted checked
 results can produce a partial snapshot for editor queries. Analysis owns all
@@ -25,10 +26,10 @@ operations and source mappings. The analyzer neither owns nor calls a builder.
 
 ```mermaid
 flowchart LR
-    Syntax["BlockExprAST"] --> Prepare["SemanticAnalyzer<br/>prepareProgramInterface()"]
+    Syntax["BlockExprAST"] --> Prepare["ProgramInterfacePreparer<br/>prepare()"]
     Prepare --> Interface["shared_ptr&lt;const ProgramInterface&gt;"]
-    Interface --> Analyze["SemanticAnalyzer<br/>analyzeModule(interface, moduleId)"]
-    Analyze --> Finish["finishProgram(interface)"]
+    Interface --> Analyze["ModuleAnalyzer<br/>analyze()"]
+    Analyze --> Finish["AnalysisSession::finish()"]
     Finish --> Checked["ProgramAnalysisResult"]
     Checked --> Build["Driver invokes SemanticUnitBuilder::build"]
     Build --> Program["SemanticUnit"]
@@ -68,7 +69,7 @@ flowchart TB
         direction LR
         subgraph Operations["Operations"]
             direction TB
-            Analyze["prepareProgramInterface()"] --> Prepare["importMoonLibraries()"]
+            Analyze["ProgramInterfacePreparer::prepare()"] --> Prepare["importMoonLibraries()"]
             Prepare --> Register["registerDeclarations()"]
             Register --> Bind["bindUsingStatements()"]
             Bind --> Merge["mergePartialClasses()"]
@@ -76,12 +77,12 @@ flowchart TB
             Collect --> Constants["evaluateConstants()"]
             Constants --> Prepared["Return prepared ProgramInterface"]
             Prepared --> Bodies["analyzeModule(interface, moduleId)"]
-            Bodies --> Finish["finishProgram(interface)<br/>Drain remaining generated work"]
+            Bodies --> Finish["AnalysisSession::finish()<br/>Drain remaining generated work"]
             Finish --> Assertions["checkLibraryAssertions()"]
             Assertions --> Publish["Return ProgramAnalysisResult to driver"]
         end
 
-        subgraph Session["Shared ProgramInterface via AnalysisContext"]
+        subgraph Session["Shared AnalysisSession via AnalysisContext"]
             direction TB
             Declarations["DeclarationRegistry"]
             Types["TypeRegistry"]
@@ -130,24 +131,18 @@ flowchart TB
 Solid arrows show execution order and data access; dashed arrows show failure
 and optional partial output. Blue marks inputs and shared state, orange marks
 analysis operations, green marks output, and red marks failure. `ProgramInterface`
-is shared and can outlive an analyzer. Each analyzer owns a private `AnalysisContext`
+is immutable; `AnalysisSession` owns mutable data shared across analyzers. Each analyzer owns a private `AnalysisContext`
 for its checking facts and lexical position.
 
-The driver first calls `SemanticAnalyzer::prepareProgramInterface()`, which
-enables retention of checked results, resolves contracts, and prepares the ordered
-global initialization plan. It returns `shared_ptr<const ProgramInterface>` after closing preparation.
-The driver visits `getSourceModuleIds()` and calls
-`analyzeModule(interface, moduleId)` for each logical source module, then calls
-`finishProgram(interface)`, followed by driver-owned construction. Reopened fragments share
-one task; nested modules have separate tasks. The global module uses the absent
-declaration local ID and checks only global declarations. Completion requires all
-source tasks, drains late generated work, verifies initialization coverage, and
-returns checked results for construction.
-The analyzer retains prerequisite checking decisions and queued specializations between
-calls and rejects unprepared, foreign, or consumed interfaces. Each stage can
-preserve partial results on failure; abandoning preparation discards queued work.
-The whole-program convenience method delegates to these entry points. After publication, the driver runs
-borrow checking before code generation.
+The driver creates an `AnalysisSession` and calls
+`ProgramInterfacePreparer::prepare()`. Preparation freezes independent initial
+contracts in a `ProgramInterface` and transfers prerequisite decisions to the
+session. The preparer can then be destroyed. Each `ModuleAnalyzer` uses a fresh
+private checking context, adopting retained work through the current serial
+adapter. Reopened fragments share one task; nested modules are separate. After
+all source tasks, `AnalysisSession::finish()` drains generated work and validates
+coverage before returning checked results for driver-owned construction. Failed
+checking retains partial decisions for editor snapshot construction.
 
 1. `importMoonLibraries()` validates loaded Moon dependencies and prepares their
    scopes, bindings, types, and declaration contracts.
@@ -180,17 +175,19 @@ scope and source file to preserve visibility, shadowing, and file-local imports.
 
 ### ProgramInterface
 
-[ProgramInterface](program_interface.h) owns the shared declaration and type
-registries, retained lexical tree and scope indexes, declaration names, completed
-constant decisions, and remaining serial preparation services. Analyzers read it
-through `programInterface()`. Mutable whole-interface access is private to
-`AnalysisContext` and `SemanticAnalyzer` and rejects calls after preparation.
-Checking helpers use individual state operations for late construction and
-constant publication. `finishDeclarationPreparation()` validates
-prerequisites and freezes prepared lookup bindings and registration metadata;
-mutable nominal views and late contracts still prevent concurrent analysis.
-The const lookup view is not yet a transitively immutable interface; published
-semantic units own independent records.
+[ProgramInterface](program_interface.h) owns immutable copies of initial
+contracts, source module identities, and ordered initialization decisions. Its
+records contain no mutable nominal frontend definitions or frontend constant type
+pointers. Module analysis and semantic construction leave it unchanged.
+
+### AnalysisSession
+
+[AnalysisSession](analysis_session.h) owns shared mutable frontend registries,
+retained definition environments, specialization work, and cross-task preparation
+progress. The driver retains it across preparation and source tasks. Its serial
+result handoff preserves prerequisite decisions without retaining an ownership
+cycle. Shared registry publication and independently owned module result storage
+remain prerequisites for concurrent module checking.
 
 ### AnalysisContext
 
@@ -199,7 +196,7 @@ and traversal operations. Each analyzer owns a noncopyable state, exposed throug
 `state()`, containing expression facts, active scope and class, source and
 diagnostic positions, collection depth, analysis phase, and prerequisite-body
 tracking. Guards restore its position on success or failure. It retains the
-shared `ProgramInterface` until its private facts are destroyed. Each worker
+shared `AnalysisSession` until its private facts are destroyed. Each worker
 constructs its local scope bindings; the session tree retains their storage for
 definition lookup and debug output after the worker finishes.
 
@@ -318,7 +315,7 @@ for ownership and completion details.
 [ConstantValue](constants/constant_value.h) represents a typed compile-time value.
 [GlobalInitRecord](constants/global_init.h) records whether a global has a computed
 initial value or requires startup code. Completed decisions are retained by
-`ProgramInterface`, keyed by declaration local ID, independently of expression facts.
+`AnalysisSession`, keyed by declaration local ID, independently of expression facts.
 Cache publication remains serial. Initialization order is retained in the
 published unit.
 

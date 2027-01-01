@@ -21,6 +21,9 @@
 #include "ast/moon_scope_ast.h"
 #include "ast/variable_creation_ast.h"
 #include "driver/driver.h"
+#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/program_interface_preparer.h"
+#include "semantic_analysis/module_analyzer.h"
 #include "moon_bundling/library_cache.h"
 #include "moon_bundling/metadata_extractor.h"
 #include "moon_bundling/moon_import.h"
@@ -402,10 +405,12 @@ std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
 }
 
 Driver::CompilationOutput Driver::runSemanticAnalysis(
-    BlockExprAST& blockAst, std::shared_ptr<ProgramInterface> programInterface,
+    BlockExprAST& blockAst, std::shared_ptr<AnalysisSession> analysisSession,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial) {
-  SemanticAnalyzer analyzer(std::move(programInterface));
+  if (!analysisSession) {
+    analysisSession = std::make_shared<AnalysisSession>();
+  }
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
   {
@@ -416,21 +421,25 @@ Driver::CompilationOutput Driver::runSemanticAnalysis(
     std::unique_ptr<const semantic_analysis::ProgramAnalysisResult>
         partialAnalysis;
     try {
-      const auto preparedInterface = analyzer.prepareProgramInterface(
-          blockAst, artifactHash, partial ? &partialAnalysis : nullptr,
-          groupModuleInitializers_);
+      const auto preparedInterface =
+          semantic_analysis::ProgramInterfacePreparer(analysisSession)
+              .prepare(blockAst, artifactHash,
+                       partial ? &partialAnalysis : nullptr,
+                       groupModuleInitializers_);
       for (const auto module : preparedInterface->getSourceModuleIds()) {
-        analyzer.analyzeModule(*preparedInterface, module,
-                               partial ? &partialAnalysis : nullptr);
+        semantic_analysis::ModuleAnalyzer(preparedInterface, analysisSession,
+                                          module)
+            .analyze(partial ? &partialAnalysis : nullptr);
       }
-      const auto analysis = analyzer.finishProgram(
-          *preparedInterface, partial ? &partialAnalysis : nullptr);
+      const auto analysis =
+          analysisSession->finish(partial ? &partialAnalysis : nullptr);
       result.semanticUnit =
           semantic_analysis::program::SemanticUnitBuilder::build(*analysis,
                                                                  partial);
       if (!ownBundleHash_.empty()) {
+        semantic_analysis::AnalysisContext metadataContext(analysisSession);
         result.libraryMetadata = moon_bundling::prepareLibraryMetadata(
-            blockAst, analyzer.state(), *result.semanticUnit, artifactHash);
+            blockAst, metadataContext, *result.semanticUnit, artifactHash);
       }
     } catch (...) {
       if (partial && partialAnalysis) {
@@ -441,7 +450,7 @@ Driver::CompilationOutput Driver::runSemanticAnalysis(
       throw;
     }
   }
-  writeDebugScopes(analyzer);
+  writeDebugScopes(*analysisSession);
   return result;
 }
 

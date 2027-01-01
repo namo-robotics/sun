@@ -1,5 +1,5 @@
 /** @file Owns private worker facts and navigates shared program environments.
- * ProgramInterface retains shared contracts. Explicit preparation access
+ * AnalysisSession retains shared contracts. Explicit preparation access
  * remains serial until publication is synchronized.
  */
 
@@ -15,7 +15,7 @@
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/type_registry.h"
 #include "support/source_location.h"
 
@@ -42,7 +42,7 @@ enum class SemanticAnalysisPhase {
 
 /**
  * Owns one worker's checking facts, lexical position, and lookup operations.
- * For example, two workers share a ProgramInterface but enter different module
+ * For example, two workers share a AnalysisSession but enter different module
  * fragments without changing each other's facts or current scope. AccessContext
  * supplies lookup services; visibility follows each lookup's lexical origin.
  */
@@ -174,7 +174,7 @@ class AnalysisContext : public AccessContext {
   friend class SemanticAnalyzer;
 
   /** Keep shared storage alive until all private facts have been destroyed. */
-  std::shared_ptr<ProgramInterface> programInterface_;
+  std::shared_ptr<AnalysisSession> analysisSession_;
   sun::support::SourceFileId sourceFileId_ = 0;
   size_t collectDeclarationsDepth_ = 0;
   ExpressionFacts expressionFacts_;
@@ -204,7 +204,7 @@ class AnalysisContext : public AccessContext {
   }
 
   /** Start in the session's default file environment with builtin functions. */
-  explicit AnalysisContext(std::shared_ptr<ProgramInterface> programInterface);
+  explicit AnalysisContext(std::shared_ptr<AnalysisSession> analysisSession);
 
   /** Keep checking facts and scope positions owned by exactly one worker. */
   AnalysisContext(const AnalysisContext &) = delete;
@@ -215,20 +215,18 @@ class AnalysisContext : public AccessContext {
 
   /** Frontend nominal types owned by the analysis session. */
   const std::shared_ptr<sun::semantic_analysis::TypeRegistry> &types() const {
-    return programInterface().types;
+    return analysisSession().types;
   }
 
   /** Read prepared contracts and lookup data shared by all analyzers. */
-  const ProgramInterface &programInterface() const {
-    return *programInterface_;
-  }
+  const AnalysisSession &analysisSession() const { return *analysisSession_; }
 
   /** Validate and close initial registration before ordinary body checking.
    * For example, every analyzer sharing this session loses preparation access
    * together. Completed prerequisite facts and operations remain owned here.
-   * @return Shared interface for subsequent lookup.
+   * @return Session with initial registration closed.
    */
-  const ProgramInterface &finishDeclarationPreparation();
+  const AnalysisSession &finishDeclarationPreparation();
 
   /** Reserve identities for generated syntax without reopening source setup.
    * @param expression Generated declaration or subtree to register.
@@ -261,6 +259,69 @@ class AnalysisContext : public AccessContext {
                            const std::vector<Capture> &captures);
   /** Discard unfinished inputs after the canonical callable is published. */
   void completeCallablePreparation(DeclarationId id);
+
+  /** Read completion shared across checking tasks. */
+  bool isSourceExtensionMerged(const ast::ClassDefinitionAST *extension) const {
+    return analysisSession_->isSourceExtensionMerged(extension);
+  }
+
+  /** Retain completion for subsequent checking tasks. */
+  void markSourceExtensionMerged(const ast::ClassDefinitionAST *extension) {
+    analysisSession_->markSourceExtensionMerged(extension);
+  }
+
+  /** Read completion shared across checking tasks. */
+  bool isClassContractPrepared(DeclarationId id) const {
+    return analysisSession_->isClassContractPrepared(id);
+  }
+
+  /** Retain completion for subsequent checking tasks. */
+  void markClassContractPrepared(DeclarationId id) {
+    analysisSession_->markClassContractPrepared(id);
+  }
+
+  /** Read completion shared across checking tasks. */
+  bool isInterfaceShapePrepared(DeclarationId id) const {
+    return analysisSession_->isInterfaceShapePrepared(id);
+  }
+
+  /** Retain completion for subsequent checking tasks. */
+  void markInterfaceShapePrepared(DeclarationId id) {
+    analysisSession_->markInterfaceShapePrepared(id);
+  }
+
+  /** Return whether this is the first request to check this interface body. */
+  bool markInterfaceBodyAnalyzed(DeclarationId id) {
+    return analysisSession_->markInterfaceBodyAnalyzed(id);
+  }
+
+  /** Read an explicit global annotation retained during collection. */
+  sun::types::TypePtr getPreparedGlobalType(
+      const ast::VariableCreationAST &syntax) const {
+    return analysisSession_->getPreparedGlobalType(syntax);
+  }
+
+  /** Retain an explicit global annotation for later tasks. */
+  void retainPreparedGlobalType(const ast::VariableCreationAST &syntax,
+                                sun::types::TypePtr type) {
+    analysisSession_->retainPreparedGlobalType(syntax, std::move(type));
+  }
+
+  /** Retain the first native signature for shared compatibility checks. */
+  std::pair<const NativeFunctionSignature &, bool> retainNativeFunction(
+      const std::string &symbol, NativeFunctionSignature signature) {
+    return analysisSession_->retainNativeFunction(symbol, std::move(signature));
+  }
+
+  /** Whether another checking task already populated this nominal contract. */
+  bool isNominalContractPrepared(DeclarationId id) const {
+    return analysisSession_->isNominalContractPrepared(id);
+  }
+
+  /** Retain nominal preparation progress across checking task lifetimes. */
+  bool markNominalContractPrepared(DeclarationId id) {
+    return analysisSession_->markNominalContractPrepared(id);
+  }
   /** Start resolving a new class shape, or reuse its completed shape. */
   bool beginClassShapePreparation(DeclarationId id);
   /** Mark the class's fields and explicit method signatures ready. */
@@ -274,16 +335,16 @@ class AnalysisContext : public AccessContext {
       const ast::ExprAST &global, constants::GlobalInitRecord record);
 
   /** Request and finish generated work through the session's serial service. */
-  GenericSpecializer &specializer() { return programInterface_->specializer; }
+  GenericSpecializer &specializer() { return analysisSession_->specializer; }
 
   /** Access session-owned names during declaration preparation. */
   DeclarationNames &declarationNames() {
-    return programInterface_->declarationNames;
+    return analysisSession_->declarationNames;
   }
 
   /** Read prepared source and generated declaration names. */
   const DeclarationNames &declarationNames() const {
-    return programInterface().declarationNames;
+    return analysisSession().declarationNames;
   }
 
   /** Access checking decisions owned by this analysis context. */
@@ -305,12 +366,10 @@ class AnalysisContext : public AccessContext {
   const VariableInfo *lookupVariable(const std::string &name);
 
   /** The global scope, for debugging and visualization. */
-  LexicalScope &rootScope() { return *programInterface().rootScope; }
+  LexicalScope &rootScope() { return *analysisSession().rootScope; }
 
   /** Returns the outermost scope containing the analyzed program. */
-  const LexicalScope &rootScope() const {
-    return *programInterface().rootScope;
-  }
+  const LexicalScope &rootScope() const { return *analysisSession().rootScope; }
 
   /** Set the class whose body is being analyzed, so `this` resolves to it. */
   void setCurrentClass(std::shared_ptr<sun::types::ClassType> classType);
@@ -580,7 +639,7 @@ class AnalysisContext : public AccessContext {
   /** Read source syntax through its owning frontend state. */
   const sun::ast::ExprAST *getDeclarationSyntax(
       DeclarationId id) const override {
-    return programInterface().getDeclarationSyntax(id);
+    return analysisSession().getDeclarationSyntax(id);
   }
 
   // ---- Access control ----------------------------------------------------
@@ -598,13 +657,13 @@ class AnalysisContext : public AccessContext {
   /** Access declaration bindings while resolving source and generated syntax.
    */
   sun::semantic_analysis::DeclarationRegistry &declarationRegistry() {
-    return programInterface_->declarationRegistry;
+    return analysisSession_->declarationRegistry;
   }
 
   /** Read the declaration table used for lookup and access checking. */
   const sun::semantic_analysis::DeclarationRegistry &declarationRegistry()
       const override {
-    return programInterface().declarationRegistry;
+    return analysisSession().declarationRegistry;
   }
 
   /** Report that `item` is not reachable from here, pointing at source. */
@@ -668,7 +727,7 @@ class AnalysisContext : public AccessContext {
    * Throws after any analyzer finishes preparation of this shared interface.
    * Late construction must use the individual state operations.
    */
-  ProgramInterface &prepareProgramInterface();
+  AnalysisSession &prepareAnalysisSession();
 
   /** Select an existing namespace fragment without preparing its environment.
    */

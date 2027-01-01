@@ -9,7 +9,7 @@
 /** Provides the ordered passes for semantic analysis. */
 namespace sun::semantic_analysis::passes {
 
-void BodyAnalysisPass::run(const ProgramInterface& interface,
+void BodyAnalysisPass::run(const AnalysisSession& interface,
                            DeclarationId module) const {
   auto& state = analyzer_.state();
   for (const auto& fragment : interface.getSourceModuleFragments(module)) {

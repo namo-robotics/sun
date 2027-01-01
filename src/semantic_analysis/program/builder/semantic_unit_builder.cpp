@@ -750,7 +750,7 @@ void SemanticUnitBuilder::retainDeclarationContract(
     }
     if (const auto* syntax = analysisResults().getDeclarationSyntax(sourceId)) {
       const bool specialized = bool(
-          analysisResults().programInterface().specializer.getSpecialization(
+          analysisResults().analysisSession().specializer.getSpecialization(
               sourceId));
       auto source = origin(syntax->getLocation(), specialized);
       if (specialized) {
@@ -2352,7 +2352,7 @@ DeclarationId SemanticUnitBuilder::reserveSemanticDeclaration(
     const auto& identity =
         analysisResults().declarationRegistry().getDeclarationRecord(id);
     const auto specialization =
-        analysisResults().programInterface().specializer.getSpecialization(id);
+        analysisResults().analysisSession().specializer.getSpecialization(id);
     // Recursive type arguments may refer to this declaration while its
     // specialization metadata is still being constructed.
     this->reserveDeclaration(id);
@@ -2658,7 +2658,7 @@ void SemanticUnitBuilder::beginFunctionConstruction(
   selectCallableForOutput(id);
   construction_.activeFunctions.push_back(id);
   construction_.currentInstance =
-      analysisResults().programInterface().specializer.getSpecialization(id)
+      analysisResults().analysisSession().specializer.getSpecialization(id)
           ? id
           : DeclarationId{};
 }
@@ -3964,7 +3964,7 @@ const CallableDeclarationRecord& SemanticUnitBuilder::semanticFunction(
 
 void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   if (!id || !isImportedDeclaration(id) ||
-      analysisResults().programInterface().specializer.isPreparing(id) ||
+      analysisResults().analysisSession().specializer.isPreparing(id) ||
       construction_.completedImports.contains(id) ||
       !construction_.completingImports.insert(id).second) {
     return;
@@ -3974,17 +3974,17 @@ void SemanticUnitBuilder::ensureImportedDeclaration(DeclarationId id) {
   const auto& identity =
       analysisResults().declarationRegistry().getDeclarationRecord(id);
   const auto specialization =
-      analysisResults().programInterface().specializer.getSpecialization(id);
+      analysisResults().analysisSession().specializer.getSpecialization(id);
   const auto* syntax =
-      analysisResults().programInterface().getDeclarationSyntax(id);
+      analysisResults().analysisSession().getDeclarationSyntax(id);
   if (!syntax && specialization) {
-    syntax = analysisResults().programInterface().getDeclarationSyntax(
+    syntax = analysisResults().analysisSession().getDeclarationSyntax(
         specialization->source);
   }
   if (specialization && analysisResults().declarationRegistry().getSourceKind(
                             id) == DeclarationKind::Class) {
     if (auto instance =
-            analysisResults().programInterface().specializer.getClassSyntax(
+            analysisResults().analysisSession().specializer.getClassSyntax(
                 id)) {
       syntax = instance.get();
     }
@@ -4593,7 +4593,7 @@ void SemanticUnitBuilder::constructFromAnalysis(
       };
   if (module_) {
     for (const auto& fragment :
-         checked.programInterface().getSourceModuleFragments(*module_)) {
+         checked.analysisSession().getSourceModuleFragments(*module_)) {
       for (const auto& expression : fragment.body->getBody()) {
         switch (expression->getType()) {
           case ast::ASTNodeType::MODULE:
@@ -4715,27 +4715,8 @@ void SemanticUnitBuilder::completeEnum(const sun::types::TypePtr& resolved) {
 
 program::ConstantEvalResult SemanticUnitBuilder::constantResult(
     const constants::ConstantValue& value) {
-  using program::ConstantEvalResultKind;
-  program::ConstantEvalResult result;
-  result.type = type(value.type);
-  if (value.isArray()) {
-    result.kind = ConstantEvalResultKind::Array;
-    for (const auto& element : value.getElements()) {
-      result.elements.push_back(constantResult(element));
-    }
-  } else if (value.isString()) {
-    result.kind = ConstantEvalResultKind::String;
-    result.text = value.getString();
-  } else if (value.isFloat()) {
-    result.kind = ConstantEvalResultKind::Float;
-    result.bits = value.getFloat().bitcastToAPInt().getZExtValue();
-  } else if (value.isInteger()) {
-    result.kind = ConstantEvalResultKind::Integer;
-    result.bits = value.getInteger().getZExtValue();
-  } else {
-    support::logAndThrowError("Unsupported semantic image constant");
-  }
-  return result;
+  return constants::retainConstantResult(
+      value, [this](const sun::types::TypePtr& resolved) { return type(resolved); });
 }
 
 sun::support::SourceLocation SemanticUnitBuilder::source(SyntaxId id) const {

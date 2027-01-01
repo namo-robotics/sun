@@ -120,6 +120,13 @@ class GenericSpecializer {
   explicit GenericSpecializer(DeclarationRegistry &declarations)
       : declarations_(declarations) {}
 
+  /** Release context claims when a serial task hands its decisions to the
+   * session. Queued work becomes claimable by the next task; completed work
+   * remains completed and is never queued again.
+   * @param context Checking context whose lifetime is ending.
+   */
+  void releaseBodyClaims(const AnalysisContext& context);
+
   /** Atomically find or reserve an instance before resolving recursive types.
    * For example, simultaneous requests for Box<i32> receive the same ID.
    * @param key Template and semantic arguments belonging to this session.

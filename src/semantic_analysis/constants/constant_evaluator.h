@@ -24,7 +24,7 @@
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 
 /** Supplies private evaluation facts and controlled constant publication. */
 namespace sun::semantic_analysis {
@@ -47,7 +47,7 @@ class ConstantEvaluator {
     Failed,    // could not be evaluated; the obstacle has been recorded
   };
   // Finds the node that declares a variable an initializer reads.
-  const ProgramInterface& analysis_;
+  const AnalysisSession& analysis_;
   /** Publishes completed decisions through the state's constant cache service.
    */
   AnalysisContext& state_;

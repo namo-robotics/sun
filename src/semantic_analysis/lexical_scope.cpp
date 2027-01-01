@@ -25,7 +25,7 @@
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/module_path.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_registry.h"
@@ -55,12 +55,12 @@ LexicalScope::LexicalScope(DeclarationRegistry& declarations,
                            const TypeRegistry& types)
     : declarations_(declarations), types_(types) {}
 
-GlobalScope::GlobalScope(ProgramInterface& programInterface)
-    : LexicalScope(programInterface.declarationRegistry,
-                   *programInterface.types),
-      programInterface(programInterface) {}
+GlobalScope::GlobalScope(AnalysisSession& analysisSession)
+    : LexicalScope(analysisSession.declarationRegistry,
+                   *analysisSession.types),
+      analysisSession(analysisSession) {}
 
-ProgramInterface& LexicalScope::getProgramInterfaceForPreparation() const {
+AnalysisSession& LexicalScope::getAnalysisSessionForPreparation() const {
   const auto* root = this;
   while (root->parent) {
     root = root->parent;
@@ -68,7 +68,7 @@ ProgramInterface& LexicalScope::getProgramInterfaceForPreparation() const {
   if (root->getType() != ScopeType::Global) {
     logAndThrowError("Module navigation requires a session-owned scope tree");
   }
-  return static_cast<const GlobalScope*>(root)->programInterface;
+  return static_cast<const GlobalScope*>(root)->analysisSession;
 }
 
 std::vector<std::shared_ptr<LexicalScope>> LexicalScope::getChildrenSnapshot()
@@ -256,7 +256,7 @@ ModuleScope& LexicalScope::getModuleScope(const std::string& name) const {
   }
   const auto modules = declarations_.getChildModules(getEnclosingModuleId());
   if (const auto alias = modules.find(name); alias != modules.end()) {
-    if (auto* fragment = getProgramInterfaceForPreparation().findModuleFragment(
+    if (auto* fragment = getAnalysisSessionForPreparation().findModuleFragment(
             alias->second, getSourceFileId())) {
       return *fragment;
     }
@@ -287,7 +287,7 @@ LexicalScope::getModuleChildren() const {
   if (modules.empty()) {
     return result;
   }
-  const auto& state = getProgramInterfaceForPreparation();
+  const auto& state = getAnalysisSessionForPreparation();
   const auto file = getSourceFileId();
   for (const auto& [name, id] : modules) {
     if (auto* fragment = state.findModuleFragmentForLookup(id, file)) {
@@ -312,7 +312,7 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
       found != childModules_.end()) {
     return static_cast<ModuleScope&>(*found->second);
   }
-  auto& state = getProgramInterfaceForPreparation();
+  auto& state = getAnalysisSessionForPreparation();
   const auto path = QualifiedName(scopePath, name).lookupName();
   if (auto* named = state.findModuleFragmentByPath(path);
       named && (!declaration || named->declarationId == declaration)) {
@@ -354,7 +354,7 @@ ModuleScope& LexicalScope::declareModule(const std::string& name,
 ModuleScope& LexicalScope::declareModule(const sun::ast::ModuleAST& declaration,
                                          const QualifiedName& name,
                                          DeclarationId declarationId) {
-  auto& state = getProgramInterfaceForPreparation();
+  auto& state = getAnalysisSessionForPreparation();
   if (lookupBindingsFrozen_ || state.rootScope->areLookupBindingsFrozen()) {
     logAndThrowError(
         "Cannot prepare module metadata after file and module indexes are "
@@ -899,7 +899,7 @@ void LexicalScope::collectFunctions(const std::string& name,
 
 std::optional<TypeDeclarationLookup> LexicalScope::lookupTypeDeclaration(
     const AccessContext& context, const std::string& name,
-    const ProgramInterface& analysis) {
+    const AnalysisSession& analysis) {
   const auto& declarations = analysis.declarationRegistry;
   AccessFilter filter(context, *this);
   /** Inspect one scope's binding without following its parent or resolving it.
@@ -1167,7 +1167,7 @@ const VariableInfo* LexicalScope::lookupQualifiedVariable(
 // findUnanalyzedGlobal — a global that is used before it is analyzed
 // -------------------------------------------------------------------
 UnanalyzedGlobal LexicalScope::findUnanalyzedGlobal(
-    const std::string& name, const ProgramInterface& analysis,
+    const std::string& name, const AnalysisSession& analysis,
     const ExpressionFacts& expressionFacts) {
   const auto& declarations = analysis.declarationRegistry;
   // Almost every name looked up is a local, a parameter or a function
@@ -1458,7 +1458,7 @@ LexicalScope* LexicalScope::lookupModuleScope(
     return nullptr;
   }
   if (dotPath.starts_with("$")) {
-    return getProgramInterfaceForPreparation().findModuleFragmentByPath(
+    return getAnalysisSessionForPreparation().findModuleFragmentByPath(
         dotPath);
   }
 

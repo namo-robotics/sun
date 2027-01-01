@@ -124,7 +124,7 @@ void SemanticAnalyzer::importMoonLibraries(sun::ast::BlockExprAST& block) {
   passes::ImportLibraryDeclarationsPass(registry).run(moonLibraries);
   passes::ImportDependencyValidationPass(state_).run(moonLibraries);
   passes::FieldInitializerPreparationPass().run(moonLibraries);
-  passes::DeclarationIdentityPass(state_.prepareProgramInterface())
+  passes::DeclarationIdentityPass(state_.prepareAnalysisSession())
       .run(moonLibraries);
   for (const auto* moon : moonLibraries) {
     analysisResult().addImportedRoot(registry.getDeclarationId(*moon));
@@ -147,7 +147,7 @@ void SemanticAnalyzer::registerDeclarations(sun::ast::BlockExprAST& block,
   auto& registry = state_.declarationRegistry();
   passes::FieldInitializerPreparationPass().run(block,
                                                 /*skipImportedMoons=*/true);
-  passes::DeclarationIdentityPass(state_.prepareProgramInterface())
+  passes::DeclarationIdentityPass(state_.prepareAnalysisSession())
       .run(block, /*skipImportedMoons=*/true);
   PersistentDeclarationId::assignOriginals(block, registry, artifactHash);
   passes::DeclarationNamingPass(state_.declarationNames())
@@ -189,7 +189,7 @@ void SemanticAnalyzer::evaluateConstants(ast::BlockExprAST& block) {
     evaluateDeclarationConstant(global);
   });
   const passes::GlobalInitializationPlanningPass planning(
-      state_.programInterface(), state_.expressionFacts());
+      state_.analysisSession(), state_.expressionFacts());
   analysisResult().globals = planning.run(block);
 }
 
@@ -294,7 +294,29 @@ void SemanticAnalyzer::analyzeExpr(sun::ast::ExprAST& expr,
   }
 }
 
+void SemanticAnalyzer::retainSessionWork() {
+  requirePreparedProgram(state_.analysisSession());
+  auto& session = *state_.analysisSession_;
+  analysisResult_->facts = std::move(state_.expressionFacts_);
+  session.retainCheckedWork(std::move(analysisResult_), *preparedProgram_,
+                            std::move(preparedArtifactHash_),
+                            std::move(state_.prerequisiteBodies_),
+                            std::move(analyzedSourceModules_));
+  preparedProgram_ = nullptr;
+}
+
+void SemanticAnalyzer::resumeSessionWork() {
+  auto& session = *state_.analysisSession_;
+  analysisResult_ = session.takeCheckedWork();
+  state_.expressionFacts_ = std::move(analysisResult_->facts);
+  state_.prerequisiteBodies_ = session.prerequisiteBodies();
+  analyzedSourceModules_ = session.analyzedSourceModules();
+  preparedProgram_ = &session.preparedSource();
+  preparedArtifactHash_ = session.artifactHash();
+}
+
 SemanticAnalyzer::~SemanticAnalyzer() {
+  genericSpecializer_.releaseBodyClaims(state_);
   if (preparedProgram_) {
     genericSpecializer_.discardQueuedSpecializations();
   }
@@ -306,18 +328,17 @@ void SemanticAnalyzer::resetAnalysisResult() {
   analyzedSourceModules_.clear();
   genericSpecializer_.discardQueuedSpecializations();
   analysisResult_ =
-      std::make_unique<ProgramAnalysisResult>(state_.programInterface_);
+      std::make_unique<ProgramAnalysisResult>(state_.analysisSession_);
 }
 
-std::shared_ptr<const ProgramInterface>
-SemanticAnalyzer::prepareProgramInterface(
+std::shared_ptr<const AnalysisSession> SemanticAnalyzer::prepareAnalysisSession(
     ast::BlockExprAST& block, const std::string& artifactHash,
     std::unique_ptr<const ProgramAnalysisResult>* partial,
     bool groupModuleInitializers) {
   if (analysisResult().isRecordingEnabled()) {
     support::logAndThrowError("Cannot nest semantic unit construction");
   }
-  state_.prepareProgramInterface().groupModuleInitializers =
+  state_.prepareAnalysisSession().groupModuleInitializers =
       groupModuleInitializers;
   analysisResult().setRecordingEnabled(true);
   analysisResult().source = &block;
@@ -332,12 +353,12 @@ SemanticAnalyzer::prepareProgramInterface(
     runPhase(SemanticAnalysisPhase::MergePartialClasses, block, artifactHash);
     runPhase(SemanticAnalysisPhase::CollectDeclarations, block, artifactHash);
     runPhase(SemanticAnalysisPhase::EvaluateConstants, block, artifactHash);
-    state_.prepareProgramInterface().prepareSourceModules(block);
+    state_.prepareAnalysisSession().prepareSourceModules(block);
     state_.finishDeclarationPreparation();
     preparedArtifactHash_ = artifactHash;
     preparedProgram_ = &block;
     resetOnFailure.release();
-    return state_.programInterface_;
+    return state_.analysisSession_;
   } catch (...) {
     if (partial) {
       analysisResult_->facts = state_.expressionFacts();
@@ -348,23 +369,23 @@ SemanticAnalyzer::prepareProgramInterface(
 }
 
 void SemanticAnalyzer::requirePreparedProgram(
-    const ProgramInterface& programInterface) const {
-  if (&programInterface != &state_.programInterface()) {
+    const AnalysisSession& analysisSession) const {
+  if (&analysisSession != &state_.analysisSession()) {
     support::logAndThrowError(
         "Prepared program interface belongs to another analysis session");
   }
   if (!preparedProgram_ || !analysisResult_->isRecordingEnabled() ||
-      !programInterface.isDeclarationPreparationFinished()) {
+      !analysisSession.isDeclarationPreparationFinished()) {
     support::logAndThrowError(
         "Program analysis requires an unconsumed prepared program interface");
   }
 }
 
 void SemanticAnalyzer::analyzeModule(
-    const ProgramInterface& programInterface, DeclarationId module,
+    const AnalysisSession& analysisSession, DeclarationId module,
     std::unique_ptr<const ProgramAnalysisResult>* partial) {
-  requirePreparedProgram(programInterface);
-  programInterface.getSourceModuleFragments(module);
+  requirePreparedProgram(analysisSession);
+  analysisSession.getSourceModuleFragments(module);
   if (state_.phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
     support::logAndThrowError("Cannot nest source module analysis");
   }
@@ -381,7 +402,7 @@ void SemanticAnalyzer::analyzeModule(
   }
   try {
     genericSpecializer_.analyzeQueuedSpecializations(*this, module);
-    passes::BodyAnalysisPass(*this).run(programInterface, module);
+    passes::BodyAnalysisPass(*this).run(analysisSession, module);
     genericSpecializer_.analyzeQueuedSpecializations(*this, module);
     analyzedSourceModules_.insert(module);
     resetOnFailure.release();
@@ -395,10 +416,10 @@ void SemanticAnalyzer::analyzeModule(
 }
 
 std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
-    const ProgramInterface& programInterface,
+    const AnalysisSession& analysisSession,
     std::unique_ptr<const ProgramAnalysisResult>* partial) {
-  requirePreparedProgram(programInterface);
-  for (const auto module : programInterface.getSourceModuleIds()) {
+  requirePreparedProgram(analysisSession);
+  for (const auto module : analysisSession.getSourceModuleIds()) {
     if (!analyzedSourceModules_.contains(module)) {
       support::logAndThrowError(
           "Cannot finish program before every source module is analyzed");
@@ -445,9 +466,9 @@ std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
 std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::analyzeProgram(
     ast::BlockExprAST& block, const std::string& artifactHash,
     std::unique_ptr<const ProgramAnalysisResult>* partial) {
-  const auto prepared = prepareProgramInterface(
-      block, artifactHash, partial,
-      state_.programInterface().groupModuleInitializers);
+  const auto prepared =
+      prepareAnalysisSession(block, artifactHash, partial,
+                             state_.analysisSession().groupModuleInitializers);
   for (const auto module : prepared->getSourceModuleIds()) {
     analyzeModule(*prepared, module, partial);
   }

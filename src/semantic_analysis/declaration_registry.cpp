@@ -59,6 +59,10 @@ void DeclarationRegistry::validateDeclarationPreparation() const {
 }
 
 void DeclarationRegistry::freezeRegistration() {
+  if (isRegistrationFrozen()) {
+    return;
+  }
+  validateDeclarationPreparation();
   preparedDeclarationCount_ = entries_.size();
 }
 

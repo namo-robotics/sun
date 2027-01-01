@@ -62,7 +62,6 @@ enum class DeclarationState {
  * Frontend construction inputs belong to the owning analysis state.
  */
 class DeclarationRegistry {
-  friend struct ProgramInterface;
   friend class TypeRegistry;
   friend class DeclarationAnalyzer;
   friend class program::SemanticUnit;
@@ -634,7 +633,7 @@ class DeclarationRegistry {
   /** Read declaration identities in allocation order. */
   const std::vector<DeclarationId>& getDeclarationIds() const { return ids_; }
 
- private:
+ public:
   /** Whether session preparation has closed existing registration data. */
   bool isRegistrationFrozen() const {
     return preparedDeclarationCount_.has_value();
@@ -645,11 +644,12 @@ class DeclarationRegistry {
    */
   void validateDeclarationPreparation() const;
 
-  /** Close module registration and existing declaration registration together.
-   * Called only by the session preparation boundary, with exclusive access.
+  /** Validate and close registration metadata under exclusive access.
+   * Repeated calls preserve the original boundary for late declarations.
    */
   void freezeRegistration();
 
+ private:
   /** Access a registered record while preparing its declaration relationships.
    */
   template <typename Record = DeclarationRecord>

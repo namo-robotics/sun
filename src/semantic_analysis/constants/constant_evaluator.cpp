@@ -48,7 +48,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/globals.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -73,7 +73,7 @@ namespace sun::semantic_analysis::constants {
 ConstantEvaluator::ConstantEvaluator(
     AnalysisContext& state,
     std::function<void(const sun::ast::FunctionAST&)> prepareBody)
-    : analysis_(state.programInterface()),
+    : analysis_(state.analysisSession()),
       state_(state),
       declarations_(state.declarationRegistry()),
       expressionFacts_(state.expressionFacts()),

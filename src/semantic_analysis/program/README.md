@@ -50,8 +50,15 @@ The driver runs `SemanticAnalyzer` first and receives a read-only
 [`SemanticUnitBuilder::build`](builder/semantic_unit_builder.cpp) in a
 separate pass. The analyzer has no builder. Checked results retain typed source
 decisions, declaration dependencies, completed prerequisite bodies, and generated
-syntax through the program interface. The driver retains the original source tree
+syntax through the analysis session. The driver retains the original source tree
 until construction completes.
+
+The driver uses `ProgramInterfacePreparer` and `ModuleAnalyzer` to coordinate
+shared checking operations. The initial `ProgramInterface` is an immutable copy
+of prepared contracts; `AnalysisSession` retains mutable frontend storage and
+late work. Neither is modified by semantic construction, which owns separate
+output records. Session completion currently joins the serial aggregate before
+construction; per-module publication remains a later concurrency step.
 
 Analysis prepares declaration contracts and resolves names, types, lifetime
 requirements, captures, overloads, and compatibility decisions. Construction reads
@@ -67,7 +74,7 @@ the unit, combining reopened fragments and keeping nested modules separate.
 Bodies, including late specializations, follow declaration module ownership;
 initializers retain their prepared order. Dependencies retain private contracts
 without bodies or initializers. The driver must retain source syntax; the result
-retains the shared interface for generated syntax and frontend types. Extraction
+retains the analysis session for generated syntax and frontend types. Extraction
 requires completed program analysis, and shared contracts still require serial
 access. The driver continues to use whole-program `build`.
 

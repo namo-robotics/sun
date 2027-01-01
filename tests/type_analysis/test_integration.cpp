@@ -18,7 +18,7 @@
 #include "semantic_analysis/program/semantic_unit.h"
 #include "semantic_analysis/program/type.h"
 #include "semantic_analysis/program_analysis_result.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -110,7 +110,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
     }
   )");
   sun::parsing::LoweringPass().run(*original);
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   const auto beforeProgram =
       sun::test::analyzeAndBuild(analyzer, *original, std::string(64, 'a'));
   const auto before = collectCalls(*beforeProgram);
@@ -138,7 +138,7 @@ TEST(TypeAnalysis_Integration, CallFactsAfterSyntaxRoundTrip) {
   sun::serialization::ASTDeserializer deserializer;
   auto restored =
       deserializer.deserializeProgram(serializer.serializeProgram(*original));
-  SemanticAnalyzer other(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer other(std::make_shared<AnalysisSession>());
   const auto afterProgram =
       sun::test::analyzeAndBuild(other, *restored, std::string(64, 'a'));
   const auto after = collectCalls(*afterProgram);
@@ -183,7 +183,7 @@ TEST(TypeAnalysis_Integration, VariadicMethodSelectedSignature) {
 TEST(TypeAnalysis_Integration, ReplacementBuilderPreservesTypeFailure) {
   using namespace sun::semantic_analysis;
   using namespace sun::semantic_analysis::program;
-  auto state = std::make_shared<ProgramInterface>();
+  auto state = std::make_shared<AnalysisSession>();
   AnalysisContext context(state);
   sun::semantic_analysis::ProgramAnalysisResult checked(state);
   const auto failed = state->types->reserveType();

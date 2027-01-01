@@ -22,7 +22,7 @@
 #include "semantic_analysis/module_path.h"
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/persistent_id.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/qualified_name.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
@@ -48,31 +48,32 @@ using sun::semantic_analysis::moduleRef;
 
 // isLibraryScope() is provided by lexical_scope.h
 
-AnalysisContext::AnalysisContext(std::shared_ptr<ProgramInterface> programInterface)
-    : programInterface_(std::move(programInterface)) {
-  if (!programInterface_) {
-    logAndThrowError("Analysis state requires a program interface");
+AnalysisContext::AnalysisContext(
+    std::shared_ptr<AnalysisSession> analysisSession)
+    : analysisSession_(std::move(analysisSession)) {
+  if (!analysisSession_) {
+    logAndThrowError("Analysis context requires an analysis session");
   }
-  currentScope_ = &programInterface_->getFileScope(0);
+  currentScope_ = &analysisSession_->getFileScope(0);
   registerBuiltinFunctions();
 }
 
-ProgramInterface& AnalysisContext::prepareProgramInterface() {
-  if (programInterface_->isDeclarationPreparationFinished()) {
+AnalysisSession& AnalysisContext::prepareAnalysisSession() {
+  if (analysisSession_->isDeclarationPreparationFinished()) {
     logAndThrowError("Program interface preparation is already finished");
   }
-  return *programInterface_;
+  return *analysisSession_;
 }
 
-const ProgramInterface& AnalysisContext::finishDeclarationPreparation() {
-  programInterface_->finishDeclarationPreparation();
-  return *programInterface_;
+const AnalysisSession& AnalysisContext::finishDeclarationPreparation() {
+  analysisSession_->finishDeclarationPreparation();
+  return *analysisSession_;
 }
 
 void AnalysisContext::registerGeneratedDeclarations(
     const ast::ExprAST& expression, DeclarationId owner,
     const ast::ExprAST* origin) {
-  passes::DeclarationIdentityPass(*programInterface_)
+  passes::DeclarationIdentityPass(*analysisSession_)
       .run(expression, owner,
            owner ? declarationRegistry().getDeclarationRecord(owner).module
                  : DeclarationId{},
@@ -82,7 +83,7 @@ void AnalysisContext::registerGeneratedDeclarations(
 void AnalysisContext::bindDeclarationParameterScope(DeclarationId id,
                                                   ParameterScope& scope) {
   declarationRegistry().getDeclarationRecord(id);
-  auto& construction = programInterface_->declarations[id];
+  auto& construction = analysisSession_->declarations[id];
   if (construction.parameterScope && construction.parameterScope != &scope) {
     logAndThrowError("Cannot replace a declaration's parameter scope");
   }
@@ -90,14 +91,14 @@ void AnalysisContext::bindDeclarationParameterScope(DeclarationId id,
 }
 
 void AnalysisContext::completeCallablePreparation(DeclarationId id) {
-  programInterface_->pendingCallables.erase(id);
+  analysisSession_->pendingCallables.erase(id);
 }
 
 void AnalysisContext::cacheTypeDeclaration(DeclarationId id,
                                          sun::types::TypePtr type) {
   declarationRegistry().getDeclarationRecord(id);
   const auto [entry, inserted] =
-      programInterface_->preparedTypeDeclarations.try_emplace(id, type);
+      analysisSession_->preparedTypeDeclarations.try_emplace(id, type);
   if (!inserted && !entry->second->equals(*type)) {
     logAndThrowError("Cannot replace a prepared type declaration");
   }
@@ -105,59 +106,59 @@ void AnalysisContext::cacheTypeDeclaration(DeclarationId id,
 
 void AnalysisContext::registerDeclarationDefinitionScope(DeclarationId id,
                                                        LexicalScope* scope) {
-  programInterface_->registerDeclarationDefinitionScope(id, scope);
+  analysisSession_->registerDeclarationDefinitionScope(id, scope);
 }
 
 void AnalysisContext::bindDeclarationSyntax(DeclarationId id,
                                           const ast::ExprAST* syntax) {
-  programInterface_->bindDeclarationSyntax(id, syntax);
+  analysisSession_->bindDeclarationSyntax(id, syntax);
 }
 
 ParameterScope* AnalysisContext::prepareDeclarationParameterScope(
     DeclarationId id) {
-  return programInterface_->prepareDeclarationParameterScope(id);
+  return analysisSession_->prepareDeclarationParameterScope(id);
 }
 
 void AnalysisContext::setCallableParamTypes(
     DeclarationId id, std::vector<sun::types::TypePtr> types) {
-  programInterface_->setCallableParamTypes(id, std::move(types));
+  analysisSession_->setCallableParamTypes(id, std::move(types));
 }
 
 void AnalysisContext::setCallableReturnType(DeclarationId id,
                                           sun::types::TypePtr type) {
-  programInterface_->setCallableReturnType(id, std::move(type));
+  analysisSession_->setCallableReturnType(id, std::move(type));
 }
 
 void AnalysisContext::setCallableVariadicTypes(
     DeclarationId id, std::vector<sun::types::TypePtr> types) {
-  programInterface_->setCallableVariadicTypes(id, std::move(types));
+  analysisSession_->setCallableVariadicTypes(id, std::move(types));
 }
 
 void AnalysisContext::setCallableCaptures(DeclarationId id,
                                         const std::vector<Capture>& captures) {
-  programInterface_->setCallableCaptures(id, captures);
+  analysisSession_->setCallableCaptures(id, captures);
 }
 
 bool AnalysisContext::beginClassShapePreparation(DeclarationId id) {
-  return programInterface_->beginClassShapePreparation(id);
+  return analysisSession_->beginClassShapePreparation(id);
 }
 
 void AnalysisContext::completeClassShapePreparation(DeclarationId id) {
-  programInterface_->completeClassShapePreparation(id);
+  analysisSession_->completeClassShapePreparation(id);
 }
 
 void AnalysisContext::failClassShapePreparation(DeclarationId id) {
-  programInterface_->failClassShapePreparation(id);
+  analysisSession_->failClassShapePreparation(id);
 }
 
 const constants::GlobalInitRecord& AnalysisContext::cacheGlobalInitializer(
     const ast::ExprAST& global, constants::GlobalInitRecord record) {
-  return programInterface_->cacheGlobalInitializer(global, std::move(record));
+  return analysisSession_->cacheGlobalInitializer(global, std::move(record));
 }
 
 AnalysisContext::DeclarationScopeGuard::DeclarationScopeGuard(
     AnalysisContext& context, DeclarationId declaration)
-    : scope_(context, context.programInterface().getDeclarationDefinitionScope(
+    : scope_(context, context.analysisSession().getDeclarationDefinitionScope(
                           declaration)),
       file_(context,
             context.getDeclarationSyntax(declaration)
@@ -171,7 +172,7 @@ void AnalysisContext::declareVariable(const std::string& name, TypePtr type,
                                     bool isCatchBinding) {
   currentScope().declareVariable(*this, name, std::move(type), isParam, isConst,
                                  declarationId, captureKind, isCatchBinding);
-  if (declarationId && !programInterface()
+  if (declarationId && !analysisSession()
                             .getDeclarationConstruction(declarationId)
                             .definitionScope) {
     registerDeclarationDefinitionScope(declarationId, &currentScope());
@@ -204,17 +205,17 @@ LexicalScope& AnalysisContext::prepareScopeForFile(SourceFileId file) {
   }
   switch (scope.getType()) {
     case ScopeType::Module:
-      if (programInterface_->isDeclarationPreparationFinished()) {
-        return programInterface().getModuleFragment(
+      if (analysisSession_->isDeclarationPreparationFinished()) {
+        return analysisSession().getModuleFragment(
             static_cast<ModuleScope&>(scope).declarationId, file);
       }
-      return prepareProgramInterface().prepareModuleFragment(scope, file);
+      return prepareAnalysisSession().prepareModuleFragment(scope, file);
     case ScopeType::File:
     case ScopeType::Global:
-      if (programInterface_->isDeclarationPreparationFinished()) {
-        return programInterface().getFileScope(file);
+      if (analysisSession_->isDeclarationPreparationFinished()) {
+        return analysisSession().getFileScope(file);
       }
-      return prepareProgramInterface().prepareFileScope(file);
+      return prepareAnalysisSession().prepareFileScope(file);
     default:
       logAndThrowError("Source-file preparation requires a namespace scope");
   }
@@ -226,12 +227,12 @@ void AnalysisContext::selectSourceFile(SourceFileId file) {
   }
   switch (currentScope_->getType()) {
     case ScopeType::Module:
-      currentScope_ = &programInterface().getModuleFragment(
+      currentScope_ = &analysisSession().getModuleFragment(
           currentScope_->getEnclosingModuleId(), file);
       break;
     case ScopeType::Global:
     case ScopeType::File:
-      currentScope_ = &programInterface().getFileScope(file);
+      currentScope_ = &analysisSession().getFileScope(file);
       break;
     default:
       break;
@@ -240,7 +241,7 @@ void AnalysisContext::selectSourceFile(SourceFileId file) {
 
 void AnalysisContext::enterScope(LexicalScope& scope) {
   if (scope.getType() == ScopeType::Global) {
-    currentScope_ = &programInterface().getFileScope(sourceFileId_);
+    currentScope_ = &analysisSession().getFileScope(sourceFileId_);
   } else {
     currentScope_ = &scope;
   }
@@ -693,7 +694,7 @@ std::optional<DeclarationId> AnalysisContext::lookupFunction(
 // -------------------------------------------------------------------
 
 CallableInputs AnalysisContext::readCallable(DeclarationId id) const {
-  auto signature = programInterface().getCallableSignature(id);
+  auto signature = analysisSession().getCallableSignature(id);
   const auto owner = declarationRegistry().getDeclarationRecord(id).owner;
   if (owner &&
       declarationRegistry().getSourceKind(owner) == DeclarationKind::Class) {
@@ -711,7 +712,7 @@ void AnalysisContext::registerBuiltinFunctions() {
     const auto declaration = declarationRegistry().registerDeclaration(
         DeclarationKind::Function, proto->getName());
     declarationRegistry().setDeclarationId(*proto, declaration);
-    prepareProgramInterface().declarations[declaration].intrinsicPrototype =
+    prepareAnalysisSession().declarations[declaration].intrinsicPrototype =
         proto;
     registerDeclarationDefinitionScope(declaration, &currentScope());
     declarationNames().setName(*proto, QualifiedName({}, proto->getName()));
@@ -722,9 +723,9 @@ void AnalysisContext::registerBuiltinFunctions() {
       for (const auto& [name, annotation] : proto->getArgs()) {
         parameters.push_back(sun::intrinsics::intrinsicType(annotation));
       }
-      prepareProgramInterface().setCallableParamTypes(declaration,
-                                                      std::move(parameters));
-      prepareProgramInterface().setCallableReturnType(
+      prepareAnalysisSession().setCallableParamTypes(declaration,
+                                                     std::move(parameters));
+      prepareAnalysisSession().setCallableReturnType(
           declaration, sun::intrinsics::intrinsicType(*proto->getReturnType()));
       currentScope().declareFunction(*this, proto->getName(), declaration);
     }
@@ -791,21 +792,21 @@ DeclarationId AnalysisContext::lookupGenericClass(const std::string& name) const
 }
 
 DeclarationId AnalysisContext::lookupGenericClass(DeclarationId id) const {
-  return programInterface().declarationRegistry.isNominalTemplate(
+  return analysisSession().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Class)
              ? id
              : DeclarationId{};
 }
 
 DeclarationId AnalysisContext::lookupGenericInterface(DeclarationId id) const {
-  return programInterface().declarationRegistry.isNominalTemplate(
+  return analysisSession().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Interface)
              ? id
              : DeclarationId{};
 }
 
 DeclarationId AnalysisContext::lookupGenericEnum(DeclarationId id) const {
-  return programInterface().declarationRegistry.isNominalTemplate(
+  return analysisSession().declarationRegistry.isNominalTemplate(
              id, DeclarationKind::Enum)
              ? id
              : DeclarationId{};
@@ -819,8 +820,8 @@ TypePtr AnalysisContext::findTypeAlias(const std::string& name) const {
   // Search from innermost to outermost scope
   for (auto* s = currentScope_; s != nullptr; s = s->parent) {
     if (const auto id = s->findTypeAliasDeclaration(name)) {
-      const auto found = programInterface().preparedTypeDeclarations.find(id);
-      return found == programInterface().preparedTypeDeclarations.end()
+      const auto found = analysisSession().preparedTypeDeclarations.find(id);
+      return found == analysisSession().preparedTypeDeclarations.end()
                  ? nullptr
                  : found->second;
     }
@@ -925,12 +926,12 @@ LexicalScope* AnalysisContext::lookupModuleScope(DeclarationId id) const {
         "Imported module identity is missing; import the required exact "
         "bundle");
   }
-  if (programInterface().declarationRegistry.getSourceKind(id) !=
+  if (analysisSession().declarationRegistry.getSourceKind(id) !=
       DeclarationKind::Module) {
     logAndThrowError(
         "Imported module reference has the wrong declaration kind");
   }
-  auto* result = programInterface().findModuleFragmentForLookup(
+  auto* result = analysisSession().findModuleFragmentForLookup(
       id, currentScope_->getSourceFileId());
   if (!result) {
     logAndThrowError("Imported module declaration has no registered fragment");
@@ -944,10 +945,10 @@ DeclarationId AnalysisContext::requireDeclaration(
     std::optional<sun::types::Type::Kind> expectedKind,
     const std::string& displayName) const {
   auto id =
-      programInterface().declarationRegistry.findDeclarationByPersistentId(key);
+      analysisSession().declarationRegistry.findDeclarationByPersistentId(key);
   bool wrongKind = false;
   if (id) {
-    auto kind = programInterface().declarationRegistry.getSourceKind(id);
+    auto kind = analysisSession().declarationRegistry.getSourceKind(id);
     auto actual =
         kind == DeclarationKind::Class       ? sun::types::Type::Kind::Class
         : kind == DeclarationKind::Interface ? sun::types::Type::Kind::Interface
@@ -969,7 +970,7 @@ DeclarationId AnalysisContext::requireDeclaration(
     message += " (declaration has the wrong type kind)";
   }
   if (!id) {
-    const auto& table = programInterface().declarationRegistry;
+    const auto& table = analysisSession().declarationRegistry;
     for (auto id : table.getDeclarationIds()) {
       const auto& candidate = table.getDeclarationRecord(id);
       if (table.getPersistentId(id) &&

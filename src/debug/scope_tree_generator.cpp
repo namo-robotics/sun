@@ -11,7 +11,7 @@
 #include <string>
 
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/qualified_name.h"
 #include "support/sun_path.h"
 
@@ -22,7 +22,7 @@ namespace sun::debug {
 
 std::string ScopeTreeGenerator::generateHtml(
     const sun::semantic_analysis::LexicalScope& root,
-    const sun::semantic_analysis::ProgramInterface& analysis) {
+    const sun::semantic_analysis::AnalysisSession& analysis) {
   AliasViews aliases;
   for (const auto& [declaration, type] : analysis.preparedTypeDeclarations) {
     const auto& record =

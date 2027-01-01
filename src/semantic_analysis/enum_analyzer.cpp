@@ -20,7 +20,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/declaration_rules.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_rules.h"
 #include "support/error.h"
@@ -337,7 +337,7 @@ void EnumAnalyzer::analyzeGenericEnumConstruction(
     const std::string& genericName, DeclarationId templateDeclaration,
     TypePtr expectedType) {
   const auto* templateSyntax =
-      ctx_.programInterface().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
+      ctx_.analysisSession().getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
           templateDeclaration);
   if (!templateSyntax) {
     logAndThrowError("Generic enum has no declaration");

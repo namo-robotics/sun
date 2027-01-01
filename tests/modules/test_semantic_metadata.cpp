@@ -13,7 +13,7 @@
 #include "parsing/parser.h"
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/program/semantic_unit.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 
 /** Keeps published-program fixtures local to these serialization checks. */
@@ -27,7 +27,7 @@ std::unique_ptr<const SemanticUnit> analyzeMetadata(const std::string& source) {
   auto parser = sun::parsing::Parser::createStringParser(source);
   auto syntax = parser.parseProgram();
   sun::parsing::LoweringPass().run(*syntax);
-  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto results = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   return sun::test::analyzeAndBuild(analyzer, *syntax, std::string(64, 'a'));
 }

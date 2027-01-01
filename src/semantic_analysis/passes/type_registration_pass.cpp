@@ -139,7 +139,7 @@ void TypeRegistrationPass::run(BlockExprAST& block) {
         auto& function = static_cast<FunctionAST&>(*expr);
         const auto& prototype = function.getProto();
         if (!prototype.getName().empty() &&
-            ctx_.programInterface().isTemplate(prototype)) {
+            ctx_.analysisSession().isTemplate(prototype)) {
           ctx_.currentScope().declareGenericFunction(
               prototype.getName(),
               ctx_.declarationRegistry().getDeclarationId(function),

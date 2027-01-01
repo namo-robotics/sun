@@ -12,7 +12,7 @@
 #include "ast/prototype_ast.h"
 #include "driver/driver.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "serialization/ast_deserializer.h"
 #include "serialization/ast_serializer.h"
@@ -33,7 +33,7 @@ std::unique_ptr<sun::ast::BlockExprAST> missingInterface() {
 
 /** Runs semantic checks and preserves structured diagnostics for assertions. */
 std::optional<sun::support::SunError> failureFor(sun::ast::BlockExprAST& tree) {
-  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto results = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   try {
     sun::test::analyzeAndBuild(analyzer, tree, std::string(64, 'f'));

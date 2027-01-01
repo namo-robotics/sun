@@ -63,7 +63,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/expression_analysis/expression_properties.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/visibility.h"
 #include "support/error.h"
 #include "support/source_location.h"
@@ -190,7 +190,7 @@ void mergeInto(FieldStates& target, const FieldStates& other) {
 class ClassInitInfo {
  public:
   const ExpressionFacts& expressionFacts;
-  const ProgramInterface& prototypes;
+  const AnalysisSession& prototypes;
 
  private:
   const ClassType& classType_;
@@ -203,7 +203,7 @@ class ClassInitInfo {
   /** Collects class fields and methods needed to check constructor
    * initialization. */
   ClassInitInfo(const ExpressionFacts& types,
-                const ProgramInterface& signatures, const ClassType& classType,
+                const AnalysisSession& signatures, const ClassType& classType,
                 const std::vector<ClassMethodDecl>& methods,
                 FieldWriteObserver observer)
       : expressionFacts(types),
@@ -746,7 +746,7 @@ void BodyWalk::walk(const ExprAST& expr) {
 
 /** Checks that constructors initialize fields before they are read. */
 void checkFieldInitialization(const ExpressionFacts& expressionFacts,
-                              const ProgramInterface& prototypes,
+                              const AnalysisSession& prototypes,
                               const FunctionAST& constructor,
                               const ClassType& classType,
                               const std::vector<ClassMethodDecl>& methods,

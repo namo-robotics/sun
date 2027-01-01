@@ -7,7 +7,7 @@
 
 /** Resolves declarations and checks the meaning of Sun programs. */
 namespace sun::semantic_analysis {
-struct ProgramInterface;
+struct AnalysisSession;
 class ExpressionFacts;
 
 /** Provides the ordered passes for semantic analysis. */
@@ -20,7 +20,7 @@ namespace passes {
 class GlobalInitializationPlanningPass {
   /** Global declarations in the order their startup operations execute. */
   using GlobalOrder = std::vector<const sun::ast::VariableCreationAST*>;
-  const ProgramInterface& analysis_;
+  const AnalysisSession& analysis_;
   const ExpressionFacts& expressionFacts_;
 
  public:
@@ -28,7 +28,7 @@ class GlobalInitializationPlanningPass {
    * @param analysis Session owning completed initialization results.
    * @param expressionFacts Checked references used to validate startup reads.
    */
-  GlobalInitializationPlanningPass(const ProgramInterface& analysis,
+  GlobalInitializationPlanningPass(const AnalysisSession& analysis,
                                    const ExpressionFacts& expressionFacts)
       : analysis_(analysis), expressionFacts_(expressionFacts) {}
 

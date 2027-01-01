@@ -23,7 +23,7 @@
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/config.h"
 #include "support/error.h"
@@ -56,7 +56,7 @@ sun::ast::ClassDefinitionAST& ClassAnalyzer::resolvePartialClassTarget(
   }
   const auto& registry = ctx_.declarationRegistry();
   const auto& primary = registry.getDeclarationRecord(classId);
-  const auto* syntax = ctx_.programInterface().getDeclarationSyntax(classId);
+  const auto* syntax = ctx_.analysisSession().getDeclarationSyntax(classId);
   if (primary.definition == DefinitionKind::Imported ||
       (syntax && syntax->isPrecompiled())) {
     logAndThrowError("Partial classes cannot extend imported class '" +
@@ -88,7 +88,7 @@ void ClassAnalyzer::mergeSourcePartialClass(
   if (!extension.isPartial() || extension.isPrecompiled()) {
     return;
   }
-  if (mergedSourceExtensions_.contains(&extension)) {
+  if (ctx_.isSourceExtensionMerged(&extension)) {
     return;
   }
 
@@ -98,7 +98,7 @@ void ClassAnalyzer::mergeSourcePartialClass(
 
   appendExtensionMethods(primaryClass, extension);
   ctx_.expressionFacts().setTarget(extension, classDeclarationId);
-  mergedSourceExtensions_.insert(&extension);
+  ctx_.markSourceExtensionMerged(&extension);
 }
 
 void ClassAnalyzer::analyzeClassDefinition(
@@ -135,7 +135,7 @@ void ClassAnalyzer::analyzeClassDefinition(
 
   // Member scopes descend from the class's declared parameter environment.
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(classDef)));
   ctx_.enterClassScope(qualifiedClass);
   declareClassMethods(classDef, classType);
@@ -238,16 +238,16 @@ void ClassAnalyzer::declareClassMethods(
     std::string methodNameForScope = proto.getName();
     std::vector<TypePtr> methodParamTypes;
     methodParamTypes.push_back(classType);  // this parameter
-    for (const auto& pt : ctx_.programInterface().getCallableParamTypes(
-             ctx_.programInterface().declarationRegistry.getDeclarationId(
+    for (const auto& pt : ctx_.analysisSession().getCallableParamTypes(
+             ctx_.analysisSession().declarationRegistry.getDeclarationId(
                  proto))) {
       methodParamTypes.push_back(pt);
     }
     TypePtr returnType =
-        ctx_.programInterface().hasCallableReturnType(
-            ctx_.programInterface().declarationRegistry.getDeclarationId(proto))
-            ? ctx_.programInterface().getCallableReturnType(
-                  ctx_.programInterface().declarationRegistry.getDeclarationId(
+        ctx_.analysisSession().hasCallableReturnType(
+            ctx_.analysisSession().declarationRegistry.getDeclarationId(proto))
+            ? ctx_.analysisSession().getCallableReturnType(
+                  ctx_.analysisSession().declarationRegistry.getDeclarationId(
                       proto))
             : Types::Void();
     CallableInputs methodInfo{returnType, methodParamTypes, {}};
@@ -262,7 +262,7 @@ void ClassAnalyzer::declareClassMethods(
 void ClassAnalyzer::analyzeClassMethods(
     sun::ast::ClassDefinitionAST& classDef,
     const std::shared_ptr<sun::types::ClassType>& classType) {
-  const auto& prototypes = ctx_.programInterface();
+  const auto& prototypes = ctx_.analysisSession();
   for (const auto& methodDecl : classDef.getMethods()) {
     AnalysisContext::DeclarationScopeGuard definitionScope(
         ctx_,
@@ -306,7 +306,7 @@ void ClassAnalyzer::checkClassConstructors(
         continue;
       }
       sun::semantic_analysis::checkFieldInitialization(
-          ctx_.expressionFacts(), ctx_.programInterface(), *methodDecl.function,
+          ctx_.expressionFacts(), ctx_.analysisSession(), *methodDecl.function,
           *classType, classDef.getMethods(),
           [&](const sun::ast::MemberAssignmentAST& assignment,
               bool startsLife) {
@@ -320,7 +320,7 @@ void ClassAnalyzer::checkClassConstructors(
 void ClassAnalyzer::analyzePartialClass(
     sun::ast::ClassDefinitionAST& classDef) {
   const std::string& baseName = classDef.getName();
-  if (mergedSourceExtensions_.contains(&classDef)) {
+  if (ctx_.isSourceExtensionMerged(&classDef)) {
     ctx_.expressionFacts().setExpressionType(classDef, Types::Void());
     return;
   }
@@ -346,7 +346,7 @@ void ClassAnalyzer::analyzePartialClass(
 
     // Extension methods retain the primary class's parameter environment.
     AnalysisContext::ScopeSwitchGuard parameters(
-        ctx_, ctx_.programInterface().getDeclarationParameterScope(
+        ctx_, ctx_.analysisSession().getDeclarationParameterScope(
                   existingClass->getDeclarationId()));
     ctx_.enterClassScope(existingClass->getQualifiedName());
 
@@ -491,7 +491,7 @@ void ClassAnalyzer::registerClassShape(
       }
     }
     const auto* definition = dynamic_cast<const ast::ClassDefinitionAST*>(
-        ctx_.programInterface().getDeclarationSyntax(
+        ctx_.analysisSession().getDeclarationSyntax(
             parent->getDeclarationId()));
     if (!parent->getFields().empty() ||
         (definition && !definition->getFields().empty())) {
@@ -605,7 +605,7 @@ void ClassAnalyzer::completeClassContract(
     sun::ast::ClassDefinitionAST& classDef,
     const std::shared_ptr<sun::types::ClassType>& classType) {
   const auto id = classType->getDeclarationId();
-  if (preparedClassContracts_.contains(id)) {
+  if (ctx_.isClassContractPrepared(id)) {
     return;
   }
   AnalysisContext::SourceFileGuard file(ctx_, classDef.getSourceFileId());
@@ -616,7 +616,7 @@ void ClassAnalyzer::completeClassContract(
   auto restoreClass =
       llvm::make_scope_exit([&] { ctx_.setCurrentClass(previousClass); });
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(id));
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(id));
   ctx_.enterClassScope(ctx_.declarationNames().name(classDef));
   sema_.interfaces().validateInterfaceImplementation(classDef, classType);
   // Inherited defaults can add generic methods while completing the contract.
@@ -625,7 +625,7 @@ void ClassAnalyzer::completeClassContract(
   sema_.declarations().prepareMethodDeclarations(classType);
   sema_.declarations().prepareClassDeclaration(classType, &classDef);
   sema_.declarations().prepareClassContracts(id);
-  preparedClassContracts_.insert(id);
+  ctx_.markClassContractPrepared(id);
 }
 
 }  // namespace sun::semantic_analysis

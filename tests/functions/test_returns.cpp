@@ -9,7 +9,7 @@
 
 #include "parsing/lowering_pass.h"
 #include "parsing/parser.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 
@@ -21,7 +21,7 @@ void analyzeReturns(const std::string& source) {
   sun::parsing::Parser parser(input);
   auto tree = parser.parseString(source);
   sun::parsing::LoweringPass().run(*tree);
-  auto results = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto results = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::SemanticAnalyzer analyzer(results);
   sun::test::analyzeAndBuild(analyzer, *tree, std::string(64, 'f'));
 }

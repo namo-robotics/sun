@@ -5,7 +5,7 @@
 #include "semantic_analysis/declaration_kind.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
 #include "semantic_analysis/visibility.h"
 #include "types/class_type.h"
@@ -265,12 +265,12 @@ std::shared_ptr<InterfaceType> InterfaceAnalyzer::resolveImplementedInterface(
 }
 
 void InterfaceAnalyzer::ensureClassInterfaces(DeclarationId declaration) {
-  if (preparedTypes_.contains(declaration) ||
+  if (ctx_.isInterfaceShapePrepared(declaration) ||
       preparingTypes_.contains(declaration)) {
     return;
   }
   const auto* definition =
-      ctx_.programInterface().getDeclarationSyntax<ast::ClassDefinitionAST>(
+      ctx_.analysisSession().getDeclarationSyntax<ast::ClassDefinitionAST>(
           declaration);
   if (!definition || definition->isGeneric()) {
     return;
@@ -290,16 +290,16 @@ void InterfaceAnalyzer::ensureClassInterfaces(DeclarationId declaration) {
     }
     classType->addImplementedInterface(*interfaceType);
   }
-  preparedTypes_.insert(declaration);
+  ctx_.markInterfaceShapePrepared(declaration);
 }
 
 void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
-  if (preparedTypes_.contains(declaration) ||
+  if (ctx_.isInterfaceShapePrepared(declaration) ||
       preparingTypes_.contains(declaration)) {
     return;
   }
   auto* definition = const_cast<ast::InterfaceDefinitionAST*>(
-      ctx_.programInterface().getDeclarationSyntax<ast::InterfaceDefinitionAST>(
+      ctx_.analysisSession().getDeclarationSyntax<ast::InterfaceDefinitionAST>(
           declaration));
   if (!definition) {
     return;
@@ -314,12 +314,12 @@ void InterfaceAnalyzer::ensureInterfaceShape(DeclarationId declaration) {
 }
 
 void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
-  if (preparedTypes_.contains(declaration) ||
+  if (ctx_.isInterfaceShapePrepared(declaration) ||
       preparingTypes_.contains(declaration)) {
     return;
   }
   auto* definition = const_cast<ast::InterfaceDefinitionAST*>(
-      ctx_.programInterface().getDeclarationSyntax<ast::InterfaceDefinitionAST>(
+      ctx_.analysisSession().getDeclarationSyntax<ast::InterfaceDefinitionAST>(
           declaration));
   if (!definition) {
     return;
@@ -335,7 +335,7 @@ void InterfaceAnalyzer::completeInterfaceShape(DeclarationId declaration) {
     sema_.declarations().prepareInterfaceDeclaration(
         ctx_.types()->getInterface(declaration), *definition);
   }
-  preparedTypes_.insert(declaration);
+  ctx_.markInterfaceShapePrepared(declaration);
 }
 
 void InterfaceAnalyzer::mergeInterfaceParent(
@@ -503,7 +503,7 @@ void InterfaceAnalyzer::inheritInterfaceFields(
       const auto owner = classType->getDeclarationId();
       auto id = ctx_.declarationRegistry().registerDeclaration(
           DeclarationKind::Field, field.name, owner,
-          ctx_.programInterface()
+          ctx_.analysisSession()
               .declarationRegistry.getDeclarationRecord(field.declarationId)
               .module,
           {}, field.declarationId);
@@ -702,7 +702,7 @@ void InterfaceAnalyzer::addInterfaceDefaultMethod(
   method.declarationId = ctx_.declarationRegistry().registerDeclaration(
       DeclarationKind::Function, interfaceMethod.name,
       classType.getDeclarationId(),
-      ctx_.programInterface()
+      ctx_.analysisSession()
           .declarationRegistry
           .getDeclarationRecord(classType.getDeclarationId())
           .module,
@@ -729,7 +729,7 @@ void InterfaceAnalyzer::prepareInterfaceDefaultBody(
   // Defaults are checked against the concrete receiver. This keeps
   // inherited field offsets and calls to overridden methods correct.
   const auto* original =
-      ctx_.programInterface().getDeclarationSyntax<sun::ast::FunctionAST>(
+      ctx_.analysisSession().getDeclarationSyntax<sun::ast::FunctionAST>(
           interfaceMethod.declarationId);
   if (!original || !original->hasBody() ||
       (classDef.isPrecompiled() && !interfaceMethod.isGeneric())) {
@@ -749,7 +749,7 @@ void InterfaceAnalyzer::prepareInterfaceDefaultBody(
   ctx_.setCallableReturnType(method.declarationId, method.returnType);
   ctx_.registerDeclarationDefinitionScope(
       method.declarationId,
-      ctx_.programInterface().getDeclarationDefinitionScope(
+      ctx_.analysisSession().getDeclarationDefinitionScope(
           interfaceMethod.declarationId));
   ctx_.prepareDeclarationParameterScope(method.declarationId);
   function->setPrecompiled(false);
@@ -913,11 +913,11 @@ void InterfaceAnalyzer::prepareInterfaceShape(
 void InterfaceAnalyzer::analyzeInterfaceDefinition(
     sun::ast::InterfaceDefinitionAST& interfaceDef) {
   auto id = ctx_.declarationRegistry().getDeclarationId(interfaceDef);
-  if (!ctx_.programInterface().getDeclarationConstruction(id).definitionScope) {
+  if (!ctx_.analysisSession().getDeclarationConstruction(id).definitionScope) {
     ctx_.registerDeclarationDefinitionScope(id, &ctx_.currentScope());
   }
   ensureInterfaceShape(id);
-  if (!analyzedInterfaceBodies_.insert(id).second) {
+  if (!ctx_.markInterfaceBodyAnalyzed(id)) {
     return;
   }
   ctx_.expressionFacts().setExpressionType(interfaceDef, Types::Void());
@@ -957,7 +957,7 @@ InterfaceAnalyzer::createInterfaceReceiver(
   const auto id = ctx_.declarationRegistry().getDeclarationId(interfaceDef);
   auto pseudoId = ctx_.declarationRegistry().registerDeclaration(
       DeclarationKind::Class, "__interface_" + interfaceDef.getName(), id,
-      ctx_.programInterface()
+      ctx_.analysisSession()
           .declarationRegistry.getDeclarationRecord(id)
           .module,
       {}, id, "interface-receiver");

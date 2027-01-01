@@ -5,7 +5,7 @@
 /** Resolves declarations and checks the meaning of Sun programs. */
 namespace sun::semantic_analysis {
 class SemanticAnalyzer;
-struct ProgramInterface;
+struct AnalysisSession;
 
 /** Provides the ordered passes for semantic analysis. */
 namespace passes {
@@ -22,7 +22,7 @@ class BodyAnalysisPass {
    * @param interface Prepared source module index and lexical environments.
    * @param module Module local ID; global scope uses the absent local ID.
    */
-  void run(const ProgramInterface& interface, DeclarationId module) const;
+  void run(const AnalysisSession& interface, DeclarationId module) const;
 };
 
 }  // namespace passes

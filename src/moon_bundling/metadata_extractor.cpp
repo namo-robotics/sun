@@ -378,7 +378,7 @@ class LibraryMetadataBuilder {
                          const program::SemanticUnit& program,
                          const std::string& bundleHash)
       : context_(context),
-        declarations_(context.programInterface().declarationRegistry),
+        declarations_(context.analysisSession().declarationRegistry),
         records_(program, declarations_),
         serializer_({.declarations = &declarations_, .include_location = true}),
         bundleHash_(bundleHash) {}

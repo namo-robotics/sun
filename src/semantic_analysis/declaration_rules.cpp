@@ -11,7 +11,7 @@
 #include "ast/prototype_ast.h"
 #include "ast/type_annotation.h"
 #include "semantic_analysis/declaration_registry.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "support/error.h"
@@ -39,7 +39,7 @@ void validateNotReserved(const std::string& name, const std::string& kind,
   }
 }
 
-void validateExternSignature(const ProgramInterface& prototypes,
+void validateExternSignature(const AnalysisSession& prototypes,
                              const FunctionAST& func) {
   const PrototypeAST& proto = func.getProto();
 

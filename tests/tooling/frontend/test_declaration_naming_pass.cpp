@@ -26,12 +26,12 @@
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
 #include "semantic_analysis/passes/type_registration_pass.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_checking.h"
 #include "support/error.h"
 
-using sun::semantic_analysis::ProgramInterface;
+using sun::semantic_analysis::AnalysisSession;
 using sun::semantic_analysis::passes::DeclarationNamingPass;
 using sun::semantic_analysis::passes::FieldInitializerPreparationPass;
 
@@ -170,7 +170,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       static_cast<const sun::ast::VariableCreationAST&>(*body.getBody()[1]);
   EXPECT_FALSE(declarationNames.hasName(choice));
   sun::semantic_analysis::AnalysisContext context(
-      std::make_shared<ProgramInterface>());
+      std::make_shared<AnalysisSession>());
   context.enterFunctionScope("work(i32)",
                              sun::semantic_analysis::QualifiedName({}, "work"));
   sun::semantic_analysis::passes::assignLocalDeclarationName(
@@ -241,7 +241,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Counter { var value: i32 = 42; }
     function identity<T>(value: T) T { return value; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
 
   const auto& counter =
@@ -257,9 +257,9 @@ TEST(Tooling_Frontend_DeclarationNames,
   const auto registered = analyzer.state().lookupGenericFunction("identity");
   ASSERT_TRUE(registered);
   EXPECT_EQ(
-      analyzer.state().programInterface().getDeclarationSyntax(registered),
+      analyzer.state().analysisSession().getDeclarationSyntax(registered),
       identity);
-  EXPECT_EQ(analyzer.state().programInterface().getDeclarationName(registered),
+  EXPECT_EQ(analyzer.state().analysisSession().getDeclarationName(registered),
             analyzer.state().declarationNames().name(identity->getProto()));
   EXPECT_TRUE(analyzer.state().expressionFacts().get(counter));
 }
@@ -271,7 +271,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     function answer() i32 { return missing; }
   )");
   FieldInitializerPreparationPass{}.run(*program);
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   DeclarationNamingPass{analyzer.state().declarationNames()}.run(*program);
   analyzer.prepareGenerated(*program);
 
@@ -348,7 +348,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       return value(1) + value(true) + host.value() + callback();
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   EXPECT_NO_THROW(
       sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')));
 }
@@ -359,7 +359,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     class Item { var value: i32; }
     class Item { var value: i32; }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Item'");
@@ -398,7 +398,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       enum Choice { First, Second }
     }
   )");
-  auto results = std::make_shared<ProgramInterface>();
+  auto results = std::make_shared<AnalysisSession>();
   auto types = results->types;
   SemanticAnalyzer analyzer(results);
   ASSERT_NO_THROW(
@@ -492,7 +492,7 @@ TEST(Tooling_Frontend_DeclarationNames,
     module library { class Local {} }
     module library { class Local {} }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
       sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
       "Redefinition of class 'Local'");
@@ -518,12 +518,12 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
       return first;
     }
   )");
-  SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+  SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
   sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
   const auto& source = static_cast<const FunctionAST&>(*program->getBody()[0]);
   ASSERT_EQ(
       analyzer.state()
-          .programInterface()
+          .analysisSession()
           .specializer
           .getFunctionInstances(
               analyzer.state().declarationRegistry().getDeclarationId(source))
@@ -531,7 +531,7 @@ TEST(Tooling_Frontend_DeclarationNames, specializations_keep_source_names) {
       2u);
   sun::semantic_analysis::DeclarationId previous;
   for (const auto& [id, instance] :
-       analyzer.state().programInterface().specializer.getFunctionInstances(
+       analyzer.state().analysisSession().specializer.getFunctionInstances(
            analyzer.state().declarationRegistry().getDeclarationId(source))) {
     ASSERT_TRUE(instance);
     EXPECT_EQ(analyzer.state().declarationNames().name(instance->getProto()),
@@ -553,7 +553,7 @@ TEST(Tooling_Frontend_DeclarationNames,
         "value<U>(x: U) U { return x; } } function main() i32 { var box = "
         "Box<i32>(); return 0; }"}) {
     auto program = parseDeclarations(source);
-    SemanticAnalyzer analyzer(std::make_shared<ProgramInterface>());
+    SemanticAnalyzer analyzer(std::make_shared<AnalysisSession>());
     EXPECT_THROW(
         sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f')),
         sun::support::SunError);
@@ -571,7 +571,7 @@ TEST(Tooling_Frontend_DeclarationNames,
       return 42;
     }
   )");
-  auto state = std::make_shared<ProgramInterface>();
+  auto state = std::make_shared<AnalysisSession>();
   SemanticAnalyzer analyzer(state);
   sun::test::analyzeAndBuild(analyzer, *program, std::string(64, 'f'));
   const auto& function =

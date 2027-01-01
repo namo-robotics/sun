@@ -8,7 +8,7 @@
 #include "ast/ast_common.h"
 #include "ast/ast_fwd.h"
 #include "ast/type_annotation.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "support/error.h"
 #include "support/source_location.h"
 
@@ -28,7 +28,7 @@ void validateNotReserved(const std::string& name, const std::string& kind,
  * correctly; arrays, slices, interfaces and lambdas do not, and must error
  * rather than silently miscompile. Needs the prototype's resolved types.
  */
-void validateExternSignature(const ProgramInterface& prototypes,
+void validateExternSignature(const AnalysisSession& prototypes,
                              const sun::ast::FunctionAST& func);
 
 /**

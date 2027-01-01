@@ -20,7 +20,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/globals.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/type_inferer.h"
 #include "semantic_analysis/type_analysis/type_traits.h"
@@ -357,14 +357,14 @@ size_t TypeResolver::resolveArrayDimension(
   using sun::semantic_analysis::constants::GlobalInitKind;
   const auto& declarations = ctx_.declarationRegistry();
   const auto* declaration =
-      findVariableNode(ctx_.programInterface(), info->declarationId);
+      findVariableNode(ctx_.analysisSession(), info->declarationId);
   if (!declaration) {
     reject(
         "must be known at compile time, but the compiler has no value for '" +
         name + "'");
   }
   const auto& constant = *declaration;
-  const auto* decision = ctx_.programInterface().getGlobalInitializer(constant);
+  const auto* decision = ctx_.analysisSession().getGlobalInitializer(constant);
   if (!decision) {
     decision = &sema_.evaluateDeclarationConstant(constant);
   }
@@ -401,7 +401,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     for (const auto& argument : annot.typeArguments) {
       arguments.push_back(typeAnnotationToType(*argument));
     }
-    auto kind = ctx_.programInterface().declarationRegistry.getSourceKind(id);
+    auto kind = ctx_.analysisSession().declarationRegistry.getSourceKind(id);
     if (!arguments.empty()) {
       if (kind == DeclarationKind::Class) {
         const auto templateDeclaration = ctx_.lookupGenericClass(id);
@@ -716,7 +716,7 @@ TypePtr TypeResolver::resolveAnnotation(const sun::ast::TypeAnnotation& annot) {
     // contexts)
     return Types::TypeParameter(
         annot.baseName, {}, templateDeclaration,
-        ctx_.programInterface().declarationRegistry.getSessionIdentity());
+        ctx_.analysisSession().declarationRegistry.getSessionIdentity());
   }
 
   // Check for user-defined interface types

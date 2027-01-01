@@ -10,7 +10,7 @@
 #include "ast.h"
 #include "semantic_analysis/class_declaration_data.h"
 #include "semantic_analysis/expression_facts.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "types/enum_type.h"
 
 /** Retains analysis decisions without constructing semantic tree operations. */
@@ -381,12 +381,12 @@ using CheckedPattern = std::variant<CheckedEnumPattern, CheckedTypedPattern>;
 
 /** Owns the decisions needed to construct a unit after analysis completes.
  * Source syntax is borrowed from the driver's retained tree; generated syntax
- * and declaration environments are retained through the shared interface.
+ * and declaration environments are retained through the shared session.
  * No semantic nodes or builder callbacks are stored here.
  */
 class ProgramAnalysisResult {
  public:
-  std::shared_ptr<const ProgramInterface> interface;
+  std::shared_ptr<const AnalysisSession> session;
   const ast::BlockExprAST* source = nullptr;
   ExpressionFacts facts;
   std::map<const ast::ExprAST*, CheckedOperation> operations;
@@ -411,11 +411,11 @@ class ProgramAnalysisResult {
   bool recording_ = false;
 
  public:
-  /** Retain the interface that owns declaration and generated syntax storage.
+  /** Retain the session that owns declaration and generated syntax storage.
    */
   explicit ProgramAnalysisResult(
-      std::shared_ptr<const ProgramInterface> prepared)
-      : interface(std::move(prepared)) {}
+      std::shared_ptr<const AnalysisSession> prepared)
+      : session(std::move(prepared)) {}
 
   /** Copy one source module's decisions after all generated work has joined.
    * For example, a specialization requested by B is retained with its origin A.
@@ -438,24 +438,24 @@ class ProgramAnalysisResult {
   /** Whether concrete body decisions are being retained. */
   bool isRecordingEnabled() const { return recording_; }
 
-  /** Read the prepared session interface without mutable analyzer state. */
-  const ProgramInterface& programInterface() const { return *interface; }
+  /** Read the prepared session session without mutable analyzer state. */
+  const AnalysisSession& analysisSession() const { return *session; }
 
   /** Read expression decisions retained by analysis. */
   const ExpressionFacts& expressionFacts() const { return facts; }
 
   /** Read the canonical declarations without permitting publication. */
   const DeclarationRegistry& declarationRegistry() const {
-    return interface->declarationRegistry;
+    return session->declarationRegistry;
   }
 
   /** Read registered source syntax retained for the output traversal. */
   const ast::ExprAST* getDeclarationSyntax(DeclarationId id) const {
-    return interface->getDeclarationSyntax(id);
+    return session->getDeclarationSyntax(id);
   }
 
   /** Read canonical type contracts; construction uses private output types. */
-  const TypeRegistry& types() const { return *interface->types; }
+  const TypeRegistry& types() const { return *session->types; }
 
   /** Retain one declaration dependency selected by analysis. */
   void selectDeclaration(DeclarationId id) {
@@ -676,7 +676,7 @@ class ProgramAnalysisResult {
 
 /** Owns one module's checked decisions independently of the aggregate result.
  * For example, release ProgramAnalysisResult before constructing module A.
- * The driver must retain source syntax; the retained interface owns generated
+ * The driver must retain source syntax; the retained session owns generated
  * syntax and shared frontend types. This is not a concurrent publication API.
  */
 class ModuleAnalysisResult {
@@ -695,7 +695,7 @@ class ModuleAnalysisResult {
  private:
   /** Initialize private result storage for a prepared source module. */
   ModuleAnalysisResult(DeclarationId module,
-                       std::shared_ptr<const ProgramInterface> interface)
-      : module_(module), checked_(std::move(interface)) {}
+                       std::shared_ptr<const AnalysisSession> session)
+      : module_(module), checked_(std::move(session)) {}
 };
 }  // namespace sun::semantic_analysis

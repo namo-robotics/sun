@@ -370,12 +370,12 @@ void Driver::writeDebugAst(BlockExprAST& blockAst) {
   }
 }
 
-void Driver::writeDebugScopes(const SemanticAnalyzer& analyzer) {
+void Driver::writeDebugScopes(const AnalysisSession& session) {
   // Debug mode: generate scope tree HTML after semantic analysis
   if (debugMode_ && !debugFolder_.empty()) {
     sun::debug::ScopeTreeGenerator scopeGen;
     std::string html = scopeGen.generateHtml(
-        analyzer.getRootScope(), analyzer.state().programInterface());
+        *session.rootScope, session);
     std::string scopePath = debugFolder_ + "/scope_tree.html";
     std::ofstream scopeFile(scopePath);
     if (scopeFile) {

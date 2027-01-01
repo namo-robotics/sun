@@ -37,7 +37,7 @@
 #include "semantic_analysis/expression_facts.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/module_path.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/type_parameter.h"
@@ -828,14 +828,14 @@ void BodyAnalyzer::analyzeFunction(sun::ast::FunctionAST& func) {
   sema_.requireBodyAnalysisAllowed(func);
   const auto declaration = ctx_.declarationRegistry().getDeclarationId(func);
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(declaration));
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(declaration));
   DefinitionGuard definition(ctx_.declarationRegistry(), declaration,
                              sema_.analysisResult().isRecordingEnabled());
 
   // Format the function signature for scope diagnostics.
   std::string funcSig = sun::semantic_analysis::formatFunctionSignature(
       ctx_.declarationNames().name(proto).display(),
-      ctx_.programInterface().getCallableParamTypes(declaration));
+      ctx_.analysisSession().getCallableParamTypes(declaration));
 
   const auto scopeReturnType = resolveFunctionBodyReturnType(func);
   enterGenericParameterScope(proto);
@@ -876,7 +876,7 @@ bool BodyAnalyzer::requiresFunctionBodyAnalysis(
                        func.getLocation());
     }
     if (func.isCExtern()) {
-      validateExternSignature(ctx_.programInterface(), func);
+      validateExternSignature(ctx_.analysisSession(), func);
     }
     return false;
   }
@@ -914,8 +914,8 @@ TypePtr BodyAnalyzer::resolveFunctionBodyReturnType(
   // pass 2) reach here before the proto's resolved return type is applied;
   // resolve the annotation in the current scope (type parameter bindings for
   // specialized classes are active here).
-  TypePtr scopeReturnType = ctx_.programInterface().getCallableReturnType(
-      ctx_.programInterface().declarationRegistry.getDeclarationId(proto));
+  TypePtr scopeReturnType = ctx_.analysisSession().getCallableReturnType(
+      ctx_.analysisSession().declarationRegistry.getDeclarationId(proto));
   if (!scopeReturnType && proto.hasReturnType() && !proto.isGeneric()) {
     scopeReturnType =
         sema_.typeResolver().typeAnnotationToType(*proto.getReturnType());
@@ -997,8 +997,8 @@ void BodyAnalyzer::declareCaptures(const PrototypeAST& proto) {
   // Add captured variables to scope (so nested functions can see them),
   // marked as captures so mutation checks and nested capture lists can
   // distinguish them from ordinary locals
-  for (const auto& cap : ctx_.programInterface().getCallableCaptures(
-           ctx_.programInterface().declarationRegistry.getDeclarationId(
+  for (const auto& cap : ctx_.analysisSession().getCallableCaptures(
+           ctx_.analysisSession().declarationRegistry.getDeclarationId(
                proto))) {
     ctx_.declareVariable(cap.name, cap.type, false, cap.isConst,
                          cap.declarationId, cap.kind);
@@ -1026,7 +1026,7 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   sema_.requireBodyAnalysisAllowed(lambda);
   PrototypeAST& proto = const_cast<PrototypeAST&>(lambda.getProto());
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(lambda)));
 
   // Enter function scope (empty signature - lambdas are anonymous)
@@ -1034,8 +1034,8 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   // Pass canThrow flag from the lambda's prototype
   ctx_.enterFunctionScope(
       "", sun::semantic_analysis::QualifiedName(), proto.canThrow(),
-      ctx_.programInterface().getCallableReturnType(
-          ctx_.programInterface().declarationRegistry.getDeclarationId(proto)));
+      ctx_.analysisSession().getCallableReturnType(
+          ctx_.analysisSession().declarationRegistry.getDeclarationId(proto)));
 
   // Lambdas don't have type parameters (no generic lambdas)
 
@@ -1047,8 +1047,8 @@ void BodyAnalyzer::analyzeLambda(sun::ast::LambdaAST& lambda) {
   // Same rule as named functions: no implicit returns
   checkAllPathsReturn(
       ctx_.expressionFacts(), proto, lambda.getBody(),
-      ctx_.programInterface().getCallableReturnType(
-          ctx_.programInterface().declarationRegistry.getDeclarationId(proto)),
+      ctx_.analysisSession().getCallableReturnType(
+          ctx_.analysisSession().declarationRegistry.getDeclarationId(proto)),
       lambda.getLocation());
 
   ctx_.exitScope();
@@ -1059,7 +1059,7 @@ void BodyAnalyzer::analyzeMethodBody(
     std::shared_ptr<sun::types::ClassType> classType) {
   sema_.requireBodyAnalysisAllowed(methodFunc);
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(
                 ctx_.declarationRegistry().getDeclarationId(methodFunc)));
   AnalysisContext::SourceFileGuard sourceFile(ctx_, methodFunc.getSourceFileId());
   // Set class context for member access through this.

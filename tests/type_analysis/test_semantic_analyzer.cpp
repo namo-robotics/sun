@@ -29,7 +29,7 @@
 #include "semantic_analysis/passes/declaration_identity_pass.h"
 #include "semantic_analysis/passes/declaration_naming_pass.h"
 #include "semantic_analysis/passes/field_initializer_preparation_pass.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "support/error.h"
 #include "types/type.h"
@@ -110,8 +110,8 @@ std::unique_ptr<ClassDefinitionAST> classWithDefault(const std::string& name) {
 /** Owns a complete AST and a fresh analysis session without a parser. */
 class TypeAnalysis_SemanticAnalyzer : public ::testing::Test {
  protected:
-  std::shared_ptr<ProgramInterface> results =
-      std::make_shared<ProgramInterface>();
+  std::shared_ptr<AnalysisSession> results =
+      std::make_shared<AnalysisSession>();
   SemanticAnalyzer analyzer{results};
   AnalysisContext& context = analyzer.state();
   BlockExprAST tree;
@@ -207,7 +207,7 @@ TEST_F(TypeAnalysis_SemanticAnalyzer, PreparesFieldsInEitherDependencyOrder) {
       nodes.push_back(bundle('b'));
     }
     BlockExprAST ordered(std::move(nodes), BlockKind::Module);
-    auto session = std::make_shared<ProgramInterface>();
+    auto session = std::make_shared<AnalysisSession>();
     SemanticAnalyzer isolatedAnalyzer(session);
     auto& isolated = isolatedAnalyzer.state();
     ASSERT_NO_THROW(sun::test::analyzeAndBuild(isolatedAnalyzer, ordered,

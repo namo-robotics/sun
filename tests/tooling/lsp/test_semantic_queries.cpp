@@ -31,9 +31,9 @@ TEST(Tooling_Lsp_SemanticQueries, survives_frontend_destruction) {
       "function main() i32 { var value = 42; return value; }";
   auto output = driver->analyzeString(source, "/semantic_queries.sun");
   ASSERT_FALSE(output.error) << output.error->what();
-  ASSERT_NE(output.programInterface, nullptr);
+  ASSERT_NE(output.analysisSession, nullptr);
   output.ast.reset();
-  output.programInterface.reset();
+  output.analysisSession.reset();
   driver.reset();
   sun::support::SourceLocation position(1, 1, source.rfind("value"),
                                         "/semantic_queries.sun");
@@ -60,9 +60,9 @@ TEST(Tooling_Lsp_SemanticQueries, preserves_results_before_error) {
   ASSERT_TRUE(output.error);
   ASSERT_EQ(output.semantic, nullptr);
   ASSERT_NE(output.partial, nullptr);
-  ASSERT_NE(output.programInterface, nullptr);
+  ASSERT_NE(output.analysisSession, nullptr);
   output.ast.reset();
-  output.programInterface.reset();
+  output.analysisSession.reset();
   driver.reset();
   sun::support::SourceLocation position(1, 1, source.rfind("value"),
                                         "/semantic_queries.sun");

@@ -5,12 +5,14 @@
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APInt.h>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "types/types.h"
+#include "semantic_analysis/program/constant_eval_result.h"
 
 /** Evaluates constant expressions while a program is being analyzed. */
 namespace sun::semantic_analysis::constants {
@@ -66,6 +68,16 @@ struct ConstantValue {
   /** Renders the value for diagnostics and tests, such as `-4` or `[1, 2]`. */
   std::string toDisplayString() const;
 };
+
+/** Retain exact constant data without mutable frontend type pointers.
+ * @param value Checked scalar or array constant.
+ * @param resolveType Maps frontend types to destination type local IDs.
+ * @return Independent constant data for prepared interfaces or semantic units.
+ */
+program::ConstantEvalResult retainConstantResult(
+    const ConstantValue& value,
+    const std::function<program::TypeId(const sun::types::TypePtr&)>&
+        resolveType);
 
 /**
  * Gives a value read from a bundle the type of the global it belongs to, and

@@ -26,7 +26,7 @@
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/item_refs.h"
 #include "semantic_analysis/lexical_scope.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/symbol_names.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
@@ -297,6 +297,15 @@ std::vector<DeclarationId> GenericSpecializer::getQueuedSpecializationModules()
   return modules;
 }
 
+void GenericSpecializer::releaseBodyClaims(const AnalysisContext& context) {
+  std::lock_guard lock(mutex_);
+  for (auto& [id, entry] : entries_) {
+    if (entry.bodyAnalysisContext == &context) {
+      entry.bodyAnalysisContext = nullptr;
+    }
+  }
+}
+
 void GenericSpecializer::discardQueuedSpecializations() {
   std::lock_guard lock(mutex_);
   discardQueuedSpecializations(pendingSpecializations_);
@@ -409,14 +418,14 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
   try {
     auto& context = getContext(analyzer);
     const auto* templateSyntax =
-        context.programInterface()
+        context.analysisSession()
             .getDeclarationSyntax<sun::ast::ClassDefinitionAST>(
                 templateDeclaration);
     if (!templateSyntax) {
       logAndThrowError("Generic class has no declaration");
     }
     const auto& templateName =
-        context.programInterface().getDeclarationName(templateDeclaration);
+        context.analysisSession().getDeclarationName(templateDeclaration);
     const auto parameterCount = context.declarationRegistry()
                                     .getDeclarationRecord(templateDeclaration)
                                     .getTypeParameters()
@@ -502,7 +511,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
         checkPackedFieldType(*templateSyntax, field, fieldType);
         auto id = context.declarationRegistry().registerDeclaration(
             DeclarationKind::Field, field.name, instanceId,
-            context.programInterface()
+            context.analysisSession()
                 .declarationRegistry.getDeclarationRecord(instanceId)
                 .module,
             {},
@@ -561,7 +570,7 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
     std::vector<sun::ast::ClassMethodDecl> methodsClone;
     for (const auto& methodDecl : templateSyntax->getMethods()) {
       sun::ast::ClassMethodDecl methodClone;
-      if (compiledShape && !context.programInterface().isTemplate(
+      if (compiledShape && !context.analysisSession().isTemplate(
                                methodDecl.function->getProto())) {
         // Preserve the callable shape without copying or analyzing its body.
         const auto& original = *methodDecl.function;
@@ -630,11 +639,11 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
           const_cast<PrototypeAST&>(methodClone.function->getProto());
       context.declarationNames().setName(clonedProto, signature.qualifiedName);
       context.setCallableParamTypes(
-          context.programInterface().declarationRegistry.getDeclarationId(
+          context.analysisSession().declarationRegistry.getDeclarationId(
               clonedProto),
           paramTypes);
       context.setCallableReturnType(
-          context.programInterface().declarationRegistry.getDeclarationId(
+          context.analysisSession().declarationRegistry.getDeclarationId(
               clonedProto),
           returnType);
 
@@ -857,7 +866,7 @@ void GenericSpecializer::analyzeSpecializationBody(SemanticAnalyzer& analyzer,
 
     context.setCurrentClass(ownerClass);
     auto* syntax = const_cast<ast::ExprAST*>(
-        context.programInterface().getDeclarationSyntax(declaration));
+        context.analysisSession().getDeclarationSyntax(declaration));
     if (auto* definition = dynamic_cast<ClassDefinitionAST*>(syntax)) {
       analyzeClassBody(analyzer, *definition, ownerClass);
     } else if (auto* function = dynamic_cast<FunctionAST*>(syntax)) {
@@ -883,7 +892,7 @@ void GenericSpecializer::analyzeClassBody(
   std::lock_guard lock(mutex_);
   auto& context = getContext(analyzer);
   AnalysisContext::ScopeSwitchGuard parameters(
-      context, context.programInterface().getDeclarationParameterScope(
+      context, context.analysisSession().getDeclarationParameterScope(
                    context.declarationRegistry().getDeclarationId(ast)));
   for (auto& method : ast.getMutableMethods()) {
     if (method.function->getProto().isGeneric()) {
@@ -899,7 +908,7 @@ void GenericSpecializer::analyzeClassBody(
       continue;
     }
     checkFieldInitialization(
-        context.expressionFacts(), context.programInterface(), *method.function,
+        context.expressionFacts(), context.analysisSession(), *method.function,
         *classType, ast.getMethods(),
         [&](const sun::ast::MemberAssignmentAST& assignment, bool startsLife) {
           analyzer.analysisResult().recordFieldInitialization(assignment,
@@ -921,11 +930,11 @@ void GenericSpecializer::analyzeCallableBody(
   const auto declaration = context.declarationRegistry().getDeclarationId(ast);
   AnalysisContext::ScopeSwitchGuard parameters(
       context,
-      context.programInterface().getDeclarationParameterScope(declaration));
+      context.analysisSession().getDeclarationParameterScope(declaration));
   const auto& paramTypes =
-      context.programInterface().getCallableParamTypes(declaration);
+      context.analysisSession().getCallableParamTypes(declaration);
   auto returnType =
-      context.programInterface().getCallableReturnType(declaration);
+      context.analysisSession().getCallableReturnType(declaration);
   analyzer.declarations().prepareFunctionDeclaration(declaration);
   if (proto.isConstMethod()) {
     returnType = analyzer.typeResolver().createConstView(returnType);
@@ -946,7 +955,7 @@ void GenericSpecializer::analyzeCallableBody(
         context.declarationRegistry().getSourceParameters(proto).at(i));
   }
   for (const auto& capture :
-       context.programInterface().getCallableCaptures(declaration)) {
+       context.analysisSession().getCallableCaptures(declaration)) {
     context.declareVariable(capture.name, capture.type, false, capture.isConst,
                             capture.declarationId);
   }
@@ -974,15 +983,15 @@ void GenericSpecializer::prepareVariadicPack(SemanticAnalyzer& analyzer,
   }
 
   const sun::ast::VariadicParam& pack = proto.getVariadicParam();
-  const auto& types = context.programInterface().getCallableVariadicTypes(
-      context.programInterface().declarationRegistry.getDeclarationId(proto));
+  const auto& types = context.analysisSession().getCallableVariadicTypes(
+      context.analysisSession().declarationRegistry.getDeclarationId(proto));
 
   // Keep the pack available even when it has no elements. Source lookup never
   // exposes the generated parameter labels.
   fnScope->variadicPack = {
       pack.name, types, context.declarationRegistry().getVariadicParameters(proto)};
   for (const auto parameter : fnScope->variadicPack->parameters) {
-    if (!context.programInterface()
+    if (!context.analysisSession()
              .getDeclarationConstruction(parameter)
              .definitionScope) {
       context.registerDeclarationDefinitionScope(parameter, fnScope);
@@ -999,7 +1008,7 @@ void GenericSpecializer::applyVariadicParamTypes(
   // The pack's arity and element types come from the call, which is what lets
   // one `create<Point>` site select init(i32) and another init(i32, i32).
   context.setCallableVariadicTypes(
-      context.programInterface().declarationRegistry.getDeclarationId(
+      context.analysisSession().declarationRegistry.getDeclarationId(
           clonedProto),
       variadicArgTypes);
 
@@ -1036,7 +1045,7 @@ void GenericSpecializer::applyVariadicParamTypes(
     }
     if (constructor) {
       context.setCallableVariadicTypes(
-          context.programInterface().declarationRegistry.getDeclarationId(
+          context.analysisSession().declarationRegistry.getDeclarationId(
               clonedProto),
           constructor->paramTypes);
     }
@@ -1068,7 +1077,7 @@ void GenericSpecializer::applyVariadicParamTypes(
                        loc);
     }
     context.setCallableVariadicTypes(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         *params);
   }
@@ -1104,7 +1113,7 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
   try {
     auto& context = getContext(analyzer);
     const FunctionAST* genericFunc =
-        context.programInterface().getDeclarationSyntax<FunctionAST>(
+        context.analysisSession().getDeclarationSyntax<FunctionAST>(
             genericInfo);
     if (!genericFunc) {
       return std::nullopt;
@@ -1131,13 +1140,13 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
 
     std::vector<std::string> typeParams = proto.getTypeParameterNames();
     const std::string funcName =
-        context.programInterface().getDeclarationName(genericInfo).empty()
+        context.analysisSession().getDeclarationName(genericInfo).empty()
             ? proto.getName()
-            : context.programInterface()
+            : context.analysisSession()
                   .getDeclarationName(genericInfo)
                   .display();
     const auto& specializedName =
-        context.programInterface().getDeclarationName(genericInfo);
+        context.analysisSession().getDeclarationName(genericInfo);
 
     SpecializationKey key{context.declarationRegistry().getDeclarationId(proto),
                           {},
@@ -1202,8 +1211,8 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
 
     // Substitute capture types (field-by-field rebuild; keep byRef intact)
     std::vector<sun::semantic_analysis::Capture> substitutedCaptures;
-    for (const auto& cap : context.programInterface().getCallableCaptures(
-             context.programInterface().declarationRegistry.getDeclarationId(
+    for (const auto& cap : context.analysisSession().getCallableCaptures(
+             context.analysisSession().declarationRegistry.getDeclarationId(
                  proto))) {
       sun::semantic_analysis::Capture subCap = cap;
       subCap.type = analyzer.typeResolver().substituteTypeParameters(cap.type);
@@ -1229,15 +1238,15 @@ std::optional<DeclarationId> GenericSpecializer::instantiateGenericFunction(
     clonedProto.clearTypeParameters();
     context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
     context.setCallableParamTypes(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         paramTypes);
     context.setCallableReturnType(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         returnType);
     context.setCallableCaptures(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         substitutedCaptures);
 
@@ -1301,7 +1310,7 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
 
   const auto templateDeclaration = lookupGenericClassOf(analyzer, *classType);
   const auto* classDef =
-      context.programInterface().getDeclarationSyntax<ClassDefinitionAST>(
+      context.analysisSession().getDeclarationSyntax<ClassDefinitionAST>(
           templateDeclaration);
   // Prefer generated member syntax when a concrete specialization exists.
   if (classDef && classType->isSpecialized()) {
@@ -1313,7 +1322,7 @@ FunctionAST* GenericSpecializer::findGenericMethodAST(
 
   if (!classDef) {
     classDef =
-        context.programInterface().getDeclarationSyntax<ClassDefinitionAST>(
+        context.analysisSession().getDeclarationSyntax<ClassDefinitionAST>(
             classType->getDeclarationId());
   }
   if (!classDef) {
@@ -1424,11 +1433,11 @@ DeclarationId GenericSpecializer::instantiateGenericMethod(
     // Store resolved types on prototype for codegen
     context.declarationRegistry().setDeclarationId(*clonedFunc, instanceId);
     context.setCallableParamTypes(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         paramTypes);
     context.setCallableReturnType(
-        context.programInterface().declarationRegistry.getDeclarationId(
+        context.analysisSession().declarationRegistry.getDeclarationId(
             clonedProto),
         returnType);
 
@@ -1493,14 +1502,14 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
   try {
     auto& context = getContext(analyzer);
     const auto* templateSyntax =
-        context.programInterface()
+        context.analysisSession()
             .getDeclarationSyntax<sun::ast::InterfaceDefinitionAST>(
                 templateDeclaration);
     if (!templateSyntax) {
       logAndThrowError("Generic interface has no declaration");
     }
     const auto& templateName =
-        context.programInterface().getDeclarationName(templateDeclaration);
+        context.analysisSession().getDeclarationName(templateDeclaration);
     const auto parameterCount = context.declarationRegistry()
                                     .getDeclarationRecord(templateDeclaration)
                                     .getTypeParameters()
@@ -1567,7 +1576,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
             analyzer.typeResolver().typeAnnotationToType(field.type);
         auto id = context.declarationRegistry().registerDeclaration(
             DeclarationKind::Field, field.name, instanceId,
-            context.programInterface()
+            context.analysisSession()
                 .declarationRegistry.getDeclarationRecord(instanceId)
                 .module,
             {},
@@ -1654,7 +1663,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
       if (!mentionsTypeParameter(specializedInterface)) {
         auto receiverId = context.declarationRegistry().registerDeclaration(
             DeclarationKind::Class, "__interface_receiver", instanceId,
-            context.programInterface()
+            context.analysisSession()
                 .declarationRegistry.getDeclarationRecord(instanceId)
                 .module,
             {}, instanceId, "interface-receiver");
@@ -1679,7 +1688,7 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           const auto& original = *declaration.function;
           const sun::types::InterfaceMethod* member = nullptr;
           for (const auto& candidate : specializedInterface->getMethods()) {
-            if (context.programInterface()
+            if (context.analysisSession()
                     .declarationRegistry
                     .getDeclarationRecord(candidate.declarationId)
                     .generatedOrigin ==
@@ -1704,11 +1713,11 @@ std::shared_ptr<InterfaceType> GenericSpecializer::instantiateGenericInterface(
           context.declarationNames().setName(
               proto, context.declarationNames().name(original.getProto()));
           context.setCallableParamTypes(
-              context.programInterface().declarationRegistry.getDeclarationId(
+              context.analysisSession().declarationRegistry.getDeclarationId(
                   proto),
               member->paramTypes);
           context.setCallableReturnType(
-              context.programInterface().declarationRegistry.getDeclarationId(
+              context.analysisSession().declarationRegistry.getDeclarationId(
                   proto),
               member->returnType);
           function->setPrecompiled(false);
@@ -1765,14 +1774,14 @@ GenericSpecializer::instantiateGenericEnum(
   try {
     auto& context = getContext(analyzer);
     const auto* templateSyntax =
-        context.programInterface()
+        context.analysisSession()
             .getDeclarationSyntax<sun::ast::EnumDefinitionAST>(
                 templateDeclaration);
     if (!templateSyntax) {
       logAndThrowError("Generic enum has no declaration");
     }
     const auto& templateName =
-        context.programInterface().getDeclarationName(templateDeclaration);
+        context.analysisSession().getDeclarationName(templateDeclaration);
     const auto parameterCount = context.declarationRegistry()
                                     .getDeclarationRecord(templateDeclaration)
                                     .getTypeParameters()
@@ -1829,7 +1838,7 @@ GenericSpecializer::instantiateGenericEnum(
       for (const auto& variant : templateSyntax->getVariants()) {
         auto variantId = context.declarationRegistry().registerDeclaration(
             DeclarationKind::Variant, variant.name, instanceId,
-            context.programInterface()
+            context.analysisSession()
                 .declarationRegistry.getDeclarationRecord(instanceId)
                 .module,
             {},
@@ -1883,7 +1892,7 @@ TypePtr GenericSpecializer::genericFunctionSignature(
   auto& context = getContext(analyzer);
   AnalysisContext::DeclarationScopeGuard definitionScope(context, genericInfo);
   const auto& proto =
-      context.programInterface().getDeclarationPrototype(genericInfo);
+      context.analysisSession().getDeclarationPrototype(genericInfo);
   context.enterTypeParamScope(proto.getTypeParameterNames(), typeArgs);
   std::vector<TypePtr> paramTypes;
   for (const auto& [name, annot] : proto.getArgs()) {
@@ -1910,7 +1919,7 @@ bool GenericSpecializer::templateStillAbstract(
   // specialized while a type parameter it borrows from an enclosing generic
   // is unbound — `function build(args...: _params_of<T>)` inside `outer<T>`.
   const PrototypeAST* proto =
-      &context.programInterface().getDeclarationPrototype(genericInfo);
+      &context.analysisSession().getDeclarationPrototype(genericInfo);
   if (!proto || !proto->hasVariadicTypeAnnotation()) {
     return false;
   }

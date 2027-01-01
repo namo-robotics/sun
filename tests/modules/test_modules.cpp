@@ -2394,7 +2394,7 @@ TEST(Modules, global_shadowing_is_independent_of_order) {
 /** Keeps library lexical lookup inside its bundle while retaining file imports.
  */
 TEST(Modules, library_scope_stops_lookup_at_bundle_boundary) {
-  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::AnalysisContext context(state);
   using namespace sun::semantic_analysis;
   auto& program = *state->rootScope;
@@ -2777,7 +2777,7 @@ TEST(Modules, duplicate_parameter_names_are_rejected) {
 
 /** Rejecting a duplicate leaves the original binding and its flags intact. */
 TEST(Modules, duplicate_registration_preserves_existing_binding) {
-  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::AnalysisContext context(state);
   sun::semantic_analysis::BlockScope scope(state->declarationRegistry,
                                            *state->types);
@@ -2809,7 +2809,7 @@ TEST(Modules, single_statement_branches_allow_local_shadowing) {
 
 /** Repeated import registration retains the original binding and metadata. */
 TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
-  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::AnalysisContext context(state);
   sun::semantic_analysis::ModuleScope scope(
       state->declarationRegistry, *state->types,
@@ -2833,7 +2833,7 @@ TEST(Modules, repeated_imported_variable_registration_is_a_no_op) {
 
 /** Different imported declarations must not silently overwrite each other. */
 TEST(Modules, conflicting_imported_variable_registration_is_rejected) {
-  auto state = std::make_shared<sun::semantic_analysis::ProgramInterface>();
+  auto state = std::make_shared<sun::semantic_analysis::AnalysisSession>();
   sun::semantic_analysis::AnalysisContext context(state);
   sun::semantic_analysis::ModuleScope scope(
       state->declarationRegistry, *state->types,

@@ -29,14 +29,6 @@ class DeclarationAnalyzer {
     sun::support::SourceFileId sourceFile;
   };
 
-  /** Owns a native declaration's resolved signature and diagnostic origin. */
-  struct NativeFunctionSignature {
-    sun::types::TypePtr type;
-    std::string name;
-    sun::support::SourceLocation location;
-    bool variadic;
-  };
-
   /** Source-order queue consumed by the drain; completed dependencies are
    * skipped.
    */
@@ -49,23 +41,10 @@ class DeclarationAnalyzer {
   std::vector<const sun::ast::ExprAST *> resolvingDeclarations_;
   /** Active alias dependency chain used to diagnose cycles. */
   std::vector<const sun::ast::DeclareTypeAST *> typeDeclarationsInProgress_;
-  /** Explicit global types whose names are bound before initializer analysis.
-   */
-  std::map<const sun::ast::VariableCreationAST *, sun::types::TypePtr>
-      preparedGlobalTypes_;
-  // Shared by source and imported declarations for this analysis session.
-  std::map<std::string, NativeFunctionSignature> nativeFunctions_;
   AnalysisContext &ctx_;
   SemanticAnalyzer &sema_;
   std::vector<const sun::ast::VariableCreationAST *> globalsInProgress_;
 
-  /** Serial preparation progress for nominal declarations and imported
-   * contracts. */
-  struct RecordPreparation {
-    std::set<DeclarationId> classDefinitions;
-    std::set<DeclarationId> completedInterfaces;
-    std::set<DeclarationId> completedEnums;
-  } preparation_;
 
  public:
   /** Read the prepared receiver local ID while checking a concrete method. */
@@ -89,7 +68,8 @@ class DeclarationAnalyzer {
   void prepareVariableDeclaration(const ast::VariableCreationAST &variable,
                                   sun::types::TypePtr type);
   /** Prepare a lambda contract and its capture bindings before checking its
-   * body. */
+   * body. Construct parameter contracts privately so a failed signature leaves
+   * registered binders unchanged for retry. */
   void prepareLambdaDeclaration(DeclarationId declaration,
                                 sun::types::TypePtr type);
   /** Publish a checked binding's storage type without constructing operations.

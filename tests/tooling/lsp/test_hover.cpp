@@ -25,7 +25,7 @@
 #include "parsing/doc_comments.h"
 #include "parsing/parser.h"
 #include "semantic_analysis/analysis_context.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 
 using sun::driver::Driver;
 using sun::driver::getStdlibMoonImports;
@@ -847,8 +847,8 @@ TEST(Tooling_Lsp_Hover, IntrinsicPreludeMetadata) {
  */
 TEST(Tooling_Lsp_Hover, IntrinsicPreludeRegistration) {
   using sun::semantic_analysis::AnalysisContext;
-  using sun::semantic_analysis::ProgramInterface;
-  AnalysisContext context(std::make_shared<ProgramInterface>());
+  using sun::semantic_analysis::AnalysisSession;
+  AnalysisContext context(std::make_shared<AnalysisSession>());
   auto overloads = context.getAllFunctions("_println_str");
   ASSERT_EQ(overloads.size(), 2u);
   for (const auto declaration : overloads) {

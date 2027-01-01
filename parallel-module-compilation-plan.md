@@ -20,104 +20,68 @@ parallelization is already implemented and should be reused.
 
 ## Current state
 
-The compiler already has declaration collection, constant dependency resolution,
-registry-owned module names, retained file/module scopes, separate callable body
-storage, and synchronized scope-child retention. The central
-`ProgramInterface::finishDeclarationPreparation()` boundary validates tracked
-prerequisites and freezes prepared scopes and registration metadata.
+The driver now separates `ProgramInterfacePreparer`, `ModuleAnalyzer`, and final
+session completion. Both coordinators compose the existing semantic checking
+operations; neither owns a semantic builder. `SemanticAnalyzer` remains their
+common checking implementation and a low-level serial adapter for existing
+callers. Its constructor requires an explicit `AnalysisSession`.
 
-Declaration names now have session-owned storage separate from expression facts.
-Clearing body-checking facts preserves source and generated declaration names;
-resolved reference and call names remain body-checking facts. Expression facts
-now belong to each worker's `AnalysisContext`. Constant evaluation uses the
-requesting state's facts while completed global initialization results stay in a
-session-owned cache keyed by declaration local ID. Tests cover reuse after
-body-fact cleanup and serial two-module construction and publication from
-separate builders sharing one session. Each `AnalysisContext` owns its expression
-facts and scope position; the later builder owns body construction and imports
-parameter storage types from prepared contracts. Completing a prepared callable copies its contract into the
-output without redefining the session signature. Named function, function
-template, and intrinsic records are now constructed privately and copied into
-session storage by declaration analysis before readiness is exposed. Failed
-function preparation leaves the registered function record unchanged and does
-not expose a ready signature. Named function preparation stages receiver and
-value parameter records privately and delays lifetime parameter publication
-until the complete contract is built. Failed construction preserves those
-registered binders for a corrected retry. Declaration analysis now also prepares
-lambda, nominal, variable, binding, and generated-storage contracts. Synchronized
-session publication and module-local result ownership remain unfinished.
+`ProgramInterface` is immutable preparation output. It owns independent copies
+of initial declaration and type records, source module local IDs, and the ordered
+initialization decisions. Exact constants use type local IDs rather than mutable
+frontend type pointers. Nominal frontend definitions are removed from the copies.
+Neither module checking nor semantic construction can modify this interface.
 
-`ProgramInterface` now owns session registries, prepared names and environments,
-completed constants, and the remaining serial preparation services. Each
-analyzer owns an `AnalysisContext` that combines private expression facts, active
-scope/file/class position, diagnostics, collection depth, analysis phase, and
-prerequisite-body tracking with lookup and scope-navigation operations. There is
-no separate context wrapper. `programInterface()` exposes shared data through a
-const reference. Initial `AnalysisContext::prepareProgramInterface()` access is
-private to the analyzer and state and rejects requests after the shared
-preparation boundary.
-Late construction uses individual state operations for generated identities,
-definition scopes, callable inputs, class progress, and constant publication.
-Constant evaluation reads the interface and publishes through the state’s
-constant cache operation. The driver retains the interface separately from private state.
+`AnalysisSession` owns mutable frontend registries, retained definition scopes,
+completed constants, generated syntax, specialization work, and nominal contract
+preparation progress shared between checking tasks. The driver retains one session
+for the compilation. Existing frontend operations still require serial access;
+the session is not yet a synchronized registry implementation. Active lexical
+position, diagnostics, expression facts, and checking helpers belong to the
+current task's `AnalysisContext` and checking implementation.
 
-The driver calls `SemanticAnalyzer::prepareProgramInterface()` to construct
-initial contracts and check and evaluate source global initializers. It receives
-a `shared_ptr<const ProgramInterface>` and explicitly passes that interface to
-`analyzeModule(interface, moduleId)` for each logical source module, then calls
-`finishProgram(interface)` to obtain checked results, followed by a separate
-`SemanticUnitBuilder::build` call. Preparation records a
-source-ordered module list with the global module first. The global module uses
-the absent declaration local ID and checks only global declarations. Reopened
-fragments share a task; nested modules have separate tasks. Each task drains its
-owned specialization work. Completion rejects missing source tasks and drains
-late generated work and verifies the prepared initialization plan before returning
-checked results. Tasks currently run
-sequentially with one analyzer, followed by one construction pass. The serial analyzer retains its source,
-artifact identity, checked prerequisite bodies, and queued work between calls;
-the next stage rejects foreign, unprepared, or consumed handoffs. An abandoned
-prepared analyzer discards queued work. Existing whole-program callers use a
-delegating adapter. This is the explicit driver boundary; mutable nominal views
-and late construction still need isolation for a transitively immutable handle
-and independent module workers.
+The preparer can be destroyed before module checking begins. Checked prerequisite
+bodies and aggregate decisions are transferred through the session between serial
+tasks. Each module coordinator creates a fresh checking implementation and adopts
+that retained work. The session detaches retained results' ownership references to
+avoid a cycle. This serial adapter preserves current output consumers; splitting
+the retained aggregate into independently published module results is unfinished.
 
-`SemanticUnitBuilder::buildModule(moduleResult)` constructs a source module's unit
-from independently retained module decisions. Reopened fragments share output;
-nested modules and the global module remain separate. Function bodies, including
-late specializations, follow their declaration's module owner. Cross-module
-callables and globals are retained as imported contracts in private output copies,
-and each unit retains its ordered subset of the prepared initialization plan.
-Tests cover mutual calls, generated ownership, nominal dependencies, and borrow
-checking after releasing frontend storage. Completed program results now expose
-`extractModuleResult(moduleId)`, which copies module-owned expression facts,
-checking decisions, generated storage, and ordered initializers into a read-only
-`ModuleAnalysisResult`. `SemanticUnitBuilder::buildModule(moduleResult)` consumes
-that result after the aggregate result and analyzer have been released. Source
-syntax remains explicitly borrowed from the driver's retained tree; generated
-syntax and frontend types remain retained through the shared interface. The
-extraction requires completed program analysis so late specializations are not
-lost. Shared contract isolation and construction before the final join remain
-unfinished. The driver continues to use whole-program construction.
+Source tasks are ordered with global scope first. Reopened fragments share a task;
+nested modules are separate. After all source tasks, `AnalysisSession::finish()`
+drains late generated work, validates initialization coverage, and returns a
+`ProgramAnalysisResult`. The driver then invokes `SemanticUnitBuilder::build`.
+Completed results also support independently retained `ModuleAnalysisResult`
+extraction and `buildModule`. Source syntax remains borrowed from the driver;
+generated syntax and frontend dependencies remain retained by the session.
 
-Semantic analysis is still serial. Construction state and nominal frontend views
-remain mutable.
-Freezing registration metadata does not make contracts immutable or registries
-thread-safe. Private construction, synchronized publication, module workers,
-and direct module emission are the remaining work.
+Named function, lambda, and intrinsic contract construction stages parameter
+records privately before publication. Failed parameter construction preserves
+registered binders or avoids allocating intrinsic binders, allowing corrected
+retries. Contract construction, nominal frontend views, and shared registry
+publication still need isolation and synchronization before concurrent checking.
+
+## Remaining ownership work
+
+Replace the serial aggregate handoff with module-owned checked result publication,
+while retaining prerequisite bodies exactly once. Make late declaration/type
+reservation and specialization claims safe between concurrently active contexts.
+The immutable interface must remain unchanged throughout that work. Preserve
+separate builder ownership and self-contained output copies.
 
 ## Required separation of analysis and construction
 
 The current serial driver runs two distinct operations:
 
 ```cpp
-auto checked = analyzer.finishProgram(interface);
+auto checked = session.finish();
 auto unit = SemanticUnitBuilder::build(*checked);
 ```
 
 The later module scheduler must preserve this separation per logical module:
 
 ```cpp
-auto analysis = analyzer.analyzeModule(interface, moduleId);
+auto analysis = moduleAnalyzer.analyze();
 auto unit = builder.buildModule(analysis);
 ```
 
@@ -153,7 +117,7 @@ specified below. Do not add a whole-program analysis/construction barrier merely
 to separate the APIs.
 
 **Migration status:** the serial driver now runs analysis and construction as
-separate operations. `finishProgram` returns `ProgramAnalysisResult`, and the driver
+separate operations. `AnalysisSession::finish()` returns `ProgramAnalysisResult`, and the driver
 invokes `SemanticUnitBuilder::build` afterward. The analyzer and its handlers
 retain typed checking decisions without owning or calling a builder. Declaration
 analysis prepares named functions, intrinsics, lambdas, nominal types, variables,
@@ -208,7 +172,8 @@ and newly requested specializations through the shared registry services.
 | Owner | Data and responsibility |
 | --- | --- |
 | Driver | Session lifetime, one bounded worker pool, phase boundaries, joining, and linking |
-| ProgramInterface | Shared declaration/type registries, prepared names and scopes, completed constants, specialization requests, and published results |
+| ProgramInterface | Immutable initial declaration/type contracts, module identities, and initialization decisions |
+| AnalysisSession | Shared frontend registries and definition environments, generated work, specialization coordination, and retained results |
 | Module task | Private AnalysisContext, active scope stack, expression facts, temporary syntax, builders, and borrow-checker state |
 | Native task | Private LLVM context, module, target state, and code-generation caches |
 
@@ -225,16 +190,13 @@ results, and definition-site lookup environments. Workers read these shared
 records without making mutable local copies. Missing specializations and other
 late declarations use explicit reservation and publication services.
 
-Keep one `SemanticAnalyzer` implementation for preparation and module analysis;
-do not add separate preparation, module, or checker orchestrator classes. Initial
-preparation and later checking must be separated by ownership and API access.
-The current serial pipeline closes initial preparation explicitly before body
-entry, and checking helpers cannot obtain the whole mutable interface through
-`AnalysisContext`. Completing the strict read-only handoff still requires removing
-mutable aliases from nominal views and prepared records and isolating late
-contract construction. A const reference and a runtime phase check alone do not
-provide that final guarantee. Module analyzers must eventually accept only the
-prepared read-only handle and controlled late-publication services.
+Keep `ProgramInterfacePreparer` and `ModuleAnalyzer` as separate coordinators
+using the same semantic checking operations through composition. Do not duplicate
+signature resolution, expression checking, body checking, or constant evaluation.
+The preparer may invoke body checking for a compile-time prerequisite and retain
+that result for later source tasks. Module checking may construct late contracts
+through `AnalysisSession`; it never modifies the frozen `ProgramInterface`.
+Use explicit lifecycle methods rather than friend access between these owners.
 
 At the output boundary, each module produces a self-contained `SemanticUnit` for
 borrow checking and code generation. Its builder retains independent copies of
@@ -305,8 +267,8 @@ nominal frontend views, and `SemanticUnitBuilder`. Expression facts, active
 scope/file/class state, diagnostics, and phase tracking already belong to each
 `AnalysisContext`; body construction belongs to the later driver-owned builder. Finish isolating
 mutable syntax, unresolved inputs, and contract construction from shared
-preparation storage. Keep completed contracts and lookup data in
-`ProgramInterface`, with explicit services for publication.
+preparation storage. Keep immutable initial contracts in `ProgramInterface` and shared frontend
+coordination in `AnalysisSession`, with explicit services for late publication.
 
 Reuse `finishDeclarationPreparation()` as the initial worker admission boundary.
 Strengthen immutable ownership and publication behind it rather than adding

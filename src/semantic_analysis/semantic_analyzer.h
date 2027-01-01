@@ -35,7 +35,7 @@ struct SourceLocation;
 #include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program_analysis_result.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -58,7 +58,7 @@ class SemanticAnalyzer {
   AnalysisContext state_;
   /** Retain checked decisions independently of semantic output construction. */
   std::unique_ptr<ProgramAnalysisResult> analysisResult_ =
-      std::make_unique<ProgramAnalysisResult>(state_.programInterface_);
+      std::make_unique<ProgramAnalysisResult>(state_.analysisSession_);
   // Recursively checks statements and manages function scopes.
   BodyAnalyzer bodyAnalyzer_{state_, *this};
   // Builds and caches every specialization the program asks for.
@@ -84,17 +84,19 @@ class SemanticAnalyzer {
   std::set<DeclarationId> analyzedSourceModules_;
 
  public:
-  /** Create private checking state with fresh or caller-retained session
-   * storage. Passing no storage starts a new program whose interface is
-   * constructed by prepareProgramInterface().
+  /** Create shared checking operations with explicit session ownership.
+   * @param session Non-null storage supplied by the owning coordinator.
    */
-  explicit SemanticAnalyzer(
-      std::shared_ptr<sun::semantic_analysis::ProgramInterface>
-          programInterface = nullptr)
-      : state_(programInterface ? std::move(programInterface)
-                                : std::make_shared<ProgramInterface>()) {
+  explicit SemanticAnalyzer(std::shared_ptr<AnalysisSession> session)
+      : state_(std::move(session)) {
     declarationAnalyzer_.prepareIntrinsicDeclarations();
   }
+
+  /** Transfer retained serial work to the session before releasing this
+   * checker. */
+  void retainSessionWork();
+  /** Adopt retained serial work into a fresh private checking context. */
+  void resumeSessionWork();
 
   /** Discard queued work if a prepared program is abandoned before checking. */
   ~SemanticAnalyzer();
@@ -114,7 +116,7 @@ class SemanticAnalyzer {
 
   /** Whether ordinary traversal must skip a body completed as a prerequisite.
    * @param function Source function encountered by body traversal.
-   * @return Whether its checked semantic body is already constructed.
+   * @return Whether its checked body has already been checked.
    */
   bool hasPrerequisiteBody(const ast::FunctionAST &function) const {
     return state_.prerequisiteBodies_.contains(&function);
@@ -152,7 +154,7 @@ class SemanticAnalyzer {
    * @param groupModuleInitializers Whether startup follows the input file list.
    * @return Shared ownership of the prepared interface through a const handle.
    */
-  std::shared_ptr<const ProgramInterface> prepareProgramInterface(
+  std::shared_ptr<const AnalysisSession> prepareAnalysisSession(
       ast::BlockExprAST &block, const std::string &artifactHash,
       std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr,
       bool groupModuleInitializers = false);
@@ -160,25 +162,25 @@ class SemanticAnalyzer {
   /** Check exactly one logical module, including its reopened source fragments.
    * Nested modules require their own calls. Generated bodies owned by other
    * modules remain queued for their module task or final program completion.
-   * @param programInterface Prepared interface returned by this analyzer.
+   * @param analysisSession Prepared interface returned by this analyzer.
    * @param module Source module local ID, including getGlobalModuleId().
    * @param partial Optional destination for completed records after an error.
    */
   void analyzeModule(
-      const ProgramInterface &programInterface, DeclarationId module,
+      const AnalysisSession &analysisSession, DeclarationId module,
       std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
 
   /** Complete generated work and publish after all source modules are checked.
    * For example, a later caller can request a specialization owned by an
    * already checked module. Finalization drains it before validating global
    * initialization and returning checked results.
-   * @param programInterface Prepared interface returned by this analyzer.
+   * @param analysisSession Prepared interface returned by this analyzer.
    * @param partial Optional destination for completed records after an error.
    * @return Read-only checked results retaining their prepared interface. The
    * caller retains source syntax through the later construction pass.
    */
   std::unique_ptr<const ProgramAnalysisResult> finishProgram(
-      const ProgramInterface &programInterface,
+      const AnalysisSession &analysisSession,
       std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
 
   /** Prepare and check every source module, returning retained decisions.
@@ -255,7 +257,7 @@ class SemanticAnalyzer {
 
  private:
   /** Require a live preparation owned by this analyzer before consuming it. */
-  void requirePreparedProgram(const ProgramInterface &programInterface) const;
+  void requirePreparedProgram(const AnalysisSession &analysisSession) const;
   /** Release queued work and retained checking decisions after success or
    * failure. */
   void resetAnalysisResult();

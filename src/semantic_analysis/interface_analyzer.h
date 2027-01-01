@@ -46,9 +46,7 @@ class InterfaceAnalyzer {
   type_analysis::TypeResolver &resolver_;
   // Preparation resolves interface shapes and class interface claims; class
   // fields, method conformance, and bodies are checked separately.
-  std::set<DeclarationId> preparedTypes_;
   std::set<DeclarationId> preparingTypes_;
-  std::set<DeclarationId> analyzedInterfaceBodies_;
   std::set<DeclarationId> resolvingInterfaceParents_;
 
  public:

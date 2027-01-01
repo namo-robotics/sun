@@ -6,16 +6,16 @@
 #include "ast/bool_literal_ast.h"
 #include "semantic_analysis/program/builder/semantic_unit_builder.h"
 #include "semantic_analysis/program_analysis_result.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 
 /** Keeps source construction tests independent of the analyzer orchestrator. */
 namespace {
-using sun::semantic_analysis::ProgramInterface;
+using sun::semantic_analysis::AnalysisSession;
 using sun::semantic_analysis::program::SemanticUnitBuilder;
 
 /** Builders sharing checked facts retain separate source mappings. */
 TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
-  auto state = std::make_shared<ProgramInterface>();
+  auto state = std::make_shared<AnalysisSession>();
   sun::semantic_analysis::ProgramAnalysisResult checked(state);
   SemanticUnitBuilder first(checked);
   SemanticUnitBuilder second(checked);
@@ -32,7 +32,7 @@ TEST(Tooling_Frontend_SourceConstruction, BuildersDoNotShareSourceMappings) {
 
 /** Copying syntax into semantic origins preserves both ends of its range. */
 TEST(Tooling_Frontend_SourceConstruction, OriginsPreserveCompleteSourceRanges) {
-  auto state = std::make_shared<ProgramInterface>();
+  auto state = std::make_shared<AnalysisSession>();
   sun::semantic_analysis::ProgramAnalysisResult checked(state);
   SemanticUnitBuilder builder(checked);
   sun::ast::BoolLiteralAST literal(true);

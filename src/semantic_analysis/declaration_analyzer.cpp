@@ -57,7 +57,7 @@
 #include "semantic_analysis/inference_result.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/passes/import_traversal.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/semantic_analyzer.h"
 #include "semantic_analysis/type_analysis/c_abi_types.h"
 #include "semantic_analysis/type_analysis/generic_type_arguments.h"
@@ -130,14 +130,14 @@ void DeclarationAnalyzer::analyzeFunctionDefinition(
 
   // Templates already have source-name bindings from type registration.
   // Add only concrete callables to the overload index.
-  if (!ctx_.programInterface().isTemplate(proto)) {
+  if (!ctx_.analysisSession().isTemplate(proto)) {
     ctx_.currentScope().declareFunction(ctx_, funcInfo.qualifiedName.baseName,
                                         funcInfo.declarationId,
                                         ctx_.currentLocation());
   }
 
   // Analyze the function body
-  if (ctx_.programInterface().isTemplate(proto)) {
+  if (ctx_.analysisSession().isTemplate(proto)) {
     sema_.analyzeTemplateBody(func);
   } else {
     sema_.analysisResult().beginFunction(func);
@@ -224,7 +224,7 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
     sun::ast::DeclareTypeAST& declaration) {
   const auto id = ctx_.declarationRegistry().getDeclarationId(declaration);
   ctx_.declarationRegistry().getDeclarationRecord(id);
-  const auto& prepared = ctx_.programInterface().preparedTypeDeclarations;
+  const auto& prepared = ctx_.analysisSession().preparedTypeDeclarations;
   if (auto found = prepared.find(id); found != prepared.end()) {
     // Preparation may have run before this builder enabled construction.
     sema_.declarations().prepareBinding(
@@ -257,7 +257,7 @@ TypePtr DeclarationAnalyzer::prepareTypeDeclaration(
   if (declaration.hasAlias()) {
     ctx_.currentScope().registerTypeAliasDeclaration(
         declaration.getAliasName(), id, declaration.getLocation());
-    if (!ctx_.programInterface()
+    if (!ctx_.analysisSession()
              .getDeclarationConstruction(id)
              .definitionScope) {
       ctx_.registerDeclarationDefinitionScope(id, &ctx_.currentScope());
@@ -277,14 +277,14 @@ TypePtr DeclarationAnalyzer::resolveTypeAlias(const std::string& name) {
       continue;
     }
     const auto prepared =
-        ctx_.programInterface().preparedTypeDeclarations.find(id);
-    if (prepared != ctx_.programInterface().preparedTypeDeclarations.end()) {
+        ctx_.analysisSession().preparedTypeDeclarations.find(id);
+    if (prepared != ctx_.analysisSession().preparedTypeDeclarations.end()) {
       return prepared->second;
     }
     AnalysisContext::DeclarationScopeGuard definitionScope(ctx_, id);
     resolvePendingDeclaration(id);
     auto* syntax = const_cast<sun::ast::DeclareTypeAST*>(
-        ctx_.programInterface().getDeclarationSyntax<sun::ast::DeclareTypeAST>(
+        ctx_.analysisSession().getDeclarationSyntax<sun::ast::DeclareTypeAST>(
             id));
     if (!syntax) {
       logAndThrowError("Unprepared type alias has no declaration syntax");
@@ -509,7 +509,7 @@ void DeclarationAnalyzer::collectDeclarationContracts(BlockExprAST& block) {
       sema_.declarations().prepareDeclaration(classDef);
       continue;
     }
-    if (ctx_.programInterface().isClassShapePrepared(
+    if (ctx_.analysisSession().isClassShapePrepared(
             ctx_.declarationRegistry().getDeclarationId(classDef))) {
       continue;
     }
@@ -568,7 +568,7 @@ void DeclarationAnalyzer::collectFunctionSignature(FunctionAST& func) {
   checkSignatureLifetimes(proto, func.getLocation());
 
   // Generic and parameter-pack templates were registered before resolution.
-  if (ctx_.programInterface().isTemplate(proto)) {
+  if (ctx_.analysisSession().isTemplate(proto)) {
     const auto id = ctx_.declarationRegistry().getDeclarationId(func);
     prepareFunctionDeclaration(id);
     sema_.analysisResult().selectDeclaration(id);
@@ -728,14 +728,13 @@ void DeclarationAnalyzer::registerNativeFunction(
     const PrototypeAST& proto, const std::vector<TypePtr>& params,
     TypePtr returnType) {
   auto type = Types::Function(returnType, params);
-  auto [entry, inserted] = nativeFunctions_.try_emplace(
+  const auto [previous, inserted] = ctx_.retainNativeFunction(
       proto.getLinkName(),
       NativeFunctionSignature{type, proto.getName(), proto.getLocation(),
                               proto.isCVariadic()});
   if (inserted) {
     return;
   }
-  const auto& previous = entry->second;
   const auto& previousType =
       static_cast<const sun::types::FunctionType&>(*previous.type);
   const auto& previousParams = previousType.getParamTypes();
@@ -907,7 +906,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     collectConstantDependencies(*argument, visitedDeclarations, dependencies);
   }
   const auto declaration = ctx_.currentScope().lookupTypeDeclaration(
-      ctx_, annotation.baseName, ctx_.programInterface());
+      ctx_, annotation.baseName, ctx_.analysisSession());
   if (!declaration || !declaration->syntax) {
     return;
   }
@@ -961,7 +960,7 @@ void DeclarationAnalyzer::collectConstantDependencies(
     }
   } else if (const auto* function =
                  dynamic_cast<const ast::FunctionAST*>(&declaration)) {
-    if (!ctx_.programInterface().isTemplate(function->getProto())) {
+    if (!ctx_.analysisSession().isTemplate(function->getProto())) {
       collectConstantDependencies(*function, visitedDeclarations, dependencies);
     }
   } else if (const auto* interface =
@@ -1097,7 +1096,7 @@ void DeclarationAnalyzer::resolvePendingDeclaration(DeclarationId id) {
   if (found == pendingDeclarations_.end()) {
     return;
   }
-  const auto* syntax = ctx_.programInterface().getDeclarationSyntax(id);
+  const auto* syntax = ctx_.analysisSession().getDeclarationSyntax(id);
   if (!syntax) {
     support::logAndThrowError("Pending declaration has no registered syntax");
   }
@@ -1169,9 +1168,9 @@ void DeclarationAnalyzer::requireFunctionSignatures(const std::string& name) {
         continue;
       }
       const auto* function =
-          ctx_.programInterface().getDeclarationSyntax<ast::FunctionAST>(id);
+          ctx_.analysisSession().getDeclarationSyntax<ast::FunctionAST>(id);
       if (function && function->getProto().getName() == baseName &&
-          ctx_.programInterface().getDeclarationDefinitionScope(id) == scope) {
+          ctx_.analysisSession().getDeclarationDefinitionScope(id) == scope) {
         resolvePendingDeclaration(id);
         found = true;
       }
@@ -1227,7 +1226,7 @@ void DeclarationAnalyzer::registerImportedVariable(
   // A `const` the library computed at compile time can be computed with here
   // too; the storage is still the library's.
   if (varCreate.isConst() && varCreate.getImportedConstant() &&
-      !ctx_.programInterface().getGlobalInitializer(varCreate)) {
+      !ctx_.analysisSession().getGlobalInitializer(varCreate)) {
     if (auto value = constants::adoptType(*varCreate.getImportedConstant(),
                                           sun::types::unwrapRef(type))) {
       constants::GlobalInitRecord record;
@@ -1262,7 +1261,7 @@ void DeclarationAnalyzer::registerUsing(sun::ast::UsingAST& usingDecl) {
   std::string namespacePath = usingDecl.getNamespacePathString();
   std::string target = usingDecl.getTarget();
   if (usingDecl.getModuleDeclaration()) {
-    auto id = ctx_.programInterface()
+    auto id = ctx_.analysisSession()
                   .declarationRegistry.findDeclarationByPersistentId(
                       *usingDecl.getModuleDeclaration());
     // A retained using may serve only a body already compiled into the bundle.
@@ -1351,7 +1350,7 @@ CallableInputs DeclarationAnalyzer::resolveCallableInputs(FunctionAST& func) {
   PrototypeAST& proto = const_cast<PrototypeAST&>(func.getProto());
   checkSignatureLifetimes(proto, func.getLocation());
   AnalysisContext::ScopeSwitchGuard parameters(
-      ctx_, ctx_.programInterface().getDeclarationParameterScope(declaration));
+      ctx_, ctx_.analysisSession().getDeclarationParameterScope(declaration));
 
   // Only declared generic parameters may remain unresolved in a signature.
   if (!proto.getTypeParameters().empty()) {
@@ -1773,7 +1772,7 @@ void DeclarationAnalyzer::setModuleVariableMetadata(
 
 void DeclarationAnalyzer::ensureGlobalAnalyzed(const std::string& name) {
   if (UnanalyzedGlobal global = ctx_.currentScope().findUnanalyzedGlobal(
-          name, ctx_.programInterface(), ctx_.expressionFacts())) {
+          name, ctx_.analysisSession(), ctx_.expressionFacts())) {
     analyzeGlobal(*global.node, *global.scope);
   }
 }
@@ -1786,11 +1785,11 @@ void DeclarationAnalyzer::ensureModuleGlobalAnalyzed(
   }
   const auto& declarations = ctx_.declarationRegistry();
   const auto* global = findVariableNode(
-      ctx_.programInterface(),
+      ctx_.analysisSession(),
       declarations.findGlobal(QualifiedName(moduleScope->scopePath, name)));
   if (global && !ctx_.expressionFacts().get(*(global))) {
     analyzeGlobal(const_cast<sun::ast::VariableCreationAST&>(*global),
-                  *ctx_.programInterface().getDeclarationDefinitionScope(
+                  *ctx_.analysisSession().getDeclarationDefinitionScope(
                       declarations.getDeclarationId(*global)));
   }
 }
@@ -1803,9 +1802,9 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
   }
 
   TypePtr declaredType;
-  const auto prepared = preparedGlobalTypes_.find(&varCreate);
-  if (prepared != preparedGlobalTypes_.end()) {
-    declaredType = prepared->second;
+  const auto prepared = ctx_.getPreparedGlobalType(varCreate);
+  if (prepared != nullptr) {
+    declaredType = prepared;
   } else if (varCreate.hasTypeAnnotation()) {
     checkAnnotationLifetimes(*varCreate.getTypeAnnotation(),
                              varCreate.getLocation());
@@ -1819,7 +1818,7 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
       resolveVariableBinding(varCreate, declaredType, initializerType);
   validateVariableStorageType(varCreate, type);
 
-  if (prepared == preparedGlobalTypes_.end()) {
+  if (!prepared) {
     ctx_.declareVariable(
         varCreate.getName(), type,
         /*isParam=*/false, varCreate.isConst(),
@@ -1833,7 +1832,7 @@ void DeclarationAnalyzer::analyzeVariableDeclaration(
 void DeclarationAnalyzer::collectSourceVariable(
     sun::ast::VariableCreationAST& variable) {
   if (!variable.hasTypeAnnotation() || ctx_.expressionFacts().get(variable) ||
-      preparedGlobalTypes_.contains(&variable)) {
+      ctx_.getPreparedGlobalType(variable)) {
     return;
   }
   checkAnnotationLifetimes(*variable.getTypeAnnotation(),
@@ -1845,7 +1844,7 @@ void DeclarationAnalyzer::collectSourceVariable(
   ctx_.declareVariable(variable.getName(), type, false, variable.isConst(),
                        localId);
   setModuleVariableMetadata(variable);
-  preparedGlobalTypes_.emplace(&variable, type);
+  ctx_.retainPreparedGlobalType(variable, type);
   sema_.declarations().prepareVariableDeclaration(variable, type);
 }
 
@@ -2039,7 +2038,7 @@ void DeclarationAnalyzer::analyzeReferenceCreation(
 
 void DeclarationAnalyzer::prepareFunctionDeclaration(DeclarationId localId) {
   const auto& function =
-      *ctx_.programInterface().getDeclarationSyntax<ast::FunctionAST>(localId);
+      *ctx_.analysisSession().getDeclarationSyntax<ast::FunctionAST>(localId);
   const auto owner =
       ctx_.declarationRegistry().getDeclarationRecord(localId).owner;
   const bool member =
@@ -2067,14 +2066,14 @@ void DeclarationAnalyzer::prepareFunctionDeclaration(DeclarationId localId) {
   };
   const auto& proto = function.getProto();
   const auto resolved =
-      ctx_.programInterface().isTemplate(proto)
+      ctx_.analysisSession().isTemplate(proto)
           ? CallableInputs{}
-          : ctx_.programInterface().getCallableSignature(localId);
+          : ctx_.analysisSession().getCallableSignature(localId);
   const auto id = retainDeclarationIdentity(localId);
   auto record =
       registry.getDeclarationRecord<FunctionDeclarationRecord>(localId);
   record.name = proto.getName();
-  record.qualifiedName = ctx_.programInterface().getDeclarationName(localId);
+  record.qualifiedName = ctx_.analysisSession().getDeclarationName(localId);
   record.visibility = function.getVisibility();
   record.isForwardDeclaration = forward;
   record.definition = forward                    ? DefinitionKind::Contract
@@ -2084,16 +2083,16 @@ void DeclarationAnalyzer::prepareFunctionDeclaration(DeclarationId localId) {
   const auto& identity =
       ctx_.declarationRegistry().getDeclarationRecord(localId);
   const auto specialization =
-      ctx_.programInterface().specializer.getSpecialization(localId);
+      ctx_.analysisSession().specializer.getSpecialization(localId);
   record.bundleHash = identity.bundleHash;
   const auto* ownerSyntax =
       identity.owner
           ? dynamic_cast<const ast::ClassDefinitionAST*>(
-                ctx_.programInterface().getDeclarationSyntax(identity.owner))
+                ctx_.analysisSession().getDeclarationSyntax(identity.owner))
           : nullptr;
   if (ownerSyntax && ownerSyntax->isPrecompiled() && !function.isCExtern() &&
       !specialization &&
-      !ctx_.programInterface().specializer.getSpecialization(identity.owner)) {
+      !ctx_.analysisSession().specializer.getSpecialization(identity.owner)) {
     record.definition = DefinitionKind::Imported;
   }
   const auto methodOwner =
@@ -2120,7 +2119,7 @@ void DeclarationAnalyzer::prepareFunctionDeclaration(DeclarationId localId) {
       }
     }
   }
-  if (ctx_.programInterface().isTemplate(proto)) {
+  if (ctx_.analysisSession().isTemplate(proto)) {
     record.definition = DefinitionKind::Template;
     record.templateCanThrow = proto.canThrow();
     record.generic = TemplateRecord{sun::serialization::ASTSerializer()
@@ -2261,7 +2260,7 @@ void DeclarationAnalyzer::prepareMethodDeclarations(
   /** Publish each method after its nominal analysis has resolved the inputs. */
   const auto prepareMethods = [&](const auto& methods) {
     for (const auto& method : methods) {
-      if (ctx_.programInterface().getDeclarationSyntax<ast::FunctionAST>(
+      if (ctx_.analysisSession().getDeclarationSyntax<ast::FunctionAST>(
               method.declarationId)) {
         prepareFunctionDeclaration(method.declarationId);
       }
@@ -2285,7 +2284,7 @@ void DeclarationAnalyzer::prepareDeclarationFunctions(
                  dynamic_cast<const ast::ClassDefinitionAST*>(&syntax);
              definition && definition->isGeneric()) {
     for (const auto& method : definition->getMethods()) {
-      if (ctx_.programInterface().isTemplate(method.function->getProto())) {
+      if (ctx_.analysisSession().isTemplate(method.function->getProto())) {
         prepareFunctionDeclaration(
             ctx_.declarationRegistry().getDeclarationId(*method.function));
       }
@@ -2308,14 +2307,14 @@ void DeclarationAnalyzer::publishLifetimeParameters(
 void DeclarationAnalyzer::prepareIntrinsicDeclarations() {
   using namespace program;
   auto& registry = ctx_.declarationRegistry();
-  for (const auto& [id, construction] : ctx_.programInterface().declarations) {
+  for (const auto& [id, construction] : ctx_.analysisSession().declarations) {
     if (!construction.intrinsicPrototype ||
         construction.intrinsicPrototype->isGeneric() ||
         registry.getDeclarationRecord(id).getType()) {
       continue;
     }
     const auto& prototype = *construction.intrinsicPrototype;
-    const auto inputs = ctx_.programInterface().getCallableSignature(id);
+    const auto inputs = ctx_.analysisSession().getCallableSignature(id);
     auto record = registry.getDeclarationRecord<FunctionDeclarationRecord>(id);
     record.definition = DefinitionKind::Contract;
     record.qualifiedName = inputs.qualifiedName;
@@ -2324,21 +2323,26 @@ void DeclarationAnalyzer::prepareIntrinsicDeclarations() {
     signature.result = ctx_.types()->internFrontendType(inputs.returnType);
     signature.canThrow = inputs.canThrow;
     signature.isCVariadic = inputs.isCVariadic;
+    std::vector<ParameterDeclarationRecord> parameters;
+    parameters.reserve(inputs.paramTypes.size());
     for (size_t i = 0; i < inputs.paramTypes.size(); ++i) {
-      const auto parameterId = ctx_.declarationRegistry().registerDeclaration(
-          semantic_analysis::DeclarationKind::Parameter,
-          prototype.getArgs()[i].first, id);
       ParameterDeclarationRecord parameter;
-      parameter.name = prototype.getArgs()[i].first;
+      parameter.name = prototype.getArgs().at(i).first;
       parameter.owner = id;
       parameter.type = ctx_.types()->internFrontendType(inputs.paramTypes[i]);
-      registry.defineDeclaration(parameterId, parameter);
-      record.parameters.push_back(parameterId);
+      parameters.push_back(parameter);
       record.lifetimes.parameters.push_back({});
       signature.parameters.push_back(parameter.type);
     }
     record.type = ctx_.types()->internType(signature);
     record.lifetimes.results.push_back({});
+    // Reserve and publish binders only after signature construction succeeds.
+    for (const auto& parameter : parameters) {
+      const auto parameterId = registry.registerDeclaration(
+          DeclarationKind::Parameter, parameter.name, id);
+      registry.defineDeclaration(parameterId, parameter);
+      record.parameters.push_back(parameterId);
+    }
     registry.defineDeclaration(id, record, DeclarationState::Declared);
     ctx_.completeCallablePreparation(id);
   }
@@ -2356,7 +2360,7 @@ LifetimeUse DeclarationAnalyzer::getLifetimeUse(
     return {LifetimeKind::Static, {}};
   }
   const auto* scope =
-      ctx_.programInterface().getDeclarationParameterScope(declaration);
+      ctx_.analysisSession().getDeclarationParameterScope(declaration);
   if (const auto binding = scope->findLifetime(name)) {
     return *binding;
   }
@@ -2400,8 +2404,8 @@ void DeclarationAnalyzer::prepareLambdaDeclaration(DeclarationId id,
                                                    sun::types::TypePtr type) {
   using namespace program;
   const auto& lambda =
-      *ctx_.programInterface().getDeclarationSyntax<ast::LambdaAST>(id);
-  const auto inputs = ctx_.programInterface().getCallableSignature(id);
+      *ctx_.analysisSession().getDeclarationSyntax<ast::LambdaAST>(id);
+  const auto inputs = ctx_.analysisSession().getCallableSignature(id);
   if (type_analysis::mentionsTypeParameter(type)) {
     return;
   }
@@ -2439,6 +2443,8 @@ void DeclarationAnalyzer::prepareLambdaDeclaration(DeclarationId id,
     record.captures.push_back(
         {capture.declarationId, captureType, capture.isConst, mode});
   }
+  std::vector<std::pair<DeclarationId, ParameterDeclarationRecord>> parameters;
+  parameters.reserve(inputs.paramTypes.size());
   for (size_t index = 0; index < inputs.paramTypes.size(); ++index) {
     const auto parameterId =
         registry.getSourceParameters(lambda.getProto()).at(index);
@@ -2448,9 +2454,13 @@ void DeclarationAnalyzer::prepareLambdaDeclaration(DeclarationId id,
     parameter.type = ctx_.types()->internFrontendType(inputs.paramTypes[index]);
     parameter.lifetimes = getLifetimeContract(inputs.paramTypes[index], id);
     record.lifetimes.parameters.push_back(parameter.lifetimes);
+    parameters.emplace_back(parameterId, parameter);
+  }
+  // A later invalid parameter must not expose earlier parameter contracts.
+  publishLifetimeParameters(record, id);
+  for (const auto& [parameterId, parameter] : parameters) {
     registry.defineDeclaration(parameterId, parameter);
   }
-  publishLifetimeParameters(record, id);
   registry.defineDeclaration(id, record, DeclarationState::Declared);
   ctx_.completeCallablePreparation(id);
   if (!record.captures.empty()) {
@@ -2541,14 +2551,14 @@ void DeclarationAnalyzer::prepareDeclaration(const ExprAST& syntax,
                                           .SerializeAsString(),
                                       {}};
       for (const auto& method : definition->getMethods()) {
-        if (ctx_.programInterface().isTemplate(method.function->getProto())) {
+        if (ctx_.analysisSession().isTemplate(method.function->getProto())) {
           prepareFunctionDeclaration(
               ctx_.declarationRegistry().getDeclarationId(*method.function));
         }
       }
       if (!imported) {
         for (const auto& [instance, syntax] :
-             ctx_.programInterface().specializer.getClassInstances(
+             ctx_.analysisSession().specializer.getClassInstances(
                  ctx_.declarationRegistry().getDeclarationId(*(definition)))) {
           if (syntax->isPrecompiled()) {
             prepareClassDeclaration(ctx_.types()->getClass(instance),
@@ -2615,7 +2625,7 @@ void DeclarationAnalyzer::prepareDeclaration(const ExprAST& syntax,
     return;
   }
   if (const auto* function = dynamic_cast<const ast::FunctionAST*>(expression);
-      function && ctx_.programInterface().isTemplate(function->getProto())) {
+      function && ctx_.analysisSession().isTemplate(function->getProto())) {
     if (!function->isExtern() || function->isCExtern()) {
       prepareFunctionDeclaration(
           ctx_.declarationRegistry().getDeclarationId(*function));
@@ -2637,7 +2647,7 @@ void DeclarationAnalyzer::prepareClassDeclaration(
   const auto& identity = ctx_.declarationRegistry().getDeclarationRecord(
       selected.getDeclarationId());
   const auto specialization =
-      ctx_.programInterface().specializer.getSpecialization(
+      ctx_.analysisSession().specializer.getSpecialization(
           selected.getDeclarationId());
   const auto local = selected.getDeclarationId();
   /** Retain method signatures, including defaults added after initial
@@ -2652,9 +2662,7 @@ void DeclarationAnalyzer::prepareClassDeclaration(
           ctx_.declarationRegistry().getDeclarationId(*method.function));
     }
   };
-  if (auto found =
-          preparation_.classDefinitions.find(selected.getDeclarationId());
-      found != preparation_.classDefinitions.end()) {
+  if (ctx_.isNominalContractPrepared(selected.getDeclarationId())) {
     prepareMethodSignatures();
     return;
   }
@@ -2700,7 +2708,7 @@ void DeclarationAnalyzer::prepareClassDeclaration(
   for (const auto& field : selected.getFields()) {
     record.fields.push_back(requireDeclaration(field.declarationId));
   }
-  preparation_.classDefinitions.insert(local);
+  ctx_.markNominalContractPrepared(local);
   for (const auto& field : selected.getFields()) {
     FieldDeclarationRecord member;
     member.name = field.name;
@@ -2724,12 +2732,12 @@ void DeclarationAnalyzer::prepareInterfaceDeclaration(
   using namespace program;
   const auto& selected = static_cast<const sun::types::InterfaceType&>(*type);
   const auto local = selected.getDeclarationId();
-  if (!preparation_.completedInterfaces.insert(local).second) {
+  if (!ctx_.markNominalContractPrepared(local)) {
     return;
   }
   const auto& identity = ctx_.declarationRegistry().getDeclarationRecord(local);
   const auto specialization =
-      ctx_.programInterface().specializer.getSpecialization(local);
+      ctx_.analysisSession().specializer.getSpecialization(local);
   const auto owner = requireDeclaration(local);
   InterfaceDeclarationRecord record;
   record.name = definition.getName();
@@ -2777,7 +2785,7 @@ void DeclarationAnalyzer::prepareInterfaceDeclaration(
       continue;
     }
     const auto* function = dynamic_cast<const ast::FunctionAST*>(
-        ctx_.programInterface().getDeclarationSyntax(member.declarationId));
+        ctx_.analysisSession().getDeclarationSyntax(member.declarationId));
     if (!function) {
       support::logAndThrowError(
           "Interface method has no prepared source signature",
@@ -2789,8 +2797,8 @@ void DeclarationAnalyzer::prepareInterfaceDeclaration(
 }
 
 void DeclarationAnalyzer::prepareClassContracts(DeclarationId id) {
-  if (!preparation_.classDefinitions.contains(id) ||
-      ctx_.programInterface().specializer.isPreparing(id)) {
+  if (!ctx_.isNominalContractPrepared(id) ||
+      ctx_.analysisSession().specializer.isPreparing(id)) {
     return;
   }
   const auto selected = ctx_.types()->getClass(id);
@@ -2829,7 +2837,7 @@ void DeclarationAnalyzer::prepareEnumDeclaration(
   sema_.analysisResult().selectType(resolved);
   const auto& enumeration = static_cast<const sun::types::EnumType&>(*resolved);
   const auto localId = enumeration.getDeclarationId();
-  if (!preparation_.completedEnums.insert(localId).second) {
+  if (!ctx_.markNominalContractPrepared(localId)) {
     return;
   }
   const auto selected = ctx_.types()->internFrontendType(resolved);
@@ -2837,7 +2845,7 @@ void DeclarationAnalyzer::prepareEnumDeclaration(
   const auto& identity =
       ctx_.declarationRegistry().getDeclarationRecord(localId);
   const auto specialization =
-      ctx_.programInterface().specializer.getSpecialization(localId);
+      ctx_.analysisSession().specializer.getSpecialization(localId);
 
   EnumDeclarationRecord definition;
   definition.name = identity.name;
@@ -2908,7 +2916,7 @@ VariableDeclarationRecord DeclarationAnalyzer::resolveVariableRecord(
   const auto id = requireDeclaration(localId);
   if (global && ctx_.declarationRegistry().getPersistentId(id)) {
     record.externalSymbol =
-        ctx_.programInterface().declarationRegistry.getLinkerSymbol(id,
+        ctx_.analysisSession().declarationRegistry.getLinkerSymbol(id,
                                                                     "global");
   }
   if (variable.isPrecompiled() || variable.isCExtern()) {

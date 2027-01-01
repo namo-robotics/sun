@@ -3,7 +3,7 @@
  */
 
 #include "semantic_analysis/declarations/records/callable_declaration_record.h"
-#include "semantic_analysis/program_interface.h"
+#include "semantic_analysis/analysis_session.h"
 
 /** Resolves callable construction without retaining completed signature copies.
  */
@@ -34,7 +34,7 @@ void requireSameTypes(const std::vector<sun::types::TypePtr>& expected,
 }
 }  // namespace
 
-bool ProgramInterface::isCallablePrepared(DeclarationId id) const {
+bool AnalysisSession::isCallablePrepared(DeclarationId id) const {
   if (!id) {
     return false;
   }
@@ -49,14 +49,14 @@ bool ProgramInterface::isCallablePrepared(DeclarationId id) const {
   return bool(record.type);
 }
 
-const CallableAnalysisState& ProgramInterface::getPendingCallableInputs(
+const CallableAnalysisState& AnalysisSession::getPendingCallableInputs(
     DeclarationId id) const {
   static const CallableAnalysisState empty;
   const auto found = pendingCallables.find(id);
   return found == pendingCallables.end() ? empty : found->second;
 }
 
-CallableAnalysisState& ProgramInterface::getPendingCallableInputs(
+CallableAnalysisState& AnalysisSession::getPendingCallableInputs(
     DeclarationId id) {
   if (!id) {
     logAndThrowError("Callable inputs require a reserved declaration");
@@ -64,7 +64,7 @@ CallableAnalysisState& ProgramInterface::getPendingCallableInputs(
   return pendingCallables[id];
 }
 
-std::vector<sun::types::TypePtr> ProgramInterface::getCallableParamTypes(
+std::vector<sun::types::TypePtr> AnalysisSession::getCallableParamTypes(
     DeclarationId id) const {
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).parameters.value_or(
@@ -84,12 +84,12 @@ std::vector<sun::types::TypePtr> ProgramInterface::getCallableParamTypes(
   return result;
 }
 
-bool ProgramInterface::hasCallableParamTypes(DeclarationId id) const {
+bool AnalysisSession::hasCallableParamTypes(DeclarationId id) const {
   return isCallablePrepared(id) ||
          getPendingCallableInputs(id).parameters.has_value();
 }
 
-void ProgramInterface::setCallableParamTypes(
+void AnalysisSession::setCallableParamTypes(
     DeclarationId id, std::vector<sun::types::TypePtr> types) {
   if (isCallablePrepared(id)) {
     requireSameTypes(getCallableParamTypes(id), types);
@@ -98,7 +98,7 @@ void ProgramInterface::setCallableParamTypes(
   }
 }
 
-sun::types::TypePtr ProgramInterface::getCallableReturnType(
+sun::types::TypePtr AnalysisSession::getCallableReturnType(
     DeclarationId id) const {
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).result;
@@ -111,11 +111,11 @@ sun::types::TypePtr ProgramInterface::getCallableReturnType(
                                     : record.lifetimes.results.front());
 }
 
-bool ProgramInterface::hasCallableReturnType(DeclarationId id) const {
+bool AnalysisSession::hasCallableReturnType(DeclarationId id) const {
   return isCallablePrepared(id) || bool(getPendingCallableInputs(id).result);
 }
 
-void ProgramInterface::setCallableReturnType(DeclarationId id,
+void AnalysisSession::setCallableReturnType(DeclarationId id,
                                              sun::types::TypePtr type) {
   if (isCallablePrepared(id)) {
     requireSameType(getCallableReturnType(id), type);
@@ -124,7 +124,7 @@ void ProgramInterface::setCallableReturnType(DeclarationId id,
   }
 }
 
-std::vector<sun::types::TypePtr> ProgramInterface::getCallableVariadicTypes(
+std::vector<sun::types::TypePtr> AnalysisSession::getCallableVariadicTypes(
     DeclarationId id) const {
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).pack.value_or(
@@ -147,7 +147,7 @@ std::vector<sun::types::TypePtr> ProgramInterface::getCallableVariadicTypes(
   return result;
 }
 
-bool ProgramInterface::hasCallableVariadicTypes(DeclarationId id) const {
+bool AnalysisSession::hasCallableVariadicTypes(DeclarationId id) const {
   if (isCallablePrepared(id)) {
     const auto& record =
         declarationRegistry.getDeclaredRecord<CallableDeclarationRecord>(id);
@@ -156,7 +156,7 @@ bool ProgramInterface::hasCallableVariadicTypes(DeclarationId id) const {
   return getPendingCallableInputs(id).pack.has_value();
 }
 
-void ProgramInterface::setCallableVariadicTypes(
+void AnalysisSession::setCallableVariadicTypes(
     DeclarationId id, std::vector<sun::types::TypePtr> types) {
   if (isCallablePrepared(id)) {
     requireSameTypes(getCallableVariadicTypes(id), types);
@@ -165,7 +165,7 @@ void ProgramInterface::setCallableVariadicTypes(
   }
 }
 
-std::vector<Capture> ProgramInterface::getCallableCaptures(
+std::vector<Capture> AnalysisSession::getCallableCaptures(
     DeclarationId id) const {
   if (!isCallablePrepared(id)) {
     return getPendingCallableInputs(id).captures;
@@ -190,7 +190,7 @@ std::vector<Capture> ProgramInterface::getCallableCaptures(
   return result;
 }
 
-void ProgramInterface::setCallableCaptures(
+void AnalysisSession::setCallableCaptures(
     DeclarationId id, const std::vector<Capture>& captures) {
   if (!isCallablePrepared(id)) {
     getPendingCallableInputs(id).captures = captures;
@@ -210,11 +210,11 @@ void ProgramInterface::setCallableCaptures(
   }
 }
 
-bool ProgramInterface::hasCallableClosure(DeclarationId id) const {
+bool AnalysisSession::hasCallableClosure(DeclarationId id) const {
   return !getCallableCaptures(id).empty();
 }
 
-bool ProgramInterface::hasCallableRefCaptures(DeclarationId id) const {
+bool AnalysisSession::hasCallableRefCaptures(DeclarationId id) const {
   for (const auto& capture : getCallableCaptures(id)) {
     if (capture.kind != CaptureKind::ByValue) {
       return true;
