@@ -337,7 +337,7 @@ Driver::CompilationOutput Driver::compileAst(
   applyTestHandling(*program);
   writeDebugAst(*program);
   auto loweredAst = prepareProgramForAnalysis(std::move(program), parser);
-  auto output = runSemanticAnalysis(*loweredAst);
+  auto output = runSemanticAnalysis(*loweredAst).takeResult();
   prepareMainEntry(*output.semanticUnit, forJIT);
   runBorrowChecking(*output.semanticUnit);
 

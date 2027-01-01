@@ -20,14 +20,16 @@ ModuleAnalyzer::ModuleAnalyzer(
   session_->getSourceModuleFragments(module_);
 }
 
-void ModuleAnalyzer::analyze(
-    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+AnalysisOutcome<> ModuleAnalyzer::analyze() {
   if (session_->analyzedSourceModules().contains(module_)) {
     support::logAndThrowError("Source module has already been analyzed");
   }
   SemanticAnalyzer checker(session_);
   checker.resumeSessionWork();
-  checker.analyzeModule(*session_, module_, partial);
-  checker.retainSessionWork();
+  auto outcome = checker.analyzeModule(*session_, module_);
+  if (outcome.hasSucceeded()) {
+    checker.retainSessionWork();
+  }
+  return outcome;
 }
 }  // namespace sun::semantic_analysis

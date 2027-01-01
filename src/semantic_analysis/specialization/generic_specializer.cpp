@@ -774,7 +774,8 @@ std::shared_ptr<ClassType> GenericSpecializer::instantiateGenericClass(
 }
 
 DeclarationId GenericSpecializer::takeQueuedSpecialization(
-    SemanticAnalyzer& analyzer, SpecializationQueues& queues) {
+    SemanticAnalyzer& analyzer, SpecializationQueues& queues,
+    BodySelection selection) {
   const auto end = queues.end();
   auto selectedModule = end;
   std::deque<DeclarationId>::iterator selectedSpecialization;
@@ -784,7 +785,9 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
         specializations.begin(), specializations.end(),
         [&](DeclarationId declaration) {
           const auto* requester = entries_.at(declaration).bodyAnalysisContext;
-          return (!requester || requester == &analyzer.state()) &&
+          return (requester == &analyzer.state() ||
+                  (selection == BodySelection::IncludeUnclaimed &&
+                   !requester)) &&
                  analyzer.analysisResult().needsSemanticBody(declaration);
         });
     if (candidate == specializations.end()) {
@@ -809,16 +812,32 @@ DeclarationId GenericSpecializer::takeQueuedSpecialization(
   return declaration;
 }
 
+void GenericSpecializer::analyzeRequestedSpecializations(
+    SemanticAnalyzer& analyzer) {
+  std::lock_guard lock(mutex_);
+  while (analyzeSpecializationBatch(analyzer, std::nullopt,
+                                    BodySelection::RequestedOnly) != 0) {
+  }
+}
+
 void GenericSpecializer::analyzeQueuedSpecializations(
     SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
   std::lock_guard lock(mutex_);
-  while (analyzeQueuedSpecializationBatch(analyzer, module) != 0) {
+  while (analyzeSpecializationBatch(analyzer, module,
+                                    BodySelection::IncludeUnclaimed) != 0) {
   }
 }
 
 size_t GenericSpecializer::analyzeQueuedSpecializationBatch(
     SemanticAnalyzer& analyzer, std::optional<DeclarationId> module) {
   std::lock_guard lock(mutex_);
+  return analyzeSpecializationBatch(analyzer, module,
+                                    BodySelection::IncludeUnclaimed);
+}
+
+size_t GenericSpecializer::analyzeSpecializationBatch(
+    SemanticAnalyzer& analyzer, std::optional<DeclarationId> module,
+    BodySelection selection) {
   getContext(analyzer);
   support::TimingStage timing(
       support::timing_stages::SemanticAnalyzeSpecializationBodies);
@@ -834,7 +853,7 @@ size_t GenericSpecializer::analyzeQueuedSpecializationBatch(
     }
     size_t processedSpecializations = 0;
     while (const auto declaration =
-               takeQueuedSpecialization(analyzer, currentBatch)) {
+               takeQueuedSpecialization(analyzer, currentBatch, selection)) {
       analyzeSpecializationBody(analyzer, declaration);
       ++processedSpecializations;
     }

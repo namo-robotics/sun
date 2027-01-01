@@ -3,13 +3,14 @@
 
 #include <memory>
 
+#include "semantic_analysis/analysis_outcome.h"
 #include "semantic_analysis/declaration_id.h"
+#include "semantic_analysis/program_analysis_result.h"
 
 /** Checks module bodies with private checking operations and shared identity.
  */
 namespace sun::semantic_analysis {
 struct AnalysisSession;
-class ProgramAnalysisResult;
 class ProgramInterface;
 
 /** Checks one logical module without owning initial interface preparation.
@@ -32,8 +33,12 @@ class ModuleAnalyzer {
                  std::shared_ptr<AnalysisSession> session,
                  DeclarationId module);
   /** Check this module with a fresh private context and retain its decisions.
-   * @param partial Optional checked decisions after a diagnostic.
+   * Shared frontend inputs require serial access. Later tasks may request
+   * additional definitions owned by this module; finalization still joins them.
+   * Extract a snapshot from the session only when module construction is
+   * needed.
+   * @return Success, or a diagnostic with incomplete work.
    */
-  void analyze(std::unique_ptr<const ProgramAnalysisResult>* partial = nullptr);
+  AnalysisOutcome<> analyze();
 };
 }  // namespace sun::semantic_analysis

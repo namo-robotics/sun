@@ -417,10 +417,12 @@ class ProgramAnalysisResult {
       std::shared_ptr<const AnalysisSession> prepared)
       : session(std::move(prepared)) {}
 
-  /** Copy one source module's decisions after all generated work has joined.
+  /** Copy one source module's decisions after its source task completes.
    * For example, a specialization requested by B is retained with its origin A.
    * Source syntax remains borrowed from the driver's retained tree. Shared
-   * frontend contracts still require serial access.
+   * frontend contracts still require serial access. Before the final join, late
+   * generated definitions may still extend this module; extract again after
+   * completion to obtain its final definition set.
    * @param module Prepared source module local ID, or the global module ID.
    * @return Independently retained decisions for module construction.
    */

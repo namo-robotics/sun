@@ -7,6 +7,7 @@
 #include "ast/lambda_ast.h"
 #include "ast/module_ast.h"
 #include "ast/moon_scope_ast.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program_interface.h"
 #include "semantic_analysis/semantic_analyzer.h"
@@ -57,6 +58,17 @@ std::unique_ptr<ProgramAnalysisResult> AnalysisSession::takeCheckedWork() {
   return std::move(retainedResults_);
 }
 
+std::unique_ptr<const ModuleAnalysisResult>
+AnalysisSession::extractModuleResult(DeclarationId module) {
+  auto checked = takeCheckedWork();
+  auto restoreWork = llvm::make_scope_exit([&] {
+    checked->session.reset();
+    retainedResults_ = std::move(checked);
+  });
+  checked->recordNominalBorrowCompatibility();
+  return checked->extractModuleResult(module);
+}
+
 ast::BlockExprAST& AnalysisSession::preparedSource() const {
   if (!source_) {
     logAndThrowError("Analysis session has no prepared source");
@@ -64,8 +76,8 @@ ast::BlockExprAST& AnalysisSession::preparedSource() const {
   return *source_;
 }
 
-std::unique_ptr<const ProgramAnalysisResult> AnalysisSession::finish(
-    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>>
+AnalysisSession::finalizeProgramAnalysis() {
   // Check coverage before claiming retained work so an omitted task can run.
   for (const auto module : programInterface()->getSourceModuleIds()) {
     if (!analyzedSourceModules_.contains(module)) {
@@ -75,7 +87,7 @@ std::unique_ptr<const ProgramAnalysisResult> AnalysisSession::finish(
   }
   SemanticAnalyzer checker(shared_from_this());
   checker.resumeSessionWork();
-  return checker.finishProgram(*this, partial);
+  return checker.finishProgram(*this);
 }
 
 const constants::GlobalInitRecord* AnalysisSession::getGlobalInitializer(

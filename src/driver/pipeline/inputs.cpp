@@ -175,10 +175,10 @@ Driver::AnalyzedProgram Driver::analyzeString(const std::string& source,
     if (result.ast) {
       sun::parsing::attachDocComments(*result.ast, source);
       result.ast = prepareProgramForAnalysis(std::move(result.ast), parser);
-      result.semantic =
-          runSemanticAnalysis(*result.ast, result.analysisSession,
-                              &result.partial)
-              .semanticUnit;
+      auto outcome = runSemanticAnalysis(*result.ast, result.analysisSession);
+      result.semantic = std::move(outcome.result.semanticUnit);
+      result.partial = std::move(outcome.partial);
+      result.error = std::move(outcome.error);
     }
   } catch (const SunError& error) {
     result.error = error;
@@ -198,9 +198,10 @@ Driver::AnalyzedProgram Driver::analyzeFiles(
     result.ast = parseSourceFiles(sourceFiles, protoFiles, sourceOverrides);
     auto stubParser = Parser::createStringParser("");
     result.ast = prepareProgramForAnalysis(std::move(result.ast), stubParser);
-    result.semantic = runSemanticAnalysis(*result.ast, result.analysisSession,
-                                          &result.partial)
-                          .semanticUnit;
+    auto outcome = runSemanticAnalysis(*result.ast, result.analysisSession);
+    result.semantic = std::move(outcome.result.semanticUnit);
+    result.partial = std::move(outcome.partial);
+    result.error = std::move(outcome.error);
   } catch (const SunError& error) {
     result.error = error;
   }

@@ -19,19 +19,14 @@ analyzeAndBuild(
     const std::string& hash,
     std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
         partial = nullptr) {
-  std::unique_ptr<const semantic_analysis::ProgramAnalysisResult> interrupted;
-  try {
-    const auto checked =
-        analyzer.analyzeProgram(source, hash, partial ? &interrupted : nullptr);
-    return semantic_analysis::program::SemanticUnitBuilder::build(*checked,
-                                                                  partial);
-  } catch (...) {
-    if (partial && interrupted) {
-      *partial = semantic_analysis::program::SemanticUnitBuilder::buildSnapshot(
-          *interrupted);
-    }
-    throw;
+  auto analysis = analyzer.analyzeProgram(source, hash);
+  auto construction =
+      semantic_analysis::program::SemanticUnitBuilder::constructProgram(
+          std::move(analysis));
+  if (partial) {
+    *partial = std::move(construction.partial);
   }
+  return std::move(construction).takeResult();
 }
 
 /** Construct results from focused checks that intentionally bypass the driver.

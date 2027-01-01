@@ -15,16 +15,23 @@ File-list startup retains module-first initialization order through a separate
 initializer traversal; retaining file syntax does not change execution order.
 
 Compiler and editor requests use the same `SemanticAnalyzer` and its normal
-handlers to produce owned semantic records. `runSemanticAnalysis()` first calls
-`prepareProgramInterface()` and receives a shared const interface, then passes
-it to `analyzeModule(interface, moduleId)` for each source module in the prepared
-interface. It then calls `finishProgram(interface)` to obtain checked results,
-followed by `SemanticUnitBuilder::build` to construct the semantic unit. Library
-export metadata is extracted after construction.
+handlers to produce owned semantic records. The serial `analyzeProgram()` adapter calls
+`ProgramInterfacePreparer::prepare()` and receives an outcome containing the
+shared const interface. It then invokes `ModuleAnalyzer::analyze()` for each
+source module and `AnalysisSession::finalizeProgramAnalysis()` to join late work.
+Each stage returns `AnalysisOutcome`, containing successful output or a compiler
+diagnostic with incomplete checked decisions. The driver passes that outcome to
+`SemanticUnitBuilder::constructProgram`, which produces either a unit or a
+best-effort editor snapshot and the original diagnostic. Snapshot recovery belongs
+to construction, not driver control flow. These whole-program adapters preserve
+legacy consumers; the module pipeline must apply the boundaries per source and
+generated unit without a whole-program barrier. Command-line compilation uses `takeResult()` to propagate failures, while editor callers read
+the outcome directly. Library export metadata is extracted after construction.
 Module tasks run sequentially and group reopened fragments under one local ID;
 nested modules are separate tasks. Completion checks task coverage and drains
-late generated work before publication. The serial analyzer retains prerequisite
-bodies and queued work across those calls. Executable and Moon compilation pass
+remaining preparation work before publication. Source tasks finish their own
+claimed specializations, including requests from other modules, before returning.
+The serial analyzer retains prerequisite bodies and queued work across those calls. Executable and Moon compilation pass
 the published program through `BorrowChecker::check(const SemanticUnit&)`
 before `CodegenVisitor::codegen(const SemanticUnit&)`. The driver retains
 ownership throughout. Borrow checking validates the program without modifying it

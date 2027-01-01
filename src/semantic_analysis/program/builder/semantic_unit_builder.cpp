@@ -4284,23 +4284,51 @@ SemanticUnitBuilder::takeConstructionSnapshot() {
   return this->takeSnapshot();
 }
 
+ConstructionOutcome SemanticUnitBuilder::constructProgram(
+    AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>> analysis) {
+  ConstructionOutcome outcome{.error = std::move(analysis.error)};
+  try {
+    if (outcome.hasSucceeded()) {
+      return constructCheckedProgram(*analysis.result);
+    } else if (analysis.partial) {
+      outcome.partial = buildSnapshot(*analysis.partial);
+    }
+  } catch (const support::SunError& error) {
+    // Snapshot recovery must not replace the original analysis diagnostic.
+    if (!outcome.error) {
+      outcome.error = error;
+    }
+  }
+  return outcome;
+}
+
 std::unique_ptr<const SemanticUnit> SemanticUnitBuilder::build(
-    const ProgramAnalysisResult& checked,
-    std::unique_ptr<const SemanticSnapshot>* partial) {
+    const ProgramAnalysisResult& checked) {
+  return constructCheckedProgram(checked).takeResult();
+}
+
+ConstructionOutcome SemanticUnitBuilder::constructCheckedProgram(
+    const ProgramAnalysisResult& checked) {
   if (!checked.complete) {
     support::logAndThrowError(
         "Semantic construction requires completed analysis");
   }
   SemanticUnitBuilder builder(checked);
+  ConstructionOutcome outcome;
   try {
     builder.constructFromAnalysis(checked);
-    return builder.finishProgramConstruction();
-  } catch (...) {
-    if (partial) {
-      *partial = builder.takeConstructionSnapshot();
-    }
-    throw;
+    outcome.result = builder.finishProgramConstruction();
+  } catch (const support::SunError& error) {
+    outcome.error = error;
   }
+  if (!outcome.hasSucceeded()) {
+    try {
+      outcome.partial = builder.takeConstructionSnapshot();
+    } catch (const support::SunError&) {
+      // Incomplete output may not support a snapshot. Keep the primary error.
+    }
+  }
+  return outcome;
 }
 
 std::unique_ptr<const SemanticSnapshot> SemanticUnitBuilder::buildSnapshot(

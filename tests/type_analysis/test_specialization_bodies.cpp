@@ -1486,7 +1486,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     var result: i32 = value();
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto& function =
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody().front());
   EXPECT_TRUE(analyzer.hasPrerequisiteBody(function));
@@ -3785,7 +3785,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function invalid() i32 { return missing; }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   static_assert(std::is_same_v<typename decltype(prepared)::element_type,
                                const AnalysisSession>);
   ASSERT_TRUE(prepared->isDeclarationPreparationFinished());
@@ -3797,12 +3797,12 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_FALSE(context.expressionFacts().get(*function.getBody().getBody()[0]));
   EXPECT_FALSE(analyzer.analysisResult().hasCheckedBody(id));
 
-  std::unique_ptr<const ProgramAnalysisResult> partial;
-  EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId(),
-                             &partial),
-      "missing");
-  EXPECT_NE(partial, nullptr);
+  auto outcome =
+      analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId());
+  ASSERT_FALSE(outcome.hasSucceeded());
+  ASSERT_TRUE(outcome.error);
+  EXPECT_NE(outcome.error->getMessage().find("missing"), std::string::npos);
+  EXPECT_NE(outcome.partial, nullptr);
   EXPECT_FALSE(analyzer.analysisResult().isRecordingEnabled());
   EXPECT_EQ(analyzer.phase(), SemanticAnalysisPhase::OutsideProgramAnalysis);
 }
@@ -3819,7 +3819,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     var values: Pair = [3, 4];
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto& function =
       static_cast<const sun::ast::FunctionAST&>(*tree->getBody()[0]);
   ASSERT_TRUE(analyzer.hasPrerequisiteBody(function));
@@ -3827,8 +3827,9 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   ASSERT_TRUE(analyzer.analysisResult().hasCheckedBody(id));
   const auto* prerequisite = &analyzer.analysisResult().operations.at(
       function.getBody().getBody().front().get());
-  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId());
-  const auto checked = analyzer.finishProgram(*prepared);
+  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId())
+      .takeResult();
+  const auto checked = analyzer.finishProgram(*prepared).takeResult();
   const auto output = program::SemanticUnitBuilder::build(*checked);
   EXPECT_EQ(&checked->operations.at(function.getBody().getBody().front().get()),
             prerequisite);
@@ -3849,7 +3850,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto& module =
       static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
   const auto& declarations = module.getBody().getBody();
@@ -3876,7 +3877,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     const result: i32 = readInput();
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto& plan = analyzer.analysisResult().globals;
   ASSERT_EQ(plan.size(), 2u);
   EXPECT_EQ(plan[0].first, tree->getBody()[0].get());
@@ -3885,8 +3886,9 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   EXPECT_EQ(plan[1].second.kind, constants::GlobalInitKind::Startup);
   EXPECT_FALSE(plan[1].second.value);
   EXPECT_TRUE(plan[1].second.reason);
-  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId());
-  const auto checked = analyzer.finishProgram(*prepared);
+  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId())
+      .takeResult();
+  const auto checked = analyzer.finishProgram(*prepared).takeResult();
   ASSERT_EQ(checked->globals.size(), 2u);
   EXPECT_EQ(checked->globals[0].first, tree->getBody()[0].get());
   EXPECT_EQ(checked->globals[1].first, tree->getBody()[2].get());
@@ -3920,7 +3922,7 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function readInput() i32 { return input; }
   )");
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')),
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult(),
       "'first' is initialized before 'second'");
   EXPECT_FALSE(results->isDeclarationPreparationFinished());
 }
@@ -3930,12 +3932,21 @@ TEST_F(TypeAnalysis_SpecializationBodies,
        CompletionRequiresPreparedInitializationPlan) {
   parse("const value: i32 = 7;");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
-  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId());
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
+  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId())
+      .takeResult();
   analyzer.analysisResult().globals.clear();
-  EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.finishProgram(*prepared),
-      "Global initializer was not included in preparation");
+  auto outcome = analyzer.finishProgram(*prepared);
+  ASSERT_FALSE(outcome.hasSucceeded());
+  ASSERT_TRUE(outcome.error);
+  EXPECT_NE(outcome.error->getMessage().find(
+                "Global initializer was not included in preparation"),
+            std::string::npos);
+  EXPECT_FALSE(outcome.result);
+  ASSERT_TRUE(outcome.partial);
+  EXPECT_FALSE(outcome.partial->complete);
+  EXPECT_NO_THROW(
+      program::SemanticUnitBuilder::buildSnapshot(*outcome.partial));
 }
 
 /** Passing another session's interface does not consume valid prepared work. */
@@ -3946,21 +3957,24 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     function value() i32 { return 7; }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   AnalysisSession unrelated;
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeModule(unrelated, AnalysisSession::getGlobalModuleId()),
+      analyzer.analyzeModule(unrelated, AnalysisSession::getGlobalModuleId())
+          .takeResult(),
       "another analysis session");
   EXPECT_NO_THROW(
-      analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId()));
-  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+      analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId())
+          .takeResult());
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared).takeResult());
 }
 
 /** A downstream entry point cannot silently perform interface preparation. */
 TEST_F(TypeAnalysis_SpecializationBodies,
        PreparedProgramRejectsUnpreparedInterface) {
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeModule(*results, AnalysisSession::getGlobalModuleId()),
+      analyzer.analyzeModule(*results, AnalysisSession::getGlobalModuleId())
+          .takeResult(),
       "unconsumed prepared program interface");
   EXPECT_FALSE(results->isDeclarationPreparationFinished());
   EXPECT_FALSE(analyzer.analysisResult().isRecordingEnabled());
@@ -3975,10 +3989,11 @@ TEST_F(TypeAnalysis_SpecializationBodies, FinishConsumesPreparedProgram) {
     function value() i32 { return 7; }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
-  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId());
-  ASSERT_NO_THROW(analyzer.finishProgram(*prepared));
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared),
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
+  analyzer.analyzeModule(*prepared, AnalysisSession::getGlobalModuleId())
+      .takeResult();
+  ASSERT_NO_THROW(analyzer.finishProgram(*prepared).takeResult());
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared).takeResult(),
                                 "unconsumed prepared program interface");
 }
 
@@ -3994,15 +4009,15 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     module B { function sibling() i32 { return 4; } }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto& modules = prepared->getSourceModuleIds();
   ASSERT_EQ(modules.size(), 4u);
   EXPECT_EQ(modules.front(), AnalysisSession::getGlobalModuleId());
   EXPECT_EQ(prepared->getSourceModuleFragments(modules[1]).size(), 2u);
   for (const auto module : modules) {
-    analyzer.analyzeModule(*prepared, module);
+    analyzer.analyzeModule(*prepared, module).takeResult();
   }
-  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared).takeResult());
 }
 
 /** Checking a parent module does not check invalid bodies in its child. */
@@ -4014,66 +4029,39 @@ TEST_F(TypeAnalysis_SpecializationBodies,
     }
   )");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto modules = prepared->getSourceModuleIds();
   ASSERT_EQ(modules.size(), 3u);
-  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[0]));
-  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[1]));
+  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[0]).takeResult());
+  EXPECT_NO_THROW(analyzer.analyzeModule(*prepared, modules[1]).takeResult());
   EXPECT_SUN_ERROR_WITH_MESSAGE(
-      analyzer.analyzeModule(*prepared, modules[2]), "missing");
+      analyzer.analyzeModule(*prepared, modules[2]).takeResult(), "missing");
 }
 
 /** An incomplete finish leaves the remaining module available for analysis. */
 TEST_F(TypeAnalysis_SpecializationBodies, FinishRequiresEverySourceModule) {
   parse("module A { function value() i32 { return 1; } }");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto modules = prepared->getSourceModuleIds();
-  analyzer.analyzeModule(*prepared, modules[0]);
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared),
+  analyzer.analyzeModule(*prepared, modules[0]).takeResult();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.finishProgram(*prepared).takeResult(),
                                 "every source module");
-  analyzer.analyzeModule(*prepared, modules[1]);
-  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
+  analyzer.analyzeModule(*prepared, modules[1]).takeResult();
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared).takeResult());
 }
 
 /** Rejecting a duplicate task preserves the completed body for publication. */
 TEST_F(TypeAnalysis_SpecializationBodies, SourceModuleTaskRejectsDuplicate) {
   parse("function value() i32 { return 1; }");
   const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f')).takeResult();
   const auto global = AnalysisSession::getGlobalModuleId();
-  analyzer.analyzeModule(*prepared, global);
-  EXPECT_SUN_ERROR_WITH_MESSAGE(analyzer.analyzeModule(*prepared, global),
-                                "already been analyzed");
-  EXPECT_NO_THROW(analyzer.finishProgram(*prepared));
-}
-
-/** Completion checks specializations requested after their owner's source task.
- */
-TEST_F(TypeAnalysis_SpecializationBodies,
-       FinishChecksLateModuleSpecialization) {
-  parse(R"(
-    module A { public function identity<T>(value: T) T { return value; } }
-    module B { function use() i32 { return A.identity<i32>(3); } }
-  )");
-  const auto prepared =
-      analyzer.prepareAnalysisSession(*tree, std::string(64, 'f'));
-  const auto& owner =
-      static_cast<const sun::ast::ModuleAST&>(*tree->getBody()[0]);
-  const auto& function =
-      static_cast<const sun::ast::FunctionAST&>(*owner.getBody().getBody()[0]);
-  const auto templateId =
-      prepared->declarationRegistry.getDeclarationId(function);
-  for (const auto module : prepared->getSourceModuleIds()) {
-    analyzer.analyzeModule(*prepared, module);
-  }
-  const auto instances = prepared->specializer.getFunctionInstances(templateId);
-  ASSERT_EQ(instances.size(), 1u);
-  EXPECT_FALSE(
-      analyzer.analysisResult().hasCheckedBody(instances.begin()->first));
-  const auto checked = analyzer.finishProgram(*prepared);
-  const auto output = program::SemanticUnitBuilder::build(*checked);
-  EXPECT_TRUE(output->getCallableBody(instances.begin()->first));
+  analyzer.analyzeModule(*prepared, global).takeResult();
+  EXPECT_SUN_ERROR_WITH_MESSAGE(
+      analyzer.analyzeModule(*prepared, global).takeResult(),
+      "already been analyzed");
+  EXPECT_NO_THROW(analyzer.finishProgram(*prepared).takeResult());
 }
 
 /** Abandoning a prepared analyzer releases queued jobs while retaining its
@@ -4095,7 +4083,8 @@ TEST_F(TypeAnalysis_SpecializationBodies,
   {
     SemanticAnalyzer producer{
         std::make_shared<sun::semantic_analysis::AnalysisSession>()};
-    prepared = producer.prepareAnalysisSession(*tree, std::string(64, 'f'));
+    prepared = producer.prepareAnalysisSession(*tree, std::string(64, 'f'))
+                   .takeResult();
     ASSERT_TRUE(prepared->specializer.hasQueuedSpecializations());
   }
   EXPECT_TRUE(prepared->isDeclarationPreparationFinished());
@@ -4253,7 +4242,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, BuildsLogicalModuleUnits) {
       function second() i32 { return 3; }
     }
   )");
-  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto checked =
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
   const auto& modules = checked->analysisSession().getSourceModuleIds();
   const std::vector<std::set<std::string>> expected = {
       {"root"}, {"first", "second"}, {"child"}};
@@ -4298,7 +4288,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, RetainsIndependentModuleDecisions) {
   {
     SemanticAnalyzer producer{
         std::make_shared<sun::semantic_analysis::AnalysisSession>()};
-    const auto checked = producer.analyzeProgram(*tree, std::string(64, 'f'));
+    const auto checked =
+        producer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
     ASSERT_EQ(checked->functionOrder.size(), 2u);
     const auto* first = checked->functionOrder[0];
     const auto* second = checked->functionOrder[1];
@@ -4348,7 +4339,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainMutualCallContracts) 
   {
     SemanticAnalyzer producer{
         std::make_shared<sun::semantic_analysis::AnalysisSession>()};
-    const auto checked = producer.analyzeProgram(*tree, std::string(64, 'f'));
+    const auto checked =
+        producer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
     interface = checked->session;
     const auto& modules = checked->analysisSession().getSourceModuleIds();
     ASSERT_EQ(checked->functionOrder.size(), 2u);
@@ -4395,7 +4387,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsOwnLateSpecializations) {
       function use() i32 { return A.identity<i32>(3); }
     }
   )");
-  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto checked =
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
   const auto& modules = checked->analysisSession().getSourceModuleIds();
   DeclarationId specialization;
   for (const auto* function : checked->functionOrder) {
@@ -4431,7 +4424,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainOwnedInitializers) {
       var second: i32 = first + 1;
     }
   )");
-  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto checked =
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
   const auto& modules = checked->analysisSession().getSourceModuleIds();
   const std::vector<std::vector<std::string>> expected = {
       {}, {"input"}, {"first", "second"}};
@@ -4468,7 +4462,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ModuleUnitsRetainNominalDependencies) 
       function use(value: ref A.Box) i32 { return value.read(); }
     }
   )");
-  const auto checked = analyzer.analyzeProgram(*tree, std::string(64, 'f'));
+  const auto checked =
+      analyzer.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
   const auto& modules = checked->analysisSession().getSourceModuleIds();
   const auto unit = program::SemanticUnitBuilder::buildModule(
       *checked->extractModuleResult(modules[2]));
@@ -4945,7 +4940,8 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConstructAfterReleasingAnalyzer) {
   {
     SemanticAnalyzer independent{
         std::make_shared<sun::semantic_analysis::AnalysisSession>()};
-    checked = independent.analyzeProgram(*tree, std::string(64, 'f'));
+    checked =
+        independent.analyzeProgram(*tree, std::string(64, 'f')).takeResult();
   }
   ASSERT_TRUE(checked->complete);
   const auto id =
@@ -4967,4 +4963,40 @@ TEST_F(TypeAnalysis_SpecializationBodies, ConstructAfterReleasingAnalyzer) {
   EXPECT_EQ(contract.parameters, parameters);
   EXPECT_EQ(contract.type, signature);
   EXPECT_TRUE(contract.origins.empty());
+}
+
+/** Requester draining leaves unclaimed work and another producer's claims
+ * alone. */
+TEST_F(TypeAnalysis_SpecializationBodies, DrainsOnlyRequesterClaims) {
+  prepare(R"(
+    /** Remains unclaimed after collection. */
+    function pending<T>() i32 { return 1; }
+    /** Belongs to the first requester. */
+    function requested<T>() i32 { return 2; }
+    /** Belongs to a different active requester. */
+    function other<T>() i32 { return 3; }
+  )",
+          true);
+  auto& generics = analyzer.generics();
+  DeclarationId pending;
+  {
+    AnalysisContext::CollectDeclarationsGuard collection(context);
+    pending = function("pending");
+  }
+  analyzer.analysisResult().setRecordingEnabled(true);
+  const auto requested = function("requested");
+  SemanticAnalyzer peer(results);
+  peer.analysisResult().setRecordingEnabled(true);
+  const auto other = generics.instantiateGenericFunction(
+      peer, context.lookupGenericFunction("other"), {Types::Int32()});
+  ASSERT_TRUE(other);
+  generics.analyzeRequestedSpecializations(analyzer);
+  EXPECT_TRUE(analyzer.analysisResult().hasCheckedBody(requested));
+  EXPECT_FALSE(analyzer.analysisResult().hasCheckedBody(pending));
+  EXPECT_FALSE(analyzer.analysisResult().hasCheckedBody(*other));
+  EXPECT_FALSE(peer.analysisResult().hasCheckedBody(*other));
+  generics.analyzeRequestedSpecializations(peer);
+  EXPECT_TRUE(peer.analysisResult().hasCheckedBody(*other));
+  EXPECT_FALSE(peer.analysisResult().hasCheckedBody(pending));
+  EXPECT_TRUE(generics.hasQueuedSpecializations());
 }

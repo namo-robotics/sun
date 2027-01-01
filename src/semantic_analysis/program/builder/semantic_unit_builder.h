@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "semantic_analysis/analysis_outcome.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_registry.h"
 #include "semantic_analysis/lexical_scope.h"
@@ -24,6 +25,11 @@ class ModuleAnalysisResult;
 
 /** Owns resolved compiler data independently of syntax and LLVM. */
 namespace sun::semantic_analysis::program {
+
+/** A constructed unit, or a compiler diagnostic with an optional editor
+ * snapshot. */
+using ConstructionOutcome =
+    AnalysisOutcome<std::unique_ptr<const SemanticUnit>, SemanticSnapshot>;
 
 /** Builds value-owned records, then transfers them to a read-only program.
  * For example, reserve a function and its nominal type before completing
@@ -61,14 +67,25 @@ class SemanticUnitBuilder {
       declarationIdDependents_;
 
  public:
+  /** Construct legacy whole-program output from a completed analysis outcome.
+   * For example, a failed body check produces an editor snapshot while keeping
+   * its original diagnostic. This adapter does not invoke analysis or schedule
+   * module work; the module pipeline retains its separate construction
+   * boundary.
+   * @param analysis Owned checked results or incomplete results and a
+   * diagnostic.
+   * @return Independent unit, or a diagnostic with a best-effort snapshot.
+   */
+  static ConstructionOutcome constructProgram(
+      AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>> analysis);
+
   /** Construct a semantic unit from completed, read-only analysis results.
    * @param checked Complete analysis output whose retained syntax outlives this
    * call.
    * @return Independent unit containing operations and prepared record copies.
    */
   static std::unique_ptr<const SemanticUnit> build(
-      const ProgramAnalysisResult &checked,
-      std::unique_ptr<const SemanticSnapshot> *partial = nullptr);
+      const ProgramAnalysisResult &checked);
   /** Construct one source module from independently retained decisions.
    * For example, reopened fragments share a unit while nested modules have
    * separate units. Generated functions follow their declaration's module.
@@ -1196,6 +1213,14 @@ class SemanticUnitBuilder {
   std::unique_ptr<const SemanticSnapshot> takeSnapshot();
 
  private:
+  /** Construct checked output and preserve its diagnostic if snapshot recovery
+   * fails.
+   * @param checked Complete analysis output, borrowed through construction.
+   * @return Independent unit or construction failure with available source
+   * mappings.
+   */
+  static ConstructionOutcome constructCheckedProgram(
+      const ProgramAnalysisResult &checked);
   /** Copy prepared inputs and limit definition ownership when a module is set. */
   SemanticUnitBuilder(const ProgramAnalysisResult &checked,
                       std::optional<DeclarationId> module);

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ast/ast_fwd.h"
+#include "semantic_analysis/analysis_outcome.h"
 #include "semantic_analysis/callable_analysis_state.h"
 #include "semantic_analysis/constants/global_init.h"
 #include "semantic_analysis/declaration_names.h"
@@ -24,6 +25,7 @@
 namespace sun::semantic_analysis {
 class ProgramInterface;
 class ProgramAnalysisResult;
+class ModuleAnalysisResult;
 struct CallableInputs;
 struct LexicalScope;
 struct GlobalScope;
@@ -247,6 +249,15 @@ struct AnalysisSession : std::enable_shared_from_this<AnalysisSession> {
    */
   std::unique_ptr<ProgramAnalysisResult> takeCheckedWork();
 
+  /** Copy one completed source module's decisions for serial construction.
+   * For example, construct A before starting B without copying unused results.
+   * Requires retained task state; later tasks may add generated definitions.
+   * @param module Source module local ID whose task has completed.
+   * @return Independent decisions retaining this session and borrowed source.
+   */
+  std::unique_ptr<const ModuleAnalysisResult> extractModuleResult(
+      DeclarationId module);
+
   /** Read prerequisite coverage retained across task lifetimes. */
   const std::set<const ast::FunctionAST*>& prerequisiteBodies() const {
     return retainedPrerequisiteBodies_;
@@ -266,11 +277,10 @@ struct AnalysisSession : std::enable_shared_from_this<AnalysisSession> {
   /** Join remaining generated work and return aggregate checked results.
    * All source module tasks must have completed. This serial adapter retains
    * existing output consumers while module publication is developed.
-   * @param partial Optional checked decisions retained after a diagnostic.
-   * @return Completed results for separate semantic construction.
+   * @return Completed results, or a diagnostic with incomplete checked work.
    */
-  std::unique_ptr<const ProgramAnalysisResult> finish(
-      std::unique_ptr<const ProgramAnalysisResult>* partial = nullptr);
+  AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>>
+  finalizeProgramAnalysis();
 
   /** Return the existing absent-local-ID convention for global declarations. */
   static DeclarationId getGlobalModuleId() { return {}; }

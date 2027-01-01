@@ -18,21 +18,25 @@ ProgramInterfacePreparer::ProgramInterfacePreparer(
   }
 }
 
-std::shared_ptr<const ProgramInterface> ProgramInterfacePreparer::prepare(
-    ast::BlockExprAST& source, const std::string& artifactHash,
-    std::unique_ptr<const ProgramAnalysisResult>* partial,
-    bool groupModuleInitializers) {
+AnalysisOutcome<std::shared_ptr<const ProgramInterface>>
+ProgramInterfacePreparer::prepare(ast::BlockExprAST& source,
+                                  const std::string& artifactHash,
+                                  bool groupModuleInitializers) {
   if (session_->isDeclarationPreparationFinished()) {
     support::logAndThrowError(
         "Program interface preparation is already finished");
   }
   SemanticAnalyzer checker(session_);
-  checker.prepareAnalysisSession(source, artifactHash, partial,
-                                 groupModuleInitializers);
+  auto outcome = checker.prepareAnalysisSession(source, artifactHash,
+                                                groupModuleInitializers);
+  if (!outcome.hasSucceeded()) {
+    return {.partial = std::move(outcome.partial),
+            .error = std::move(outcome.error)};
+  }
   auto interface = ProgramInterface::retainPreparedContracts(
       *session_, checker.analysisResult().globals);
   session_->publishInterface(interface);
   checker.retainSessionWork();
-  return interface;
+  return {.result = std::move(interface)};
 }
 }  // namespace sun::semantic_analysis

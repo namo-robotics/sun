@@ -57,8 +57,10 @@ The driver uses `ProgramInterfacePreparer` and `ModuleAnalyzer` to coordinate
 shared checking operations. The initial `ProgramInterface` is an immutable copy
 of prepared contracts; `AnalysisSession` retains mutable frontend storage and
 late work. Neither is modified by semantic construction, which owns separate
-output records. Session completion currently joins the serial aggregate before
-construction; per-module publication remains a later concurrency step.
+output records. After `ModuleAnalyzer::analyze()` succeeds,
+`AnalysisSession::extractModuleResult(moduleId)` can copy decisions for construction
+before the next serial source task. Checking alone does not create unused copies. The production driver still
+joins the aggregate before whole-program construction.
 
 Analysis prepares declaration contracts and resolves names, types, lifetime
 requirements, captures, overloads, and compatibility decisions. Construction reads
@@ -75,8 +77,10 @@ Bodies, including late specializations, follow declaration module ownership;
 initializers retain their prepared order. Dependencies retain private contracts
 without bodies or initializers. The driver must retain source syntax; the result
 retains the analysis session for generated syntax and frontend types. Extraction
-requires completed program analysis, and shared contracts still require serial
-access. The driver continues to use whole-program `build`.
+requires completed program analysis or completion of the requested source task.
+Before the final join, a result includes only definitions checked so far; later
+tasks can request additional specializations owned by that module. Shared
+contracts still require serial access. The driver continues to use whole-program `build`.
 
 Temporary expression mappings and construction traversal state belong to
 `SourceConstructionState`; checking facts and lexical position belong to
@@ -587,3 +591,13 @@ available before borrow checking and remain unchanged afterward.
 `BorrowChecker::check(const SemanticUnit&)` validates moves, loans and
 lifetimes. The driver requires successful checking before calling codegen, which
 consumes only `const SemanticUnit&` and owns its LLVM state separately.
+
+Analysis stage entry points return `AnalysisOutcome`: `result` contains successful
+output, while `error` and `partial` carry a compiler diagnostic and incomplete
+checked decisions on failure. `hasSucceeded()` distinguishes the paths. The
+driver passes the legacy whole-program outcome to
+`SemanticUnitBuilder::constructProgram`, which owns snapshot recovery and returns
+a constructed outcome. The driver has no snapshot-recovery lambda. No analysis entry point takes a partial-result
+output parameter. Command-line compilation uses `takeResult()` to propagate the
+retained diagnostic at its existing exception boundary. Invalid lifecycle calls
+and unexpected implementation exceptions can still throw directly.

@@ -27,8 +27,8 @@ class AnalysisContext;
  * analyzed in the scope the template was declared in, so names inside a
  * template resolve as written at the definition site rather than at the call
  * site that triggered the instantiation. Instantiation returns prepared
- * signatures immediately; bodies are always queued until
- * analyzeQueuedSpecializations.
+ * signatures immediately; bodies remain queued until the requester or an
+ * assigned preparation-work task drains them.
  * For example, concurrent requests for Box<i32> share one reserved declaration
  * and AST. All service calls are serialized; recursive requests on the same
  * thread can use unfinished signatures. Direct mutation of shared analysis
@@ -40,6 +40,10 @@ class AnalysisContext;
 class GenericSpecializer {
   /** Progress of a specialization's signature, independent of body checking. */
   enum class PreparationState { Reserved, Preparing, Ready };
+
+  /** Whether a drain may claim preparation work without an assigned requester.
+   */
+  enum class BodySelection { RequestedOnly, IncludeUnclaimed };
 
   /** One reserved instance or generated member, including deferred body work.
    * For example, a method instance retains its receiver until body analysis
@@ -182,11 +186,18 @@ class GenericSpecializer {
   DeclarationId lookupGenericClassOf(
       SemanticAnalyzer &analyzer,
       const sun::types::ClassType &specialized) const;
+  /** Finish this requester's claimed bodies across all definition modules.
+   * For example, B checks A.identity<i32> and its nested requests before B's
+   * task completes. Unclaimed collection work and other producers stay queued.
+   * @param analyzer Producer whose context owns the claimed work.
+   */
+  void analyzeRequestedSpecializations(SemanticAnalyzer &analyzer);
+
   /** Analyze queued bodies in registration order for all or one module.
    * For example, selecting a caller's module leaves newly requested bodies
    * from other modules queued. New work for the selected module is drained.
-   * Repeats analyzeQueuedSpecializationBatch under the service lock until
-   * this analyzer has no eligible owned or unclaimed bodies.
+   * Drains batches under the service lock until this analyzer has no eligible
+   * owned or unclaimed bodies.
    * @param analyzer Requesting analyzer, whose context must outlive its work.
    * @param module Selected definition-owner module local ID; an absent local ID
    * selects source root work, while std::nullopt selects all modules.
@@ -389,10 +400,23 @@ class GenericSpecializer {
    * Holds no references into queues after removal. Call while holding mutex_.
    * @param analyzer Analyzer whose builder decides which bodies are needed.
    * @param queues Work owned by the current drain, separate from new requests.
+   * @param selection Whether unclaimed preparation work is eligible.
    * @return Removed declaration local ID, or absent when no body is eligible.
    */
   DeclarationId takeQueuedSpecialization(SemanticAnalyzer &analyzer,
-                                         SpecializationQueues &queues);
+                                         SpecializationQueues &queues,
+                                         BodySelection selection);
+  /** Drain one batch, selecting either owned requests or eligible module work.
+   * New discoveries remain pending for the next batch. Call while holding
+   * mutex_.
+   * @param analyzer Producer whose context checks selected bodies.
+   * @param module Optional definition-owner filter.
+   * @param selection Whether unclaimed preparation work is eligible.
+   * @return Number of queued specialization entries processed.
+   */
+  size_t analyzeSpecializationBatch(SemanticAnalyzer &analyzer,
+                                    std::optional<DeclarationId> module,
+                                    BodySelection selection);
   /** Register a nominal instance's lifetime binders before preparing members.
    * For example, Box<'a, i32> owns a binder distinct from its template's 'a.
    * @param instance Reserved nominal specialization declaration local ID.

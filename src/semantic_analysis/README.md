@@ -29,7 +29,7 @@ flowchart LR
     Syntax["BlockExprAST"] --> Prepare["ProgramInterfacePreparer<br/>prepare()"]
     Prepare --> Interface["shared_ptr&lt;const ProgramInterface&gt;"]
     Interface --> Analyze["ModuleAnalyzer<br/>analyze()"]
-    Analyze --> Finish["AnalysisSession::finish()"]
+    Analyze --> Finish["AnalysisSession::finalizeProgramAnalysis()"]
     Finish --> Checked["ProgramAnalysisResult"]
     Checked --> Build["Driver invokes SemanticUnitBuilder::build"]
     Build --> Program["SemanticUnit"]
@@ -77,7 +77,7 @@ flowchart TB
             Collect --> Constants["evaluateConstants()"]
             Constants --> Prepared["Return prepared ProgramInterface"]
             Prepared --> Bodies["analyzeModule(interface, moduleId)"]
-            Bodies --> Finish["AnalysisSession::finish()<br/>Drain remaining generated work"]
+            Bodies --> Finish["AnalysisSession::finalizeProgramAnalysis()<br/>Drain remaining generated work"]
             Finish --> Assertions["checkLibraryAssertions()"]
             Assertions --> Publish["Return ProgramAnalysisResult to driver"]
         end
@@ -140,7 +140,7 @@ contracts in a `ProgramInterface` and transfers prerequisite decisions to the
 session. The preparer can then be destroyed. Each `ModuleAnalyzer` uses a fresh
 private checking context, adopting retained work through the current serial
 adapter. Reopened fragments share one task; nested modules are separate. After
-all source tasks, `AnalysisSession::finish()` drains generated work and validates
+all source tasks, `AnalysisSession::finalizeProgramAnalysis()` drains generated work and validates
 coverage before returning checked results for driver-owned construction. Failed
 checking retains partial decisions for editor snapshot construction.
 
@@ -285,7 +285,7 @@ published output.
 | [DeclarationNames](declaration_names.h) | Session-owned source and generated declaration names, independent of body facts. |
 | [ExpressionFacts](expression_facts.h) | Context-owned checked types, resolved reference names, selected declarations, and other body-checking decisions associated with syntax. |
 | [ProgramAnalysisResult](program_analysis_result.h) | Read-only handoff retaining typed decisions, checked prerequisite bodies, and the prepared interface for separate construction. |
-| [ModuleAnalysisResult](program_analysis_result.h) | Independently retained decisions for one source module, extracted after the final analysis join; source syntax remains borrowed and frontend contracts remain shared. |
+| [ModuleAnalysisResult](program_analysis_result.h) | Independently retained decisions for one source module, extracted on request after source-task completion or the final join; early results exclude later generated definitions, source syntax remains borrowed, and frontend contracts remain shared. |
 | [SourceConstructionState](program/builder/source_construction_state.h) | Temporary source mappings and pending operation construction. |
 
 [RecordState](program/record_state.h) tracks whether a type or operation is

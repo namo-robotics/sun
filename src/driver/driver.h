@@ -231,16 +231,14 @@ class Driver {
   /** Analyze prepared syntax and return an owned semantic unit.
    * For example, a function produces declarations and immutable operations.
    * @param blockAst Prepared syntax for the entire compilation request.
-   * @param state Optional working state retained by editor callers; otherwise
-   * a new state is created for this analysis.
-   * @param partial Optional destination for completed records after an error.
-   * @return Owned semantic result, library metadata, and startup priority.
+   * @param analysisSession Optional shared state retained by editor callers.
+   * @return Owned output on success, or a diagnostic and an editor snapshot.
    */
-  CompilationOutput runSemanticAnalysis(
+  semantic_analysis::AnalysisOutcome<
+      CompilationOutput, semantic_analysis::program::SemanticSnapshot>
+  runSemanticAnalysis(
       BlockExprAST& blockAst,
-      std::shared_ptr<AnalysisSession> analysisSession = nullptr,
-      std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
-          partial = nullptr);
+      std::shared_ptr<AnalysisSession> analysisSession = nullptr);
 
   /** Validate a published entrypoint against native or JIT result requirements.
    */

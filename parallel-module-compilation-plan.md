@@ -7,7 +7,8 @@ checking, diagnostics, ABI, deterministic output, and cross-module optimization.
 
 Start with **serial declaration and type collection, followed by synchronous
 module workers**. Each logical module ultimately produces its own LLVM module
-and object file. Module interfaces and caching are later optimizations; resumable
+and object file. Generated specialization units are separate deterministic output
+owners, compiled by the tasks that first request them. Module interfaces and caching are later optimizations; resumable
 analysis and a general dependency scheduler are not required for this version.
 
 The [December 2026 benchmark](../../build/sun_benchmarks/ci-rerun/full/run-1797702378395-455495/results.md)
@@ -47,19 +48,34 @@ that retained work. The session detaches retained results' ownership references 
 avoid a cycle. This serial adapter preserves current output consumers; splitting
 the retained aggregate into independently published module results is unfinished.
 
-Source tasks are ordered with global scope first. Reopened fragments share a task;
-nested modules are separate. After all source tasks, `AnalysisSession::finish()`
-drains late generated work, validates initialization coverage, and returns a
-`ProgramAnalysisResult`. The driver then invokes `SemanticUnitBuilder::build`.
-Completed results also support independently retained `ModuleAnalysisResult`
-extraction and `buildModule`. Source syntax remains borrowed from the driver;
-generated syntax and frontend dependencies remain retained by the session.
+In the current serial adapter, source tasks are ordered with global scope first. Reopened fragments share a task;
+nested modules are separate. After all source tasks,
+`AnalysisSession::finalizeProgramAnalysis()` drains late generated work and
+validates initialization coverage. Its outcome contains a completed
+`ProgramAnalysisResult` or a diagnostic with incomplete checked decisions.
+Each `ModuleAnalyzer::analyze()` returns a success or failure outcome and retains
+its decisions in the session. `AnalysisSession::extractModuleResult()` copies
+module decisions only when serial `buildModule` construction is requested before
+the next source task starts. Completed program results still support extraction
+of final module definition sets, including late generated work. Source syntax
+remains borrowed from the driver; generated syntax and frontend dependencies
+remain retained by the session. The legacy driver sequences a checking adapter
+and `SemanticUnitBuilder::constructProgram`; construction owns failure snapshot
+recovery. These whole-program adapters are not barriers for the future module
+pipeline, which applies outcome boundaries per source and generated unit.
 
 Named function, lambda, and intrinsic contract construction stages parameter
 records privately before publication. Failed parameter construction preserves
 registered binders or avoids allocating intrinsic binders, allowing corrected
 retries. Contract construction, nominal frontend views, and shared registry
 publication still need isolation and synchronization before concurrent checking.
+
+Source tasks now drain their own claimed specialization bodies across module
+boundaries, including nested discoveries, before handing work back to the session.
+Unclaimed collection work stays assigned by origin, and another active requester's
+claims are not taken. The existing session registry reuses identities and completed
+bodies. Construction and code generation still use the whole-program adapter;
+separate cached generated units and per-module emission are not implemented yet.
 
 ## Remaining ownership work
 
@@ -74,20 +90,22 @@ separate builder ownership and self-contained output copies.
 The current serial driver runs two distinct operations:
 
 ```cpp
-auto checked = session.finish();
-auto unit = SemanticUnitBuilder::build(*checked);
+auto analysis = session.finalizeProgramAnalysis();
+auto construction = SemanticUnitBuilder::constructProgram(std::move(analysis));
 ```
 
 The later module scheduler must preserve this separation per logical module:
 
 ```cpp
 auto analysis = moduleAnalyzer.analyze();
-auto unit = builder.buildModule(analysis);
+auto construction = builder.constructModule(std::move(analysis));
 ```
 
-The module-local API above is the concurrency target. The current analyzer already
-returns checked results and neither owns nor calls `SemanticUnitBuilder`. The driver
-owns both operations and their lifetimes. Construction consumes read-only results;
+The module-local API above is the concurrency target. The current serial adapter
+uses `ModuleAnalyzer::analyze()` followed by explicit
+`AnalysisSession::extractModuleResult(module)` instead of creating unused
+snapshots. Neither analyzer owns or calls `SemanticUnitBuilder`. The driver owns
+both operations and their lifetimes. Construction consumes read-only results;
 it does not receive a mutable `AnalysisContext` or call analysis services.
 
 Analysis resolves and publishes declaration records, including function and
@@ -117,7 +135,8 @@ specified below. Do not add a whole-program analysis/construction barrier merely
 to separate the APIs.
 
 **Migration status:** the serial driver now runs analysis and construction as
-separate operations. `AnalysisSession::finish()` returns `ProgramAnalysisResult`, and the driver
+separate operations. `AnalysisSession::finalizeProgramAnalysis()` returns an outcome containing checked
+results or a diagnostic with incomplete decisions, and the driver
 invokes `SemanticUnitBuilder::build` afterward. The analyzer and its handlers
 retain typed checking decisions without owning or calling a builder. Declaration
 analysis prepares named functions, intrinsics, lambdas, nominal types, variables,
@@ -131,15 +150,16 @@ publishable module results remains part of the concurrency migration below.
 
 ```mermaid
 flowchart LR
-    Collect[Collect declarations and types] --> Resolve[Resolve required constants and contracts]
-    Resolve --> Ready[Finish shared preparation]
-    Ready --> Workers[Analyze modules in parallel]
-    Workers --> Checked[Checked module results]
-    Checked --> Build[Driver invokes semantic unit construction]
-    Build --> Borrow[Borrow-check module units]
-    Borrow --> Join[Join all required work and validate]
-    Join --> IR[Emit one LLVM module per Sun module]
-    IR --> Native[ThinLTO planning and parallel object emission]
+    Prepare[Prepare shared program interface] --> Workers[Dispatch module tasks]
+    Workers --> Analyze[Analyze one module]
+    Analyze --> Construct[Construct its semantic unit]
+    Construct --> Borrow[Borrow-check its unit]
+    Borrow --> IR[Emit its LLVM module]
+    Analyze --> Claim[Claim or reuse specialization]
+    Claim --> Generated[Requester checks, constructs and emits generated unit]
+    IR --> Join[Join source and generated work, validate coverage]
+    Generated --> Join
+    Join --> Native[ThinLTO planning and parallel object emission]
     Native --> Link[Link once]
 ```
 
@@ -154,14 +174,18 @@ flowchart LR
    constant-evaluation rules and limits.
 3. Finish shared preparation before dispatching ordinary module workers. All
    required initial contracts and lookup scopes must be ready and read-only.
-4. Run module analysis synchronously with a private `AnalysisContext` and builder
-   per module task, reading the shared `ProgramInterface`. Ordinary cross-module
-   calls read the callee's signature without waiting for its body, so mutually
-   calling modules can run concurrently.
-5. Join source and generated work, verify initialization and semantic coverage,
-   then close module definition sets. Completion consumes the prepared plan;
-   it never reevaluates or reorders globals. A global absent from the plan is an
-   error. Only then start module emission.
+4. Each task analyzes its module, constructs its semantic unit, borrow-checks
+   it, and emits its LLVM module. These stages overlap across tasks: A can emit
+   IR while B is analyzing. Each stage returns an outcome containing successful
+   output or a diagnostic and retained partial work. Analysis never calls a
+   builder, and construction never calls analysis. Ordinary calls need only the
+   published signature. A specialization's first requester claims and completes
+   its generated work; other requesters reuse the shared results.
+5. Join source and generated work and validate initialization and semantic
+   coverage before cross-module optimization and final linking. Completion
+   consumes the prepared initialization plan; it never reevaluates or reorders
+   globals. A global absent from the plan is an error. LLVM emission can precede
+   this join; no final artifact is published until validation succeeds.
 
 Upfront collection covers the declarations required by the program, not every
 possible generic instantiation. Workers still construct body-local declarations
@@ -204,7 +228,8 @@ the module's declarations and required dependency contracts, types, constants,
 and source mappings, alongside its bodies. Published units must remain usable
 after their worker state and shared interface are released. These output copies
 are distinct from the shared contracts workers read during analysis. Close final
-module definition sets only after all source and generated work has joined.
+source-module definition sets at source-task completion. Later specialization
+requests produce separate generated units instead of reopening source units.
 This ownership also supports later extraction of module interfaces without
 requiring serialization or caching in the first implementation.
 
@@ -250,10 +275,14 @@ including incomplete work after failure. Retain the tree until dumping finishes.
 The serial driver-owned boundary is implemented. Before adding concurrency,
 extend it to independently retained module results and synchronized publication:
 
-1. Extend the completed-program `ModuleAnalysisResult` extraction to publication
-   at module completion while preserving the explicit analysis-then-construction
-   sequence and retained prerequisite decisions. Remove the aggregate result's
-   duplicate decision storage when worker ownership replaces serial extraction.
+1. Completed source tasks support explicit `ModuleAnalysisResult` extraction
+   from the session, preserving the analysis-then-construction sequence and
+   retained prerequisite decisions. Replace this serial snapshot with
+   session-owned immutable publication and remove the aggregate result's
+   duplicate decision storage.
+   The current adapter still groups generated definitions with their origins.
+   Replace that output grouping with deterministic generated units so later
+   requests cannot reopen an already emitted source module.
 2. Freeze or copy the shared declaration and type inputs each result references;
    a const handle alone does not make frontend views immutable.
 3. Keep generated-work ownership and final global initialization coordination
@@ -291,9 +320,23 @@ cross-thread dependency cycles. `--jobs 1` performs this work without self-waits
 Claim each required body exactly once. The requesting task finishes its claimed
 work, including nested discoveries, before completing. Bodies discovered during
 initial collection are assigned to workers; bodies already checked for constants
-are reused. Generated definitions belong to the generic origin's module,
-regardless of which worker checks them. Imported origins use explicit synthetic
-specialization modules. Ordinary calls never wait for body completion.
+are reused. Producer responsibility is distinct from lexical and output ownership:
+if B first requests A.identity<i32>, B performs its checking, separate semantic
+construction, borrow checking, and code generation. Definition-site lookup and
+visibility still come from A. The definition is emitted once in a generated unit
+whose persistent identity derives from the generic origin and canonical arguments,
+never from B or worker order. Keep the declaration's lexical module and generic
+origin intact; track generated-unit emission ownership separately. Imported origins
+use the same generated-unit rule. Ordinary calls never wait for body completion.
+
+The session cache owns canonical specialization identities, published contracts,
+checked results, constructed units, and emission results at distinct readiness
+stages. Concurrent equivalent requests share one producer and reuse its completed
+outputs; they do not each emit a definition. Cached emission results are owned
+artifacts or serialized IR, never mutable LLVM objects shared between workers.
+Retain the producer's diagnostic on failure. The requester completes nested generated work before its task finishes.
+The cache is initially in-memory for one compilation; persistence and cross-build
+invalidation remain later work.
 
 Late contracts can have compile-time prerequisites. They need a safe synchronous
 claim/execution path, including when a required body belongs to a module that has
@@ -308,21 +351,24 @@ Use one driver-owned pool bounded by `--jobs`, CPU limits, and memory limits.
 Keep module traversal synchronous; do not introduce nested pools or continuations.
 Add worker timing with this first concurrent implementation.
 
-Publish completed bodies under their definition-owner modules. Borrow checking
-uses private loan/move state and coverage sets. Preserve global initializer order,
-destruction behavior, target assertions, and nested callable checks. Before
-emission, validate combined coverage and global initialization summaries.
+Publish source bodies under their logical modules and specialization bodies under
+their deterministic generated units. Each task drives analysis, construction,
+borrow checking, and LLVM emission for its source unit and claimed generated work.
+No whole-program analysis/construction or construction/emission barrier is allowed.
+Borrow checking uses private loan/move state and coverage sets. Preserve global
+initializer order, destruction behavior, target assertions, and nested callable
+checks. Validate combined coverage and global initialization summaries at the join.
 
 Completion requires all required bodies and initializers, no outstanding claims
-or producers, and no unresolved or failed requests. Late specializations may add
-definitions to an otherwise completed module until this final join. On failure,
+or producers, and no unresolved or failed requests. Late specializations add
+separate generated units; completed source units remain closed. On failure,
 cancel work, wake waiters, join workers, and retain valid partial debug data;
 never publish a final artifact. Keep diagnostics deterministic across schedules.
 
 ### 4. Emit modules directly
 
-Emit one LLVM module and object per logical Sun module, plus explicit support
-and imported units. Do not merge application IR and repartition it by instruction
+Emit one LLVM module and object per logical Sun module, plus deterministic
+generated specialization units and explicit support and imported units. Do not merge application IR and repartition it by instruction
 count. Keep LLVM objects private to each native task and reuse the native backend.
 
 Assign exactly one definition owner for globals, specializations, vtables,
@@ -333,7 +379,8 @@ constant addresses, exception identity, debug metadata, and native archive input
 Stage required Moon metadata/bitcode without concurrently mutating library
 readers. Use available imported module boundaries; do not require a new Moon
 format. For optimized builds, retain ThinLTO summary/import planning and its
-barrier before parallel optimization and object emission. O0 omits ThinLTO.
+barrier before parallel optimization and object emission. O0 omits ThinLTO and
+may emit private objects before the final join; publication still waits for validation.
 Link once after all validation succeeds and clean partial outputs on failure.
 
 ### 5. Integrate and measure
@@ -358,7 +405,11 @@ Add focused tests with each milestone, then run the existing suite:
 - Output independence: module units retain their required dependency contracts,
   types, constants, and source mappings; borrow checking and code generation
   remain valid after releasing worker states and the shared interface.
-- Coordination: competing/nested specializations build once, contract readers do
+- Coordination: B requests A's specialization and finishes it before B completes;
+  C reuses its identity, checked body, constructed output, and emitted definition.
+  Nested requests stay with their producer; unclaimed work and other producers'
+  claims are not taken. Generated-unit identities and output owners do not depend
+  on which requester wins. Competing/nested specializations build once; contract readers do
   not wait for bodies, real cycles are diagnosed, and no worker waits on queued
   producers. Cover late compile-time dependencies, failure, and cancellation.
 - Completion: late generated definitions are retained; initialization, borrow

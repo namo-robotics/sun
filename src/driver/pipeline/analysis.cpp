@@ -404,54 +404,75 @@ std::unique_ptr<BlockExprAST> Driver::prepareProgramForAnalysis(
   return std::move(parsedAst);
 }
 
-Driver::CompilationOutput Driver::runSemanticAnalysis(
-    BlockExprAST& blockAst, std::shared_ptr<AnalysisSession> analysisSession,
-    std::unique_ptr<const semantic_analysis::program::SemanticSnapshot>*
-        partial) {
+/** Run the legacy serial checking pipeline without constructing semantic
+ * output. Module workers will use the same stage boundaries with independently
+ * published results; this adapter retains the existing whole-program output
+ * consumer.
+ * @param source Prepared syntax retained by the driver.
+ * @param session Shared registries and cached specialization work.
+ * @param artifactHash Stable identity for this compilation.
+ * @param groupInitializers Whether startup follows the input file list.
+ * @return Checked results, or the failing stage's diagnostic and partial work.
+ */
+static semantic_analysis::AnalysisOutcome<
+    std::unique_ptr<const semantic_analysis::ProgramAnalysisResult>>
+analyzeProgram(
+    BlockExprAST& source,
+    const std::shared_ptr<semantic_analysis::AnalysisSession>& session,
+    const std::string& artifactHash, bool groupInitializers) {
+  auto preparation =
+      semantic_analysis::ProgramInterfacePreparer(session).prepare(
+          source, artifactHash, groupInitializers);
+  if (!preparation.hasSucceeded()) {
+    return {.partial = std::move(preparation.partial),
+            .error = std::move(preparation.error)};
+  }
+  const auto interface = std::move(preparation.result);
+  for (const auto module : interface->getSourceModuleIds()) {
+    auto outcome =
+        semantic_analysis::ModuleAnalyzer(interface, session, module).analyze();
+    if (!outcome.hasSucceeded()) {
+      return {.partial = std::move(outcome.partial),
+              .error = std::move(outcome.error)};
+    }
+  }
+  return session->finalizeProgramAnalysis();
+}
+
+semantic_analysis::AnalysisOutcome<Driver::CompilationOutput,
+                                   semantic_analysis::program::SemanticSnapshot>
+Driver::runSemanticAnalysis(BlockExprAST& blockAst,
+                            std::shared_ptr<AnalysisSession> analysisSession) {
   if (!analysisSession) {
     analysisSession = std::make_shared<AnalysisSession>();
   }
   CompilationOutput result;
   result.staticInitOrder = staticInitOrder_;
-  {
+  try {
     TimingStage semanticAnalysisTiming(TimingStages::SemanticAnalysis);
     const auto artifactHash = ownBundleHash_.empty()
                                   ? computeOwnSourceHash(blockAst)
                                   : ownBundleHash_;
-    std::unique_ptr<const semantic_analysis::ProgramAnalysisResult>
-        partialAnalysis;
-    try {
-      const auto preparedInterface =
-          semantic_analysis::ProgramInterfacePreparer(analysisSession)
-              .prepare(blockAst, artifactHash,
-                       partial ? &partialAnalysis : nullptr,
-                       groupModuleInitializers_);
-      for (const auto module : preparedInterface->getSourceModuleIds()) {
-        semantic_analysis::ModuleAnalyzer(preparedInterface, analysisSession,
-                                          module)
-            .analyze(partial ? &partialAnalysis : nullptr);
-      }
-      const auto analysis =
-          analysisSession->finish(partial ? &partialAnalysis : nullptr);
-      result.semanticUnit =
-          semantic_analysis::program::SemanticUnitBuilder::build(*analysis,
-                                                                 partial);
-      if (!ownBundleHash_.empty()) {
-        semantic_analysis::AnalysisContext metadataContext(analysisSession);
-        result.libraryMetadata = moon_bundling::prepareLibraryMetadata(
-            blockAst, metadataContext, *result.semanticUnit, artifactHash);
-      }
-    } catch (...) {
-      if (partial && partialAnalysis) {
-        *partial =
-            semantic_analysis::program::SemanticUnitBuilder::buildSnapshot(
-                *partialAnalysis);
-      }
-      throw;
+    auto analysis = analyzeProgram(blockAst, analysisSession, artifactHash,
+                                   groupModuleInitializers_);
+    auto construction =
+        semantic_analysis::program::SemanticUnitBuilder::constructProgram(
+            std::move(analysis));
+    if (!construction.hasSucceeded()) {
+      return {.partial = std::move(construction.partial),
+              .error = std::move(construction.error)};
     }
+    result.semanticUnit = std::move(construction.result);
+    if (!ownBundleHash_.empty()) {
+      semantic_analysis::AnalysisContext metadataContext(analysisSession);
+      result.libraryMetadata = moon_bundling::prepareLibraryMetadata(
+          blockAst, metadataContext, *result.semanticUnit, artifactHash);
+    }
+  } catch (const support::SunError& error) {
+    return {.error = error};
   }
   writeDebugScopes(*analysisSession);
-  return result;
+  return {.result = std::move(result)};
 }
 
 }  // namespace sun::driver

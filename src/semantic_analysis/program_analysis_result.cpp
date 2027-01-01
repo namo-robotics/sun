@@ -15,8 +15,11 @@
 namespace sun::semantic_analysis {
 std::unique_ptr<const ModuleAnalysisResult>
 ProgramAnalysisResult::extractModuleResult(DeclarationId module) const {
-  if (!complete) {
-    support::logAndThrowError("Module results require completed program analysis");
+  if (!complete &&
+      !analysisSession().analyzedSourceModules().contains(module)) {
+    support::logAndThrowError(
+        "Module results require completed program analysis or a completed "
+        "source module");
   }
   const auto& fragments = analysisSession().getSourceModuleFragments(module);
   auto result = std::unique_ptr<ModuleAnalysisResult>(

@@ -331,10 +331,10 @@ void SemanticAnalyzer::resetAnalysisResult() {
       std::make_unique<ProgramAnalysisResult>(state_.analysisSession_);
 }
 
-std::shared_ptr<const AnalysisSession> SemanticAnalyzer::prepareAnalysisSession(
-    ast::BlockExprAST& block, const std::string& artifactHash,
-    std::unique_ptr<const ProgramAnalysisResult>* partial,
-    bool groupModuleInitializers) {
+AnalysisOutcome<std::shared_ptr<const AnalysisSession>>
+SemanticAnalyzer::prepareAnalysisSession(ast::BlockExprAST& block,
+                                         const std::string& artifactHash,
+                                         bool groupModuleInitializers) {
   if (analysisResult().isRecordingEnabled()) {
     support::logAndThrowError("Cannot nest semantic unit construction");
   }
@@ -343,9 +343,6 @@ std::shared_ptr<const AnalysisSession> SemanticAnalyzer::prepareAnalysisSession(
   analysisResult().setRecordingEnabled(true);
   analysisResult().source = &block;
   auto resetOnFailure = llvm::make_scope_exit([&] { resetAnalysisResult(); });
-  if (partial) {
-    partial->reset();
-  }
   try {
     runPhase(SemanticAnalysisPhase::ImportMoonLibraries, block, artifactHash);
     runPhase(SemanticAnalysisPhase::RegisterDeclarations, block, artifactHash);
@@ -358,13 +355,10 @@ std::shared_ptr<const AnalysisSession> SemanticAnalyzer::prepareAnalysisSession(
     preparedArtifactHash_ = artifactHash;
     preparedProgram_ = &block;
     resetOnFailure.release();
-    return state_.analysisSession_;
-  } catch (...) {
-    if (partial) {
-      analysisResult_->facts = state_.expressionFacts();
-      *partial = std::move(analysisResult_);
-    }
-    throw;
+    return {.result = state_.analysisSession_};
+  } catch (const support::SunError& error) {
+    analysisResult_->facts = state_.expressionFacts();
+    return {.partial = std::move(analysisResult_), .error = error};
   }
 }
 
@@ -381,9 +375,8 @@ void SemanticAnalyzer::requirePreparedProgram(
   }
 }
 
-void SemanticAnalyzer::analyzeModule(
-    const AnalysisSession& analysisSession, DeclarationId module,
-    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+AnalysisOutcome<> SemanticAnalyzer::analyzeModule(
+    const AnalysisSession& analysisSession, DeclarationId module) {
   requirePreparedProgram(analysisSession);
   analysisSession.getSourceModuleFragments(module);
   if (state_.phase_ != SemanticAnalysisPhase::OutsideProgramAnalysis) {
@@ -397,27 +390,22 @@ void SemanticAnalyzer::analyzeModule(
   state_.phase_ = SemanticAnalysisPhase::AnalyzeBodies;
   support::TimingStage timing(support::timing_stages::SemanticAnalyzeBodies);
   auto resetOnFailure = llvm::make_scope_exit([&] { resetAnalysisResult(); });
-  if (partial) {
-    partial->reset();
-  }
   try {
     genericSpecializer_.analyzeQueuedSpecializations(*this, module);
     passes::BodyAnalysisPass(*this).run(analysisSession, module);
     genericSpecializer_.analyzeQueuedSpecializations(*this, module);
+    genericSpecializer_.analyzeRequestedSpecializations(*this);
     analyzedSourceModules_.insert(module);
     resetOnFailure.release();
-  } catch (...) {
-    if (partial) {
-      analysisResult_->facts = state_.expressionFacts();
-      *partial = std::move(analysisResult_);
-    }
-    throw;
+    return {};
+  } catch (const support::SunError& error) {
+    analysisResult_->facts = state_.expressionFacts();
+    return {.partial = std::move(analysisResult_), .error = error};
   }
 }
 
-std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
-    const AnalysisSession& analysisSession,
-    std::unique_ptr<const ProgramAnalysisResult>* partial) {
+AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>>
+SemanticAnalyzer::finishProgram(const AnalysisSession& analysisSession) {
   requirePreparedProgram(analysisSession);
   for (const auto module : analysisSession.getSourceModuleIds()) {
     if (!analyzedSourceModules_.contains(module)) {
@@ -426,9 +414,6 @@ std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
     }
   }
   auto reset = llvm::make_scope_exit([&] { resetAnalysisResult(); });
-  if (partial) {
-    partial->reset();
-  }
   auto& block = *preparedProgram_;
   const auto& artifactHash = preparedArtifactHash_;
   try {
@@ -453,26 +438,32 @@ std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::finishProgram(
             global.getLocation());
       }
     });
-    return runPhase(SemanticAnalysisPhase::FinishAnalysis, block, artifactHash);
-  } catch (...) {
-    if (partial) {
-      analysisResult_->facts = state_.expressionFacts();
-      *partial = std::move(analysisResult_);
-    }
-    throw;
+    return {.result = runPhase(SemanticAnalysisPhase::FinishAnalysis, block,
+                               artifactHash)};
+  } catch (const support::SunError& error) {
+    analysisResult_->facts = state_.expressionFacts();
+    return {.partial = std::move(analysisResult_), .error = error};
   }
 }
 
-std::unique_ptr<const ProgramAnalysisResult> SemanticAnalyzer::analyzeProgram(
-    ast::BlockExprAST& block, const std::string& artifactHash,
-    std::unique_ptr<const ProgramAnalysisResult>* partial) {
-  const auto prepared =
-      prepareAnalysisSession(block, artifactHash, partial,
-                             state_.analysisSession().groupModuleInitializers);
-  for (const auto module : prepared->getSourceModuleIds()) {
-    analyzeModule(*prepared, module, partial);
+AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>>
+SemanticAnalyzer::analyzeProgram(ast::BlockExprAST& block,
+                                 const std::string& artifactHash) {
+  auto preparation = prepareAnalysisSession(
+      block, artifactHash, state_.analysisSession().groupModuleInitializers);
+  if (!preparation.hasSucceeded()) {
+    return {.partial = std::move(preparation.partial),
+            .error = std::move(preparation.error)};
   }
-  return finishProgram(*prepared, partial);
+  const auto prepared = std::move(preparation.result);
+  for (const auto module : prepared->getSourceModuleIds()) {
+    auto outcome = analyzeModule(*prepared, module);
+    if (!outcome.hasSucceeded()) {
+      return {.partial = std::move(outcome.partial),
+              .error = std::move(outcome.error)};
+    }
+  }
+  return finishProgram(*prepared);
 }
 
 void SemanticAnalyzer::checkLibraryAssertions(const ast::BlockExprAST& block,

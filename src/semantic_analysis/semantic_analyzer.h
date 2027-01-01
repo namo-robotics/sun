@@ -24,6 +24,8 @@ struct SourceLocation;
 #include "ast/type_annotation.h"
 #include "semantic_analysis/access_checker.h"
 #include "semantic_analysis/analysis_context.h"
+#include "semantic_analysis/analysis_outcome.h"
+#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/body_analyzer.h"
 #include "semantic_analysis/call_analysis/call_analyzer.h"
 #include "semantic_analysis/class_analysis/class_analyzer.h"
@@ -35,7 +37,6 @@ struct SourceLocation;
 #include "semantic_analysis/interface_analyzer.h"
 #include "semantic_analysis/lexical_scope.h"
 #include "semantic_analysis/program_analysis_result.h"
-#include "semantic_analysis/analysis_session.h"
 #include "semantic_analysis/specialization/generic_specializer.h"
 #include "semantic_analysis/type_analysis/type_resolver.h"
 #include "semantic_analysis/type_registry.h"
@@ -150,38 +151,34 @@ class SemanticAnalyzer {
    * @param block Source and imported syntax, retained through subsequent
    * stages.
    * @param artifactHash Identity assigned to this compilation's declarations.
-   * @param partial Optional destination for completed records after an error.
    * @param groupModuleInitializers Whether startup follows the input file list.
-   * @return Shared ownership of the prepared interface through a const handle.
+   * @return Prepared session, or a diagnostic with incomplete checked results.
    */
-  std::shared_ptr<const AnalysisSession> prepareAnalysisSession(
-      ast::BlockExprAST &block, const std::string &artifactHash,
-      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr,
-      bool groupModuleInitializers = false);
+  AnalysisOutcome<std::shared_ptr<const AnalysisSession>>
+  prepareAnalysisSession(ast::BlockExprAST &block,
+                         const std::string &artifactHash,
+                         bool groupModuleInitializers = false);
 
   /** Check exactly one logical module, including its reopened source fragments.
-   * Nested modules require their own calls. Generated bodies owned by other
-   * modules remain queued for their module task or final program completion.
+   * Nested modules require their own calls. The requester finishes its claimed
+   * generated bodies, including bodies defined in other modules.
    * @param analysisSession Prepared interface returned by this analyzer.
    * @param module Source module local ID, including getGlobalModuleId().
-   * @param partial Optional destination for completed records after an error.
+   * @return Success, or a diagnostic with incomplete checked results.
    */
-  void analyzeModule(
-      const AnalysisSession &analysisSession, DeclarationId module,
-      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
+  AnalysisOutcome<> analyzeModule(const AnalysisSession &analysisSession,
+                                  DeclarationId module);
 
   /** Complete generated work and publish after all source modules are checked.
    * For example, a later caller can request a specialization owned by an
    * already checked module. Finalization drains it before validating global
    * initialization and returning checked results.
    * @param analysisSession Prepared interface returned by this analyzer.
-   * @param partial Optional destination for completed records after an error.
-   * @return Read-only checked results retaining their prepared interface. The
+   * @return Checked results or a diagnostic with incomplete results. The
    * caller retains source syntax through the later construction pass.
    */
-  std::unique_ptr<const ProgramAnalysisResult> finishProgram(
-      const AnalysisSession &analysisSession,
-      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
+  AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>> finishProgram(
+      const AnalysisSession &analysisSession);
 
   /** Prepare and check every source module, returning retained decisions.
    * For example, a scalar function retains its checked return type and
@@ -189,12 +186,10 @@ class SemanticAnalyzer {
    * points.
    * @param block Prepared syntax analyzed by the existing handlers.
    * @param artifactHash Identity assigned to this compilation's declarations.
-   * @param partial Optional destination for completed records after an error.
    * @return Read-only checked results for a separate construction pass.
    */
-  std::unique_ptr<const ProgramAnalysisResult> analyzeProgram(
-      sun::ast::BlockExprAST &block, const std::string &artifactHash,
-      std::unique_ptr<const ProgramAnalysisResult> *partial = nullptr);
+  AnalysisOutcome<std::unique_ptr<const ProgramAnalysisResult>> analyzeProgram(
+      sun::ast::BlockExprAST &block, const std::string &artifactHash);
   /** Check a source template without publishing abstract operations.
    * Imported templates are not rechecked during Moon-library importing;
    * concrete specializations still undergo body analysis when requested.

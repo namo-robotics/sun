@@ -5,11 +5,12 @@
 #include <string>
 
 #include "ast/ast_fwd.h"
+#include "semantic_analysis/analysis_outcome.h"
+#include "semantic_analysis/program_analysis_result.h"
 
 /** Coordinates preparation using the common semantic checking operations. */
 namespace sun::semantic_analysis {
 struct AnalysisSession;
-class ProgramAnalysisResult;
 class ProgramInterface;
 
 /** Produces immutable initial contracts and retains prerequisite work.
@@ -27,13 +28,11 @@ class ProgramInterfacePreparer {
   /** Prepare contracts and constants, then publish an immutable interface.
    * @param source Driver-retained source and imported syntax.
    * @param artifactHash Stable identity for this compilation.
-   * @param partial Optional checked decisions after a diagnostic.
    * @param groupModuleInitializers Preserve file-list startup ordering.
-   * @return Immutable initial contracts independent of the preparer's lifetime.
+   * @return Immutable contracts, or a diagnostic with incomplete checked work.
    */
-  std::shared_ptr<const ProgramInterface> prepare(
+  AnalysisOutcome<std::shared_ptr<const ProgramInterface>> prepare(
       ast::BlockExprAST& source, const std::string& artifactHash,
-      std::unique_ptr<const ProgramAnalysisResult>* partial = nullptr,
       bool groupModuleInitializers = false);
 };
 }  // namespace sun::semantic_analysis
